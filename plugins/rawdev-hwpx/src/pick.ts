@@ -79,7 +79,7 @@ export function describeSelection(state: StateSnapshot, input: { selection: unkn
       out.push(`- Paragraph ${p.id}${holderName(m, p.id)}${p.text !== undefined && p.text !== now ? ` (it said ${cut(p.text, 200)} when picked)` : ''}:`);
     } else if (p.kind === 'cell') out.push(`- A cell of table ${(it as { in: string }).in}. Use cell.set to replace its text, or para.set for one of its paragraphs:`);
     else if (p.kind === 'table') out.push(`- The whole table ${p.id} in paragraph ${(it as { in: string }).in}:`);
-    else out.push(`- A picture in paragraph ${(it as { in: string }).in}. The plugin cannot change pictures yet; it can change the text around them:`);
+    else out.push(`- A picture in paragraph ${(it as { in: string }).in}. To size it, move it or wrap the text around it, read "src:${p.id}" and change it with src.patch:`);
     out.push(render(state, p.id));
   }
   return { text: out.join('\n'), targets, gone };

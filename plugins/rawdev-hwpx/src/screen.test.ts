@@ -305,3 +305,49 @@ test('a table the AI changed in the XML: a new row, a merged cell and a new tabl
     await w.storage.close();
   }
 });
+
+test('pictures: in the line as before; floating ones on a line of their own, beside the text, or behind and in front of it', async () => {
+  const g = globalThis as Any;
+  const saved = { document: g.document, Node: g.Node };
+  g.Node = FakeNode;
+  g.document = { createElement: (tag: string) => new FakeNode(tag) };
+  try {
+    const { renderDoc } = await screen('render.js');
+    const all = (n: FakeNode, out: FakeNode[] = []): FakeNode[] => { out.push(n); for (const k of n.kids) if (typeof k !== 'string') all(k, out); return out; };
+    /** The picture of the test file with this placement: the node around the picture and the paragraph that holds it. */
+    const drawn = (float: Any) => {
+      const m = JSON.parse(JSON.stringify(model));
+      if (float) m.items.i0.float = float;
+      const nodes = all(renderDoc(m, () => 'data:image/png;base64,AA=='));
+      const para = nodes.find((n) => n.attrs['data-kind'] === 'para' && all(n).some((k) => k.attrs['data-kind'] === 'pic'))!;
+      const around = all(para).find((n) => n.kids.some((k) => typeof k !== 'string' && k.attrs['data-kind'] === 'pic'))!;
+      const pic = all(para).find((n) => n.attrs['data-kind'] === 'pic')!;
+      return { para, around, pic };
+    };
+    const inline = drawn(null);
+    assert.equal(inline.around, inline.para);
+    assert.deepEqual([inline.pic.tag, inline.pic.className, inline.pic.attrs['data-id']], ['img', 'pic', 'i0']);
+    // above and below the text: a line of its own, centered, moved down by its offset from the paragraph
+    const block = drawn({ wrap: 'TOP_AND_BOTTOM', v: ['PARA', 'TOP', 750], h: ['COLUMN', 'CENTER', 0], m: [0, 0, 150, 300] });
+    assert.equal(block.around.className, 'picfloat block');
+    assert.deepEqual(block.around.styles, { 'text-align': 'center', 'margin-top': '12px', 'margin-bottom': '4px' });
+    assert.equal(block.para.className, 'para');
+    // square: floated right with its outer margins, the offset from the right edge; an offset from the page is left out
+    const side = drawn({ wrap: 'SQUARE', v: ['PAGE', 'TOP', 30000], h: ['PARA', 'RIGHT', -1500], m: [283, 283, 0, 0] });
+    assert.equal(side.around.className, 'picfloat side');
+    assert.deepEqual(side.around.styles, { float: 'right', margin: '0px 24px 0px 4px' });
+    // behind the text: placed from its paragraph without taking room, under the text
+    const behind = drawn({ wrap: 'BEHIND_TEXT', v: ['PARA', 'TOP', 1500], h: ['PARA', 'LEFT', 3000] });
+    assert.equal(behind.around.className, 'picfloat over behind');
+    assert.deepEqual(behind.around.styles, { top: '20px', left: '40px' });
+    assert.equal(behind.para.className, 'para anchor');
+    const front = drawn({ wrap: 'IN_FRONT_OF_TEXT', v: ['PARA', 'TOP', 0], h: ['COLUMN', 'CENTER', 750] });
+    assert.equal(front.around.className, 'picfloat over front');
+    assert.deepEqual(front.around.styles, { top: '0px', left: '50%', transform: 'translateX(calc(-50% + 10px))' });
+    // the picture itself is the same in every mode, so a click on it picks it
+    for (const d of [block, side, behind, front]) assert.deepEqual([d.pic.tag, d.pic.className, d.pic.attrs['data-id']], ['img', 'pic', 'i0']);
+  } finally {
+    g.document = saved.document;
+    g.Node = saved.Node;
+  }
+});

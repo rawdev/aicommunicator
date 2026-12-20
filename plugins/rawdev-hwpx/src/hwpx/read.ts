@@ -1,6 +1,6 @@
 // Reading an HWPX package: the ZIP, the package list (content.hpf), the formats (header.xml) and the body
 // (section*.xml), into the model the logic keeps. Pure code without browser APIs: the screen and the Node tests run it.
-import { type BinInfo, type BorderFill, type BoxItem, type CellItem, type CharFmt, type CharLook, DEF_KINDS, type DefKind, type DocItem, type Item, type Model, type NumberLevel, type ParaFmt, type ParaItem, type ParaLook, type PicItem, type Piece, type SecItem, type Src, type StyleInfo, type TableItem } from './model.ts';
+import { type BinInfo, type BorderFill, type BoxItem, type CellItem, type CharFmt, type CharLook, DEF_KINDS, type DefKind, type DocItem, type Item, type Model, type NumberLevel, type ParaFmt, type ParaItem, type ParaLook, type PicFloat, type PicItem, type Piece, type SecItem, type Src, type StyleInfo, type TableItem } from './model.ts';
 import { descendants, indexTree, kid, kids, kidsNamed, parseXml, splice, type XDoc, type XElem, XmlError } from './xml.ts';
 import { entryData, readZip, type Zip, type ZipEntry, ZipError } from './zip.ts';
 
@@ -398,10 +398,31 @@ function readTable(tbl: XElem, s: ReadSink, inId: string): string {
   return tid;
 }
 
+/** An offset of hp:pos: Hangul writes a negative one as an unsigned 32-bit number (4294966969 for -327). */
+export const signedOffset = (v: string | undefined) => { const n = Math.round(num(v)); return clamp(n >= 2 ** 31 ? n - 2 ** 32 : n, -1e7, 1e7); };
+const CODE = /^[A-Z_]{1,30}$/;
+const code = (v: string | undefined, d: string) => (CODE.test(v ?? '') ? v! : d);
+
+/** Where a picture sits when it floats (PicFloat), or undefined when it sits in the line like a letter. */
+export function readFloat(pic: XElem): PicFloat | undefined {
+  const pos = kid(pic, 'pos');
+  if (!pos || pos.attrs.treatAsChar === '1') return undefined;
+  const a = pos.attrs;
+  const out: PicFloat = { wrap: code(pic.attrs.textWrap, 'TOP_AND_BOTTOM'), v: [code(a.vertRelTo, 'PARA'), code(a.vertAlign, 'TOP'), signedOffset(a.vertOffset)], h: [code(a.horzRelTo, 'COLUMN'), code(a.horzAlign, 'LEFT'), signedOffset(a.horzOffset)] };
+  const m = margins(kid(pic, 'outMargin'));
+  if (m?.some(Boolean)) out.m = m.map((x) => Math.min(x, 1e7));
+  const side = code(pic.attrs.textFlow, 'BOTH_SIDES');
+  if (side !== 'BOTH_SIDES') out.side = side;
+  if (a.flowWithText === '0') out.flow = false;
+  return out;
+}
+
 function readPic(pic: XElem, s: ReadSink, inId: string): string {
   const iid = s.next('i');
   const size = kid(pic, 'curSz') ?? kid(pic, 'sz');
   const item: PicItem = { type: 'pic', in: inId, src: s.src(pic), bin: descendants(pic, 'img')[0]?.attrs.binaryItemIDRef ?? '', width: num(size?.attrs.width), height: num(size?.attrs.height), boxes: [] };
+  const float = readFloat(pic);
+  if (float) item.float = float;
   s.items[iid] = item;
   for (const sub of subLists(pic)) item.boxes.push(readBox(sub, s, iid, 'caption'));
   return iid;
@@ -601,6 +622,18 @@ export function bodyHeight(first: XElem | undefined): number | undefined {
   const n = (v: string | undefined) => { const x = Number(v); return Number.isInteger(x) && x >= 0 && x <= 1e7 ? x : NaN; };
   const tall = page.attrs.landscape === 'NARROWLY' ? n(page.attrs.width) : n(page.attrs.height);
   const body = tall - n(margin.attrs.top) - n(margin.attrs.bottom) - n(margin.attrs.header) - n(margin.attrs.footer);
+  return Number.isInteger(body) && body > 0 ? body : undefined;
+}
+
+/** The width of the text area of the pages of a section (the paper less the margins left and right and the gutter), from its page settings, or undefined. */
+export function bodyWidth(first: XElem | undefined): number | undefined {
+  const secPr = first ? kidsNamed(first, 'run').flatMap((r) => kidsNamed(r, 'secPr'))[0] : undefined;
+  const page = secPr ? kid(secPr, 'pagePr') : undefined;
+  const margin = page ? kid(page, 'margin') : undefined;
+  if (!page || !margin) return undefined;
+  const n = (v: string | undefined) => { const x = Number(v ?? 0); return Number.isInteger(x) && x >= 0 && x <= 1e7 ? x : NaN; };
+  const wide = page.attrs.landscape === 'NARROWLY' ? n(page.attrs.height) : n(page.attrs.width);
+  const body = wide - n(margin.attrs.left) - n(margin.attrs.right) - n(margin.attrs.gutter);
   return Number.isInteger(body) && body > 0 ? body : undefined;
 }
 

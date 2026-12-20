@@ -11,7 +11,7 @@ import type { Tx } from './records.ts';
 import { bad, cut, got, isObject, LIMIT, many, num, onlyKeys, q, Reject, some } from './values.ts';
 
 type Input = Record<string, unknown>;
-type Get = (id: string) => Item | undefined;
+export type Get = (id: string) => Item | undefined;
 
 /** Attributes of section XML that point to a definition of header.xml, or to a picture of the package (bin). */
 const REF_KIND: Record<string, DefKind | 'bin'> = { charPrIDRef: 'charPr', paraPrIDRef: 'paraPr', styleIDRef: 'style', borderFillIDRef: 'borderFill', binaryItemIDRef: 'bin' };
@@ -27,7 +27,7 @@ const MAX_ID = 2147483647;
 
 // --- where a paragraph is ---
 
-function sectionOf(get: Get, id: string): string {
+export function sectionOf(get: Get, id: string): string {
   let at = id;
   for (let k = 0; k < 64; k += 1) {
     const it = get(at);
@@ -64,7 +64,7 @@ function sourcePara(get: Get, id: string): { pid: string; why: string } {
   throw new Reject('INVALID_STATE', `${id} is not in a paragraph`);
 }
 
-function defsOf(get: Get, doc: DocItem): DefsItem {
+export function defsOf(get: Get, doc: DocItem): DefsItem {
   const d = doc.defs ? get(doc.defs) : undefined;
   if (d?.type !== 'defs') throw new Reject('INVALID_STATE', NO_SOURCE);
   return d;
@@ -283,7 +283,7 @@ function checkRefs(root: XElem, book: Book, what: string) {
       if (v.startsWith('new:')) throw bad(`${what}: <${el.name}> has ${a}="${v}". A new: name goes only in an attribute that names a character format, paragraph format or border fill (charPrIDRef, paraPrIDRef, borderFillIDRef)`);
       const kind = REF_KIND[a];
       if (!kind || NONE.has(v) || book.has(kind, v)) continue;
-      throw bad(`${what}: <${el.name}> has ${a}="${v}", but the document has no ${KIND_NAMES[kind]} ${v}.${kind === 'bin' ? ' A picture can use only the pictures the file already holds' : ' Use one the source you read uses, or define a new one in header'}`);
+      throw bad(`${what}: <${el.name}> has ${a}="${v}", but the document has no ${KIND_NAMES[kind]} ${v}.${kind === 'bin' ? ' A picture can use only the pictures the document holds. To put in a new one, add the PNG or JPEG file with add_file and use pic.add' : ' Use one the source you read uses, or define a new one in header'}`);
     }
     for (const k of kids(el)) walk(k);
   };
@@ -291,7 +291,7 @@ function checkRefs(root: XElem, book: Book, what: string) {
 }
 
 /** The ids and instids of objects in the document: in the source of every paragraph the records keep. */
-function documentIds(m: Model): { ids: Set<string>; inst: Set<string> } {
+export function documentIds(m: Model): { ids: Set<string>; inst: Set<string> } {
   const out = { ids: new Set<string>(), inst: new Set<string>() };
   for (const it of Object.values(m.items)) {
     if (it.type !== 'para' || typeof it.x !== 'string') continue;
@@ -303,7 +303,7 @@ function documentIds(m: Model): { ids: Set<string>; inst: Set<string> } {
 }
 
 /** New numbers after the largest one in use, or from 1,000,000 up past the ones in use when that is past MAX_ID. */
-function numbers(used: Set<string>): () => string {
+export function numbers(used: Set<string>): () => string {
   let next = Math.max(0, ...[...used].map(Number).filter((n) => Number.isInteger(n) && n <= MAX_ID)) + 1;
   const low = next > MAX_ID;
   if (low) next = 1_000_000;
@@ -334,7 +334,7 @@ function checkIds(given: string[], now: string[], doc: Set<string>, attr: string
 const tagCount = (xml: string, tag: string) => (xml.match(new RegExp(`<(?:[\\w.-]+:)?${tag}(?=[\\s/>])`, 'g')) ?? []).length;
 
 /** Copies an item read from XML with new ids for the records it points to. */
-function renamed(it: Item, n: (id: string) => string): Item {
+export function renamed(it: Item, n: (id: string) => string): Item {
   const c = JSON.parse(JSON.stringify(it)) as Item;
   if (c.type === 'sec' || c.type === 'cell' || c.type === 'box') c.paras = c.paras.map(n);
   if (c.type === 'table') { c.cells = c.cells.map(n); c.boxes = c.boxes.map(n); }

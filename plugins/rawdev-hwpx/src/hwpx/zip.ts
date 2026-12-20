@@ -112,15 +112,33 @@ export const entryText = (zip: Zip, e: ZipEntry): string => new TextDecoder('utf
 /**
  * Writes a new ZIP file. Entries not in changed are copied as they are, in the order of the original file, except
  * that mimetype always comes first. An entry in changed gets new data: stored when the original was stored or it
- * is mimetype, compressed otherwise. Its time, name, attributes and comment stay.
+ * is mimetype, compressed otherwise. Its time, name, attributes and comment stay. added are new entries, written
+ * after the others and stored without compression (they are pictures, which are compressed already), with the time
+ * and attributes of the last entry of the file.
  */
-export function writeZip(zip: Zip, changed: Map<string, Uint8Array>): Uint8Array {
+export function writeZip(zip: Zip, changed: Map<string, Uint8Array>, added: Array<[string, Uint8Array]> = []): Uint8Array {
   const parts: Uint8Array[] = [];
   let pos = 0;
   const offsets = new Map<ZipEntry, number>();
   const centrals = new Map<ZipEntry, Uint8Array>();
   const order = [...zip.entries].sort((a, b) => (a.name === 'mimetype' ? -1 : b.name === 'mimetype' ? 1 : a.localStart - b.localStart));
-  for (const e of order) {
+  const template = order[order.length - 1];
+  const names = new Set(zip.entries.map((e) => e.name));
+  const extra: ZipEntry[] = [];
+  for (const [name, data] of added) {
+    if (names.has(name) || !template) throw new ZipError(`${name} cannot be added: ${template ? 'the file has it already' : 'the file has no entry to copy'}`);
+    names.add(name);
+    const nameBytes = encoder.encode(name);
+    // a central record like the template's with the new name, no extra field and no comment; writing it below fills in the rest
+    const central = new Uint8Array(46 + nameBytes.length);
+    central.set(template.central.subarray(0, 46), 0);
+    put16(central, 30, 0);
+    put16(central, 32, 0);
+    central.set(nameBytes, 46);
+    extra.push({ name, method: 0, flags: 0, crc: 0, csize: 0, usize: 0, localStart: -1, dataStart: -1, dataEnd: -1, blockEnd: -1, central });
+    changed = new Map(changed).set(name, data);
+  }
+  for (const e of [...order, ...extra]) {
     offsets.set(e, pos);
     const data = changed.get(e.name);
     if (!data) {
@@ -169,11 +187,12 @@ export function writeZip(zip: Zip, changed: Map<string, Uint8Array>): Uint8Array
     centrals.set(e, c);
   }
   const cdStart = pos;
-  for (const e of zip.entries) { const c = centrals.get(e)!; parts.push(c); pos += c.length; }
+  const all = [...zip.entries, ...extra];
+  for (const e of all) { const c = centrals.get(e)!; parts.push(c); pos += c.length; }
   const end = new Uint8Array(22 + zip.comment.length);
   put32(end, 0, 0x06054b50);
-  put16(end, 8, zip.entries.length);
-  put16(end, 10, zip.entries.length);
+  put16(end, 8, all.length);
+  put16(end, 10, all.length);
   put32(end, 12, pos - cdStart);
   put32(end, 16, cdStart);
   put16(end, 20, zip.comment.length);

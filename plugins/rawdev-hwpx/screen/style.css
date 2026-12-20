@@ -66,6 +66,16 @@ button svg { display: block; width: 18px; height: 18px; fill: none; stroke: curr
 .pic { display: inline-block; vertical-align: bottom; object-fit: contain; cursor: pointer; border-radius: 2px; }
 .pic.none { background: #eef1f3; color: #7a828c; font: 11px system-ui, sans-serif; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; }
 .picwrap { display: inline-block; }
+/* Floating pictures, drawn at the paragraph that holds them (floatLook in render.js): on a line of their own, beside
+   the text, or behind or in front of the text without taking room. The document is the layer they go behind */
+.doc { position: relative; z-index: 0; }
+.picfloat { text-indent: 0; }
+.picfloat.block { display: block; }
+.picfloat.side { display: block; }
+.para.anchor { position: relative; }
+.picfloat.over { position: absolute; line-height: 0; }
+.picfloat.behind { z-index: -1; }
+.picfloat.front { z-index: 1; }
 .tblwrap { margin: 4px 0; white-space: normal; }
 .tblhead { display: block; margin: 0 0 2px; padding: 0 6px; height: 18px; border: 0; border-radius: 4px; background: #eef1f3; color: #4d5965; font: 11px system-ui, sans-serif; }
 .tblhead:hover { background: #cfe3ec; }

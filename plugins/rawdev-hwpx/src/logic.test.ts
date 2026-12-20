@@ -3,6 +3,9 @@
 // it, and the reader reads it again to see the change.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { StateSnapshot } from '@aic/plugin-sdk';
 import type { OperationStep } from '@aic/protocol';
 import { pluginSnapshot } from '../../../packages/core/src/index.ts';
@@ -316,7 +319,7 @@ test('scopes: a section, a table, a cell, a range of paragraphs, a picture; unkn
   assert.match((await read(w, { target: 'ce5' })).text, /Cell ce5 of table tb1:\n {2}ce5 row 2-3, column 3:\n {4}\(pa11\) 칸 1-2\n {4}\(pa12\) 칸 2-2/);
   const range = await read(w, { target: 'pa2..pa4' });
   assert.match(range.text, /Paragraphs pa2 to pa4 \(3 paragraphs\):\n {2}\(pa2\)[^\n]*\n {2}\(pa3\)[^\n]*\n {2}\(pa4\)/);
-  assert.match((await read(w, { target: 'im1' })).text, /Picture im1 in paragraph pa15: 2\.0 cm by 1\.5 cm, BinData\/BIN0001\.png\./);
+  assert.match((await read(w, { target: 'im1' })).text, /Picture im1 in paragraph pa15: 2\.0 cm by 1\.5 cm, in the line, BinData\/BIN0001\.png\./);
   assert.deepEqual((await read(w, { targets: ['pa1', 'pa2'] })).records, ['pa1', 'pa2']);
   assert.equal((await read(w, { target: 'nope' })).error, 'TARGET_NOT_FOUND');
   assert.match((await read(w, { target: 'pa2..pa8' })).summary, /not a range of paragraphs/);
@@ -379,8 +382,13 @@ test('describe: the examples of the operations go through one after another, and
   assert.doesNotMatch(JSON.stringify(d), /[가-힣—·]/);
   const w = await start();
   const order = ['para.set', 'text.format', 'text.replace', 'cell.set', 'para.insert', 'page.break', 'page.push', 'src.set', 'src.patch', 'para.remove'];
-  assert.deepEqual(d.operations.map((o: Any) => o.op).filter((op: string) => !op.startsWith('output.')).sort(), [...order].sort());
+  assert.deepEqual(d.operations.map((o: Any) => o.op).filter((op: string) => !op.startsWith('output.')).sort(), [...order, 'pic.add'].sort());
   for (const op of order) for (const step of d.operations.find((o: Any) => o.op === op).example) ok(await send(w, [step]));
   for (const o of d.operations) assert.ok(!o.op.startsWith('core.'));
   await saved(w);
+  // pic.add takes a PNG or JPEG file of the work: its example with the PNG of the test file as that file
+  const png = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'hwpx-logic-')), 'picture.png');
+  fs.writeFileSync(png, entryData(pkg0.zip, pkg0.zip.entries.find((e) => e.name === 'BinData/BIN0001.png')!));
+  const file = (await new WorkFiles(w.engine, w.reads).add(w.ai, png, 'picture.png')).file.id;
+  for (const step of d.operations.find((o: Any) => o.op === 'pic.add').example) ok(await send(w, [{ ...step, input: { ...step.input, file } }]));
 });

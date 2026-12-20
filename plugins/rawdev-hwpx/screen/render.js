@@ -28,6 +28,8 @@ const LINE_STYLES = {
   DOUBLE_SLIM: 'double', SLIM_THICK: 'double', THICK_SLIM: 'double', SLIM_THICK_SLIM: 'double',
 };
 const SIDES = { l: 'left', r: 'right', t: 'top', b: 'bottom' };
+/** How the screen draws a floating picture by its textWrap: a line of its own, beside the text, or over or under it. */
+const WRAP_KIND = { TOP_AND_BOTTOM: 'block', SQUARE: 'side', TIGHT: 'side', THROUGH: 'side', BEHIND_TEXT: 'over behind', IN_FRONT_OF_TEXT: 'over front' };
 const NOT_SURE = 'Not sure: something before it on its page changed after Hangul laid the pages out. Hangul lays them out again when it opens the saved file';
 
 /** A list of font names as CSS: the names of the file in their order, then a generic family of the kind of the first. */
@@ -76,6 +78,35 @@ export function columnWidths(t, items) {
   const left = (t.w ?? 0) - known;
   const each = Math.max(150, left > 0 ? left / Math.max(1, open) : known / Math.max(1, n - open));
   return w.map((x) => x ?? each);
+}
+
+/**
+ * Where the screen draws a floating picture (PicFloat in src/hwpx/model.ts): its kind (block, side, or over with
+ * behind or front) and its CSS. The screen does not lay out pages, so the picture cannot be put where Hangul puts it on
+ * the page: it is drawn at the paragraph that holds it, moved by its offsets only when they are measured from that
+ * paragraph or its column (an offset from the paper or the page is left out), and aligned left, center or right.
+ */
+export function floatLook(f) {
+  const kind = WRAP_KIND[f.wrap] ?? 'block';
+  const side = f.h[1] === 'RIGHT' || f.h[1] === 'OUTSIDE' ? 'right' : f.h[1] === 'CENTER' ? 'center' : 'left';
+  const dx = f.h[0] === 'PARA' || f.h[0] === 'COLUMN' ? f.h[2] : 0;
+  const dy = f.v[0] === 'PARA' ? f.v[2] : 0;
+  const [ml, mr, mt, mb] = f.m ?? [0, 0, 0, 0];
+  const s = {};
+  if (kind === 'block') {
+    s['text-align'] = side;
+    s['margin-top'] = px(mt + Math.max(0, dy));
+    s['margin-bottom'] = px(mb);
+    if (dx && side !== 'center') s[`padding-${side}`] = px(Math.max(0, side === 'left' ? dx : -dx));
+  } else if (kind === 'side') {
+    s.float = side === 'right' ? 'right' : 'left';
+    s.margin = [mt + Math.max(0, dy), mr + (side === 'right' ? Math.max(0, -dx) : 0), mb, ml + (side === 'right' ? 0 : Math.max(0, dx))].map(px).join(' ');
+  } else {
+    s.top = px(dy);
+    if (side === 'right') s.right = px(-dx);
+    else if (side === 'center') { s.left = '50%'; s.transform = `translateX(calc(-50% + ${px(dx)}))`; } else s.left = px(dx);
+  }
+  return { kind, style: s };
 }
 
 /**
@@ -147,7 +178,9 @@ export function renderDoc(model, pictureUrl) {
     if (p?.type !== 'para') return null;
     // a paragraph or table Hangul cut at a page end gets a label above it, which is not part of the paragraph
     const cut = marks.cuts.get(id);
-    const node = el('div', { class: cut ? 'para cut' : 'para', 'data-id': id, 'data-kind': 'para', style: paraCss(p) });
+    // a picture behind or in front of the text is placed from the paragraph that holds it
+    const anchor = p.runs.some((x) => { const f = x.o === 'picture' ? items[x.ids?.[0]]?.float : null; return Boolean(f) && floatLook(f).kind.startsWith('over'); });
+    const node = el('div', { class: ['para', cut && 'cut', anchor && 'anchor'].filter(Boolean).join(' '), 'data-id': id, 'data-kind': 'para', style: paraCss(p) });
     // the number or bullet Hangul puts in front: not text of the paragraph, so not picked or sent to the AI as text
     if (numbers.has(id)) {
       const first = p.runs.find((x) => x.t !== undefined);
@@ -191,7 +224,10 @@ export function renderDoc(model, pictureUrl) {
     const url = pictureUrl(pic.bin);
     const size = { width: `${w}px`, height: `${h}px` };
     const img = url ? el('img', { class: 'pic', src: url, alt: 'Picture', 'data-id': id, 'data-kind': 'pic', style: size, draggable: 'false' }) : el('span', { class: 'pic none', 'data-id': id, 'data-kind': 'pic', style: size, title: 'Picture' }, 'Picture');
-    return pic.boxes.length ? el('span', { class: 'picwrap' }, img, ...pic.boxes.map(box)) : img;
+    const node = pic.boxes.length ? el('span', { class: 'picwrap' }, img, ...pic.boxes.map(box)) : img;
+    if (!pic.float) return node;
+    const look = floatLook(pic.float);
+    return el('span', { class: `picfloat ${look.kind}`, 'data-wrap': pic.float.wrap, style: look.style }, node);
   }
   /** The fill and the lines of a border fill, as CSS. Nothing when the work has no border fills (loaded before). */
   function lookCss(bf, s) {

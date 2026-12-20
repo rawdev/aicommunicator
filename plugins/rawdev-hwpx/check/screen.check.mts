@@ -2,8 +2,10 @@
 //   AIC_CHECK_OUT=<an empty folder> node --import tsx plugins/rawdev-hwpx/check/screen.check.mts
 // It opens the test file through the file picker, picks paragraphs, cells, a table, a picture and selected text,
 // moves the table to the next page with Next page and takes it back with Undo, sends words, lets the AI change the
-// document, lets it add a table row through the XML (src.patch), and saves a new file, which it checks and reads again.
+// document, lets it add a table row through the XML (src.patch) and a new picture (add_file and pic.add), and saves a
+// new file, which it checks and reads again.
 import assert from 'node:assert/strict';
+import { unzipSync } from 'fflate';
 import fs from 'node:fs';
 import path from 'node:path';
 import { openPackage, readModel } from '../src/hwpx/read.ts';
@@ -156,6 +158,22 @@ await check('the AI reads the XML of the table, adds a row with src.patch, and t
   await b.photo('5-src-row.png');
 });
 
+let picture = '';
+await check('the AI adds a PNG file with add_file and puts it in with pic.add, and the screen shows it', async () => {
+  const png = path.join(core.work, 'logo.png');
+  fs.writeFileSync(png, unzipSync(new Uint8Array(fs.readFileSync(FIXTURE)))['BinData/BIN0001.png']);
+  const added = await core.tool('add_file', { document: core.doc, path: png });
+  picture = added.file?.id;
+  assert.match(picture, /^file-\d+$/, JSON.stringify(added));
+  const before = await count('img.pic');
+  await core.apply([{ op: 'pic.add', input: { para: 'pa18', file: picture, width: 3 } }], { instance: core.instance, done: true });
+  await core.settle();
+  await b.waitFor(async () => (await count('img.pic')) === before + 1, 'the new picture');
+  const shown = await b.frame(`(() => { const i = [...document.querySelectorAll('img.pic')].at(-1); return [i.closest('.para').previousElementSibling?.dataset.id, i.src.slice(0, 15), Math.round(i.getBoundingClientRect().width)]; })()`);
+  assert.deepEqual(shown, ['pa18', 'data:image/png;', Math.round((3 / 2.54) * 96)]);
+  await b.photo('6-new-picture.png');
+});
+
 await check('Save writes a checked HWPX file into the work folder', async () => {
   await b.press('#tools button[data-tool="save"]');
   await b.waitFor(async () => /Saved .*\(edited\)\.hwpx to the work folder/.test(await text('#toast')), 'the saved message', 20000);
@@ -171,6 +189,11 @@ await check('Save writes a checked HWPX file into the work folder', async () => 
   const texts = Object.values(m.items).filter((x) => x.type === 'para').map((x) => (x as Any).runs.map((r: Any) => r.t ?? '').join(''));
   assert.ok(texts.includes('This is the closing sentence.') && texts.includes('바뀐 칸') && texts.includes('새 칸 3-1'));
   assert.equal((Object.values(m.items).find((x) => x.type === 'table') as Any).rows, 4);
+  // the picture pic.add put in, with the bytes of the work file
+  const zip = unzipSync(bytes);
+  assert.deepEqual(Object.keys(zip).filter((k) => k.startsWith('BinData/')), ['BinData/BIN0001.png', 'BinData/BIN0002.png']);
+  assert.deepEqual(zip['BinData/BIN0002.png'], unzipSync(new Uint8Array(fs.readFileSync(FIXTURE)))['BinData/BIN0001.png']);
+  assert.equal(Object.values(m.items).filter((x) => x.type === 'pic').length, 2);
   fs.copyFileSync(saved!, path.join(out, 'saved-from-screen.hwpx'));
   return path.relative(folder, saved!);
 });

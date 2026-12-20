@@ -23,6 +23,35 @@ export const REFRESH_PREVIEW_TEXT = true;
 export interface WriteOptions {
   dropLineSegs?: boolean;
   refreshPreview?: boolean;
+  /**
+   * The bytes of the pictures pic.add put in the document (a BinInfo with file), by work file id. The screen reads
+   * them from the work; every one a picture of the model uses must be here.
+   */
+  pictures?: Map<string, Uint8Array>;
+}
+
+/** What a PNG and a JPEG file start with. */
+const PICTURE_MAGIC: Record<string, number[]> = { png: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], jpg: [0xff, 0xd8, 0xff] };
+
+/**
+ * The pictures to add to the package: those that pic.add put in the document and a picture of the model still uses.
+ * One that was put in and then removed again is not written.
+ */
+function newPictures(pkg: Pkg, model: Model, given: Map<string, Uint8Array> | undefined): Array<{ id: string; href: string; type: string; bytes: Uint8Array }> {
+  const doc = model.items[model.doc!];
+  if (doc?.type !== 'doc') return [];
+  const used = new Set(Object.values(model.items).filter((x) => x.type === 'pic').map((x) => (x as { bin: string }).bin));
+  const out: Array<{ id: string; href: string; type: string; bytes: Uint8Array }> = [];
+  for (const [id, b] of Object.entries(doc.bins)) {
+    if (!b.file || !used.has(id)) continue;
+    if (pkg.manifest.has(id) || pkg.entries.has(b.href)) throw new HwpxError(`The new picture ${id} has the id or path (${b.href}) of a picture the file already holds.`, 'bad_model');
+    const bytes = given?.get(b.file);
+    if (!bytes) throw new HwpxError(`The picture ${id} comes from the work file ${b.file}, which was not read. Save again, and if it stays, add the picture to the work again.`, 'missing_picture');
+    const ext = /\.(png|jpg)$/.exec(b.href)?.[1];
+    if (!ext || !PICTURE_MAGIC[ext].every((x, i) => bytes[i] === x)) throw new HwpxError(`The work file ${b.file} is not the ${ext === 'png' ? 'PNG' : 'JPEG'} picture ${b.href} says.`, 'bad_picture');
+    out.push({ id, href: b.href, type: b.type, bytes });
+  }
+  return out;
 }
 
 export interface WriteReport {
@@ -322,6 +351,18 @@ export function writeHwpx(pkg: Pkg, model: Model, options: WriteOptions = {}): {
     changedParts.push(pkg.header);
   }
 
+  // New pictures: an item of the package list for each, as Hangul writes them (isEmbeded="1"), and its bytes in BinData
+  const pictures = newPictures(pkg, model, options.pictures);
+  if (pictures.length) {
+    const hpfText = pkg.text(pkg.hpf);
+    const list = descendants(pkg.xml(pkg.hpf).root, 'manifest')[0];
+    if (!list || list.selfClosing) throw new HwpxError(`${pkg.hpf} has no package list (manifest) to add the new pictures to.`, 'bad_package');
+    const prefix = list.prefix ? `${list.prefix}:` : '';
+    const items = pictures.map((p) => `<${prefix}item id="${p.id}" href="${p.href}" media-type="${p.type}" isEmbeded="1"/>`).join('');
+    changed.set(pkg.hpf, encoder.encode(splice(hpfText, 0, hpfText.length, [{ start: list.closeStart, end: list.closeStart, text: items }])));
+    changedParts.push(pkg.hpf, ...pictures.map((p) => p.href));
+  }
+
   const preview = 'Preview/PrvText.txt';
   if (anyText && (options.refreshPreview ?? REFRESH_PREVIEW_TEXT) && pkg.entries.has(preview)) {
     changed.set(preview, encoder.encode(previewText(model)));
@@ -331,7 +372,7 @@ export function writeHwpx(pkg: Pkg, model: Model, options: WriteOptions = {}): {
   const mime = pkg.entries.get('mimetype');
   const first = [...pkg.zip.entries].sort((a, b) => a.localStart - b.localStart)[0];
   if (mime && (mime !== first || mime.method !== 0 || mime.dataStart !== mime.localStart + 38)) { changed.set('mimetype', encoder.encode(MIMETYPE)); changedParts.push('mimetype'); }
-  return { bytes: writeZip(pkg.zip, changed), report: { changed: changedParts, paragraphs: w.written(), charPrs: newChars.size } };
+  return { bytes: writeZip(pkg.zip, changed, pictures.map((p) => [p.href, p.bytes])), report: { changed: changedParts, paragraphs: w.written(), charPrs: newChars.size } };
 }
 
 /** A copy of a charPr with a new id and the changes of f. */

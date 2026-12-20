@@ -2,7 +2,7 @@
 // marks formats and objects in ⟦ ⟧, and stops at a size limit; a scope reads one part in full.
 import type { ProjectResult, StateSnapshot } from '@aic/plugin-sdk';
 import type { PendingChange, Scope } from '@aic/protocol';
-import { type CharFmt, type DocItem, type Fmt, FMT_KEYS, type Item, type Model, objectName, pageStarts, paraNumbers, type ParaItem, type Piece, piecesText } from './hwpx/model.ts';
+import { type CharFmt, type DocItem, type Fmt, FMT_KEYS, type Item, type Model, objectName, pageStarts, paraNumbers, type ParaItem, type PicItem, type Piece, piecesText } from './hwpx/model.ts';
 import { type PageLine, pageMarks, type PageMarks } from './hwpx/pages.ts';
 import { modelOf } from './records.ts';
 import { readSources, sourceTargets } from './source.ts';
@@ -25,6 +25,16 @@ export function fmtText(c: CharFmt): string {
 const show = (t: string) => t.replace(/\n/g, '⟦br⟧').replace(/\t/g, '⟦tab⟧');
 const cm = (hwp: number) => `${(hwp / 7200 * 2.54).toFixed(1)} cm`;
 const span = (a: number, n: number) => (n > 1 ? `${a + 1}-${a + n}` : String(a + 1));
+const WRAPS: Record<string, string> = { SQUARE: 'square wrap', TIGHT: 'tight wrap', THROUGH: 'through wrap', TOP_AND_BOTTOM: 'text above and below', BEHIND_TEXT: 'behind the text', IN_FRONT_OF_TEXT: 'in front of the text' };
+const RELS: Record<string, string> = { PAPER: 'paper', PAGE: 'page', COLUMN: 'column', PARA: 'paragraph' };
+/** Where a picture sits, in words: "in the line", or "floating, square wrap, 1.0 cm from the paragraph left, at the paragraph top". */
+export function placeText(pic: PicItem): string {
+  const f = pic.float;
+  if (!f) return 'in the line';
+  const at = ([rel, align, off]: [string, string, number]) => `${off ? `${cm(off)} from` : 'at'} the ${RELS[rel] ?? rel.toLowerCase()} ${align.toLowerCase()}`;
+  return `floating, ${WRAPS[f.wrap] ?? f.wrap.toLowerCase()}, ${at(f.h)}, ${at(f.v)}`;
+}
+
 /** A page line for the AI: ⟦page 3⟧ where a page starts, ⟦Hangul page 2 ends⟧ where Hangul ended one. */
 const pageMark = (x: PageLine) => `⟦${x.kind === 'person' ? 'page' : 'Hangul page'} ${x.n}${x.exact ? '' : '?'}${x.kind === 'hangul' ? ' ends' : ''}${x.sure ? '' : ', not sure'}⟧`;
 
@@ -68,7 +78,7 @@ class Reader {
   objectLabel(x: Piece): string {
     const ids = x.ids ?? [];
     if (x.o === 'table' && ids[0]) { const t = this.get(ids[0]); return t?.type === 'table' ? `table ${ids[0]}, ${t.rows} by ${t.cols}` : `table ${ids[0]}`; }
-    if (x.o === 'picture' && ids[0]) { const p = this.get(ids[0]); return p?.type === 'pic' ? `picture ${ids[0]}, ${cm(p.width)} by ${cm(p.height)}` : `picture ${ids[0]}`; }
+    if (x.o === 'picture' && ids[0]) { const p = this.get(ids[0]); return p?.type === 'pic' ? `picture ${ids[0]}, ${cm(p.width)} by ${cm(p.height)}${p.float ? ', floating' : ''}` : `picture ${ids[0]}`; }
     return [objectName(x.o!), ...ids].join(' ');
   }
   /** The style of a paragraph, and the number or bullet Hangul shows in front of it, kept apart from its text. */
@@ -263,7 +273,7 @@ export function project(state: StateSnapshot, scope: Scope | null, mine: Pending
     if (it.type === 'pic') {
       labels.push(`picture ${t}`);
       const bin = doc.bins[it.bin];
-      r.push(`Picture ${t} in paragraph ${it.in}: ${cm(it.width)} by ${cm(it.height)}${bin ? `, ${bin.href}` : ''}.`);
+      r.push(`Picture ${t} in paragraph ${it.in}: ${cm(it.width)} by ${cm(it.height)}, ${placeText(it)}${bin ? `, ${bin.href}${bin.file ? ` from the work file ${bin.file}, put in by pic.add` : ''}` : ''}.`);
       r.shown.push(t);
       r.object(t, '  ');
       continue;

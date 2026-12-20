@@ -328,7 +328,7 @@ test('refusals: XML that is not well formed, not paragraphs, other prefixes, mis
     ['src.set', { para: 'pa3', xml: xml.replace('<hp:p ', '<hp:p xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" ') }, /declares xmlns:hp\. Leave namespace declarations out/],
     ['src.set', { para: 'pa3', xml: xml.replace('charPrIDRef="0"', 'charPrIDRef="99"') }, /<hp:run> has charPrIDRef="99", but the document has no character format \(charPr\) 99/],
     ['src.set', { para: 'pa3', xml: xml.replace('paraPrIDRef="0"', 'paraPrIDRef="77"') }, /no paragraph format \(paraPr\) 77/],
-    ['src.patch', { para: 'pa15', edits: [{ old: 'BIN0001', new: 'BIN0009' }] }, /binaryItemIDRef="BIN0009", but the document has no picture \(binary item\) BIN0009\. A picture can use only the pictures the file already holds/],
+    ['src.patch', { para: 'pa15', edits: [{ old: 'BIN0001', new: 'BIN0009' }] }, /binaryItemIDRef="BIN0009", but the document has no picture \(binary item\) BIN0009\. A picture can use only the pictures the document holds\. To put in a new one, add the PNG or JPEG file with add_file and use pic\.add/],
     ['src.set', { para: 'pa3', xml: xml.replace('charPrIDRef="0"', 'charPrIDRef="new:nothing"') }, /charPrIDRef="new:nothing" is not defined\. Define new:nothing in header/],
     ['src.set', { para: 'pa3', xml: xml.replace('id="', 'zOrder="new:x" id="') }, /has zOrder="new:x"\. A new: name goes only in an attribute that names/],
     ['src.set', { para: 'pa3', xml: '<hp:p id="0" paraPrIDRef="0" styleIDRef="0"></hp:p>' }, /The XML has a paragraph without a run \(hp:run\)/],

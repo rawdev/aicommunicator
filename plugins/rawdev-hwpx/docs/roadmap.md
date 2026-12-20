@@ -29,6 +29,13 @@ an unchanged round trip must stay byte-identical.
    - Table heights (hp:sz height, cellSz height) are not worked out again after a row is added; Hancom Office Web
      laid the tables out without a visible problem.
 
+3. **New pictures and picture placement (built, to check).** pic.add puts a PNG or JPEG work file (add_file) in a
+   new paragraph after a given one, in the line or floating; the record keeps only the work file id and the screen
+   reads the bytes to show it and to write BinData and content.hpf on Save. Floating pictures are drawn by their
+   wrap (top and bottom, square, behind or in front of text) relative to the paragraph that holds them, not the
+   page. Not opened in Hangul or Hancom Office Web yet: check that the new BinData entry (stored uncompressed), the
+   content.hpf item and "image/jpg" are accepted.
+
 ## How the source edit was planned
 
 The goal is that the AI can make any edit Hangul supports, not only the ones the plugin has an operation for.

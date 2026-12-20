@@ -82,7 +82,14 @@ export async function saveFile(app) {
   if (!doc || !orig?.pkg || orig.file !== doc.file) { toast('The original file is not read yet, so the document cannot be saved', true); return; }
   busy('Writing the HWPX file');
   try {
-    const out = writeHwpx(orig.pkg, app.model);
+    // the pictures pic.add put in come from files of the work: their original bytes go into the new file
+    const pictures = new Map();
+    const used = new Set(Object.values(app.model.items).filter((x) => x.type === 'pic').map((x) => x.bin));
+    for (const [id, b] of Object.entries(doc.bins ?? {})) {
+      if (!b.file || !used.has(id) || pictures.has(b.file)) continue;
+      try { pictures.set(b.file, await bytesOf(b.file)); } catch (e) { toast(`The picture ${id} (${b.file}) cannot be read, so the file was not saved: ${e.message}`, true); return; }
+    }
+    const out = writeHwpx(orig.pkg, app.model, { pictures });
     orig.check ??= validateHwpx(orig.bytes);
     const after = validateHwpx(out.bytes, { original: orig.bytes });
     const broken = newProblems(orig.check, after).filter((p) => p.level === 'error');

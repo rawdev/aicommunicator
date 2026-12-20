@@ -6,10 +6,12 @@
 // wrong and that the change reads back. Then the source of paragraphs (src: reads, src.set and src.patch) on the
 // real core: the XML read for a paragraph is the XML of the file without its line layout, giving it back unchanged
 // keeps the file byte for byte, and three real edits pass the checker and read back: a row added by copying the last
-// row of a table, two cells of a row merged, and a picture switched between sitting in the line and floating.
+// row of a table, two cells of a row merged, a picture switched between sitting in the line and floating, and a new
+// picture (pic.add) whose bytes go into BinData.
 // It is skipped when HWPX_CORPUS_DIR is not set. The documents are only read; nothing is written next to them. With
 // HWPX_SRCEDIT_DIR set, the edited files are saved there (as "<name> (src edit).hwpx") to open in Hangul or on the screen.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { WorkFiles } from '../../../packages/core/src/files/files.ts';
 import { pluginSnapshot } from '../../../packages/core/src/index.ts';
@@ -38,6 +40,10 @@ const srcDir = process.env.HWPX_SRCEDIT_DIR;
 if (srcDir) fs.mkdirSync(srcDir, { recursive: true });
 
 type Any = Record<string, any>; // eslint-disable-line
+/** The picture pic.add puts into every document: the PNG of the test file, as a work file. */
+const PNG_BYTES = entries(new Uint8Array(fs.readFileSync(new URL('../fixtures/sample.hwpx', import.meta.url)))).get('BinData/BIN0001.png')!;
+const PNG = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'hwpx-corpus-')), 'new picture.png');
+fs.writeFileSync(PNG, PNG_BYTES);
 type Patch = { start: number; end: number; text: string };
 const attrOf = (el: XElem | undefined, a: string) => Number(el?.attrs[a] ?? NaN);
 /** The start tag of an element with an attribute set, as a patch. */
@@ -157,13 +163,27 @@ async function sourceChecks(w: World, pkg: Pkg, original: Uint8Array, before: Re
       if (r.ok) { flipped = [el.attrs.id ?? '', to]; done.push(`picture ${pic} treatAsChar="${to}"`); } else faults.push(`picture refused: ${r.summary.slice(0, 200)}`);
     }
   }
-  const out = writeHwpx(pkg, (await read(null)).json as Model).bytes;
+  // 3. a new picture (pic.add) after the first paragraph with text, its bytes from the work file
+  const picFile = (await new WorkFiles(w.engine, w.reads).add(w.ai, PNG, 'new picture.png')).file.id;
+  const at = Object.keys(now).find((id) => now[id].type === 'para' && now[id].src && (now[id].runs as Any[]).some((r) => r.t?.trim()));
+  let newBin = '';
+  if (at) {
+    const r = await send('pic.add', { para: at, file: picFile });
+    const m = r.ok && /as (BIN\d+)/.exec(r.summary);
+    if (m) { newBin = m[1]; done.push(`picture ${newBin} added after ${at}`); } else faults.push(`pic.add refused: ${r.summary.slice(0, 200)}`);
+  }
+  const out = writeHwpx(pkg, (await read(null)).json as Model, { pictures: new Map([[picFile, PNG_BYTES]]) }).bytes;
   const after = validateHwpx(out, { original });
   for (const x of newProblems(before, after)) faults.push(`after the source edits: ${x.code}: ${x.message}`);
   const back = readModel(openPackage(out), { file: 'f', name: 'n' });
   const rowsOf = (m: Model) => Object.values(m.items).filter((x) => x.type === 'table').reduce((n, x) => n + (x as Any).rows, 0);
   if (row && rowsOf(back) !== rowsOf(readModel(pkg, { file: 'f', name: 'n' })) + 1) faults.push('the added row does not read back');
   if (flipped && !Array.from(entries(out)).some(([k, v]) => /section\d+\.xml$/.test(k) && new RegExp(`<hp:pic [^>]*\\bid="${flipped![0]}"[\\s\\S]*?<hp:pos treatAsChar="${flipped![1]}"`).test(new TextDecoder().decode(v)))) faults.push('the picture does not read back');
+  if (newBin) {
+    const bin = (back.items[back.doc!] as Any).bins[newBin];
+    const put: Uint8Array | undefined = bin && entries(out).get(bin.href);
+    if (!put || put.length !== PNG_BYTES.length || !put.every((x, i) => x === PNG_BYTES[i]) || !Object.values(back.items).some((x) => x.type === 'pic' && x.bin === newBin)) faults.push('the new picture does not read back');
+  }
   if (srcDir) fs.writeFileSync(path.join(srcDir, `${name.replace(/\.hwpx$/i, '').replace(/[\\/]/g, '_')} (src edit).hwpx`), out);
 }
 

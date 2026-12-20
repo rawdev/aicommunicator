@@ -5,6 +5,7 @@ import type { CallContext, PlanOk, StateSnapshot } from '@aic/plugin-sdk';
 import { BORDER_SIDES, type CharFmt, DEF_KINDS, FMT_KEYS, type Fmt, type Holder, type Item, type Model, type ParaItem, type Piece, piecesText } from './hwpx/model.ts';
 import { bodyParaOf, layOk, pageMarks, pushPlan } from './hwpx/pages.ts';
 import { charPrsOf, modelOf, Tx, TYPES } from './records.ts';
+import { addPicture } from './picture.ts';
 import { patchSource, setSource } from './source.ts';
 import { findAll, formatRange, replaceRange, setText } from './text.ts';
 import { bad, cut, got, idsInput, isObject, LIMIT, many, onlyKeys, q, Reject, some, textInput } from './values.ts';
@@ -419,6 +420,13 @@ function looksOk(it: Record<string, unknown>): boolean {
     && byId(it.bullets, (x) => typeof x === 'string' && x.length >= 1 && x.length <= 8);
 }
 
+// where a floating picture sits (PicFloat in hwpx/model.ts), and the pictures of the file: a file the screen read has
+// no picture that pic.add put in (BinInfo file)
+const place = (v: unknown) => tuple(v, 3) && str(v[0], 30) && CODE.test(v[0]) && str(v[1], 30) && CODE.test(v[1]) && hwp(v[2]);
+const floatOk = (v: unknown) => isObject(v) && str(v.wrap, 30) && CODE.test(v.wrap) && place(v.v) && place(v.h) && (v.m === undefined || (tuple(v.m, 4) && v.m.every((x) => int(x) && x <= 1e7)))
+  && (v.side === undefined || (str(v.side, 30) && CODE.test(v.side))) && (v.flow === undefined || v.flow === false) && Object.keys(v).every((k) => ['wrap', 'v', 'h', 'm', 'side', 'flow'].includes(k));
+const binsOk = (v: unknown) => isObject(v) && Object.entries(v).every(([k, b]) => str(k, 200) && isObject(b) && str(b.href, 300) && str(b.type, 100) && Object.keys(b).every((x) => x === 'href' || x === 'type'));
+
 /** Checks the model the screen read from the file, item by item, and that every item hangs from the document once. */
 function checkModel(v: unknown): Model {
   const no = (why: string) => bad(`The document from the screen cannot be loaded: ${why}. Pick the file again on the screen`);
@@ -431,7 +439,7 @@ function checkModel(v: unknown): Model {
   for (const id of keys) {
     const it = items[id];
     if (!ID.test(id) || !isObject(it) || !TYPES.includes(it.type as Item['type']) || it.type === 'output') throw no(`the item ${id.slice(0, 40)} is not valid`);
-    const ok = it.type === 'doc' ? str(it.file, 40) && str(it.name, 500) && ids(it.sections) && isObject(it.charPrs) && isObject(it.paraPrs) && isObject(it.styles) && isObject(it.bins) && str(it.app, 300) && isObject(it.kept) && fills(it.borderFills) && looksOk(it)
+    const ok = it.type === 'doc' ? str(it.file, 40) && str(it.name, 500) && ids(it.sections) && isObject(it.charPrs) && isObject(it.paraPrs) && isObject(it.styles) && binsOk(it.bins) && str(it.app, 300) && isObject(it.kept) && fills(it.borderFills) && looksOk(it)
       && (it.defs === undefined || (str(it.defs, 40) && ID.test(it.defs))) && it.added === undefined
       : it.type === 'defs' ? defsOk(it)
       : it.type === 'sec' ? src(it.src) && ids(it.paras) && (it.outline === undefined || str(it.outline, 20)) && (it.body === undefined || int(it.body, 1))
@@ -440,7 +448,7 @@ function checkModel(v: unknown): Model {
           : it.type === 'table' ? str(it.in, 40) && src(it.src) && int(it.rows, 1) && int(it.cols, 1) && ids(it.cells) && ids(it.boxes) && look(it)
             : it.type === 'cell' ? str(it.in, 40) && src(it.src) && int(it.row) && int(it.col) && int(it.rowSpan, 1) && int(it.colSpan, 1) && ids(it.paras) && cellLook(it)
               : it.type === 'box' ? str(it.in, 40) && str(it.kind, 40) && src(it.src) && ids(it.paras)
-                : str(it.in, 40) && src(it.src) && str(it.bin, 200) && int(it.width) && int(it.height) && ids(it.boxes);
+                : str(it.in, 40) && src(it.src) && str(it.bin, 200) && int(it.width) && int(it.height) && ids(it.boxes) && (it.float === undefined || floatOk(it.float));
     if (!ok) throw no(`the ${it.type} ${id} is not valid`);
   }
   const doc = items[v.doc];
@@ -526,10 +534,11 @@ export const OPERATIONS: Record<string, Handler> = {
   'output.remove': removeOutput,
   'src.set': setSource,
   'src.patch': patchSource,
+  'pic.add': addPicture,
   'doc.load': load,
 };
 
-const NEEDS_DOC = new Set(['para.set', 'para.insert', 'para.remove', 'cell.set', 'text.format', 'text.replace', 'page.break', 'page.push', 'src.set', 'src.patch']);
+const NEEDS_DOC = new Set(['para.set', 'para.insert', 'para.remove', 'cell.set', 'text.format', 'text.replace', 'page.break', 'page.push', 'src.set', 'src.patch', 'pic.add']);
 /** Operations that do not move the body (loading a file, the list of saved files), and page.break and page.push, which place what they move. */
 const KEEPS_PLACES = new Set(['doc.load', 'output.add', 'output.remove', 'page.break', 'page.push']);
 
@@ -537,7 +546,7 @@ export function operate(state: StateSnapshot, op: { op: string; as?: string; inp
   const handler = OPERATIONS[op.op];
   if (!handler) throw bad(`Unknown operation ${op.op}. The operations are ${Object.keys(OPERATIONS).filter((k) => k !== 'doc.load').join(', ')}`);
   if (op.op === 'doc.load' && op.as) throw bad('doc.load does not take as');
-  if (op.op.startsWith('src.') && op.as) throw bad(`${op.op} does not take as. Its summary gives the ids of the new paragraphs`);
+  if ((op.op.startsWith('src.') || op.op === 'pic.add') && op.as) throw bad(`${op.op} does not take as. Its summary gives the ids of the new paragraphs`);
   const input = op.input ?? {};
   if (!isObject(input)) throw bad(`The input of ${op.op} is an object. Got: ${got(input)}`);
   const tx = new Tx(modelOf(state), ctx, op.op === 'doc.load' ? undefined : op.as);

@@ -90,6 +90,7 @@ the first paragraph of a section, which already starts a page.
 | Move a paragraph or table to the top of the next page with empty lines (Next page) | `page.push` |
 | Replace a paragraph with new OWPML XML: table rows and columns, merged cells, new tables, pictures, paragraph formats | `src.set` |
 | Change exact pieces of the OWPML XML of a paragraph | `src.patch` |
+| Put a PNG or JPEG file of the work into the document as a new picture | `pic.add` |
 
 The screen uses `doc.load` when you open a file, `page.push` for Next page, and `output.add` and `output.remove`
 for the list of saved files.
@@ -140,8 +141,28 @@ goes in `header`, with a name that starts with `new:`, and the XML names it: `ch
 written into `header.xml` with the next free id. Paragraph formats (`hh:paraPr`) and border fills
 (`hh:borderFill`) work the same way. Each `src.set` or `src.patch` is one step for Undo.
 
-New pictures, styles, numberings and bullets cannot be added this way; only what the file already has can be used.
-A document too large to send with its XML (see Limits) opens without it, and then only the other operations work.
+New styles, numberings and bullets cannot be added this way; only what the file already has can be used. New
+pictures come in with `pic.add` (below). A document too large to send with its XML (see Limits) opens without it,
+and then only the other operations work.
+
+### New pictures
+
+A new picture is a PNG or JPEG file of the work. The AI adds the file to the work with the AIC tool `add_file` (or
+you add it on the screen), then puts it into the document with `pic.add`, naming the paragraph it goes after. The
+picture gets a new paragraph of its own, in the format of that paragraph, and sits in the line like a letter. Its
+size is the picture at 96 pixels an inch, made narrower to fit its table cell or the page; the AI can give a width
+or a height in cm instead, and the other side keeps the shape of the picture. To let it float, move it or wrap the
+text around it, the AI changes its XML with `src.patch`, like any picture. Undo takes a `pic.add` back in one step.
+
+The document keeps only which file of the work the picture is. The screen reads the picture from the work to show
+it, and Save puts its bytes into the new HWPX file (in `BinData`, listed in `Contents/content.hpf` as Hangul lists
+its pictures). A picture taken out again before Save is not written.
+
+The screen draws a floating picture at the paragraph that holds it, not at its place on the page, because it does
+not lay out pages: on a line of its own when the text goes above and below it, at the left or right with the text
+beside it for the square, tight and through wraps, and behind or in front of the text without taking room. A picture
+behind the text is picked by clicking where it shows between the letters. `read_concept` says where each picture
+sits, such as "in the line" or "floating, square wrap, 1.0 cm from the paragraph right".
 
 ### Examples
 
@@ -191,6 +212,12 @@ picture.
 [{ "op": "page.push", "input": { "at": "tb1" } }]
 ```
 
+Put the picture file-2 (a PNG the AI added with `add_file`) after a paragraph, 8 cm wide.
+
+```json
+[{ "op": "pic.add", "input": { "para": "pa3", "file": "file-2", "width": 8 } }]
+```
+
 Let a picture float instead of sitting in the line like a letter. The AI reads `src:im1` first and copies the
 piece it changes.
 
@@ -223,7 +250,7 @@ footnotes and endnotes, in text boxes and in captions. Unless the AI changes the
 or `src.patch`, it does not change, and keeps exactly as they were:
 
 - table structure: rows, columns, merged cells, borders, cell sizes;
-- pictures, shapes, text art, equations, charts, embedded objects and video;
+- pictures (a new one comes in only with `pic.add`), shapes, text art, equations, charts, embedded objects and video;
 - page settings (paper size, margins), columns, headers and footers as settings, page numbers;
 - paragraph formats (alignment, indents, spacing, numbering, bullets) and styles;
 - fields and form controls (click-here fields, check boxes and others): the text inside a field can change,

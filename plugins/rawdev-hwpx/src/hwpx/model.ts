@@ -52,7 +52,12 @@ export interface Src {
 
 export interface StyleInfo { name: string; eng: string; kind: string; paraPr: string; charPr: string }
 export interface ParaFmt { align: string; heading: string }
-export interface BinInfo { href: string; type: string }
+/**
+ * A picture of the package (an item of content.hpf): its path in the ZIP and its media type. file is the work file a
+ * picture pic.add put in the document comes from: it is not in the original file yet, and the writer adds it to
+ * BinData and content.hpf from the bytes of that work file.
+ */
+export interface BinInfo { href: string; type: string; file?: string }
 /** One border line: its kind as Hangul names it (SOLID, DASH, DOUBLE_SLIM and others), its width in mm and its color. */
 export type BorderLine = [string, number, string];
 /**
@@ -163,8 +168,17 @@ export interface TableItem extends TableLook { type: 'table'; in: string; src: S
 export interface CellItem extends CellLook { type: 'cell'; in: string; src: Src; row: number; col: number; rowSpan: number; colSpan: number; paras: string[] }
 /** Text that lives inside an object: a header, a footer, a footnote, an endnote, a text box or a caption. */
 export interface BoxItem { type: 'box'; in: string; kind: string; src: Src; paras: string[] }
-/** width and height are in HWP units (7200 in an inch). */
-export interface PicItem { type: 'pic'; in: string; src: Src; bin: string; width: number; height: number; boxes: string[] }
+/**
+ * Where a floating picture (hp:pos treatAsChar="0") sits, as the file says: wrap is its textWrap (SQUARE,
+ * TOP_AND_BOTTOM, BEHIND_TEXT, IN_FRONT_OF_TEXT, TIGHT, THROUGH), v and h the vertical and horizontal place: what it
+ * is measured from (vertRelTo PAPER, PAGE or PARA; horzRelTo PAPER, PAGE, COLUMN or PARA), the alignment (TOP,
+ * CENTER, BOTTOM; LEFT, CENTER, RIGHT, INSIDE, OUTSIDE) and the offset in HWP units. m is the outer margin (left,
+ * right, top, bottom), left out when it is 0; side the textFlow when it is not BOTH_SIDES; flow is false when the
+ * picture does not move with the text (flowWithText="0").
+ */
+export interface PicFloat { wrap: string; v: [string, string, number]; h: [string, string, number]; m?: number[]; side?: string; flow?: false }
+/** width and height are in HWP units (7200 in an inch). float is left out for a picture that sits in the line like a letter (treatAsChar="1"). */
+export interface PicItem { type: 'pic'; in: string; src: Src; bin: string; width: number; height: number; boxes: string[]; float?: PicFloat }
 export interface OutputItem { type: 'output'; file: string; name: string }
 
 export type Item = DocItem | SecItem | ParaItem | TableItem | CellItem | BoxItem | PicItem | OutputItem | DefsItem;

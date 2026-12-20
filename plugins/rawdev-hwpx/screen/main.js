@@ -39,7 +39,26 @@ async function ensureOriginal() {
   draw(true);
 }
 const TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', webp: 'image/webp', svg: 'image/svg+xml' };
+/**
+ * A picture pic.add put in the document comes from a work file, not from the original file: the screen reads it from
+ * the work (the smaller copy AIC shows), once, and draws the document again when it has it.
+ */
+const workPictures = new Map();
+function workPicture(file) {
+  if (workPictures.has(file)) return workPictures.get(file);
+  workPictures.set(file, null);
+  if (app.caps.files) {
+    call('readFile', { file }).then((r) => {
+      const url = r?.ok && typeof r.dataUrl === 'string' && /^data:image\/(png|jpeg|webp|gif);/.test(r.dataUrl) ? r.dataUrl : null;
+      workPictures.set(file, url);
+      if (url) draw(true);
+    }).catch(() => {});
+  }
+  return null;
+}
 function pictureUrl(bin) {
+  const file = docOf()?.bins?.[bin]?.file;
+  if (file) return workPicture(file);
   const o = app.original;
   if (!o?.pkg) return null;
   if (o.pictures.has(bin)) return o.pictures.get(bin);
@@ -157,9 +176,14 @@ function pickItem(item, how) {
 }
 app.leave = () => { clearShown(); if (app.pick.items.length) pickItem(null, 'one'); else paint(); };
 
-function itemAt(target, alt) {
+function itemAt(target, alt, x, y) {
   const pic = target.closest('.pic[data-kind="pic"]');
   if (pic) return { kind: 'pic', id: pic.dataset.id };
+  // a picture behind the text is under the paragraphs: a click on it where there is no text picks it
+  if (!target.closest('span.t, .tblwrap, .box')) {
+    const under = document.elementsFromPoint(x, y).find((n) => n.matches?.('.picfloat.behind .pic[data-kind="pic"]'));
+    if (under) return { kind: 'pic', id: under.dataset.id };
+  }
   const head = target.closest('.tblhead');
   if (head) return { kind: 'table', id: head.dataset.id };
   const para = target.closest('.para[data-id]');
@@ -206,7 +230,7 @@ paper.addEventListener('mouseup', (e) => {
 paper.addEventListener('click', (e) => {
   if (fromSelection) { fromSelection = false; return; }
   if (!app.model?.doc) return;
-  pickItem(itemAt(e.target, e.altKey), howOf(e));
+  pickItem(itemAt(e.target, e.altKey, e.clientX, e.clientY), howOf(e));
 });
 
 // --- what the AI shows ---
