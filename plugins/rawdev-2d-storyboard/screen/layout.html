@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>2D Storyboard</title>
+  <!--STYLE-->
+</head>
+<body>
+  <header class="header">
+    <div class="identity"><span class="app-icon" aria-hidden="true">▣</span><div><div id="plugin-name">2D Storyboard</div><h1 id="project-name"></h1></div></div>
+    <div class="header-actions"><button id="project-open">Project settings</button><button id="export-open" class="primary">Shot inputs</button></div>
+  </header>
+  <main class="workspace">
+    <aside class="bin">
+      <div class="bin-head"><h2 id="bin-title">Scenes &amp; shots</h2><button id="scene-add" class="icon" title="Add scene" aria-label="Add scene">＋</button></div>
+      <div id="shots"></div>
+    </aside>
+    <section class="review">
+      <div class="review-head"><div><div id="scene-name"></div><h2 id="review-title"></h2></div><output id="preview-mode"></output></div>
+      <div id="preview-shell">
+        <div id="preview" aria-label="Shot preview">
+          <img id="still-a" alt="" hidden>
+          <img id="still-b" alt="" hidden>
+          <video id="preview-video" playsinline preload="auto" hidden></video>
+          <div id="preview-empty"></div>
+          <svg id="arrows" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
+          <div id="note-overlay" hidden></div>
+        </div>
+      </div>
+      <div class="review-tools">
+        <label><input id="show-notes" type="checkbox" checked><span id="notes-label">Direction notes</span></label>
+        <label class="mute"><input id="mute" type="checkbox" checked><span id="mute-label">Mute video</span></label>
+      </div>
+      <div class="compare" aria-label="Adjacent shots">
+        <div><div class="compare-label" id="prev-label">Previous end</div><div class="compare-media" id="previous-frame"></div></div>
+        <div><div class="compare-label" id="next-label">Next start</div><div class="compare-media" id="next-frame"></div></div>
+      </div>
+      <form id="ai-form" hidden><label id="ai-label" for="ai-message">Tell AI about this shot</label><input id="ai-message" maxlength="1200"><button type="button" id="ai-send">Send</button></form>
+    </section>
+    <aside class="inspector">
+      <div id="take" class="tabbar" role="tablist" aria-label="Shot inspector">
+        <button data-panel="shot" role="tab" aria-selected="true">Shot</button><button data-panel="frames" role="tab" aria-selected="false">Images</button><button data-panel="takes" role="tab" aria-selected="false">Versions</button>
+      </div>
+      <div id="inspector-content" role="tabpanel"></div>
+    </aside>
+  </main>
+  <footer class="timeline">
+    <div class="transport">
+      <button id="play" class="primary square" aria-label="Play" title="Play">▶</button>
+      <output id="clock">0.00 / 0.00</output>
+      <label for="scope" id="scope-label">Playback</label><select id="scope"><option value="work">Whole work</option><option value="scene">Scene</option><option value="shot">Shot</option></select>
+      <span id="timeline-caption"></span>
+    </div>
+    <div class="timeline-scroll"><div id="timeline"></div></div>
+    <input id="scrub" type="range" min="0" max="0" step="0.01" value="0" aria-label="Timeline position">
+  </footer>
+  <div id="status" role="status" aria-live="polite" hidden></div>
+  <dialog id="settings-dialog"><div id="settings-content"></div></dialog>
+  <dialog id="export-dialog"><div id="export-content"></div></dialog>
+  <input type="file" id="image-input" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" hidden>
+  <input type="file" id="video-input" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" hidden>
+  <!--SCRIPT-->
+</body>
+</html>
