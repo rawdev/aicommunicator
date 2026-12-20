@@ -18,6 +18,7 @@ export const LIMIT = {
   /** 모든 트랙의 키. */
   allKeys: 60000,
   cameraKeys: 20,
+  references: 240,
   play: 60,
   /**
    * 모든 모양의 점의 글자 수(record 의 size, 옛 모양은 mesh). 괴수 하나가 6만 글자쯤이다. 점은 모양 파일에 있어 읽고 고칠 때는 상태에 실리지 않지만, AI 의 그림은

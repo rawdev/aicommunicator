@@ -29,7 +29,8 @@ export interface GlbLink { file: string; offset?: Vec3; scale?: number }
 export interface Prop { id: string; name: string; parent: string | null; attach: Attach | null; shape: PropShape; size?: number[]; radius?: number; height?: number; model?: string; position: Vec3; rotation: Vec3; scale: Vec3; color: string; hidden: boolean; glb?: GlbLink[] }
 export interface Play { clip?: string; from?: number; pose?: string }
 export interface CameraKey { t: number; target: Vec3; yaw: number; pitch: number; distance: number; fov: number; roll: number; ease: Ease }
-export interface Shot { id: string; name: string; action: string; length: number; play: Play[]; camera: CameraKey[]; hide: string[]; transition?: number; zoom?: 'linear' | 'log' }
+export interface ReferenceImage { t: number; file: string | null }
+export interface Shot { id: string; name: string; action: string; length: number; play: Play[]; camera: CameraKey[]; hide: string[]; transition?: number; zoom?: 'linear' | 'log'; references?: ReferenceImage[] }
 export interface SceneCamera { target: Vec3; yaw: number; pitch: number; distance: number; fov: number; projection: 'perspective' | 'orthographic' }
 export interface Camera extends SceneCamera { roll: number }
 export interface Light { yaw: number; pitch: number; ambient: number; bloom?: number }
@@ -137,7 +138,7 @@ export interface Drawing {
   lensOfFov(fov: number): number;
   eyeOf(c: SceneCamera | CameraKey): Vec3;
   orbitOf(eye: readonly number[], target: readonly number[]): { yaw: number; pitch: number; distance: number };
-  cameraAt(keys: CameraKey[], t: number): Camera;
+  cameraAt(keys: CameraKey[], t: number, logarithmic?: boolean): Camera;
   cameraFrame(c: Camera): Frame;
   shotCamera(ix: Index, shotId: string, t: number): { eye: Vec3; target: Vec3; q: Quat; fov: number; roll: number };
   lensOf(c: Camera, w: number, h: number): Lens;

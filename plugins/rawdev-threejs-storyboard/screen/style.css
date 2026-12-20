@@ -21,7 +21,21 @@ button:disabled { cursor: default; opacity: .45; }
 svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 
 /* 장면 */
+#workspace { display: flex; flex: 1 1 0; gap: 7px; min-width: 0; min-height: 150px; }
 #scene { position: relative; flex: 1 1 0; min-height: 150px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; outline: none; background: var(--soft); }
+#references { flex: 0 0 clamp(160px, var(--reference-width, 35%), 55%); min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: auto; }
+#references header, .ref-actions, .ref-thumbs, .ref-entry { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+#references header { justify-content: space-between; }
+#references button, #references select, #references input { max-width: 100%; }
+#references .ref-picture { min-height: 110px; flex: 1 0 auto; height: 30%; display: grid; place-items: center; text-align: center; overflow: hidden; background: var(--soft); color: var(--muted); border-radius: 5px; }
+#references img { width: 100%; height: 100%; object-fit: contain; }
+#references .ref-thumbs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#references .ref-thumbs button { height: 54px; font-size: 11px; padding: 2px; overflow: hidden; }
+#references .ref-entry input { width: 72px; }
+#references .ref-entry span { flex: 1; min-width: 58px; }
+#references .ref-entry[data-outside] { color: var(--muted); }
+#references .ref-original { max-width: 90vw; max-height: 90vh; border: 1px solid var(--line); color: var(--text); background: var(--panel); }
+#references .ref-original img { max-width: 84vw; max-height: 78vh; display: block; }
 #gl, #over { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 #over { touch-action: none; }
 #card { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 110px 64px 24px; text-align: center; overflow: auto; background: var(--panel); pointer-events: none; }
@@ -120,6 +134,9 @@ svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColo
 #time #play-all { width: auto; padding: 0 8px; font-size: 12px; white-space: nowrap; }
 #time .small { width: 26px; height: 26px; }
 #time .small svg { width: 15px; height: 15px; }
+#time[data-references] { height: 103px; }
+#time[data-references] #lanes { height: 92px; }
+.ref-segment { position: absolute; height: 100%; background: var(--sel-fill); border-left: 1px solid var(--accent); pointer-events: none; }
 #time .names { flex: none; width: 118px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; text-align: right; color: var(--muted); }
 #time .names div { height: 22px; line-height: 22px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #time .names .on { color: var(--accent); font-weight: 600; }

@@ -16,6 +16,7 @@ import { fitFrame, fitPoints, homeCamera, lensFor, placeOn, presetOf, rayAt, see
 import { movieConfig } from './movie.js';
 import { makeOver } from './over.js';
 import { behind, emptyPick, hitsAt, jointNear, keepPick, newPlaces, payloadOf, pickOne, pointsOf, samePick } from './pick.js';
+import { makeReferences } from './references.js';
 import { canDraw, Stage } from './stage.js';
 import { makeStrip } from './strip.js';
 import { makeTalk } from './talk.js';
@@ -35,7 +36,7 @@ const noTime = () => ({ range: null, keys: emptyKeys(), moment: false, cut: fals
 
 const app = {
   caps: {}, concept: null, body: null, ix: null, base: null, stage: null, lost: false, why: '', movie: null,
-  watch: null, now: 0, playing: false, through: false, playingAll: false, world: null,
+  watch: null, now: 0, playing: false, through: false, playingAll: false, repeat: false, playbackStart: null, world: null,
   free: false, camera: null, joints: false, side: false,
   pick: emptyPick(), point: null, time: noTime(), hover: null, shown: null,
   said: '', sent: null, dragging: false, size: { w: 1, h: 1, ratio: 1 },
@@ -155,6 +156,7 @@ app.setPlaying = (on) => {
   if (on === app.playing || (on && !(lengthOf(app.ix, app.watch) > 0))) return;
   // 끝에서 다시 누르면 처음부터다
   if (on && app.watch.shot && app.now >= lengthOf(app.ix, app.watch) - 1e-3) app.now = 0;
+  if (on && !app.playingAll) app.playbackStart = app.watch.shot ?? null;
   app.playing = on;
   app.hover = null;
   last = 0;
@@ -173,6 +175,7 @@ app.playAll = () => {
   if (!start) return;
   app.openShot(start, true);
   app.playingAll = true;
+  app.playbackStart = start;
   app.strip.reveal(start);
   app.setPlaying(true);
 };
@@ -188,7 +191,13 @@ function play(at) {
   last = at;
   const next = advance(app.ix, app.watch, app.now, dt, app.playingAll || app.through);
   if (next.watch.shot !== app.watch.shot) { setWatch(next.watch, next.now); update(); app.strip.reveal(next.watch.shot); } else app.now = next.now;
-  if (!next.playing) { app.playingAll = false; app.setPlaying(false); app.setNow(app.now); return; }
+  if (!next.playing) {
+    if (app.repeat && app.ix.shots.has(app.playbackStart)) {
+      setWatch({ shot: app.playbackStart });
+      update();
+      app.strip.reveal(app.playbackStart);
+    } else { app.playingAll = false; app.setPlaying(false); app.setNow(app.now); return; }
+  }
   draw();
   app.bar.tick();
   app.talk.update();
@@ -377,6 +386,7 @@ function buildTools() {
   tools.preset = iconButton('cube', 'View from a side', () => openMenu('preset', 'View from a side', PRESETS.map(([id, name]) => el('button', { type: 'button', 'data-preset': id, on: { click: () => { app.closeMenu(); setCamera(presetOf(app.ix, app.world, id)); } } }, name))));
   tools.joints = iconButton('joints', 'Show joint marks', () => { app.joints = !app.joints; updateTools(); redraw(); keep(); });
   tools.list = iconButton('list', 'Open the list', () => { app.closeMenu(); setSide(!app.side); });
+  app.referenceButton = tools.references = iconButton('references', 'Show or hide reference images', () => app.references.toggle(), { 'aria-expanded': 'false', 'aria-controls': 'references' });
   tools.import = iconButton('import', 'Import Preview GLB', () => { app.closeMenu(); previewFile.click(); });
   tools.linkGlb = iconButton('link', 'Link GLB files to the selected prop', () => { app.closeMenu(); linkedFile.click(); });
   tools.export = iconButton('export', 'Export', () => openMenu('export', 'Export', app.exports.rows(app.closeMenu)));
@@ -501,7 +511,7 @@ function keep() {
   if (app.caps.viewState !== true || !app.ix) return;
   clearTimeout(keepTimer);
   keepTimer = setTimeout(() => {
-    const view = { v: 1, watch: touched ? app.watch : null, now: TD.rnd(app.now, 4), free: app.free, camera: app.camera, joints: app.joints, through: app.through, side: app.side, left: Math.round(byId('cuts').scrollLeft), open: [...app.list.open] };
+    const view = { v: 1, watch: touched ? app.watch : null, now: TD.rnd(app.now, 4), free: app.free, camera: app.camera, joints: app.joints, through: app.through, repeat: app.repeat, references: app.references.view(), side: app.side, left: Math.round(byId('cuts').scrollLeft), open: [...app.list.open] };
     const full = { ...view, at: Date.now(), pick: app.pick, point: app.point, time: app.time, said: app.said };
     call('saveViewState', { value: JSON.stringify(full).length < 12000 ? full : view }).catch(() => {});
   }, 350);
@@ -517,6 +527,8 @@ function bringBack(v) {
   app.camera = v.camera ?? null;
   app.joints = v.joints === true;
   app.through = v.through === true;
+  app.repeat = v.repeat === true;
+  app.references.restore(v.references);
   for (const id of Array.isArray(v.open) ? v.open : []) if (ix.characters.has(id)) app.list.open.add(id);
   if (v.side === true) setSide(true);
   if (Date.now() - v.at < KEEP_PICKS && v.pick && v.time) {
@@ -767,6 +779,7 @@ async function start() {
   app.links = makeLinks(app, byId('linked'));
   app.list = makeList(app, byId('side'));
   app.strip = makeStrip(app, byId('cuts'));
+  app.references = makeReferences(app, byId('references'));
   app.bar = makeBar(app, byId('time'));
   app.talk = makeTalk(app, byId('talk'));
   buildTools();

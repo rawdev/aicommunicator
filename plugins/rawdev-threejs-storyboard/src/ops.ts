@@ -5,6 +5,7 @@ import { TD, type Attach, type MeshPart, type Proportions, type ShapePart, type 
 import { clipTime, cameraKeysInput, cutCamera, detach, dropFromShots, dropJoints, Edit, hideInput, idsInput, jointInput, jointsInput, jointsOf, keepTurned, keyNotes, need, placeOf, playInput, putKey, report, rootInput, rootOf, sceneOf, setOnly, shotReport, tracksOf, usedJoints, whenInput, type Handler, type KeyNotes, type Out, type Work } from './edit.ts';
 import { buildScene, codeOf, FORMATS, glbLinks, isInline, meshSize, nameOf, SHAPE_FIELDS, SHAPES, validSurface, wordKey, type AnyModelContent, type CharacterContent, type ClipContent, type ModelContent, type OutputContent, type OutputFormat, type OutputOf, type PoseContent, type PropContent, type Scene, type ShotContent, type TrackContent, type Type } from './model.ts';
 import { boxText, label, usersOf } from './read.ts';
+import { splitReferences } from './references.js';
 import { buildShape, partName, SHAPE_LIMITS, ShapeError, type Shape } from './shape.js';
 import { actionInput, anglesInput, boolInput, cameraInput, colorInput, easeInput, eyeText, FILE_ID, fmt, got, isObject, LIMIT, many, nameInput, numInput, onlyKeys, pointInput, pt, q, Reject, scaleInput, sec, sizeInput, some, timeInput, turnText, whenText } from './values.ts';
 import type { CallContext, PlanFile, StateSnapshot } from '@aic/plugin-sdk';
@@ -162,6 +163,29 @@ function placeAfter(w: Work, rest: string[], ids: string[], after: unknown): str
   const i = rest.indexOf(need(w.s, after, 'shot', 'after').id);
   if (i < 0) throw bad(`after is a cut that stays where it is, or null for the beginning. Got: ${got(after)}`);
   return [...rest.slice(0, i + 1), ...ids, ...rest.slice(i + 1)];
+}
+
+function setReferences(w: Work, input: Record<string, unknown>) {
+  onlyKeys(input, ['id', 'references'], 'shot references');
+  const { id } = need(w.s, input.id, 'shot', 'id');
+  const shot = w.e.get<ShotContent>(id);
+  if (!Array.isArray(input.references) || input.references.length > LIMIT.references) throw bad(`references must be a list of up to ${LIMIT.references} anchors`);
+  const saved = new Map((shot.references ?? []).map(({ t, file }) => [t, file]));
+  const starts = new Set<number>();
+  const references = input.references.map((anchor) => {
+    if (!isObject(anchor)) throw bad('Each reference is { t, file } with a work image file ID or null for a gap');
+    onlyKeys(anchor, ['t', 'file'], 'reference');
+    const t = timeInput(anchor.t, 'reference start');
+    const { file } = anchor;
+    if (starts.has(t)) throw bad(`There is already a reference start at ${sec(t)} in ${id}`);
+    starts.add(t);
+    const existing = saved.has(t) && saved.get(t) === file;
+    if (t >= shot.length && !existing) throw bad(`A new reference start must be before the end of ${id} (${sec(shot.length)})`);
+    if (file !== null && (typeof file !== 'string' || !FILE_ID.test(file) || (!existing && w.s.files?.[file]?.kind !== 'image'))) throw bad('Choose an image file in this work, or use null for a gap');
+    return { t, file };
+  }).sort((a, b) => a.t - b.t);
+  w.e.set(id, { ...shot, references });
+  return { id, count: references.length };
 }
 
 // --- 조작 ---
@@ -624,7 +648,58 @@ export const OPERATIONS: Record<string, Handler> = {
     w.e.set(id, c);
     const look = i.play !== undefined || i.hide !== undefined || i.camera !== undefined;
     const keys = i.camera === undefined ? '' : ` Camera: ${c.camera.length ? c.camera.map((k) => `t ${fmt(k.t, 3)} ${eyeText(k)}`).slice(0, 6).join('; ') : 'the scene camera'}.`;
-    return `Changed cut ${id} ${q(c.name)}: ${Object.keys(i).filter((k) => k !== 'id').join(', ')}.${cut ? ' Camera keys after the new end were replaced by one key at the end.' : ''}${keys}${look ? shotReport(w.e.after(), id) : ''}`;
+    const inactive = i.length === undefined ? 0 : c.references?.filter(({ t }) => t >= c.length).length ?? 0;
+    return `Changed cut ${id} ${q(c.name)}: ${Object.keys(i).filter((k) => k !== 'id').join(', ')}.${cut ? ' Camera keys after the new end were replaced by one key at the end.' : ''}${inactive ? ` ${many(inactive, 'reference start')} kept outside the cut and will not be shown.` : ''}${keys}${look ? shotReport(w.e.after(), id) : ''}`;
+  },
+  'shot.references': (w) => {
+    const { id, count } = setReferences(w, w.input);
+    return `Saved ${many(count, 'reference start')} for ${id}.`;
+  },
+  'scene.references': (w) => {
+    const { cuts } = w.input;
+    onlyKeys(w.input, ['cuts'], 'scene.references');
+    if (!Array.isArray(cuts) || !cuts.length || cuts.length > LIMIT.shot) throw bad('cuts must be a list of { id, references }');
+    const ids = new Set<string>();
+    let count = 0;
+    for (const cut of cuts) {
+      if (!isObject(cut)) throw bad('cuts must be a list of { id, references }');
+      const updated = setReferences(w, cut);
+      if (ids.has(updated.id)) throw bad(`Cut ${updated.id} appears twice`);
+      ids.add(updated.id);
+      count += updated.count;
+    }
+    return `Saved ${many(count, 'reference start')} across ${many(ids.size, 'cut')}.`;
+  },
+  'shot.split': (w) => {
+    const { input: i } = w;
+    onlyKeys(i, ['id', 't'], 'shot.split');
+    const { id } = need(w.s, i.id, 'shot', 'id');
+    const shot = w.e.get<ShotContent>(id);
+    const t = timeInput(i.t, 'split time');
+    const round = (value: number) => TD.rnd(value, 4);
+    const remaining = round(shot.length - t);
+    if (t < .01 || remaining < .01) throw bad('Both parts of a split cut must be at least 0.01 seconds');
+    if (t < (shot.transition ?? 0)) throw bad('Split after the incoming camera transition');
+    const [before, after] = splitReferences(shot, t, round);
+    const leftCamera = shot.camera.filter((key) => key.t < t);
+    const rightCamera = shot.camera.filter((key) => key.t > t).map((key) => ({ ...key, t: round(key.t - t) }));
+    if (shot.camera.length) {
+      const exact = shot.camera.find((key) => key.t === t);
+      const ease = exact?.ease ?? leftCamera.at(-1)?.ease ?? 'linear';
+      if (!exact && leftCamera.length && rightCamera.length && ease === 'ease') throw bad('Split at a camera key or a linear segment to preserve the eased camera motion');
+      const { projection: _projection, ...camera } = TD.cameraAt(shot.camera, t, shot.zoom === 'log');
+      if (shot.camera.at(-1)!.t >= t) leftCamera.push({ ...camera, t, ease: 'linear' });
+      if (shot.camera[0].t <= t) rightCamera.unshift({ ...camera, t: 0, ease });
+    }
+    const play = shot.play.map((entry) => entry.clip ? { clip: entry.clip, from: round(Math.min(w.e.get<ClipContent>(entry.clip).length, (entry.from ?? 0) + t)) } : entry);
+    const next = w.fresh(0);
+    w.e.set(id, { ...shot, length: t, camera: leftCamera, references: before });
+    w.e.add(next, 'shot', { ...shot, length: remaining, camera: rightCamera, play, transition: 0, references: after });
+    const scene = sceneOf(w);
+    const active = scene.active && 'shot' in scene.active && scene.active.shot === id && scene.active.t >= t
+      ? { shot: next, t: round(scene.active.t - t) } : scene.active;
+    setOnly(w, 'scene', { ...scene, active, shots: placeAfter(w, w.m.order, [next], id) });
+    return `Split ${id} at ${sec(t)}. Reference starts follow both cuts, and a reference spanning the split continues on the second cut.`;
   },
   'shot.order': (w) => {
     const { input: i } = w;
@@ -639,11 +714,12 @@ export const OPERATIONS: Record<string, Handler> = {
   },
   'shot.remove': (w) => {
     const ids = idsInput(w, 'shot');
+    const references = ids.reduce((count, id) => count + (w.e.get<ShotContent>(id).references?.length ?? 0), 0);
     const s = sceneOf(w);
     const active = s.active && 'shot' in s.active && ids.includes(s.active.shot) ? null : s.active;
     setOnly(w, 'scene', { ...s, active, shots: w.m.order.filter((x) => !ids.includes(x)) });
     for (const id of ids) w.e.remove(id);
-    return `Removed ${ids.map((id) => label(w.m, id)).join(', ')}. Clips and poses stay. ${many(w.m.order.length - ids.length, 'cut')} left`;
+    return `Removed ${ids.map((id) => label(w.m, id)).join(', ')}.${references ? ` ${many(references, 'reference start')} removed with these cuts. The original image files remain in the work.` : ''} Clips and poses stay. ${many(w.m.order.length - ids.length, 'cut')} left`;
   },
 
   'camera.set': (w) => {

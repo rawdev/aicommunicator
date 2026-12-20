@@ -19,7 +19,7 @@ import { draw, lookOf, VIEWS } from './render.ts';
 import { fmt, got, group, LIMIT, many, q, Reject, some } from './values.ts';
 
 export const PACKAGE_ID = 'rawdev.threejs-storyboard';
-export const VERSION = '0.3.3';
+export const VERSION = '0.4.0';
 /** 플러그인 이름. manifest 의 title 과 같다. */
 export const TITLE = 'three.js storyboard';
 const SVG_MEDIA = 'image/svg+xml; charset=utf-8';
@@ -254,7 +254,10 @@ const DESCRIPTION: Description = {
     { op: 'shot.add', input: { name: 'Name of the cut', action: 'What happens, one or two sentences', length: 'Seconds. 2, or the length of its clip, when left out', play: 'A list of { pose } and { clip, from? }, or their ids', camera: `${CAMERA}, or a list of them`, zoom: 'linear or log camera distance', transition: 'Seconds to connect from the previous cut', hide: 'Ids of characters and props this cut does not show', after: 'Cut id to put it after, or null for the beginning. Last when left out' }, summary: 'Add a cut. Every field can be left out', example: { op: 'shot.add', input: { name: 'Harbour at dawn', action: 'The sea is calm. Workers unload boxes.', length: 3, camera: { from: [12, 3, 14], target: [0, 2, 0], lens: 28 } } } },
     { op: 'shot.set', input: { id: 'Cut id', name: 'Name', action: 'What happens', length: 'Seconds', play: 'The whole list', camera: 'One key changes or adds only the key at its t (fields left out stay). A list replaces all keys. null uses the scene camera', zoom: 'linear or log camera distance', transition: 'Seconds to connect from the previous cut', hide: 'The whole list' }, summary: 'Change a cut', example: { op: 'shot.set', input: { id: 's3', camera: { lens: 50 } } } },
     { op: 'shot.order', input: { ids: 'All cuts in the new order, or only the cuts to move when after is given', after: 'Cut id, or null for the beginning' }, summary: 'Change the order of the cuts', example: { op: 'shot.order', input: { ids: ['s5'], after: 's2' } } },
-    { op: 'shot.remove', input: { id: 'Cut id', ids: 'Or several ids' }, summary: 'Remove cuts. Poses and clips stay', example: { op: 'shot.remove', input: { id: 's4' } } },
+    { op: 'shot.remove', input: { id: 'Cut id', ids: 'Or several ids' }, summary: 'Remove cuts. Poses, clips, and image files stay', example: { op: 'shot.remove', input: { id: 's4' } } },
+    { op: 'shot.references', input: { id: 'Cut ID', references: 'Full list of { t: cut-local seconds, file: work image ID or null for an empty span }' }, summary: 'Place reference images on a cut without copying the work files' },
+    { op: 'scene.references', input: { cuts: 'List of { id, references }, each using the same format as shot.references' }, summary: 'Set reference starts for several cuts in one revision' },
+    { op: 'shot.split', input: { id: 'Cut ID', t: 'Seconds from the start of the cut' }, summary: 'Split a cut and carry reference images to the matching times' },
     { op: 'character.add', input: { source: '"mannequin" (when left out) or { model } for a shape made by code with joints', name: 'Name', position: '[x, y, z] of the feet', rotation: '[x, y, z] in degrees. [0, 90, 0] faces +x', proportions: 'Mannequin only: { height (m), shoulders, armLength, legLength, build } (the last four are times the usual person)', scale: 'Shape by code only: a number', color: '"#rrggbb"', hidden: 'true or false' }, summary: 'Add a character', example: { op: 'character.add', as: '$man', input: { name: 'Dock worker', position: [2, 0, 1], rotation: [0, -60, 0] } } },
     { op: 'character.set', input: { id: 'Character id', source: 'Values of joints the new one does not have are removed', name: 'Name', position: '[x, y, z]', rotation: '[x, y, z]', proportions: 'Only the fields to change', scale: 'A number', color: '"#rrggbb"', hidden: 'true or false' }, summary: 'Change a character', example: { op: 'character.set', input: { id: 'c1', position: [3, 0, 0] } } },
     { op: 'character.remove', input: { id: 'Character id', ids: 'Or several ids' }, summary: 'Remove characters with their poses and motion. Things they held stay where they were', example: { op: 'character.remove', input: { id: 'c2' } } },

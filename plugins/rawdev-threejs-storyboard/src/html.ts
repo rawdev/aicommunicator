@@ -77,7 +77,7 @@ function shownBody(body: SceneBody, ix: Index): SceneBody {
   const used = new Set([...body.characters, ...body.props].map((r) => TD.modelOf(ix, r.id)?.id));
   for (const id of used) if (id) for (const variant of ix.models.get(id)?.lods ?? []) if (variant) used.add(variant);
   // 화면의 body(read.ts 의 screenJson)에는 결과물의 목록, 컷이 시작하는 시각, 모양의 줄 수 같은 것도 있으므로 그리는 데 쓰는 칸만 고른다
-  const shots = body.shots.map((s) => { const { start, ...shot } = s as Shot & { start?: number }; return shot; });
+  const shots = body.shots.map((s) => { const { start, references, ...shot } = s as Shot & { start?: number }; return shot; });
   return { characters: body.characters, props: body.props, shots, camera: body.camera, light: body.light, poses: body.poses.filter((p) => played.has(p.id)), clips: body.clips.filter((c) => played.has(c.id)), models: body.models.filter((x) => used.has(x.id)).map(({ id, name, joints, parts, digest, lods }) => ({ id, name, joints, parts, digest, ...(lods ? { lods } : {}) })), scene: { ...body.scene, active: null } };
 }
 

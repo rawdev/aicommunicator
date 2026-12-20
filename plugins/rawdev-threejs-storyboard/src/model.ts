@@ -316,7 +316,7 @@ const CHECKS: Record<Type, (c: Record<string, unknown>, newFiles: NewFiles | und
   },
   model: (c, newFiles) => (keys(c, STORED, ['lods']) ? storedProblem(c, newFiles) : keys(c, INLINE) ? inlineProblem(c) : 'fields'),
   shot: (c) => {
-    if (!keys(c, ['name', 'action', 'length', 'play', 'camera', 'hide'], ['transition', 'zoom'])) return 'fields';
+    if (!keys(c, ['name', 'action', 'length', 'play', 'camera', 'hide'], ['transition', 'zoom', 'references'])) return 'fields';
     if (!num(c.length, 0.01, LIMIT.time)) return 'length';
     if (c.transition !== undefined && !num(c.transition, 0, c.length as number)) return 'transition must fit in the cut';
     if (c.zoom !== undefined && c.zoom !== 'linear' && c.zoom !== 'log') return 'zoom must be linear or log';
@@ -329,6 +329,14 @@ const CHECKS: Record<Type, (c: Record<string, unknown>, newFiles: NewFiles | und
       last = k.t;
     }
     if (last > c.length) return `a camera key is at ${last}, after the end of the cut (${c.length})`;
+    if (c.references !== undefined) {
+      if (!Array.isArray(c.references) || c.references.length > LIMIT.references) return `references is a list of up to ${LIMIT.references} image anchors`;
+      let start = -1;
+      for (const anchor of c.references) {
+        if (!keys(anchor, ['t', 'file']) || !num(anchor.t, 0, LIMIT.time) || anchor.t as number <= start || (anchor.file !== null && (typeof anchor.file !== 'string' || !FILE_ID.test(anchor.file)))) return 'references are unique, time-ordered { t, file } anchors. Use null for an empty span';
+        start = anchor.t as number;
+      }
+    }
     return !line(c.name) ? 'name' : !text(c.action, LIMIT.action, true) ? 'action' : !refs(c.hide, LIMIT.prop + LIMIT.character) ? 'hide' : '';
   },
   camera: (c) => (!keys(c, ['target', 'yaw', 'pitch', 'distance', 'fov', 'projection']) || !lens(c) || (c.projection !== 'perspective' && c.projection !== 'orthographic') ? 'the camera is { target, yaw, pitch, distance, fov, projection }' : ''),
