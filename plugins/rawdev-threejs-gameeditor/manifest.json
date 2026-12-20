@@ -1,6 +1,6 @@
 {
   "id": "rawdev.threejs-gameeditor",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "dataVersion": 1,
   "title": "three.js game editor",
   "license": "MIT",

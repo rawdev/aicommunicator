@@ -24,6 +24,7 @@ The Files menu holds import and export.
 
 - **GLB 가져오기** (Import GLB) places the roots of a GLB directly in the scene. Use Assets when you want versions.
 - **미리보기 GLB** (Preview GLB) saves the visible scene at the current detail level.
+- **전체 LOD GLB** (GLB with all LODs) saves the same placements with each available detail level under its object. Use it in the storyboard to switch detail during camera moves.
 - **배치 JSON** (Placement JSON) saves placements, maps and library records. It holds references and transforms, not meshes.
 - **장면 패키지 ZIP** (Scene package ZIP) saves the scene for game code. See the next section.
 

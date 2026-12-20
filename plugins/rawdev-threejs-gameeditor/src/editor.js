@@ -347,7 +347,7 @@ function panel(){
  if(marker.visible){marker.position.fromArray(point);marker.scale.setScalar(Math.max(1,camera.position.distanceTo(marker.position)*.018))}
  if(missing?.length)msg((korean?'누락된 LOD ':'Missing LOD ')+missing.join(', '),true)
  $('load').disabled=ro
- for(const id of ['glb','json','zip'])$(id).disabled=ro||(!objects.length&&(id!=='json'||!mapEditor.rows().length))||(id!=='json'&&failed)
+ for(const id of ['glb','lodGlb','json','zip'])$(id).disabled=ro||(!objects.length&&(id!=='json'||!mapEditor.rows().length))||(id!=='json'&&failed)
  shareState()
  draw()
 }
@@ -625,6 +625,14 @@ async function buildPackage(){
  // Physics without a size gets it from the model on screen, so measure those objects here.
  for(const o of rows)if(o.physics&&!o.physics.size&&models.has(o.id))bounds.set(o.id,localBounds(models.get(o.id)))
  return bundleScene(rows,files,mapSnapshot,bounds)
+}
+$('lodGlb').onclick=async()=>{
+ try{
+  const base=concept.base
+  const data=await exportGlb(stage,{lods:true})
+  const r=await call('addFile',{name:'scene-lod.glb',data});if(r.cancelled)return;check(r)
+  if(await send([{op:'scene.output',input:{file:r.file.id,format:'glb'}}],base))await download(r.file.id,'glb')
+ }catch(e){error(e)}
 }
 for(const format of ['glb','json','zip'])$(format).onclick=async()=>{
  const base=concept.base

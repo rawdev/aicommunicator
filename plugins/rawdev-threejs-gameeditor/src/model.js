@@ -78,11 +78,20 @@ export function objectFor(item,assets,cache=new Map(),spec){
  obj.updateMatrixWorld(true)
  return obj
 }
-export async function exportGlb(group){
+export async function exportGlb(group,{lods=false}={}){
  const scene=new T.Scene()
  for(const child of group.children){
   const copy=child.rigInfo?cloneRig(child):child.clone()
-  if(child.detail)for(const c of [...copy.children])if(!c.visible)copy.remove(c)
+  if(child.detail&&lods){
+   const unique=new Set()
+   child.detail.levels.forEach((level,i)=>{
+    if(unique.has(level))return
+    unique.add(level)
+    const node=copy.children[child.children.indexOf(level)]
+    node.name='LOD'+i
+    node.visible=true
+   })
+  }else if(child.detail)for(const c of [...copy.children])if(!c.visible)copy.remove(c)
   scene.add(copy)
  }
  return new GLTFExporter().parseAsync(scene,{binary:true,onlyVisible:false,trs:true})

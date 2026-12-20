@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import * as T from 'three'
 import {pine,pineSpec,external,updateLOD,disposeCache} from '../src/lod.js'
 import {sceneRows} from './test-fixtures.mjs'
-import {objectFor} from '../src/model.js'
+import {objectFor,exportGlb} from '../src/model.js'
 const rows=sceneRows().map((item,i)=>({...item,id:'obj'+i})),cache=new Map()
 const item=rows.find(x=>x.kind==='tree')
 const instances=Array.from({length:100},(_,i)=>objectFor({...item,id:'id'+i},new Map(),cache))
@@ -30,4 +30,19 @@ let g=new T.Group()
 for(const name of ['pine_LOD0','pine_LOD2']){const m=new T.Mesh(new T.BoxGeometry());m.name=name;g.add(m)}
 external(g);assert.deepEqual(g.detail.missing,[1]);assert.deepEqual(g.detail.actual,[0,0,2]);updateLOD(g,cam,1);assert.equal(g.detail.levels[1],g.children[0]);updateLOD(g,cam,2);assert.ok(g.children[1].visible)
 disposeCache(cache)
+globalThis.FileReader=class{
+ readAsArrayBuffer(blob){blob.arrayBuffer().then(bytes=>{this.result=bytes;this.onloadend()})}
+}
+const exportStage=new T.Group()
+const lodTree=objectFor(item,new Map())
+updateLOD(lodTree,cam)
+exportStage.add(lodTree)
+const rootChildren=async options=>{
+ const file=await exportGlb(exportStage,options)
+ const length=new DataView(file).getUint32(12,true)
+ const json=JSON.parse(new TextDecoder().decode(new Uint8Array(file,20,length)))
+ return json.nodes[json.scenes[0].nodes[0]].children.map(i=>json.nodes[i])
+}
+assert.equal((await rootChildren()).length,1)
+assert.deepEqual((await rootChildren({lods:true})).map(n=>n.name),['LOD0','LOD1','LOD2'])
 console.log('Pine triangles',counts,'shared assets and transition tests OK')
