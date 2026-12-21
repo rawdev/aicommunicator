@@ -1121,8 +1121,9 @@ async function syncLinkSection(doc) {
  * 알린다. 작업 목록 줄의 [작업 폴더], 띠의 [폴더 정하기], 결과물 탭의 작업 폴더 줄의 [폴더 정하기] 와 [폴더 바꾸기] 가 부른다(15절 9번). 사람의
  * 저장(downloadFile, saveOutput, [폴더에 저장])이 폴더가 없어 부르면 forSave 이고 먼저 폴더를 정해야 한다는 줄을 보인다(12절 31번). 작업 폴더를 꼭
  * 써야 하는 화면(askRequiredFolder)이 부르면 required 이고, 이 화면에는 작업 폴더가 있어야 한다는 줄을 보이며 [취소] 대신 [기본 폴더로 정하기] 다.
- * 그때는 코어가 경로를 거절하거나 경로가 비어도 까닭을 알리고 창을 다시 연다(12절 32번). 답은 정했으면 'set', 창을 닫았으면 'cancelled', 코어가
- * 경로를 거절했거나 경로가 비었으면 'refused' 다(상태 줄이 까닭을 알린다). required 의 'refused' 는 폴더의 상태를 읽지 못했을 때뿐이다.
+ * 그때는 코어가 경로를 거절해도 까닭을 알리고 창을 다시 연다(12절 32번). 칸을 비운 채 [정하기] 를 누르면 흐린 글자로 보인 기본 폴더로 정한다
+ * (rawdev 2026-12-21). 답은 정했으면 'set', 창을 닫았으면 'cancelled', 코어가 경로나 기본 폴더를 거절했으면 'refused' 다(상태 줄이 까닭을
+ * 알린다). required 의 'refused' 는 폴더의 상태를 읽지 못했을 때뿐이다.
  */
 async function chooseWorkFolder(doc, opts = {}) {
   const cur = await api(`/api/documents/${encodeURIComponent(doc)}/folder`).catch(() => null);
@@ -1178,8 +1179,20 @@ async function chooseWorkFolder(doc, opts = {}) {
   );
   const yes = await confirmDialog(t('작업 폴더'), [], { ok: t('정하기'), danger: false, extra, focus: input, wide: true, ...(opts.required ? { cancel: t('기본 폴더로 정하기') } : {}) });
   if (!yes) return 'cancelled';
-  const wanted = input.value.trim();
+  // 칸이 비었으면 흐린 글자로 보인 기본 폴더로 정한다(rawdev 2026-12-21). 아직 폴더가 없으면 창을 닫았을 때처럼 기본 폴더를 만들고,
+  // 사람이 고른 다른 폴더를 쓰고 있었으면 기본 폴더의 경로로 바꾼다
+  const wanted = input.value.trim() || (cur.folder && !cur.unchosen ? (cur.defaultFolder ?? '') : '');
   if (!wanted) {
+    if (cur.defaultFolder) {
+      const out = await api(`/api/documents/${encodeURIComponent(doc)}/folder/default`, { method: 'POST', body: '{}' }).catch((e) => ({ ok: false, summary: e.message }));
+      if (out?.ok === false) {
+        setStatus(t('기본 작업 폴더를 정하지 못했습니다: {message}', { message: refusalText(out) ?? '' }), true);
+        return opts.required ? chooseWorkFolder(doc, { ...opts, typed: '' }) : 'refused';
+      }
+      setStatus(t('작업 폴더를 기본 폴더 {folder} 로 정했습니다.', { folder: out.folder }), false, true);
+      if (doc === documentId) await refreshFolderBand();
+      return 'set';
+    }
     setStatus(t('작업 폴더의 경로를 입력하세요'), true);
     // 작업 폴더를 꼭 써야 하는 화면은 정하거나 닫을 때까지 다시 묻는다
     return opts.required ? chooseWorkFolder(doc, { ...opts, typed: '' }) : 'refused';

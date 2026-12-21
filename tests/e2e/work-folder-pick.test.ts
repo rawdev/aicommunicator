@@ -295,3 +295,77 @@ test('호스트 화면의 작업 폴더 창: [찾아보기] 는 features.pickFol
   assert.deepEqual(posts.at(-1), { url: '/api/documents/d1/folder', body: { path: 'C:\\고른\\폴더' } });
   assert.deepEqual(posts.filter((p) => p.url.endsWith('/folder/pick')).map((p) => p.body), [{}, {}, {}, {}]);
 });
+
+test('호스트 화면의 작업 폴더 창: 칸을 비운 채 [정하기] 를 누르면 흐린 글자로 보인 기본 폴더로 정한다(rawdev 2026-12-21)', async () => {
+  const host = fs.readFileSync(new URL('../../packages/host-ui/src/host.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const from = host.indexOf('async function chooseWorkFolder(doc, opts = {}) {');
+  const to = host.indexOf('\nasync function saveTarget(doc) {', from);
+  assert.ok(from > 0 && to > from);
+  const DEFAULT = 'C:\\data\\works\\d1';
+  let view: Record<string, unknown> = {};
+  let defaultAnswer: Record<string, unknown> = { ok: true, folder: DEFAULT, created: true, owner: 'd1' };
+  const posts: Array<{ url: string; body: unknown }> = [];
+  const statuses: Array<[string, boolean]> = [];
+  let bands = 0;
+  const env = vm.createContext({
+    t: (s: string, v: Record<string, unknown> = {}) => s.replace(/\{(\w+)\}/g, (_m, k: string) => String(v[k])),
+    documentId: 'd1',
+    homeData: { features: { workFolder: true, pickFolder: false } },
+    fileReads: new Map(),
+    api: async (url: string, init?: { body?: string }) => {
+      if (!init?.body) return view;
+      posts.push({ url, body: JSON.parse(init.body) });
+      if (url.endsWith('/folder/default')) return defaultAnswer;
+      return { ok: true, folder: (JSON.parse(init.body) as { path: string }).path, matched: 0, missing: 0, changed: 0 };
+    },
+    h: (tag: string, attrs: Record<string, unknown>, ...children: unknown[]) => (tag === 'input' ? { tag, attrs, value: attrs.value } : { tag, attrs, children }),
+    button: (label: string) => ({ button: label }),
+    // 사람이 칸을 비우고 [정하기] 를 누른다
+    confirmDialog: async (_title: string, _list: unknown, opts: { focus: { value: string } }) => {
+      opts.focus.value = '  ';
+      return true;
+    },
+    setStatus: (text: string, bad = false) => statuses.push([text, bad]),
+    refusalText: (r: { summary?: string }) => r.summary,
+    workTitleOf: (id: string) => id,
+    openWorkFolder: () => {},
+    forgetFiles: () => {},
+    refreshFolderBand: async () => {
+      bands++;
+    },
+    syncLinkSection: async () => null,
+  });
+  vm.runInContext(host.slice(from, to), env);
+  const choose = (opts = '{}') => vm.runInContext(`chooseWorkFolder('d1', ${opts})`, env) as Promise<string>;
+
+  // 아직 폴더가 없으면 창을 닫았을 때처럼 POST .../folder/default 로 기본 폴더를 만든다
+  view = { ok: true, uses: true, folder: null, defaultFolder: DEFAULT };
+  assert.equal(await choose(), 'set');
+  assert.deepEqual(posts, [{ url: '/api/documents/d1/folder/default', body: {} }]);
+  assert.deepEqual(statuses.at(-1), [`작업 폴더를 기본 폴더 ${DEFAULT} 로 정했습니다.`, false]);
+  assert.equal(bands, 1);
+
+  // 코어가 AI 를 위해 기본 폴더로 정해 둔 작업(unchosen)도 같다
+  posts.length = 0;
+  view = { ok: true, uses: true, folder: DEFAULT, unchosen: true, defaultFolder: DEFAULT };
+  assert.equal(await choose('{ required: true }'), 'set');
+  assert.deepEqual(posts.map((p) => p.url), ['/api/documents/d1/folder/default']);
+
+  // 사람이 고른 다른 폴더를 쓰고 있었으면 기본 폴더의 경로로 바꾼다
+  posts.length = 0;
+  view = { ok: true, uses: true, folder: 'D:\\elsewhere', defaultFolder: DEFAULT };
+  assert.equal(await choose(), 'set');
+  assert.deepEqual(posts, [{ url: '/api/documents/d1/folder', body: { path: DEFAULT } }]);
+
+  // 기본 폴더를 정하지 못하면 까닭을 알리고 정하지 않는다
+  posts.length = 0;
+  view = { ok: true, uses: true, folder: null, defaultFolder: DEFAULT };
+  defaultAnswer = { ok: false, summary: '쓸 수 없는 폴더' };
+  assert.equal(await choose(), 'refused');
+  assert.deepEqual(statuses.at(-1), ['기본 작업 폴더를 정하지 못했습니다: 쓸 수 없는 폴더', true]);
+
+  // 코어가 기본 폴더를 알려 주지 않으면 예전처럼 경로를 입력하라고 한다
+  view = { ok: true, uses: true, folder: null };
+  assert.equal(await choose(), 'refused');
+  assert.deepEqual(statuses.at(-1), ['작업 폴더의 경로를 입력하세요', true]);
+});
