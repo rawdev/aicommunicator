@@ -1,0 +1,5 @@
+# made by build.mjs
+dist/
+ui/index.html
+# made by the check scripts
+check/out/

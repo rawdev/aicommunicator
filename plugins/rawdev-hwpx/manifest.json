@@ -1,0 +1,27 @@
+{
+  "id": "rawdev.hwpx",
+  "version": "0.1.0",
+  "dataVersion": 1,
+  "title": "HWPX document",
+  "license": "MIT",
+  "protocol": "0.1",
+  "logic": "dist/logic.js",
+  "ui": "ui/index.html",
+  "icon": "ui/icon.svg",
+  "manual": "docs/manual.md",
+  "about": "Edit an HWPX document, the file format of the Hangul word processor, together with the AI. You pick the file and see its paragraphs, tables and pictures. Click paragraphs, table cells or pictures, or select some text, and tell the AI what to change. The AI changes the text, table cells and simple formats such as bold, size and color. Save writes a new HWPX file that keeps everything else of the original as it was. HWP files must be saved as HWPX in Hangul first. The screen does not lay out pages like Hangul, so check the result in Hangul. A personal plugin by rawdev, not one of the official AIC plugins, and not made by or connected with Hancom. Uses fflate (MIT License).",
+  "requires": {
+    "os": "any",
+    "external": []
+  },
+  "examples": [
+    {
+      "ask": "I want to update the dates and numbers in this HWPX report",
+      "does": "You pick the file. The AI reads it, changes the text and table cells, and you save a new HWPX file."
+    },
+    {
+      "ask": "Make this sentence bold and red",
+      "does": "You select the sentence on the screen and send it. The AI changes only its format."
+    }
+  ]
+}
