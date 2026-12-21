@@ -16,7 +16,8 @@
 위에서 아래로 이렇다.
 
 1. **위쪽 줄**(2절).
-2. **알림 줄들.** 필요할 때만 나온다. 저장소 알림(`#storageNote`), 새 버전 알림(`#updateLine`), 옮기기 제안이나 "AI 작업 중" 의 띠(`#band`), 쓰지 않게 된 큰 파일을 지울지 묻는 띠(`#fileBand`), 기다림 상자(`#waitBox`, 4절), 팁 줄(`#tipLine`, 5절), AI 가 보인 곳의 띠(`#aiShowBand`, 5절 7번), 이 사람이 커서를 쥐고 있다는 줄(`#cursorNote`, 5절 6번), AI 연결 칸(`#guidePanel`, 7절).
+2. **알림 줄들.** 필요할 때만 나온다. 저장소 알림(`#storageNote`), 새 버전 알림(`#updateLine`), 옮기기 제안이나 "AI 작업 중" 의 띠(`#band`), 쓰지 않게 된 큰 파일을 지울지 묻는 띠(`#fileBand`), 작업 폴더 띠(`#folderBand`) 아래에서 주 화면과 연결된 파일 이름과 [맞추기] 를 보이는 띠(`#syncBand`, 아래 설명), 기다림 상자(`#waitBox`, 4절), 팁 줄(`#tipLine`, 5절), AI 가 보인 곳의 띠(`#aiShowBand`, 5절 7번), 이 사람이 커서를 쥐고 있다는 줄(`#cursorNote`, 5절 6번), AI 연결 칸(`#guidePanel`, 7절).
+   - **연결된 파일의 띠(rawdev 2026-12-18).** 주 화면이 작업 폴더의 파일과 연결되어 있을 때만 보인다. 파일 이름과 [맞추기](영어 화면은 [Sync])가 있고, 누르면 바뀐 쪽을 다른 쪽에 맞춘다. 코어는 파일을 지켜보지 않으므로, 화면은 작업을 열 때, 창으로 돌아올 때, revision 이 올 때 다시 읽어 파일이 AIC 밖에서 바뀌었거나 없어졌으면 띠에 알린다. 파일과 화면이 둘 다 바뀌었으면 [파일 것 남기기] 와 [화면 것 남기기](영어 화면은 [Keep the file], [Keep the screen])로 사람이 고르고, 버리는 쪽을 한 번 더 알린다. 파일이 없어졌으면 [화면으로 다시 만들기] 가 있다. 연결하기와 끊기는 작업 폴더 창에 있다. 작업 설정 창은 따로 없다([draft_file_sync.md](../history/draft_file_sync.md) 6절).
 3. **본문.** 왼쪽의 화면 목록(`#switchMenuWrap`), 가운데의 주 화면, 오른쪽 칸(`#side`, 3절).
    - 주 화면은 작업을 열지 않았으면 처음 화면(`#home`, 새 작업과 작업 열기, 2.2절), 개념 플러그인이면 플러그인 iframe, 외부 연결이면 호스트가 그린 기본 화면(`#linkView`), 등록 사이트가 막은 플러그인이면 막은 화면(`#blockedView`)이다.
 4. 화면 이름 "개념 화면" 은 읽어 주는 프로그램에만 남긴다(`h1.sr-only`).
@@ -163,7 +164,7 @@
 ## 11. 코드 위치
 
 - `packages/host-ui/src/index.html`: 화면의 틀, 위쪽 줄의 버튼, 스타일.
-- `packages/host-ui/src/host.js`: 띠(`renderBand`), 기다림 상자(`renderWaitBox`), 팁 줄(`BUILTIN_TIPS`, `TIP_TURN_MS`), watch 아이콘(`watchStateNow`, `renderWatchState`), 커서를 쥐고 있다는 줄(`renderCursorNote`), AI 가 보인 곳의 띠(`receiveShow`, `closeAiShow`, `renderAiShowBand`, `refreshShowings`), AI 연결 칸(`refreshGuide`), 옆 칸과 화면 목록의 숨기기, 언어(`t`, `tIn`), 작업 목록의 휴지통(`trashWork`, `restoreWork`, `purgeWork`, `trashView`), 링크 칸(`showRecordLinks`, `refreshRecordLinks`, `recordLinkGroup`, `goToLinkEnd`, `RECORD_LINKS_MAX`).
+- `packages/host-ui/src/host.js`: 띠(`renderBand`), 기다림 상자(`renderWaitBox`), 팁 줄(`BUILTIN_TIPS`, `TIP_TURN_MS`), watch 아이콘(`watchStateNow`, `renderWatchState`), 커서를 쥐고 있다는 줄(`renderCursorNote`), AI 가 보인 곳의 띠(`receiveShow`, `closeAiShow`, `renderAiShowBand`, `refreshShowings`), AI 연결 칸(`refreshGuide`), 옆 칸과 화면 목록의 숨기기, 언어(`t`, `tIn`), 작업 목록의 휴지통(`trashWork`, `restoreWork`, `purgeWork`, `trashView`), 링크 칸(`showRecordLinks`, `refreshRecordLinks`, `recordLinkGroup`, `goToLinkEnd`, `RECORD_LINKS_MAX`), 연결된 파일의 띠(`refreshSyncBand`, `renderSyncBand`, `runSync`, `chooseSyncSide`, 작업 폴더 창의 `syncLinkSection`).
 - `packages/host-ui/src/lang-en.js`: 영어 사전.
 - `packages/core/src/trash/trash.ts`: 휴지통으로 옮기기, 되살리기, 영구 삭제(`WorkTrash`). `packages/core/src/trash/marks.ts`: 메모리에 둔 휴지통 표시(`TrashMarks`).
 - `packages/core/src/activity/activity.ts`: AI 의 활동(`DOING_MAX`), `packages/core/src/activity/tips.ts`: AI 의 팁(`TIP_MAX`, `TIPS_KEPT`).

@@ -110,7 +110,19 @@ The AI reads it as text: each place with its kind, where it is now, the headings
 
 ## Opening a .md file
 
-Press [Open a .md file] and pick a Markdown file. If the document is not empty, the screen asks once whether to replace it. The file replaces the whole document with one change, so undo brings the old document back. The file name becomes the title. A file is up to 1 MB.
+Press [Open a .md file] and pick a Markdown file. If the document is not empty, the screen asks once whether to replace it. The file replaces the whole document with one change, so undo brings the old document back. The file name becomes the title. A file is up to 1 MB. This brings the file in once; the document is not linked to the file.
+
+## Linking a .md file in the work folder
+
+To keep the document and a `.md` or `.markdown` file in the work folder the same, link them. Open the work folder dialog and enter the path of the file inside the work folder, or ask the AI to link it. A file is up to 1 MB.
+
+When the screen is linked, a band above it shows the file name and [Sync]. Press [Sync] after you edit the file in another editor. AIC compares both sides with the last sync:
+
+- If only the file changed, the document is replaced with the file. Undo brings the old document back.
+- If only the document changed, AIC writes it to the file. The file keeps its line endings.
+- If both changed, nothing changes. Choose [Keep the file] or [Keep the screen].
+
+The whole document goes to the file as Markdown. The title stays on the screen only. AIC does not watch the file; it syncs only when you press [Sync] or the AI calls `sync_file`. When the file changed outside AIC, the band says so.
 
 ## Saving
 
@@ -149,6 +161,10 @@ The steps of one request run in order, and each step sees the lines as the steps
 
 The answer to each change lists things to check near the change: a table row with a different number of cells, a line that looks like a table row but is not part of a table, a code block or a `$$` block that is not closed, raw HTML, two headings with the same text, and pictures whose file is missing or is not a picture.
 
+### Syncing with a file
+
+If the document is linked to a `.md` file in the work folder, edit that file with your own editing tools, changing only what changes, and then call `sync_file`. Do not send the file's text with `doc.set`. Bringing the file in works like `doc.set` but keeps the title. To link a file, call `sync_file` once with `path` (a file in the work folder). Use `prefer` only when the person said which side to keep.
+
 ### Pictures
 
 Add a picture to the work with `add_file`, then write `![description](file-3)` with the file id it returns. Pictures from web addresses or relative paths are not loaded on the screen.
@@ -166,6 +182,7 @@ The logic does not check Mermaid syntax; the screen draws the diagram. If the pe
 | What | Limit |
 | --- | --- |
 | One document | 1 MB in UTF-8 |
+| A linked file | 1 MB, `.md` or `.markdown` |
 | Title | 200 characters, one line |
 | Saved files kept with the document | 50 |
 | One selection | 200 places, 48 KB |
