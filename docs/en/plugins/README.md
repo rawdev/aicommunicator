@@ -36,7 +36,10 @@ The official plugins that rawdev makes have ids starting with `aic.` and live in
 | `aic.flowchart` | `packages/plugin-flowchart` | [Flowchart](flowchart.md) |
 | `aic.html-design` | `packages/plugin-html-design` | [HTML design plugin design](html-design.md) |
 | `aic.html-slides` | `packages/plugin-html-slides` | [HTML slides plugin design](html-slides.md) |
+| `aic.camera` | `packages/plugin-camera` | No design document; see the package [README](../../../packages/plugin-camera/README.md) and [manual](../../../packages/plugin-camera/docs/manual.md) |
+| `aic.log` | `packages/plugin-log` | No design document; see the package [README](../../../packages/plugin-log/README.md) and [manual](../../../packages/plugin-log/docs/manual.md) |
 | `aic.markdown` | `packages/plugin-markdown` | [Draft design for a Markdown plugin](../history/draft_plugin_markdown.md) |
+| `aic.note` | `packages/plugin-note` | No design document; see the package [README](../../../packages/plugin-note/README.md) and [manual](../../../packages/plugin-note/docs/manual.md) |
 | `aic.mindmap` | `packages/plugin-mindmap` | [Mind map](mindmap.md) |
 | `aic.plan` | `packages/plugin-plan` | [AI task tree](task-tree.md) |
 | `aic.png` | `packages/plugin-png` | [PNG picture](png-editing.md) |

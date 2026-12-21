@@ -34,7 +34,10 @@ rawdev 가 만드는 공식 플러그인은 id 가 `aic.` 으로 시작하고 `p
 | `aic.flowchart` | `packages/plugin-flowchart` | [순서도](flowchart.md) |
 | `aic.html-design` | `packages/plugin-html-design` | [HTML 디자인 플러그인 설계](html-design.md) |
 | `aic.html-slides` | `packages/plugin-html-slides` | [HTML 발표 플러그인 설계](html-slides.md) |
+| `aic.camera` | `packages/plugin-camera` | 설계 문서 없이 패키지의 [README](../../../packages/plugin-camera/README.md) 와 [설명서](../../../packages/plugin-camera/docs/manual.md) |
+| `aic.log` | `packages/plugin-log` | 설계 문서 없이 패키지의 [README](../../../packages/plugin-log/README.md) 와 [설명서](../../../packages/plugin-log/docs/manual.md) |
 | `aic.markdown` | `packages/plugin-markdown` | [Markdown 플러그인 설계 초안](../history/draft_plugin_markdown.md) |
+| `aic.note` | `packages/plugin-note` | 설계 문서 없이 패키지의 [README](../../../packages/plugin-note/README.md) 와 [설명서](../../../packages/plugin-note/docs/manual.md) |
 | `aic.mindmap` | `packages/plugin-mindmap` | [마인드맵](mindmap.md) |
 | `aic.plan` | `packages/plugin-plan` | [AI 작업 트리](task-tree.md) |
 | `aic.png` | `packages/plugin-png` | [PNG 그림](png-editing.md) |

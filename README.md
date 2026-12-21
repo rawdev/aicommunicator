@@ -54,6 +54,9 @@ switch between them. AIC comes with these official plugins:
 | Video (`aic.video`) | Video editing where you point and the AI edits: clips on several tracks, keyframes, effects, transitions, titles and captions, previewed frame by frame. Your screen captures still frames so the AI can see the video. |
 | Table & Chart (`aic.table`) | Tables the AI makes from your data, and bar, line, area, pie, scatter and bubble charts drawn from them. You point at cells, rows, bars and series, several together, and the AI sorts and filters when you ask. For large data the screen shows a part the AI chooses. Saves CSV, SVG and PNG files. |
 | Markdown (`aic.markdown`) | A Markdown document drawn as a page, with tables, colored code, Mermaid diagrams and math. You select a heading, a paragraph, a table cell, code lines or a box in a diagram and tell the AI what to change. Saves as a .md file or as one HTML file. |
+| Log (`aic.log`) | A saved log file, or lines the AI adds at the end. The AI reads the first lines and sets the format, so each line shows its time and level and errors stand out. |
+| Note (`aic.note`) | One page of text, headings, math, tables, charts and pictures that the AI writes and corrects like a teacher. You accept or dismiss each correction. Draw on it with the pen; your drawings and the AI's are kept in two layers you can show or hide. Saves as one HTML page or PNG. |
+| Camera (`aic.camera`) | Photos you take with your phone on the AIC screen. Select one or more and send them to the AI, which can use them in other screens, for example as a picture in a note. |
 
 Mind Map, Tree, Task Tree and Flowchart can also record how you unfold and focus the picture, and save it as an
 animated SVG. More plugins are on the [plugin site](https://aic.aiakiv.net). Anyone can make a plugin, use it on
