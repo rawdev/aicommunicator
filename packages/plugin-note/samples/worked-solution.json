@@ -1,0 +1,1010 @@
+{
+ "format": "aic-sample/1",
+ "title": "Quadratic equation",
+ "plugins": [
+  {
+   "package": "aic.note",
+   "version": "0.1.0",
+   "title": "Note"
+  }
+ ],
+ "instances": [
+  {
+   "id": "p1",
+   "package": "aic.note",
+   "title": "Note"
+  }
+ ],
+ "revisions": [
+  {
+   "revision": "h1",
+   "who": "AI",
+   "kind": "init",
+   "summary": "Created the work: Quadratic equation",
+   "changes": [
+    {
+     "record": "p1",
+     "type": "instance",
+     "owner": null,
+     "before": null,
+     "after": {
+      "package": "aic.note",
+      "version": "0.1.0",
+      "digest": "5014e869b94590bdd25e3efe40f368b51520f7dc98de0634fb009e3129952548",
+      "dataVersion": 1,
+      "active": true
+     }
+    },
+    {
+     "record": "nt1",
+     "type": "note",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "title": "",
+      "width": 800
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h2",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "Put my solution of x^2 - 5x + 6 = 0 into a note: I factored it as (x+2)(x-3), so the roots are -2 and 3. Add a table of f(x) from 0 to 5 and a line chart.",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "Set the title of nt1 to \"Solving x² − 5x + 6 = 0\". Added heading bk1 \"Problem\" at the end. Added text bk2 \"Solve $x^2 - 5x + 6 = 0$ and check the roots with a table of... (83 characters)\" at the end. Added heading bk3 \"My solution\" at the end. Added text bk4 \"I need two numbers with product **6** and sum **5**, so I fa... (79 characters)\" at the end. Added math bk5 \"\\\\begin{aligned} x^2 - 5x + 6 &= (x+2)(x-3) \\\\\\\\ &= 0 \\\\end{alig... (64 characters)\" at the end. Added text bk6 \"So the roots are $x = -2$ and $x = 3$.\" at the end. Added table bk7 \"Values of f(x)\" (2 columns, 6 rows) at the end. Added line chart bk8 \"f(x) = x² − 5x + 6\" at the end.",
+   "operations": [
+    {
+     "op": "note.set",
+     "input": {
+      "title": "Solving x² − 5x + 6 = 0"
+     }
+    },
+    {
+     "op": "block.add",
+     "input": {
+      "kind": "heading",
+      "text": "Problem",
+      "level": 2
+     }
+    },
+    {
+     "op": "block.add",
+     "input": {
+      "kind": "text",
+      "text": "Solve $x^2 - 5x + 6 = 0$ and check the roots with a table of $f(x) = x^2 - 5x + 6$."
+     }
+    },
+    {
+     "op": "block.add",
+     "input": {
+      "kind": "heading",
+      "text": "My solution",
+      "level": 2
+     }
+    },
+    {
+     "op": "block.add",
+     "input": {
+      "kind": "text",
+      "text": "I need two numbers with product **6** and sum **5**, so I factor the left side."
+     }
+    },
+    {
+     "op": "block.add",
+     "input": {
+      "kind": "math",
+      "tex": "\\begin{aligned} x^2 - 5x + 6 &= (x+2)(x-3) \\\\ &= 0 \\end{aligned}"
+     }
+    },
+    {
+     "op": "block.add",
+     "input": {
+      "kind": "text",
+      "text": "So the roots are $x = -2$ and $x = 3$."
+     }
+    },
+    {
+     "op": "block.add",
+     "as": "$t",
+     "input": {
+      "kind": "table",
+      "columns": [
+       {
+        "name": "x",
+        "type": "number"
+       },
+       {
+        "name": "f(x)",
+        "type": "number"
+       }
+      ],
+      "rows": [
+       [
+        0,
+        6
+       ],
+       [
+        1,
+        2
+       ],
+       [
+        2,
+        0
+       ],
+       [
+        3,
+        0
+       ],
+       [
+        4,
+        1
+       ],
+       [
+        5,
+        6
+       ]
+      ],
+      "caption": "Values of f(x)"
+     }
+    },
+    {
+     "op": "block.add",
+     "input": {
+      "kind": "chart",
+      "table": "$t",
+      "chart": {
+       "kind": "line",
+       "x": "x",
+       "y": [
+        "f(x)"
+       ],
+       "title": "f(x) = x² − 5x + 6"
+      }
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "nt1",
+     "type": "note",
+     "owner": "p1",
+     "before": {
+      "title": "",
+      "width": 800
+     },
+     "after": {
+      "title": "Solving x² − 5x + 6 = 0",
+      "width": 800
+     }
+    },
+    {
+     "record": "bk1",
+     "type": "block",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "heading",
+      "order": 1,
+      "text": "Problem",
+      "level": 2
+     }
+    },
+    {
+     "record": "bk2",
+     "type": "block",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "text",
+      "order": 2,
+      "text": "Solve $x^2 - 5x + 6 = 0$ and check the roots with a table of $f(x) = x^2 - 5x + 6$."
+     }
+    },
+    {
+     "record": "bk3",
+     "type": "block",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "heading",
+      "order": 3,
+      "text": "My solution",
+      "level": 2
+     }
+    },
+    {
+     "record": "bk4",
+     "type": "block",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "text",
+      "order": 4,
+      "text": "I need two numbers with product **6** and sum **5**, so I factor the left side."
+     }
+    },
+    {
+     "record": "bk5",
+     "type": "block",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "math",
+      "order": 5,
+      "tex": "\\begin{aligned} x^2 - 5x + 6 &= (x+2)(x-3) \\\\ &= 0 \\end{aligned}"
+     }
+    },
+    {
+     "record": "bk6",
+     "type": "block",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "text",
+      "order": 6,
+      "text": "So the roots are $x = -2$ and $x = 3$."
+     }
+    },
+    {
+     "record": "bk7",
+     "type": "block",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "table",
+      "order": 7,
+      "columns": [
+       {
+        "name": "x",
+        "type": "number"
+       },
+       {
+        "name": "f(x)",
+        "type": "number"
+       }
+      ],
+      "rows": [
+       [
+        0,
+        6
+       ],
+       [
+        1,
+        2
+       ],
+       [
+        2,
+        0
+       ],
+       [
+        3,
+        0
+       ],
+       [
+        4,
+        1
+       ],
+       [
+        5,
+        6
+       ]
+      ],
+      "caption": "Values of f(x)"
+     }
+    },
+    {
+     "record": "bk8",
+     "type": "block",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "chart",
+      "order": 8,
+      "table": "bk7",
+      "chart": {
+       "kind": "line",
+       "x": "x",
+       "y": [
+        "f(x)"
+       ],
+       "title": "f(x) = x² − 5x + 6"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h3",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "selection": {
+     "kind": "concept",
+     "instance": "p1",
+     "role": "change",
+     "said": "Check my work like a teacher. Mark what is wrong.",
+     "records": [
+      "bk4",
+      "bk5"
+     ]
+    }
+   },
+   "summary": "Added correction mk1 (replace) on bk4, text \"product **6** and sum **5**\" (characters 24 to 51). Added correction mk2 (replace) on bk5, LaTeX \"(x+2)\" (characters 32 to 37). Added correction mk3 (replace) on bk6, text \"$x = -2$\" (characters 17 to 25). Added correction mk4 (replace) on bk7, cell at row 5, column \"f(x)\" (\"1\"). Added correction mk5 (comment) on bk7, row 3 (\"2 | 0\"). Added correction mk6 (ink) on the whole block bk3.",
+   "operations": [
+    {
+     "op": "mark.add",
+     "input": {
+      "block": "bk4",
+      "kind": "replace",
+      "quote": "product **6** and sum **5**",
+      "text": "product **6** and sum **-5**",
+      "comment": "In x² − 5x + 6 the middle coefficient is −5, so the two numbers add up to −5."
+     }
+    },
+    {
+     "op": "mark.add",
+     "input": {
+      "block": "bk5",
+      "kind": "replace",
+      "quote": "(x+2)",
+      "text": "(x-2)",
+      "comment": "Expand (x+2)(x-3): you get x² − x − 6, not x² − 5x + 6."
+     }
+    },
+    {
+     "op": "mark.add",
+     "input": {
+      "block": "bk6",
+      "kind": "replace",
+      "quote": "$x = -2$",
+      "text": "$x = 2$",
+      "comment": "This follows from the corrected factor."
+     }
+    },
+    {
+     "op": "mark.add",
+     "input": {
+      "block": "bk7",
+      "kind": "replace",
+      "row": 5,
+      "column": "f(x)",
+      "text": "2",
+      "comment": "4² − 5·4 + 6 = 2."
+     }
+    },
+    {
+     "op": "mark.add",
+     "input": {
+      "block": "bk7",
+      "kind": "comment",
+      "row": 3,
+      "comment": "Good: f(2) = 0 shows that 2 is a root."
+     }
+    },
+    {
+     "op": "mark.add",
+     "input": {
+      "block": "bk3",
+      "kind": "ink",
+      "strokes": [
+       [
+        [
+         0.02,
+         0.55
+        ],
+        [
+         0.06,
+         0.85
+        ],
+        [
+         0.14,
+         0.1
+        ]
+       ]
+      ],
+      "comment": "The method is right: factor, then set each factor to zero."
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "mk1",
+     "type": "mark",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "block": "bk4",
+      "anchor": {
+       "at": "text",
+       "from": 24,
+       "to": 51,
+       "quote": "product **6** and sum **5**"
+      },
+      "kind": "replace",
+      "author": "ai",
+      "state": "open",
+      "order": 1,
+      "text": "product **6** and sum **-5**",
+      "comment": "In x² − 5x + 6 the middle coefficient is −5, so the two numbers add up to −5."
+     }
+    },
+    {
+     "record": "mk2",
+     "type": "mark",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "block": "bk5",
+      "anchor": {
+       "at": "math",
+       "from": 32,
+       "to": 37,
+       "quote": "(x+2)"
+      },
+      "kind": "replace",
+      "author": "ai",
+      "state": "open",
+      "order": 2,
+      "text": "(x-2)",
+      "comment": "Expand (x+2)(x-3): you get x² − x − 6, not x² − 5x + 6."
+     }
+    },
+    {
+     "record": "mk3",
+     "type": "mark",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "block": "bk6",
+      "anchor": {
+       "at": "text",
+       "from": 17,
+       "to": 25,
+       "quote": "$x = -2$"
+      },
+      "kind": "replace",
+      "author": "ai",
+      "state": "open",
+      "order": 3,
+      "text": "$x = 2$",
+      "comment": "This follows from the corrected factor."
+     }
+    },
+    {
+     "record": "mk4",
+     "type": "mark",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "block": "bk7",
+      "anchor": {
+       "at": "cell",
+       "row": 5,
+       "column": "f(x)",
+       "quote": "1"
+      },
+      "kind": "replace",
+      "author": "ai",
+      "state": "open",
+      "order": 4,
+      "text": "2",
+      "comment": "4² − 5·4 + 6 = 2."
+     }
+    },
+    {
+     "record": "mk5",
+     "type": "mark",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "block": "bk7",
+      "anchor": {
+       "at": "row",
+       "row": 3,
+       "quote": "2 | 0"
+      },
+      "kind": "comment",
+      "author": "ai",
+      "state": "open",
+      "order": 5,
+      "comment": "Good: f(2) = 0 shows that 2 is a root."
+     }
+    },
+    {
+     "record": "mk6",
+     "type": "mark",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "block": "bk3",
+      "anchor": {
+       "at": "block"
+      },
+      "kind": "ink",
+      "author": "ai",
+      "state": "open",
+      "order": 6,
+      "comment": "The method is right: factor, then set each factor to zero.",
+      "strokes": [
+       [
+        [
+         0.02,
+         0.55
+        ],
+        [
+         0.06,
+         0.85
+        ],
+        [
+         0.14,
+         0.1
+        ]
+       ]
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h5",
+   "who": "Person",
+   "kind": "op",
+   "summary": "Accepted correction mk1. Replaced \"product **6** and sum **5**\" with \"product **6** and sum **-5**\" in bk4.",
+   "operations": [
+    {
+     "op": "mark.accept",
+     "input": {
+      "mark": "mk1"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "bk4",
+     "type": "block",
+     "owner": "p1",
+     "before": {
+      "kind": "text",
+      "order": 4,
+      "text": "I need two numbers with product **6** and sum **5**, so I factor the left side."
+     },
+     "after": {
+      "kind": "text",
+      "order": 4,
+      "text": "I need two numbers with product **6** and sum **-5**, so I factor the left side."
+     }
+    },
+    {
+     "record": "mk1",
+     "type": "mark",
+     "owner": "p1",
+     "before": {
+      "block": "bk4",
+      "anchor": {
+       "at": "text",
+       "from": 24,
+       "to": 51,
+       "quote": "product **6** and sum **5**"
+      },
+      "kind": "replace",
+      "author": "ai",
+      "state": "open",
+      "order": 1,
+      "text": "product **6** and sum **-5**",
+      "comment": "In x² − 5x + 6 the middle coefficient is −5, so the two numbers add up to −5."
+     },
+     "after": {
+      "block": "bk4",
+      "anchor": {
+       "at": "text",
+       "from": 24,
+       "to": 51,
+       "quote": "product **6** and sum **5**"
+      },
+      "kind": "replace",
+      "author": "ai",
+      "state": "accepted",
+      "order": 1,
+      "text": "product **6** and sum **-5**",
+      "comment": "In x² − 5x + 6 the middle coefficient is −5, so the two numbers add up to −5."
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h6",
+   "who": "Person",
+   "kind": "op",
+   "summary": "Accepted correction mk2. Replaced \"(x+2)\" with \"(x-2)\" in bk5.",
+   "operations": [
+    {
+     "op": "mark.accept",
+     "input": {
+      "mark": "mk2"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "bk5",
+     "type": "block",
+     "owner": "p1",
+     "before": {
+      "kind": "math",
+      "order": 5,
+      "tex": "\\begin{aligned} x^2 - 5x + 6 &= (x+2)(x-3) \\\\ &= 0 \\end{aligned}"
+     },
+     "after": {
+      "kind": "math",
+      "order": 5,
+      "tex": "\\begin{aligned} x^2 - 5x + 6 &= (x-2)(x-3) \\\\ &= 0 \\end{aligned}"
+     }
+    },
+    {
+     "record": "mk2",
+     "type": "mark",
+     "owner": "p1",
+     "before": {
+      "block": "bk5",
+      "anchor": {
+       "at": "math",
+       "from": 32,
+       "to": 37,
+       "quote": "(x+2)"
+      },
+      "kind": "replace",
+      "author": "ai",
+      "state": "open",
+      "order": 2,
+      "text": "(x-2)",
+      "comment": "Expand (x+2)(x-3): you get x² − x − 6, not x² − 5x + 6."
+     },
+     "after": {
+      "block": "bk5",
+      "anchor": {
+       "at": "math",
+       "from": 32,
+       "to": 37,
+       "quote": "(x+2)"
+      },
+      "kind": "replace",
+      "author": "ai",
+      "state": "accepted",
+      "order": 2,
+      "text": "(x-2)",
+      "comment": "Expand (x+2)(x-3): you get x² − x − 6, not x² − 5x + 6."
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h7",
+   "who": "Person",
+   "kind": "op",
+   "summary": "Accepted correction mk3. Replaced \"$x = -2$\" with \"$x = 2$\" in bk6.",
+   "operations": [
+    {
+     "op": "mark.accept",
+     "input": {
+      "mark": "mk3"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "bk6",
+     "type": "block",
+     "owner": "p1",
+     "before": {
+      "kind": "text",
+      "order": 6,
+      "text": "So the roots are $x = -2$ and $x = 3$."
+     },
+     "after": {
+      "kind": "text",
+      "order": 6,
+      "text": "So the roots are $x = 2$ and $x = 3$."
+     }
+    },
+    {
+     "record": "mk3",
+     "type": "mark",
+     "owner": "p1",
+     "before": {
+      "block": "bk6",
+      "anchor": {
+       "at": "text",
+       "from": 17,
+       "to": 25,
+       "quote": "$x = -2$"
+      },
+      "kind": "replace",
+      "author": "ai",
+      "state": "open",
+      "order": 3,
+      "text": "$x = 2$",
+      "comment": "This follows from the corrected factor."
+     },
+     "after": {
+      "block": "bk6",
+      "anchor": {
+       "at": "text",
+       "from": 17,
+       "to": 25,
+       "quote": "$x = -2$"
+      },
+      "kind": "replace",
+      "author": "ai",
+      "state": "accepted",
+      "order": 3,
+      "text": "$x = 2$",
+      "comment": "This follows from the corrected factor."
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h8",
+   "who": "Person",
+   "kind": "op",
+   "summary": "Accepted correction mk4. Set row 5, column \"f(x)\" of bk7 to \"2\".",
+   "operations": [
+    {
+     "op": "mark.accept",
+     "input": {
+      "mark": "mk4"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "bk7",
+     "type": "block",
+     "owner": "p1",
+     "before": {
+      "kind": "table",
+      "order": 7,
+      "columns": [
+       {
+        "name": "x",
+        "type": "number"
+       },
+       {
+        "name": "f(x)",
+        "type": "number"
+       }
+      ],
+      "rows": [
+       [
+        0,
+        6
+       ],
+       [
+        1,
+        2
+       ],
+       [
+        2,
+        0
+       ],
+       [
+        3,
+        0
+       ],
+       [
+        4,
+        1
+       ],
+       [
+        5,
+        6
+       ]
+      ],
+      "caption": "Values of f(x)"
+     },
+     "after": {
+      "kind": "table",
+      "order": 7,
+      "columns": [
+       {
+        "name": "x",
+        "type": "number"
+       },
+       {
+        "name": "f(x)",
+        "type": "number"
+       }
+      ],
+      "rows": [
+       [
+        0,
+        6
+       ],
+       [
+        1,
+        2
+       ],
+       [
+        2,
+        0
+       ],
+       [
+        3,
+        0
+       ],
+       [
+        4,
+        2
+       ],
+       [
+        5,
+        6
+       ]
+      ],
+      "caption": "Values of f(x)"
+     }
+    },
+    {
+     "record": "mk4",
+     "type": "mark",
+     "owner": "p1",
+     "before": {
+      "block": "bk7",
+      "anchor": {
+       "at": "cell",
+       "row": 5,
+       "column": "f(x)",
+       "quote": "1"
+      },
+      "kind": "replace",
+      "author": "ai",
+      "state": "open",
+      "order": 4,
+      "text": "2",
+      "comment": "4² − 5·4 + 6 = 2."
+     },
+     "after": {
+      "block": "bk7",
+      "anchor": {
+       "at": "cell",
+       "row": 5,
+       "column": "f(x)",
+       "quote": "1"
+      },
+      "kind": "replace",
+      "author": "ai",
+      "state": "accepted",
+      "order": 4,
+      "text": "2",
+      "comment": "4² − 5·4 + 6 = 2."
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h9",
+   "who": "Person",
+   "kind": "op",
+   "summary": "Dismissed correction mk6.",
+   "operations": [
+    {
+     "op": "mark.dismiss",
+     "input": {
+      "mark": "mk6"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "mk6",
+     "type": "mark",
+     "owner": "p1",
+     "before": {
+      "block": "bk3",
+      "anchor": {
+       "at": "block"
+      },
+      "kind": "ink",
+      "author": "ai",
+      "state": "open",
+      "order": 6,
+      "comment": "The method is right: factor, then set each factor to zero.",
+      "strokes": [
+       [
+        [
+         0.02,
+         0.55
+        ],
+        [
+         0.06,
+         0.85
+        ],
+        [
+         0.14,
+         0.1
+        ]
+       ]
+      ]
+     },
+     "after": {
+      "block": "bk3",
+      "anchor": {
+       "at": "block"
+      },
+      "kind": "ink",
+      "author": "ai",
+      "state": "dismissed",
+      "order": 6,
+      "comment": "The method is right: factor, then set each factor to zero.",
+      "strokes": [
+       [
+        [
+         0.02,
+         0.55
+        ],
+        [
+         0.06,
+         0.85
+        ],
+        [
+         0.14,
+         0.1
+        ]
+       ]
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h11",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "selection": {
+     "kind": "concept",
+     "instance": "p1",
+     "role": "change",
+     "said": "Show the expansion of this product as a check, under the formula.",
+     "records": [
+      "bk5"
+     ]
+    }
+   },
+   "summary": "Added math bk9 \"(x-2)(x-3) = x^2 - 3x - 2x + 6 = x^2 - 5x + 6\" after bk5.",
+   "operations": [
+    {
+     "op": "block.add",
+     "input": {
+      "kind": "math",
+      "after": "bk5",
+      "tex": "(x-2)(x-3) = x^2 - 3x - 2x + 6 = x^2 - 5x + 6",
+      "caption": "Check by expanding"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "bk9",
+     "type": "block",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "math",
+      "order": 5.5,
+      "tex": "(x-2)(x-3) = x^2 - 3x - 2x + 6 = x^2 - 5x + 6",
+      "caption": "Check by expanding"
+     }
+    }
+   ]
+  }
+ ]
+}

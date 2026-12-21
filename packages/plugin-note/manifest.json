@@ -1,0 +1,45 @@
+{
+  "id": "aic.note",
+  "version": "0.1.0",
+  "dataVersion": 1,
+  "title": "Note",
+  "license": "MIT",
+  "protocol": "0.1",
+  "logic": "dist/logic.js",
+  "ui": "ui/index.html",
+  "icon": "ui/icon.svg",
+  "manual": "docs/manual.md",
+  "samples": [
+    {
+      "id": "worked-solution",
+      "title": "A worked math solution with corrections",
+      "about": "A worked solution of a quadratic equation with formulas, a table and a chart. The AI corrects it like a teacher: a wrong sign in a formula, a wrong value in the table and a comment on one step. The person accepts one, dismisses another and asks about part of a formula.",
+      "file": "samples/worked-solution.json"
+    },
+    {
+      "id": "short-report",
+      "title": "A short report with a table, a chart and a formula",
+      "about": "A one-page sales report with a table, a bar chart drawn from the table and a growth formula. The AI suggests clearer words and a missing value as corrections. The person selects a bar of the chart and a table row and asks for a change.",
+      "file": "samples/short-report.json"
+    }
+  ],
+  "about": "A one-page note that the AI writes: text, headings, math, tables, charts and pictures in one page. The AI corrects the note like a teacher, in color on the page and as cards in the margin, and you accept or dismiss each correction. Select a few words, part of a formula, a table cell or a bar of a chart and tell the AI what to change. Save the note as one HTML page that opens on its own (and fits in another page) or as a PNG picture.",
+  "requires": {
+    "os": "any",
+    "external": []
+  },
+  "examples": [
+    {
+      "ask": "Write out the solution of this equation step by step and check my answer",
+      "does": "The AI writes the steps with formulas, a table and a chart in one note, and marks your mistakes as corrections. You accept or dismiss each one."
+    },
+    {
+      "ask": "Make a one-page report of these numbers with a chart",
+      "does": "The AI writes the report with a table and a chart drawn from it. Select a bar or a cell and say what to change; save it as an HTML page or a picture."
+    },
+    {
+      "ask": "Correct my draft and explain each change",
+      "does": "The AI puts each change as a correction with a comment. The note changes only when you accept a correction."
+    }
+  ]
+}
