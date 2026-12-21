@@ -1,9 +1,14 @@
 // 노트 화면. 노트 한 장을 그려 보이고, AI 의 첨삭을 색과 여백의 카드로 보이며, 사람이 고른 곳을 AI 에게 보낸다(note-plugin-design 4절).
 // 사람은 본문을 고치지 않는다. 첨삭마다 받아들이기(mark.accept)와 버리기(mark.dismiss)만 하고, 저장은 HTML 과 PNG 파일을 만든다.
 // 글 블록의 읽기(src/inline.js)와 위치 잃기(src/note.js)는 논리와 같은 파일이다.
+// 0.2.0: 그림 층 둘(AI, 나)을 노트 위에 그리고(screen/strokes.js), 사람이 펜으로 그린 선 하나를 조작 하나(stroke.add, layer me)로 저장한다.
+// 펜의 모양과 그리기는 공유 모듈 packages/mark-pen 을 그대로 쓰고, 펜이 선 하나를 마치면 그 선을 받아 저장한 뒤 펜의 임시 표시는 지운다.
 import { showClears, showRead } from '@aic/plugin-sdk/show';
-import { createMarkPen, mpViewStateStorage } from '../../mark-pen/src/mark-pen.js';
+import { createMarkPen } from '../../mark-pen/src/mark-pen.js';
 import { noteInline, noteInlineWiden } from '../src/inline.js';
+import { noteStrokeNumbers } from '../src/note.js';
+import { blockBox, blockUnder, blocksOver, drawStrokes, strokeBox } from './strokes.js';
+import { viewStore } from './view.js';
 import { columnEls, cellEl, domAt, noteHtml, rowEl, sourceAt, valueAt, valueEls } from './render.js';
 import { boxOf, buildCards, drawInk, mathParts, numberMarks, paintMarks } from './marks.js';
 import { makeSave } from './save.js';
@@ -25,14 +30,20 @@ const talkEl = byId('talk');
 const saidEl = byId('talkSaid');
 const menuEl = byId('menu');
 const helpEl = byId('help');
+const layersEl = byId('layers');
 const problemEl = byId('problem');
 
 let caps = {};
 let canEdit = true;
 let concept = null;
 let drawPending = false;
-let model = { note: null, title: '', blocks: [], marks: [], files: {}, outputs: [] };
+let model = { note: null, title: '', blocks: [], marks: [], strokes: [], files: {}, outputs: [] };
 let showMarks = true;
+let layers = { ai: true, me: true }; // 층마다 보이는가. 보기 값(view state)이라 작업에 들지 않는다
+let layersStore = null;
+let strokeEls = new Map();  // 선 id → 그린 g 요소
+let pending = [];           // 저장을 기다리는 사람의 선(답이 오면 뺀다)
+let fitScale = 1;           // 좁은 틀에 맞추어 쪽을 줄인 비율. 1 이면 줄이지 않는다(데스크톱)
 let picks = [];
 let anchorBlock = null;   // Shift 로 고를 때의 시작 블록
 let stripFor = null;      // 수식 원문 띠를 보이는 수식 블록
@@ -41,11 +52,14 @@ const showSeen = [];
 let lastDrawn = new Map(); // 블록 id → 지난번에 그린 내용(JSON). 바뀐 블록을 잠깐 칠한다
 let firstDraw = true;
 let paintedAt = new Map(); // 첨삭 id → 칠한 요소들
-const panels = { help: false, menu: false };
+const panels = { help: false, menu: false, layers: false };
 
 const readOnly = () => !canEdit || Boolean(concept && concept.editing && concept.instance && concept.editing.id !== concept.instance);
 const blockById = (id) => model.blocks.find((b) => b.id === id);
 const blockEl = (id) => noteEl.querySelector(`[data-block="${CSS.escape(id)}"]`);
+const strokeById = (id) => model.strokes.find((x) => x.id === id);
+/** 사람의 층의 선을 고른 것. 지우기 버튼과 Delete 키가 이것만 지운다. */
+const myPicked = () => picks.filter((p) => p.kind === 'stroke' && strokeById(p.stroke)?.layer === 'me').map((p) => p.stroke);
 const noteTitle = () => model.title || model.blocks.find((b) => b.kind === 'heading')?.text || 'Note';
 
 // ---- 읽기 ----
@@ -90,6 +104,7 @@ function apply(c) {
     title: typeof body.title === 'string' ? body.title : '',
     blocks: Array.isArray(body.blocks) ? body.blocks : [],
     marks: Array.isArray(body.marks) ? body.marks : [],
+    strokes: Array.isArray(body.strokes) ? body.strokes : [],
     files: body.files && typeof body.files === 'object' ? body.files : {},
     outputs: Array.isArray(body.outputs) ? body.outputs : [],
   };
@@ -110,6 +125,7 @@ function apply(c) {
 function remapPicks() {
   picks = picks.filter((p) => {
     if (p.kind === 'mark') return model.marks.some((m) => m.id === p.mark && m.state === 'open');
+    if (p.kind === 'stroke') { const st = strokeById(p.stroke); return Boolean(st && !st.lost && layers[st.layer] !== false); }
     const b = blockById(p.block);
     if (!b) return false;
     if (p.kind === 'text') return (b.text ?? '').slice(p.from, p.to) === p.quote;
@@ -154,10 +170,45 @@ function draw() {
   const n = numberMarks(model.marks, model.blocks);
   paintedAt = showMarks ? paintMarks(noteEl, model.marks, n) : new Map();
   drawMargin(n);
+  drawLayer();
+  fitPage();
   drawBar();
+  if (panels.layers) drawLayers();
   paintPicks();
   drawTalk();
   pen.redraw();
+}
+
+const PAGE_PAD = 24;  // #page 의 왼쪽과 오른쪽 여백(style.css)
+const FIT_PAD = 8;    // 줄여 보일 때의 여백(#page.fit)
+
+/**
+ * 틀이 800px 쪽보다 좁으면(휴대폰, 세워 든 태블릿) 쪽의 레이아웃은 그대로 두고 너비에 맞게 줄여 보인다. 옆으로 밀지 않고 쪽 전체를 보며 그릴 수 있다.
+ * 넓은 틀(데스크톱)에서는 아무것도 바꾸지 않는다. 여백의 카드는 쪽의 오른쪽에 같은 비율로 있어, 카드가 있으면 옆으로 밀어 본다.
+ * 줄인 쪽은 레이아웃에서 원래 크기를 차지하므로, 남는 아래와 오른쪽을 음수 여백으로 당겨 스크롤이 줄인 크기에 맞게 한다.
+ */
+function fitPage() {
+  const width = noteEl.offsetWidth || 800;
+  const room = pageEl.clientWidth - 2 * PAGE_PAD;
+  const k = room >= width ? 1 : Math.max(0.2, (pageEl.clientWidth - 2 * FIT_PAD) / width);
+  const changed = Math.abs(k - fitScale) > 0.0005;
+  fitScale = k;
+  pageEl.classList.toggle('fit', k < 1);
+  if (k < 1) {
+    sheetEl.style.transform = `scale(${k.toFixed(4)})`;
+    sheetEl.style.marginRight = `${(-(sheetEl.offsetWidth * (1 - k))).toFixed(1)}px`;
+    sheetEl.style.marginBottom = `${(-(sheetEl.offsetHeight * (1 - k))).toFixed(1)}px`;
+  } else {
+    sheetEl.style.transform = '';
+    sheetEl.style.marginRight = '';
+    sheetEl.style.marginBottom = '';
+  }
+  if (changed && concept) { paintPicks(); if (!talkEl.hidden) placeTalk(); pen.redraw(); }
+}
+
+/** 그림 층의 선들. 블록의 지금 자리에 그리므로 노트의 높이가 바뀌면(글꼴, 그림) 다시 그린다. */
+function drawLayer() {
+  strokeEls = drawStrokes(noteEl, [...model.strokes, ...pending], { show: layers, badges: true, hit: true });
 }
 
 /** 여백의 카드와 손글씨. 카드의 위쪽은 그 첨삭이 칠한 곳(위치를 잃은 것은 그 블록)의 위쪽에 맞춘다. */
@@ -171,7 +222,7 @@ function drawMargin(n = numberMarks(model.marks, model.blocks)) {
     if (m.state !== 'open') continue;
     const els = paintedAt.get(m.id) ?? [blockEl(m.block)].filter(Boolean);
     const box = els.length ? boxOf(els, noteEl) : null;
-    tops.set(m.id, box ? box.y : (blockEl(m.block)?.getBoundingClientRect().top ?? base) - base);
+    tops.set(m.id, box ? box.y : ((blockEl(m.block)?.getBoundingClientRect().top ?? base) - base) / fitScale);
   }
   const bottom = buildCards(marginEl, model.marks, n, tops, blockById, { readOnly: readOnly() });
   sheetEl.style.minHeight = `${Math.ceil(bottom + 40)}px`;
@@ -188,6 +239,11 @@ function drawBar() {
   mb.setAttribute('aria-label', mb.title);
   mb.hidden = model.marks.length === 0;
   byId('saveBtn').hidden = !caps.files;
+  byId('layersBtn').hidden = model.strokes.length === 0 && pending.length === 0;
+  // 펜은 사람의 층에 저장하므로 이 화면이 쓸 수 있을 때만 보인다
+  const canDraw = canWrite();
+  pen.button().hidden = !canDraw;
+  if (!canDraw && pen.isOn()) pen.setOn(false);
 }
 
 /** 수식 블록 아래의 LaTeX 원문 띠. 수식의 일부를 끌어 고른다. */
@@ -206,6 +262,7 @@ function drawStrip() {
 
 /** 고른 곳의 요소들과 글자 네모. */
 function pickTargets(p) {
+  if (p.kind === 'stroke') return { els: [strokeEls.get(p.stroke)].filter(Boolean), rects: [] };
   if (p.kind === 'mark') {
     const card = marginEl.querySelector(`.card[data-mark="${CSS.escape(p.mark)}"]`);
     return { els: [card, ...(paintedAt.get(p.mark) ?? [])].filter(Boolean), rects: [] };
@@ -236,17 +293,20 @@ function paintPicks() {
   overlayEl.replaceChildren();
   const mark = (n, cls) => { if (n) { n.classList.add(cls); marked.push([n, cls]); } };
   const base = sheetEl.getBoundingClientRect();
+  // 겹칠 네모는 #sheet 안의 px 다. 쪽을 줄여 보이면 화면의 거리를 그 비율로 나눈다
+  const k = fitScale;
   for (const p of picks) {
     const { els, rects } = pickTargets(p);
     for (const e of els) mark(e, p.kind === 'block' ? 'picked' : 'picked-part');
     for (const r of rects) {
       if (!r.width) continue;
-      overlayEl.append(el('div', { class: 'pick-rect', style: `left:${(r.left - base.left).toFixed(1)}px;top:${(r.top - base.top).toFixed(1)}px;width:${r.width.toFixed(1)}px;height:${r.height.toFixed(1)}px` }));
+      overlayEl.append(el('div', { class: 'pick-rect', style: `left:${((r.left - base.left) / k).toFixed(1)}px;top:${((r.top - base.top) / k).toFixed(1)}px;width:${(r.width / k).toFixed(1)}px;height:${(r.height / k).toFixed(1)}px` }));
     }
   }
   if (aiShow) {
     for (const id of aiShow.targets) {
       mark(blockEl(id), 'ai-show');
+      mark(strokeEls.get(id), 'ai-show');
       mark(marginEl.querySelector(`.card[data-mark="${CSS.escape(id)}"]`), 'ai-show');
     }
   }
@@ -255,7 +315,7 @@ function paintPicks() {
 // ---- 고르기 ----
 
 const mod = (ev) => ev.ctrlKey || ev.metaKey;
-const pickKey = (p) => JSON.stringify([p.kind, p.block ?? p.mark, p.from, p.to, p.row, p.column]);
+const pickKey = (p) => JSON.stringify([p.kind, p.block ?? p.mark ?? p.stroke, p.from, p.to, p.row, p.column]);
 function setPicks(next) {
   const seen = new Set();
   picks = next.filter((p) => {
@@ -301,6 +361,11 @@ noteEl.addEventListener('click', (ev) => {
   const tg = ev.target instanceof Element ? ev.target : ev.target?.parentElement;
   if (!tg) return;
   if (tg.closest('.tex-strip')) return;
+  const line = tg.closest('[data-stroke]');
+  if (line && noteEl.contains(line)) {
+    if (strokeById(line.dataset.stroke)) choose({ kind: 'stroke', stroke: line.dataset.stroke }, ev);
+    return;
+  }
   const badge = tg.closest('.mk-n[data-mark]');
   if (badge) { choose({ kind: 'mark', mark: badge.dataset.mark }, ev); scrollCard(badge.dataset.mark); return; }
   const link = tg.closest('.link');
@@ -410,6 +475,7 @@ function afterPick() {
 function pickLabel(p) {
   const n = numberMarks(model.marks, model.blocks);
   if (p.kind === 'mark') return t('Correction {n}', { n: n.get(p.mark) ?? p.mark });
+  if (p.kind === 'stroke') return strokeById(p.stroke)?.layer === 'me' ? t('My drawing {n}', { n: noteStrokeNumbers(model.strokes).get(p.stroke) ?? '' }) : t('Drawing by the AI');
   const b = blockById(p.block);
   if (p.kind === 'text') return t('Text "{text}"', { text: cut(p.quote, 40) });
   if (p.kind === 'math') return t('Formula part "{text}"', { text: cut(p.quote, 40) });
@@ -426,7 +492,18 @@ function payload() {
   const items = picks.slice(0, PICK_ITEMS).map((p) => {
     const it = { kind: p.kind };
     if (p.kind === 'mark') it.mark = p.mark;
-    else it.block = p.block;
+    else if (p.kind === 'stroke') {
+      it.stroke = p.stroke;
+      // 화면에서 그 선이 지나는 블록들. 논리는 블록의 크기를 모르므로 화면이 알린다
+      const st = strokeById(p.stroke);
+      const box = st ? strokeBox(noteEl, st) : null;
+      if (box) it.over = blocksOver(noteEl, box);
+    } else it.block = p.block;
+    if (p.kind === 'block') {
+      const be = blockEl(p.block);
+      // 블록의 화면 크기. AI 가 그 블록에 선을 그릴 때 쓴다
+      if (be) { const b = blockBox(be); it.size = [Math.round(b.w), Math.round(b.h)]; }
+    }
     if (p.kind === 'text' || p.kind === 'math') Object.assign(it, { from: p.from, to: p.to, quote: p.quote.slice(0, PICK_QUOTE) });
     if (p.row !== undefined) it.row = p.row;
     if (p.column !== undefined) it.column = p.column;
@@ -436,34 +513,41 @@ function payload() {
   });
   const out = { format: SELECTION_FORMAT, rev: concept.base, items };
   if (picks.length > PICK_ITEMS) out.more = picks.length - PICK_ITEMS;
-  if (pen.count()) out.marks = pen.marks();
   return out;
 }
 function records(p) {
   const ids = new Set();
-  for (const it of p.items) ids.add(it.mark ?? it.block);
-  for (const m of p.marks ?? []) for (const b of m.over?.blocks ?? []) ids.add(b);
+  for (const it of p.items) ids.add(it.mark ?? it.stroke ?? it.block);
+  for (const it of p.items) for (const b of it.over ?? []) ids.add(b);
   if (!ids.size && model.note) ids.add(model.note);
   return [...ids];
 }
 
 const canTalk = () => Boolean(caps.conceptSelection) && !readOnly() && Boolean(concept);
+const canWrite = () => !readOnly() && Boolean(concept);
 
 function drawTalk() {
-  const has = picks.length > 0 || pen.count() > 0;
+  const has = picks.length > 0;
   const show = has && canTalk() && !pen.isOn();
   talkEl.hidden = !show;
   if (!show) return;
   const labels = picks.map(pickLabel);
-  if (pen.count()) labels.push(pen.summary());
+  const mine = myPicked().length;
+  const del = byId('talkDelete');
+  del.hidden = !mine || !canWrite();
+  del.title = mine === 1 ? t('Delete my selected drawing') : t('Delete my {n} selected drawings', { n: num(mine) });
+  del.setAttribute('aria-label', del.title);
   byId('talkCount').textContent = labels.length === 1 ? labels[0] : t('{n} selected', { n: num(labels.length) });
   byId('talkCount').title = labels.join('\n');
   placeTalk();
 }
 
-/** 고른 곳 옆(아래)에 말하는 칸을 둔다. 노트 쪽의 좌표라 노트와 함께 움직인다. */
+/**
+ * 고른 곳 옆(아래)에 말하는 칸을 둔다. 칸은 #page 안에 있어(노트를 줄여 보여도 칸은 줄지 않는다) #page 의 좌표로 두고, 노트와 함께 움직인다.
+ */
 function placeTalk() {
-  const base = sheetEl.getBoundingClientRect();
+  const pr = pageEl.getBoundingClientRect();
+  const base = { left: pr.left + pageEl.clientLeft - pageEl.scrollLeft, top: pr.top + pageEl.clientTop - pageEl.scrollTop };
   let box = null;
   const last = picks[picks.length - 1];
   if (last) {
@@ -474,19 +558,15 @@ function placeTalk() {
       box = { left: Math.min(...all.map((x) => x.left)) - base.left, bottom: r.bottom - base.top };
     }
   }
-  if (!box && pen.count()) {
-    const m = pen.marks({ over: false }).at(-1);
-    if (m) box = { left: m.bbox[0] + noteEl.offsetLeft, bottom: m.bbox[1] + m.bbox[3] + noteEl.offsetTop };
-  }
-  if (!box) box = { left: noteEl.offsetLeft + 24, bottom: pageEl.scrollTop + 24 };
+  if (!box) box = { left: noteEl.getBoundingClientRect().left - base.left + 24, bottom: pageEl.scrollTop + 24 };
   const w = talkEl.offsetWidth || 380;
-  const left = Math.max(8, Math.min(box.left, sheetEl.clientWidth - w - 8));
+  const left = Math.max(pageEl.scrollLeft + 8, Math.min(box.left, pageEl.scrollLeft + pageEl.clientWidth - w - 8));
   talkEl.style.left = `${Math.round(left)}px`;
   talkEl.style.top = `${Math.round(box.bottom + 8)}px`;
 }
 
 async function share() {
-  if (!concept || !canTalk() || (picks.length === 0 && pen.count() === 0)) return;
+  if (!concept || !canTalk() || picks.length === 0) return;
   const said = saidEl.value.trim();
   if (said === '') { toast(t('Write what you want the AI to do'), true); saidEl.focus(); return; }
   const p = payload();
@@ -504,46 +584,119 @@ saidEl.addEventListener('keydown', (ev) => {
   else if (ev.key === 'Escape') setPicks([]);
 });
 byId('talkSend').addEventListener('click', () => void share());
-byId('talkClear').addEventListener('click', () => { setPicks([]); pen.clear(); });
+byId('talkClear').addEventListener('click', () => { setPicks([]); });
+byId('talkDelete').addEventListener('click', () => void deleteMine());
+
+/** 고른 것 가운데 사람의 층의 선을 지운다(조작 하나라 되돌리기 한 번에 돌아온다). AI 의 선은 사람이 지우지 않는다. */
+async function deleteMine() {
+  const ids = myPicked();
+  if (!ids.length || !canWrite()) return;
+  const res = await send([{ op: 'stroke.remove', input: { layer: 'me', strokes: ids } }]);
+  if (res) toast(ids.length === 1 ? t('Deleted 1 drawing') : t('Deleted {n} drawings', { n: num(ids.length) }));
+}
 
 // 고르기만 하고 보내지 않은 것도 AI 가 read_selection 으로 읽게 호스트에 알린다. 고른 것이나 기준이 바뀔 때만 보낸다
 let pickSent = '';
 function syncPick() {
   if (!caps.conceptPick || readOnly() || !concept) return;
-  const p = picks.length || pen.count() ? payload() : null;
+  const p = picks.length ? payload() : null;
   const key = p ? JSON.stringify(p) : '';
   if (key === pickSent) return;
   pickSent = key;
   call('setPick', p ? { base: p.rev, payload: p, records: records(p) } : null).catch(() => {});
 }
 
-// ---- 펜(공유 모듈 packages/mark-pen) ----
+// ---- 펜(공유 모듈 packages/mark-pen)과 사람의 층 ----
+
+/**
+ * 노트 안의 px 로 옮긴다. 노트가 줄어 보이면(휴대폰에서 쪽을 화면 너비에 맞추거나 확대를 바꾼 때) 화면의 px 를 그 비율로 나눈다.
+ * 노트의 너비는 늘 800px 라 offsetWidth 와 화면의 너비를 견주면 비율이 나온다.
+ */
+function toNote(x, y) {
+  const r = noteEl.getBoundingClientRect();
+  const k = noteEl.offsetWidth ? r.width / noteEl.offsetWidth : 1;
+  return [(x - r.left) / (k || 1), (y - r.top) / (k || 1)];
+}
 
 const pen = createMarkPen({
   host: sheetEl,
-  toContent: (x, y) => {
-    const r = noteEl.getBoundingClientRect();
-    return [x - r.left, y - r.top];
-  },
+  toContent: toNote,
+  // 펜의 층은 #sheet 안에 있어 노트와 같은 배율로 줄어든다. 그래서 #sheet 안의 px 를 준다
   toScreen: ([x, y]) => [x + noteEl.offsetLeft, y + noteEl.offsetTop],
-  describeAt: (points) => {
-    const r = noteEl.getBoundingClientRect();
-    const xs = points.map((p) => p[0]);
-    const ys = points.map((p) => p[1]);
-    const box = { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
-    const blocks = [];
-    for (const be of noteEl.querySelectorAll('[data-block]')) {
-      const b = be.getBoundingClientRect();
-      const x0 = b.left - r.left;
-      const y0 = b.top - r.top;
-      if (x0 <= box.x1 && x0 + b.width >= box.x0 && y0 <= box.y1 && y0 + b.height >= box.y0) blocks.push(be.dataset.block);
-    }
-    return blocks.length ? { blocks: blocks.slice(0, 20) } : null;
-  },
   lang: 'en',
   notify: (text, bad) => toast(text, bad),
 });
-pen.onChange(() => { drawTalk(); syncPick(); });
+
+/** 펜의 작은 창의 글 가운데 "표시는 저장되지 않는다" 는 노트에서 맞지 않으므로 노트의 글로 바꾸고, 펜의 [표시 지우기] 는 감춘다(그린 것은 바로 저장된다). */
+function fitPen() {
+  const box = pen.button();
+  const btn = box.querySelector('[data-mark-pen="button"]');
+  btn.title = t('Pen: draw on the note. Each line you draw is saved in your layer');
+  btn.setAttribute('aria-label', t('Pen'));
+  box.querySelector('[data-mark-pen="panel"]')?.setAttribute('aria-label', t('Pen'));
+  const note = box.querySelector('.mp-note');
+  if (note) {
+    note.textContent = t('Esc ends drawing. Each line is saved in your layer; Ctrl+Z takes it back.');
+    note.title = t('Each line you draw is saved in your layer of the note. Select a line to send it to the AI or to delete it. The layers button hides or clears your layer.');
+  }
+  const clear = box.querySelectorAll('.mp-side [role="group"] button')[2];
+  if (clear) clear.hidden = true;
+}
+
+let strokeQueue = Promise.resolve();
+let pendingNo = 0;
+const r1 = (v) => Math.round(v * 10) / 10 || 0;
+
+/** 펜이 마친 선 하나를 사람의 층에 저장한다. 첫 점 아래의 블록에 붙이고 점은 그 블록의 왼쪽 위에서 잰다. 저장은 차례대로 한다. */
+function keepStroke(m) {
+  if (!canWrite()) { toast(t('Drawings can be saved while this screen is open for your work'), true); return; }
+  const b = blockUnder(noteEl, m.points[0]);
+  if (!b) { toast(t('There is nothing on the note to draw on yet'), true); return; }
+  const stroke = {
+    block: b.id,
+    points: m.points.map(([x, y]) => [r1(x - b.x), r1(y - b.y)]),
+    color: m.color,
+    width: Math.min(40, Math.max(0.5, r1(m.width))),
+    mode: m.kind === 'polyline' ? 'lines' : 'free',
+    closed: Boolean(m.closed),
+    created: new Date().toISOString(),
+  };
+  const shown = { id: `pending-${(pendingNo += 1)}`, layer: 'me', lost: false, ...stroke };
+  pending.push(shown);
+  if (!layers.me) setLayer('me', true);
+  else { drawLayer(); drawBar(); }
+  strokeQueue = strokeQueue.then(async () => {
+    await send([{ op: 'stroke.add', input: { layer: 'me', strokes: [stroke] } }]);
+    pending = pending.filter((x) => x !== shown);
+    drawLayer();
+    drawBar();
+    paintPicks();
+  });
+}
+
+let taking = false;
+pen.onChange(() => {
+  // 펜은 선을 화면에만 지니므로, 선이 생기면 받아 저장하고 펜의 것은 지운다
+  if (!taking && pen.count()) {
+    taking = true;
+    const got = pen.marks({ over: false });
+    pen.clear();
+    taking = false;
+    for (const m of got) keepStroke(m);
+  }
+  drawTalk();
+  syncPick();
+});
+
+/** 층 하나를 보이거나 감춘다. 보기 값이라 작업에 들지 않는다. 감춘 층의 고른 선은 푼다. */
+function setLayer(name, on) {
+  layers = { ...layers, [name]: Boolean(on) };
+  layersStore?.set({ ...layers });
+  const keep = picks.filter((p) => p.kind !== 'stroke' || layers[strokeById(p.stroke)?.layer] !== false);
+  draw();
+  if (keep.length !== picks.length) setPicks(keep);
+  if (panels.layers) drawLayers();
+}
 
 // ---- AI 가 보인 곳(show_on_screen) ----
 
@@ -552,7 +705,7 @@ onEvent('show', (d) => {
   if (!s) return;
   aiShow = s;
   paintPicks();
-  const first = s.targets.map((id) => blockEl(id) ?? marginEl.querySelector(`.card[data-mark="${CSS.escape(id)}"]`) ?? (model.marks.find((m) => m.id === id) ? blockEl(model.marks.find((m) => m.id === id).block) : null)).find(Boolean);
+  const first = s.targets.map((id) => blockEl(id) ?? strokeEls.get(id) ?? marginEl.querySelector(`.card[data-mark="${CSS.escape(id)}"]`) ?? (model.marks.find((m) => m.id === id) ? blockEl(model.marks.find((m) => m.id === id).block) : null)).find(Boolean);
   if (first) first.scrollIntoView({ block: 'center' });
   else {
     const out = model.outputs.find((o) => s.targets.includes(o.id));
@@ -606,6 +759,7 @@ const save = makeSave({
   pictures: () => loadPictures(),
   pics,
   byId: blockById,
+  layers: () => layers,
 });
 
 function drawMenu() {
@@ -618,6 +772,62 @@ function drawMenu() {
   menuEl.style.right = `${Math.max(8, window.innerWidth - r.right)}px`;
 }
 
+let clearArmed = 0; // [내 그림 모두 지우기] 를 한 번 누른 시각. 4초 안에 다시 누르면 지운다
+
+/** 층 메뉴: 층마다 보이기, 블록을 잃은 선의 수, 내 그림 지우기. */
+function drawLayers() {
+  layersEl.hidden = !panels.layers;
+  byId('layersBtn').setAttribute('aria-expanded', String(panels.layers));
+  if (!panels.layers) return;
+  const count = (layer, lost) => model.strokes.filter((x) => x.layer === layer && Boolean(x.lost) === lost).length;
+  const check = (name, label) => {
+    const box = el('input', { type: 'checkbox', 'data-layer': name, on: { change: (ev) => setLayer(name, ev.target.checked) } });
+    box.checked = layers[name] !== false;
+    return el('label', { class: 'm-check' }, box, label);
+  };
+  const mine = count('me', false) + count('me', true);
+  const lostAi = count('ai', true);
+  const lostMe = count('me', true);
+  const write = canWrite();
+  const armed = Date.now() - clearArmed < 4000;
+  const rows = [
+    el('p', { class: 'm-head' }, t('Drawing layers')),
+    check('ai', t('Drawings by the AI ({n})', { n: num(count('ai', false)) })),
+    check('me', t('My drawings ({n})', { n: num(count('me', false)) })),
+    lostAi + lostMe > 0 && el('p', { class: 'm-note' }, lostAi + lostMe === 1 ? t('1 drawing lost its block, because the block was removed. It is not shown.') : t('{n} drawings lost their block, because the block was removed. They are not shown.', { n: num(lostAi + lostMe) })),
+    write && lostMe > 0 && el('button', { type: 'button', role: 'menuitem', 'data-act': 'lost', on: { click: () => void removeMine(model.strokes.filter((x) => x.layer === 'me' && x.lost).map((x) => x.id)) } }, t('Delete my drawings that lost their block ({n})', { n: num(lostMe) })),
+    write && mine > 0 && el('button', { type: 'button', role: 'menuitem', class: armed ? 'warn' : '', 'data-act': 'clear', on: { click: () => void clearMine() } }, armed ? t('Press again to delete all {n} of my drawings', { n: num(mine) }) : t('Delete all my drawings')),
+    el('p', { class: 'm-note' }, t('Your drawings are saved in the note. The AI reads them but does not change them.')),
+  ];
+  layersEl.replaceChildren(...rows.filter(Boolean));
+  const r = byId('layersBtn').getBoundingClientRect();
+  layersEl.style.top = `${r.bottom + 4}px`;
+  layersEl.style.right = `${Math.max(8, window.innerWidth - r.right)}px`;
+}
+
+async function removeMine(ids) {
+  if (!ids.length || !canWrite()) return;
+  const res = await send([{ op: 'stroke.remove', input: { layer: 'me', strokes: ids } }]);
+  if (res) toast(ids.length === 1 ? t('Deleted 1 drawing') : t('Deleted {n} drawings', { n: num(ids.length) }));
+  if (panels.layers) drawLayers();
+}
+
+/** 내 층을 비운다. 한 번 누르면 묻고(버튼의 글이 바뀐다), 4초 안에 다시 누르면 지운다. 창(alert, confirm)은 쓰지 않는다. */
+async function clearMine() {
+  if (!canWrite()) return;
+  if (Date.now() - clearArmed >= 4000) {
+    clearArmed = Date.now();
+    drawLayers();
+    setTimeout(() => { if (panels.layers) drawLayers(); }, 4100);
+    return;
+  }
+  clearArmed = 0;
+  const n = model.strokes.filter((x) => x.layer === 'me').length;
+  const res = await send([{ op: 'stroke.clear', input: { layer: 'me' } }]);
+  if (res) toast(n === 1 ? t('Deleted 1 drawing') : t('Deleted {n} drawings', { n: num(n) }));
+  if (panels.layers) drawLayers();
+}
+
 const HELP = () => [
   ['h2', t('Read, select, then tell the AI')],
   ['p', t('The AI writes this note and corrects it. You do not edit it yourself: you accept or dismiss each correction, and you tell the AI what to change.')],
@@ -628,11 +838,13 @@ const HELP = () => [
     t('Click a table cell; click it again for its row. Click a row number or a column name for the whole row or column.'),
     t('Click a bar, point or slice of a chart to select that value.'),
     t('Ctrl-click (Cmd-click on a Mac) adds or removes, and Shift-click selects the blocks in between.'),
-    t('Use the pen to draw on the note and show the AI what you mean.'),
+    t('Use the pen to draw on the note with a finger, a stylus or the mouse. Each line is saved in your layer; select it to send it to the AI, and press Delete to remove it.'),
     t('Write what should change in the box next to the selection and press Enter or Send. Esc clears the selection.')],
   ['h2', t('Corrections')],
   ['p', t('The AI marks corrections in color on the note and as numbered cards in the margin. Accept applies a replace, insert or delete to the note; Dismiss closes it. A correction that lost its place can only be dismissed.')],
-  ['p', t('Save the note as an HTML page that opens on its own (it also fits in another page) or as a PNG picture, with or without the corrections.')],
+  ['h2', t('Drawing layers')],
+  ['p', t('The note has two drawing layers: the AI draws arrows and circles on its layer, and what you draw with the pen goes to your layer. The layers button shows or hides each layer and clears yours.')],
+  ['p', t('Save the note as an HTML page that opens on its own (it also fits in another page) or as a PNG picture, with or without the corrections and drawings.')],
 ];
 function drawHelp() {
   helpEl.hidden = !panels.help;
@@ -643,16 +855,26 @@ function drawHelp() {
 
 byId('marksBtn').addEventListener('click', () => { showMarks = !showMarks; draw(); });
 byId('saveBtn').addEventListener('click', (ev) => { ev.stopPropagation(); panels.menu = !panels.menu; drawMenu(); });
+byId('layersBtn').addEventListener('click', (ev) => { ev.stopPropagation(); panels.layers = !panels.layers; drawLayers(); });
 byId('helpBtn').addEventListener('click', (ev) => { ev.stopPropagation(); panels.help = !panels.help; drawHelp(); });
 document.addEventListener('click', (ev) => {
   const tg = ev.target instanceof Element ? ev.target : null;
+  // 메뉴 안의 버튼이 누르는 동안 메뉴를 다시 그리면(내 그림 모두 지우기의 첫 누름) 눌린 버튼은 문서에서 빠져 있다. 바깥을 누른 것이 아니다
+  if (tg && !tg.isConnected) return;
   if (panels.menu && !tg?.closest('#menu, #saveBtn')) { panels.menu = false; drawMenu(); }
   if (panels.help && !tg?.closest('#help, #helpBtn')) { panels.help = false; drawHelp(); }
+  if (panels.layers && !tg?.closest('#layers, #layersBtn')) { panels.layers = false; drawLayers(); }
 });
 document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape' && !pen.isOn()) {
-    if (panels.menu || panels.help) { panels.menu = false; panels.help = false; drawMenu(); drawHelp(); return; }
+    if (panels.menu || panels.help || panels.layers) { panels.menu = false; panels.help = false; panels.layers = false; drawMenu(); drawHelp(); drawLayers(); return; }
     if (picks.length && !ev.target?.closest?.('input, textarea, select')) { setPicks([]); return; }
+  }
+  // 고른 내 선을 Delete(또는 Backspace)로 지운다. 글 칸 안의 키와 펜을 쓰는 중의 키는 그쪽의 것이다
+  if ((ev.key === 'Delete' || ev.key === 'Backspace') && !pen.isOn() && myPicked().length && !ev.target?.closest?.('input, textarea, select, [contenteditable]')) {
+    ev.preventDefault();
+    void deleteMine();
+    return;
   }
   // 되돌리기와 다시 하기는 호스트에 넘긴다. 글 칸 안에서는 그 칸의 것이다
   if (readOnly() || !(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.isComposing || ev.target?.closest?.('input, textarea, select, [contenteditable]')) return;
@@ -662,13 +884,25 @@ document.addEventListener('keydown', (ev) => {
   ev.preventDefault();
   call(redo ? 'redo' : 'undo').catch((err) => toast(err.message, true));
 });
-window.addEventListener('resize', () => { if (concept) { drawMargin(); paintPicks(); if (!talkEl.hidden) placeTalk(); pen.redraw(); } });
+window.addEventListener('resize', () => { fitPage(); if (concept) { drawMargin(); drawLayer(); paintPicks(); if (!talkEl.hidden) placeTalk(); pen.redraw(); } });
+// 글꼴과 그림이 늦게 들어와 블록의 높이가 바뀌면 선을 블록의 새 자리에 다시 그린다
+if (typeof ResizeObserver === 'function') {
+  new ResizeObserver(() => { if (concept) { drawLayer(); paintPicks(); } }).observe(noteEl);
+  // 쪽의 높이가 바뀌면 줄인 쪽이 차지하는 높이도 다시 맞추고, 틀의 너비가 바뀌면 비율을 다시 정한다
+  const fitWatch = new ResizeObserver(() => fitPage());
+  fitWatch.observe(sheetEl);
+  fitWatch.observe(pageEl);
+}
 
 /** 화면의 글을 언어에 맞춘다. 본문의 고정 글(page.html)은 영어로 적혀 있고 여기서 바꾼다. */
 function applyLanguage(language) {
   setLang(language);
   pen.setLang(language === 'ko' ? 'ko' : 'en');
+  fitPen();
   document.documentElement.lang = language === 'ko' ? 'ko' : 'en';
+  byId('layersBtn').title = t('Drawing layers');
+  byId('layersBtn').setAttribute('aria-label', t('Drawing layers'));
+  layersEl.setAttribute('aria-label', t('Drawing layers'));
   byId('bar').setAttribute('aria-label', t('Note tools'));
   byId('saveBtn').title = t('Save as an HTML page or a PNG picture');
   byId('saveBtn').setAttribute('aria-label', t('Save'));
@@ -685,6 +919,7 @@ function applyLanguage(language) {
 }
 
 byId('tools').append(pen.button());
+fitPen();
 
 // supports 의 show: 호스트가 AI 가 보인 곳(show, show-clear)을 넘긴다
 tell('ready', { rendered: true, supports: ['show'] });
@@ -694,11 +929,19 @@ call('capabilities', {}).then((cap) => {
   caps = cap ?? {};
   if (cap && cap.edit === false) canEdit = false;
   applyLanguage(caps.language);
-  if (caps.viewState === true) pen.setStorage(mpViewStateStorage(call, 'markPen'));
-  pen.button().hidden = !caps.conceptSelection;
+  if (caps.viewState === true) {
+    const store = viewStore(call);
+    pen.setStorage(store('markPen'));
+    layersStore = store('layers');
+    layersStore.get().then((v) => {
+      if (!v || typeof v !== 'object') return;
+      layers = { ai: v.ai !== false, me: v.me !== false };
+      if (concept) draw();
+    }).catch(() => {});
+  }
   if (concept) apply(concept);
   else drawBar();
 }).catch(() => {});
 
 // 시험과 check 가 쓰는 것(화면의 상태를 읽기만 한다)
-window.__note = { picks: () => picks, payload: () => (concept ? payload() : null), model: () => model, numbers: () => Object.fromEntries(numberMarks(model.marks, model.blocks)) };
+window.__note = { picks: () => picks, payload: () => (concept ? payload() : null), model: () => model, numbers: () => Object.fromEntries(numberMarks(model.marks, model.blocks)), layers: () => layers, pending: () => pending.length };

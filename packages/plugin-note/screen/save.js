@@ -7,6 +7,7 @@
 import { htmlPage } from '@aic/plugin-sdk/html-page';
 import { noteHtml } from './render.js';
 import { buildCards, boxOf, drawInk, mathParts, numberMarks, paintMarks } from './marks.js';
+import { drawStrokes } from './strokes.js';
 import { call } from './host.js';
 import { byId, el, num, toast } from './dom.js';
 import { t } from './lang.js';
@@ -24,13 +25,14 @@ export function fileName(title, ext) {
 }
 
 /** 저장 파일에 남기지 않는 속성(화면이 고르기와 칠하기에 쓰는 것). */
-const SCREEN_ATTRS = ['data-s', 'data-e', 'data-n', 'data-columns', 'data-error', 'data-file'];
+const SCREEN_ATTRS = ['data-s', 'data-e', 'data-n', 'data-columns', 'data-error', 'data-file', 'data-stroke', 'data-layer'];
 
 /**
  * 보이지 않는 곳에 노트를 그려 마크업과 크기를 낸다. withMarks 면 열린 첨삭을 칠하고 여백에 카드를 둔다(버튼 없이).
- * app 은 화면의 상태다: { model(), byId(id), pics, pictures() }.
+ * withDrawings 면 화면에서 보이는 층의 선을 그린다(번호와 누르는 선 없이). 선은 첨삭을 칠한 뒤의 블록 자리에 그린다.
+ * app 은 화면의 상태다: { model(), byId(id), pics, pictures(), layers() }.
  */
-export async function sheetMarkup(app, withMarks) {
+export async function sheetMarkup(app, withMarks, withDrawings = false) {
   await app.pictures();
   const model = app.model();
   const host = el('div', { class: 'export-host', 'aria-hidden': 'true' });
@@ -57,6 +59,7 @@ export async function sheetMarkup(app, withMarks) {
       const bottom = buildCards(margin, model.marks, n, tops, app.byId, null);
       sheet.style.minHeight = `${Math.ceil(bottom + 24)}px`;
     } else margin.remove();
+    if (withDrawings) drawStrokes(note, model.strokes ?? [], { show: app.layers?.() ?? { ai: true, me: true }, badges: false, hit: false });
     for (const e of sheet.querySelectorAll('*')) for (const a of SCREEN_ATTRS) e.removeAttribute(a);
     const r = sheet.getBoundingClientRect();
     return { sheet, markup: sheet.outerHTML, width: Math.ceil(r.width), height: Math.ceil(r.height), host };
@@ -116,6 +119,7 @@ export async function pngBlob(sheet, width, height, css) {
 export function makeSave(app) {
   let busy = false;
   let withMarks = true;
+  let withDrawings = true;
   const say = (text) => {
     const s = byId('status');
     s.dataset.busy = text ? `...${text}` : '';
@@ -149,14 +153,14 @@ export function makeSave(app) {
   }
 
   const saveHtml = () => run(async () => {
-    const s = await sheetMarkup(app, withMarks);
+    const s = await sheetMarkup(app, withMarks, withDrawings);
     s.host.remove();
     const html = pageHtml(app.title(), s.markup);
     await keep(fileName(app.title(), 'html'), 'html', new Blob([html], { type: 'text/html' }));
   }, t('Making the HTML page'));
 
   const savePng = () => run(async () => {
-    const s = await sheetMarkup(app, withMarks);
+    const s = await sheetMarkup(app, withMarks, withDrawings);
     let blob;
     try { blob = await pngBlob(s.sheet, s.width, s.height, sheetCss(s.markup)); } finally { s.host.remove(); }
     await keep(fileName(app.title(), 'png'), 'png', blob);
@@ -174,10 +178,15 @@ export function makeSave(app) {
     const hasMarks = app.model().marks.some((m) => m.state === 'open');
     const box = el('input', { type: 'checkbox', id: 'withMarks', on: { change: (ev) => { withMarks = ev.target.checked; } } });
     box.checked = withMarks;
+    const shown = app.layers?.() ?? { ai: true, me: true };
+    const hasDrawings = (app.model().strokes ?? []).some((x) => !x.lost && shown[x.layer] !== false);
+    const draw = el('input', { type: 'checkbox', id: 'withDrawings', on: { change: (ev) => { withDrawings = ev.target.checked; } } });
+    draw.checked = withDrawings;
     return [
       el('button', { type: 'button', role: 'menuitem', 'data-save': 'html', disabled: Boolean(off), on: { click: go(saveHtml) } }, t('HTML page (.html), opens on its own')),
       el('button', { type: 'button', role: 'menuitem', 'data-save': 'png', disabled: Boolean(off), on: { click: go(savePng) } }, t('PNG picture (.png)')),
       hasMarks && el('label', { class: 'm-check' }, box, t('Include corrections')),
+      hasDrawings && el('label', { class: 'm-check', title: t('The drawings of the layers shown on the screen') }, draw, t('Include drawings')),
       off && el('p', { class: 'm-note' }, off),
       outputs.length > 0 && files.download === true && el('p', { class: 'm-head' }, t('Saved before ({n})', { n: num(outputs.length) })),
       ...(files.download === true ? outputs.slice(-8).reverse().map((o) => el('button', { type: 'button', role: 'menuitem', title: t('Save {name} to the work folder again', { name: o.name }), on: { click: go(() => again(o)) } }, o.name)) : []),

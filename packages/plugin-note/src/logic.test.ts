@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { StateSnapshot } from '@aic/plugin-sdk';
-import { pluginSnapshot } from '../../core/src/index.ts';
+import { pluginSnapshot, Undos } from '../../core/src/index.ts';
 import { WorkFiles } from '../../core/src/files/files.ts';
 import { fail, ok, runner, world, type World } from '../../../tests/conformance/helpers.ts';
 import { note } from './load.ts';
@@ -58,7 +58,7 @@ test('처음 상태와 describe: 노트 nt1 이 있고 비었다고 읽으며, d
   assert.match(await read(w), /^Note nt1, no title, 0 blocks, 800 px wide\.\n.*\nThe note is empty\. Add blocks with block\.add/);
   const desc = callExtra('describe', []);
   assert.equal(desc.id, 'aic.note');
-  assert.deepEqual(desc.operations.map((o: { op: string }) => o.op), ['block.add', 'block.set', 'cells.set', 'block.move', 'block.remove', 'mark.add', 'mark.update', 'mark.remove', 'mark.accept', 'mark.dismiss', 'note.set', 'output.add', 'output.remove']);
+  assert.deepEqual(desc.operations.map((o: { op: string }) => o.op), ['block.add', 'block.set', 'cells.set', 'block.move', 'block.remove', 'mark.add', 'mark.update', 'mark.remove', 'mark.accept', 'mark.dismiss', 'stroke.add', 'stroke.remove', 'stroke.attach', 'stroke.clear', 'note.set', 'output.add', 'output.remove']);
   assert.match(desc.aiGuide, /read_selection/);
   assert.equal(desc.data.exports.shape, 'table');
   const r = ok(await send(w, desc.operations[0].example));
@@ -363,4 +363,159 @@ test('위치 잃기: 글, 수식, 칸, 행, 차트 값이 바뀌거나 사라지
   assert.equal(noteAnchorState({ kind: 'chart', order: 1, table: 't' }, { at: 'value', row: 3, column: 'a', quote: '2' }, byId).why, 'row 3 is gone');
   assert.equal(noteAnchorState({ kind: 'table', order: 1, columns: [{ name: 'a', type: 'number' }], rows: [[1]] }, { at: 'row', row: 1, quote: '2' }, byId).lost, true);
   assert.equal(noteAnchorState(undefined, { at: 'block' }, byId).lost, true);
+});
+
+// ---- 그림 층(0.2.0) ----
+
+const strokes = (w: World) => records(w, 'stroke');
+const meStroke = (block: string, points: number[][], more: Record<string, unknown> = {}) => ({ op: 'stroke.add', input: { layer: 'me', strokes: [{ block, points, color: '#1971c2', width: 4, mode: 'free', created: '2026-12-21T09:30:00.000Z', ...more }] } });
+
+test('stroke.add: AI 는 한 요청에 선 여럿을 AI 층에 더하고, 빠진 칸은 기본값이며, 모양이 틀리면 거절한다', async () => {
+  const w = await withSolution();
+  const r = ok(await send(w, callExtra('describe', []).operations.find((o: { op: string }) => o.op === 'stroke.add').example));
+  assert.match(r.summary, /Added 2 strokes on the AI's layer, on bk3\./);
+  const list = await strokes(w);
+  assert.deepEqual(list.map((x) => x.id), ['sk1', 'sk2']);
+  assert.deepEqual(list[0], { id: 'sk1', layer: 'ai', block: 'bk3', color: '#e03131', width: 3, mode: 'lines', closed: true, points: [[-8, -6], [300, -6], [300, 40], [-8, 40]] });
+  assert.equal(list[1].closed, false);
+  // 점은 소수 한 자리로, 색은 작은 글자로
+  ok(await send(w, [{ op: 'stroke.add', input: { layer: 'ai', strokes: [{ block: 'bk2', points: [[1.234, -2.06]], color: '#ABCDEF', created: '2026-12-21T09:30:00Z' }] } }]));
+  assert.deepEqual((await strokes(w)).find((x) => x.id === 'sk3'), { id: 'sk3', layer: 'ai', block: 'bk2', color: '#abcdef', width: 3, mode: 'free', closed: false, points: [[1.2, -2.1]], created: '2026-12-21T09:30:00Z' });
+  const bad = [
+    { strokes: [{ block: 'bk2', points: [[0, 0]] }] },
+    { layer: 'person', strokes: [{ block: 'bk2', points: [[0, 0]] }] },
+    { layer: 'ai', strokes: [] },
+    { layer: 'ai', strokes: [{ block: 'bk2', points: [] }] },
+    { layer: 'ai', strokes: [{ block: 'bk2', points: [[0, 0, 1]] }] },
+    { layer: 'ai', strokes: [{ block: 'bk2', points: [[5000, 0]] }] },
+    { layer: 'ai', strokes: [{ block: 'bk2', points: [[0, 0]], color: 'red' }] },
+    { layer: 'ai', strokes: [{ block: 'bk2', points: [[0, 0]], width: 0 }] },
+    { layer: 'ai', strokes: [{ block: 'bk2', points: [[0, 0]], mode: 'curve' }] },
+    { layer: 'ai', strokes: [{ block: 'bk2', points: [[0, 0]], closed: 'yes' }] },
+    { layer: 'ai', strokes: [{ block: 'bk2', points: [[0, 0]], created: 'yesterday' }] },
+    { layer: 'ai', strokes: [{ block: 'bk2', points: [[0, 0]], size: 3 }] },
+    { layer: 'ai', strokes: [{ points: [[0, 0]] }] },
+    { layer: 'ai', strokes: [{ block: 'bk2', points: [[0, 0]] }], extra: 1 },
+  ];
+  for (const input of bad) fail(await send(w, [{ op: 'stroke.add', input }]), 'INVALID_INPUT');
+  const noLayer = fail(await send(w, [{ op: 'stroke.add', input: bad[0] }]), 'INVALID_INPUT');
+  assert.match(noLayer.summary, /stroke\.add needs layer: "ai"/);
+  fail(await send(w, [{ op: 'stroke.add', input: { layer: 'ai', strokes: [{ block: 'bk99', points: [[0, 0]] }] } }]), 'TARGET_NOT_FOUND');
+  // 같은 요청에서 만든 블록(as)에 붙일 수 있다
+  ok(await send(w, [{ op: 'block.add', as: '$p', input: { kind: 'text', text: 'New.' } }, { op: 'stroke.add', input: { layer: 'ai', strokes: [{ block: '$p', points: [[0, 0], [10, 10]] }] } }]));
+  assert.equal((await strokes(w)).find((x) => x.id === 'sk4')!.block, 'bk6');
+  await w.storage.close();
+});
+
+test('한도: 조작 하나에 선 100개, 선 하나에 점 500개, 노트에 선 1,000개와 점 50,000개', async () => {
+  const w = await withSolution();
+  const one = (n: number) => ({ block: 'bk2', points: Array.from({ length: n }, (_, i) => [i, i]) });
+  fail(await send(w, [{ op: 'stroke.add', input: { layer: 'ai', strokes: Array.from({ length: 101 }, () => one(1)) } }]), 'INVALID_INPUT');
+  fail(await send(w, [{ op: 'stroke.add', input: { layer: 'ai', strokes: [one(501)] } }]), 'INVALID_INPUT');
+  ok(await send(w, Array.from({ length: 10 }, () => ({ op: 'stroke.add', input: { layer: 'ai', strokes: Array.from({ length: 100 }, () => one(2)) } }))));
+  assert.equal((await strokes(w)).length, 1000);
+  const many = fail(await person(w, [meStroke('bk2', [[0, 0]])]), 'INVALID_STATE');
+  assert.match(many.summary, /can hold 1,000 strokes and has 1,000/);
+  ok(await send(w, [{ op: 'stroke.clear', input: { layer: 'ai' } }]));
+  assert.equal((await strokes(w)).length, 0);
+  ok(await send(w, [{ op: 'stroke.add', input: { layer: 'ai', strokes: Array.from({ length: 100 }, () => one(500)) } }]));
+  const points = fail(await send(w, [{ op: 'stroke.add', input: { layer: 'ai', strokes: [one(1)] } }]), 'INVALID_STATE');
+  assert.match(points.summary, /50,000 points; these would make 50,001/);
+  await w.storage.close();
+});
+
+test('층의 주인: 화면(me)과 AI(ai)는 자기 층만 지우고 옮기며, 비우기는 그 층만 비운다. 사람의 선은 되돌리기로 없어진다', async () => {
+  const w = await withSolution();
+  ok(await send(w, [{ op: 'stroke.add', input: { layer: 'ai', strokes: [{ block: 'bk2', points: [[0, 0], [20, 0]] }, { block: 'bk3', points: [[0, 0], [20, 0]] }] } }]));
+  ok(await person(w, [meStroke('bk2', [[5, 5], [30, 8], [60, 3]])]));
+  ok(await person(w, [meStroke('bk4', [[1, 1], [2, 2]], { mode: 'lines', closed: true })]));
+  assert.deepEqual((await strokes(w)).map((x) => [x.id, x.layer]), [['sk1', 'ai'], ['sk2', 'ai'], ['sk3', 'me'], ['sk4', 'me']]);
+  assert.equal((await strokes(w)).find((x) => x.id === 'sk4')!.closed, false, 'closed needs 3 points');
+  const other = fail(await send(w, [{ op: 'stroke.remove', input: { layer: 'ai', strokes: ['sk3'] } }]), 'INVALID_STATE');
+  assert.match(other.summary, /Stroke sk3 is on the person's layer, not the AI's layer/);
+  fail(await send(w, [{ op: 'stroke.attach', input: { layer: 'ai', stroke: 'sk3', block: 'bk1' } }]), 'INVALID_STATE');
+  fail(await person(w, [{ op: 'stroke.remove', input: { layer: 'me', strokes: ['sk1'] } }]), 'INVALID_STATE');
+  fail(await send(w, [{ op: 'stroke.remove', input: { layer: 'ai', strokes: ['mk1'] } }]), 'TARGET_NOT_FOUND');
+  ok(await send(w, [{ op: 'stroke.clear', input: { layer: 'ai' } }]));
+  assert.deepEqual((await strokes(w)).map((x) => x.id), ['sk3', 'sk4']);
+  assert.match(ok(await send(w, [{ op: 'stroke.clear', input: { layer: 'ai' } }])).summary, /The AI's layer has no strokes\. Nothing changed\./);
+  ok(await person(w, [{ op: 'stroke.remove', input: { layer: 'me', strokes: ['sk4', 'sk4'] } }]));
+  assert.deepEqual((await strokes(w)).map((x) => x.id), ['sk3']);
+  // 사람이 그린 선 하나는 요청 하나라 되돌리기 한 번에 없어진다
+  ok(await person(w, [meStroke('bk1', [[0, 0], [9, 9]])]));
+  assert.deepEqual((await strokes(w)).map((x) => x.id), ['sk3', 'sk5']);
+  const undone = await new Undos(w.engine).undo(w.human, { requestId: 'undo-stroke', base: await w.latest(), instance: 'p1' });
+  assert.equal(undone.ok, true, JSON.stringify(undone));
+  assert.deepEqual((await strokes(w)).map((x) => x.id), ['sk3']);
+  await w.storage.close();
+});
+
+test('붙은 블록: 블록이 지워지면 선은 블록을 잃은 채 남아 목록에만 보이고, AI 는 자기 선을 다른 블록에 다시 붙인다. 읽기는 층과 블록마다 적는다', async () => {
+  const w = await withSolution();
+  ok(await send(w, [{ op: 'block.add', input: { kind: 'text', text: 'Scratch.' } }]));
+  ok(await send(w, [{ op: 'stroke.add', input: { layer: 'ai', strokes: [{ block: 'bk6', points: [[0, 0], [40, 10]] }, { block: 'bk2', color: '#2f9e44', points: [[-30, 5], [-5, 5]] }] } }]));
+  ok(await person(w, [meStroke('bk6', [[2, 2], [50, 20], [80, 2]])]));
+  ok(await person(w, [meStroke('bk2', [[0, 30], [100, 30]], { mode: 'lines' })]));
+  const text = await read(w);
+  assert.match(text, /Drawings: Points of a stroke are px from the top left of the block it is on \(x to the right, y down\)\. A block is 704 px wide and its x 0 is 48 px from the left edge of the page\./);
+  assert.match(text, /The AI's layer, 2 strokes:\n {2}on bk2: sk2: green drawn line, width 3, 2 points, box \[-30,5,25,0\]\n {2}on bk6: sk1: red drawn line, width 3, 2 points, box \[0,0,40,10\]/);
+  assert.match(text, /The person's layer, 2 strokes \(read it; only the person changes it\):\n {2}on bk2: sk4 \(the person's drawing 2\): blue straight lines, width 4, 2 points, box \[0,30,100,0\]\n {2}on bk6: sk3 \(the person's drawing 1\): blue drawn line/);
+  const removed = ok(await send(w, [{ op: 'block.remove', input: { block: 'bk6' } }]));
+  assert.match(removed.summary, /2 strokes drawn on it \(sk1, sk3\) are kept as lost and not drawn/);
+  assert.equal((await strokes(w)).length, 4, 'nothing is moved or removed by guessing');
+  const after = await read(w);
+  assert.match(after, /Lost \(their block was removed, so they are not drawn\): sk1: red drawn line.* on the AI's layer, was on bk6; sk3 \(the person's drawing 1\): .* on the person's layer, was on bk6/);
+  const json = (await w.reads.readConcept(w.ai, null, null, { forScreen: true }) as any).body;
+  assert.deepEqual(json.strokes.map((x: { id: string; lost: boolean }) => [x.id, x.lost]), [['sk1', true], ['sk2', false], ['sk3', true], ['sk4', false]]);
+  // 다시 붙이기: 점을 주지 않으면 같은 점을 새 블록에서 잰다
+  ok(await send(w, [{ op: 'stroke.attach', input: { layer: 'ai', stroke: 'sk1', block: 'bk1' } }]));
+  assert.deepEqual((await strokes(w)).find((x) => x.id === 'sk1'), { id: 'sk1', layer: 'ai', block: 'bk1', color: '#e03131', width: 3, mode: 'free', closed: false, points: [[0, 0], [40, 10]] });
+  ok(await send(w, [{ op: 'stroke.attach', input: { layer: 'ai', stroke: 'sk1', block: 'bk1', points: [[1, 1], [2, 2]] } }]));
+  assert.deepEqual((await strokes(w)).find((x) => x.id === 'sk1')!.points, [[1, 1], [2, 2]]);
+  assert.match(ok(await send(w, [{ op: 'stroke.attach', input: { layer: 'ai', stroke: 'sk1', block: 'bk1' } }])).summary, /already on bk1\. Nothing changed/);
+  // 범위로 읽기: 선 하나는 모든 점을, 블록은 그 블록의 선을
+  assert.match(await read(w, 'sk4'), /^Stroke on the person's layer, on text bk2 .*\nsk4 \(the person's drawing 2\): blue straight lines, .* color #1971c2, drawn 2026-12-21T09:30:00\.000Z\. Points: \[\[0,30\],\[100,30\]\]$/);
+  assert.match(await read(w, 'sk3'), /^Stroke on the person's layer, lost: its block bk6 was removed, so it is not drawn\./);
+  assert.match(await read(w, 'bk2'), /on bk2: sk2: green .*\n.*\n {2}on bk2: sk4/);
+  // 첨삭의 받아들이기가 블록을 지워도 그 블록의 선은 남는다
+  ok(await send(w, [{ op: 'mark.add', input: { block: 'bk1', kind: 'delete' } }]));
+  ok(await person(w, [{ op: 'mark.accept', input: { mark: 'mk1' } }]));
+  assert.equal((await strokes(w)).find((x) => x.id === 'sk1')!.block, 'bk1');
+  assert.match(await read(w), /sk1: red drawn line.* on the AI's layer, was on bk1/);
+  await w.storage.close();
+});
+
+test('describeSelection: 고른 선은 층과 번호, 붙은 블록과 그 아래를 지나는 블록을 적고, 고른 블록은 화면의 크기를 적는다', async () => {
+  const w = await withSolution();
+  ok(await send(w, [{ op: 'stroke.add', input: { layer: 'ai', strokes: [{ block: 'bk1', points: [[0, 0], [9, 9]] }] } }]));
+  ok(await person(w, [meStroke('bk2', [[5, 5], [30, 80]])]));
+  // AI 의 빈 요청이 사람의 선을 공통에 넣는다(snap 은 AI 의 보기다)
+  ok(await send(w, []));
+  const s = await snap(w);
+  const rev = await w.latest();
+  const items = [{ kind: 'stroke', stroke: 'sk2', over: ['bk2', 'bk3'] }, { kind: 'stroke', stroke: 'sk1' }, { kind: 'block', block: 'bk3', size: [704, 52.4] }, { kind: 'stroke', stroke: 'sk9' }];
+  const out = callExtra('describeSelection', [s, { selection: { format: 'aic.note/selection-1', rev, items }, current: rev }]);
+  assert.match(out.text, /1\. Drawing:\n {3}sk2 \(the person's drawing 1\): blue drawn line, width 4, 2 points, box \[5,5,25,75\], on the person's layer\n {3}It is on text bk2 .*; points are px from the top left of bk2\. Read all its points with scope sk2\n {3}On the screen it also passes over math bk3 .*\n {3}The person drew it to show you something\. It is the person's: do not change or remove it/);
+  assert.match(out.text, /2\. Drawing:\n {3}sk1: red drawn line.*, on the AI's layer\n.*\n {3}You drew it on the AI's layer/);
+  assert.match(out.text, /3\. Block:\n {3}\(bk3\) math: .*\n {3}On the screen it is 704 x 52 px: strokes on it go from x 0 to 704 and y 0 to 52/);
+  assert.match(out.text, /4\. Drawing:\n {3}Stroke sk9, which is gone now/);
+  assert.deepEqual(out.targets.sort(), ['bk3', 'sk1', 'sk2']);
+  assert.deepEqual(out.gone, ['sk9']);
+  for (const bad of [[{ kind: 'stroke' }], [{ kind: 'stroke', stroke: 'sk1', over: 'bk1' }], [{ kind: 'block', block: 'bk1', size: [1] }], [{ kind: 'block', block: 'bk1', size: [-1, 2] }]]) {
+    assert.equal(callExtra('describeSelection', [s, { selection: { format: 'aic.note/selection-1', rev, items: bad } }]).error, 'INVALID_INPUT', JSON.stringify(bad));
+  }
+  await w.storage.close();
+});
+
+test('0.1.0 의 노트: 선 record 가 없는 노트는 그대로 읽히고, 화면 데이터의 strokes 는 빈 목록이다. 검사는 모양이 틀린 선 record 를 막는다', async () => {
+  const w = await withSolution();
+  ok(await send(w, [{ op: 'mark.add', input: { block: 'bk2', kind: 'ink', strokes: [[[0, 0], [1, 1]]] } }]));
+  const json = (await w.reads.readConcept(w.ai, null, null, { forScreen: true }) as any).body;
+  assert.deepEqual(json.strokes, []);
+  assert.doesNotMatch(await read(w), /Drawings:/);
+  const v = callExtra('validate', [{ records: { sk1: { id: 'sk1', type: 'stroke', content: { layer: 'ai', block: 'bk1', color: '#000000', width: 2, mode: 'free', closed: false, points: [[0, 0]], extra: 1 } } } }, ['sk1']]);
+  assert.match(JSON.stringify(v), /bad_stroke.*a stroke does not have extra/);
+  const v2 = callExtra('validate', [{ records: { sk1: { id: 'sk1', type: 'stroke', content: { layer: 'me', block: 'bk9', color: '#000000', width: 2, mode: 'free', closed: false, points: [[0, 0]] } } } }, ['sk1']]);
+  assert.deepEqual(v2, [], 'a stroke whose block is gone is allowed (lost)');
+  await w.storage.close();
 });

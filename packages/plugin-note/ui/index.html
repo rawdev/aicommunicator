@@ -58,6 +58,8 @@
 .note .mk-comment { background: #fff3bf; border-bottom: 2px solid #f59f00; }
 .note .mk-underline { text-decoration: underline wavy #e8590c; text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
 .note svg.mk-ink { position: absolute; pointer-events: none; overflow: visible; }
+/* Drawing layers: strokes the AI and the person drew, attached to blocks */
+.note svg.nd-layer { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
 .note svg.mk-ink polyline { fill: none; stroke: #e8590c; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; opacity: .9; }
 .note .katex .nmk.mk-replace, .note .katex .nmk.mk-delete { color: #c92a2a; background: #ffe3e3; border-radius: 3px; }
 .note .katex .nmk.mk-comment, .note .katex .nmk.mk-underline, .note .katex .nmk.mk-insert, .note .katex .nmk.mk-ink { background: #fff3bf; border-radius: 3px; }
@@ -115,6 +117,9 @@ button.icon.small { width: 22px; height: 22px; }
 button.icon.small svg { width: 14px; height: 14px; }
 #page { flex: 1; overflow: auto; position: relative; padding: 28px 24px 120px; box-sizing: border-box; }
 #sheet { margin: 0 auto; }
+/* A frame narrower than the page (a phone, a tablet held upright): the 800px page keeps its layout and is shown smaller to fit the width. main.js sets the scale and pulls in the space the scaled page no longer takes. */
+#page.fit { padding-left: 8px; padding-right: 8px; }
+#page.fit #sheet { margin: 0; transform-origin: 0 0; }
 #empty { text-align: center; color: #59636e; margin: 40px 0 0; }
 #note .nb { cursor: default; }
 #note .nb.changed { animation: changed 2.4s ease-out; }
@@ -141,14 +146,22 @@ button.icon.small svg { width: 14px; height: 14px; }
 #talkCount { font-size: 12px; color: var(--muted); max-width: 120px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #talkSaid { flex: 1; min-width: 0; font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; }
 button.send { font: inherit; padding: 5px 12px; border-radius: 6px; border: 0; background: var(--accent); color: #fff; cursor: pointer; }
-#menu { position: fixed; z-index: 30; min-width: 250px; padding: 6px; background: var(--bar); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); display: flex; flex-direction: column; }
-#menu[hidden] { display: none; }
-#menu button { text-align: left; font: inherit; padding: 6px 10px; border: 0; border-radius: 5px; background: none; color: inherit; cursor: pointer; }
-#menu button:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 8%, transparent); }
-#menu button:disabled { opacity: .5; cursor: default; }
-#menu .m-check { display: flex; align-items: center; gap: 6px; padding: 6px 10px; }
-#menu .m-note { margin: 4px 10px; color: var(--muted); font-size: 12px; }
-#menu .m-head { margin: 8px 10px 2px; color: var(--muted); font-size: 12px; }
+#menu, #layers { position: fixed; z-index: 30; min-width: 250px; padding: 6px; background: var(--bar); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); display: flex; flex-direction: column; }
+#menu[hidden], #layers[hidden] { display: none; }
+#menu button, #layers button { text-align: left; font: inherit; padding: 6px 10px; border: 0; border-radius: 5px; background: none; color: inherit; cursor: pointer; }
+#menu button:hover:not(:disabled), #layers button:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 8%, transparent); }
+#menu button:disabled, #layers button:disabled { opacity: .5; cursor: default; }
+#menu .m-check, #layers .m-check { display: flex; align-items: center; gap: 6px; padding: 6px 10px; }
+#menu .m-note, #layers .m-note { margin: 4px 10px; color: var(--muted); font-size: 12px; max-width: 260px; }
+#menu .m-head, #layers .m-head { margin: 8px 10px 2px; color: var(--muted); font-size: 12px; }
+#layers button.warn { color: #b42318; }
+/* Drawing layers on the note. A stroke is picked by its wide transparent line. While the pen is on, the pen's layer takes every press and the page does not scroll or zoom under the finger. */
+#note .nd-hit { pointer-events: stroke; cursor: pointer; }
+#note circle.nd-hit { pointer-events: fill; }
+#note .nd-stroke.picked-part .nd-halo { stroke: var(--pick); stroke-opacity: .7; }
+#note .nd-stroke.picked-part .nd-line { filter: drop-shadow(0 0 2px var(--pick)); }
+#note .nd-stroke.ai-show .nd-halo { stroke: var(--ai); stroke-opacity: .8; }
+.mp-layer[data-on="true"] { touch-action: none; }
 #help { position: fixed; z-index: 30; right: 10px; top: 46px; width: min(460px, calc(100vw - 20px)); max-height: calc(100vh - 60px); overflow: auto; padding: 4px 16px 10px; box-sizing: border-box; background: var(--bar); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
 #help[hidden] { display: none; }
 #help h2 { font-size: 15px; margin: 12px 0 6px; }
@@ -169,6 +182,7 @@ button.send { font: inherit; padding: 5px 12px; border-radius: 6px; border: 0; b
   <span id="status" role="status"></span>
   <span id="tools"></span>
   <button type="button" id="marksBtn" class="icon" aria-pressed="true" title="Hide corrections" aria-label="Hide corrections" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 4h13v9.5h-7L6 16.5v-3H3.5z"/><path d="M7 8.8l2 2 4-4"/></svg></button>
+  <button type="button" id="layersBtn" class="icon" aria-haspopup="true" aria-expanded="false" title="Drawing layers" aria-label="Drawing layers" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3 2.5 7 10 11l7.5-4z"/><path d="M2.5 10.5 10 14.5l7.5-4M2.5 14 10 18l7.5-4"/></svg></button>
   <button type="button" id="saveBtn" class="icon" aria-haspopup="true" aria-expanded="false" title="Save as an HTML page or a PNG picture" aria-label="Save"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v9M6.5 8.5 10 12l3.5-3.5M4 14v3h12v-3"/></svg></button>
   <button type="button" id="helpBtn" class="icon" aria-pressed="false" title="How to use this screen" aria-label="Help"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M7.8 8a2.3 2.3 0 1 1 3.2 2.1c-.6.3-1 .8-1 1.5v.6M10 14.6v.1"/></svg></button>
 </header>
@@ -177,16 +191,18 @@ button.send { font: inherit; padding: 5px 12px; border-radius: 6px; border: 0; b
     <article id="note" class="note"></article>
     <aside id="margin" class="margin" aria-label="Corrections in the margin"></aside>
     <div id="overlay"></div>
-    <div id="talk" role="group" aria-label="Tell the AI about what you selected" hidden>
-      <span id="talkCount"></span>
-      <input id="talkSaid" type="text" autocomplete="off" placeholder="What should change here?" aria-label="Your words to the AI">
-      <button type="button" id="talkSend" class="send">Send</button>
-      <button type="button" id="talkClear" class="icon small" title="Clear the selection (Esc)" aria-label="Clear the selection"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5 5 15"/></svg></button>
-    </div>
+  </div>
+  <div id="talk" role="group" aria-label="Tell the AI about what you selected" hidden>
+    <span id="talkCount"></span>
+    <input id="talkSaid" type="text" autocomplete="off" placeholder="What should change here?" aria-label="Your words to the AI">
+    <button type="button" id="talkSend" class="send">Send</button>
+    <button type="button" id="talkDelete" class="icon small" title="Delete my selected drawings" aria-label="Delete my selected drawings" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M8 6V4h4v2M6 6l1 10h6l1-10"/></svg></button>
+    <button type="button" id="talkClear" class="icon small" title="Clear the selection (Esc)" aria-label="Clear the selection"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5 5 15"/></svg></button>
   </div>
   <p id="empty" hidden></p>
 </div>
 <div id="menu" role="menu" hidden></div>
+<div id="layers" role="menu" aria-label="Drawing layers" hidden></div>
 <div id="help" role="dialog" aria-label="How to use this screen" hidden></div>
 <div id="toast" role="status" hidden></div>
 <p id="problem" role="alert" hidden></p>
@@ -431,25 +447,6 @@ button.send { font: inherit; padding: 5px 12px; border-radius: 6px; border: 0; b
     if (tag === "TEXTAREA" || tag === "SELECT") return true;
     return tag === "INPUT" && !/^(range|checkbox|radio|button|color)$/i.test(String(t2.type ?? ""));
   }
-  function mpViewStateStorage(call2, key) {
-    let loaded = null;
-    let whole = {};
-    const load = () => {
-      loaded = loaded ?? Promise.resolve().then(() => call2("readViewState")).then((r) => {
-        whole = r && r.value && typeof r.value === "object" && !Array.isArray(r.value) ? r.value : {};
-        return whole;
-      }, () => whole);
-      return loaded;
-    };
-    return {
-      get: () => load().then((w) => Object.prototype.hasOwnProperty.call(w, key) ? w[key] : null),
-      set: (value) => load().then(() => {
-        whole = { ...whole, [key]: value };
-        return call2("saveViewState", { value: whole });
-      }).catch(() => {
-      })
-    };
-  }
   var MP_CSS = [
     ".mp-layer { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; z-index: 2; pointer-events: none; }",
     '.mp-layer[data-on="true"] { pointer-events: all; cursor: crosshair; }',
@@ -584,7 +581,7 @@ button.send { font: inherit; padding: 5px 12px; border-radius: 6px; border: 0; b
       return Array.isArray(c) && Number.isFinite(c[0]) && Number.isFinite(c[1]) ? [c[0], c[1]] : null;
     }
     const ptsText = (scr) => scr.map((p) => `${mpRound(p[0], 1)},${mpRound(p[1], 1)}`).join(" ");
-    function strokeEls(points, closed, color, px, extra = {}) {
+    function strokeEls2(points, closed, color, px, extra = {}) {
       const scr = points.map(screenOf);
       const halo = mpContrast(color);
       if (scr.length === 1) {
@@ -613,13 +610,13 @@ button.send { font: inherit; padding: 5px 12px; border-radius: 6px; border: 0; b
       const k = scaleNow();
       list.forEach((m, i) => {
         const g = svg("g", { "data-mark": i + 1 });
-        for (const n of strokeEls(m.points, m.closed, m.color, Math.max(1, m.width * k))) g.append(n);
+        for (const n of strokeEls2(m.points, m.closed, m.color, Math.max(1, m.width * k))) g.append(n);
         g.append(badge2(i + 1, screenOf(m.points[0]), m.color));
         out.push(g);
       });
       if (draft) {
         const g = svg("g", { "data-mark-draft": draft.kind });
-        for (const n of strokeEls(draft.content, false, prefs.color, prefs.width)) g.append(n);
+        for (const n of strokeEls2(draft.content, false, prefs.color, prefs.width)) g.append(n);
         if (draft.kind === "polyline" && hover) {
           const a = screenOf(draft.content[draft.content.length - 1]);
           const b = screenOf(hover);
@@ -1094,8 +1091,18 @@ button.send { font: inherit; padding: 5px 12px; border-radius: 6px; border: 0; b
     markText: 5e3,
     comment: 2e3,
     strokes: 20,
-    strokePoints: 200
+    strokePoints: 200,
+    // 그림 층의 선(stroke record, 0.2.0). 노트 하나의 선, 선 하나의 점, 모든 선의 점, 조작 하나가 더하는 선
+    drawStrokes: 1e3,
+    drawPoints: 500,
+    drawPointsAll: 5e4,
+    drawPerStep: 100
   };
+  var noteIdNumber = (id) => Number(String(id).replace(/\D/g, "")) || 0;
+  function noteStrokeNumbers(strokes) {
+    const mine = (strokes || []).filter((s) => s && s.layer === "me").sort((a, b) => noteIdNumber(a.id) - noteIdNumber(b.id) || (a.id < b.id ? -1 : 1));
+    return new Map(mine.map((s, i) => [s.id, i + 1]));
+  }
   function noteCellText(v) {
     if (v === null || v === void 0) return "";
     if (typeof v === "boolean") return v ? "true" : "false";
@@ -1112,6 +1119,117 @@ button.send { font: inherit; padding: 5px 12px; border-radius: 6px; border: 0; b
   }
   function noteTcTable(columns) {
     return { columns: (columns || []).map((c) => ({ key: c.name, name: c.name, type: NOTE_COLUMN_TYPES.includes(c.type) ? c.type : "text", ...c.unit ? { unit: c.unit } : {} })) };
+  }
+
+  // screen/strokes.js
+  var NS = "http://www.w3.org/2000/svg";
+  var LAYERS = ["ai", "me"];
+  var r1 = (v) => Math.round(v * 10) / 10 || 0;
+  var blockEls = (noteEl2) => [...noteEl2.children].filter((e) => e.dataset && e.dataset.block);
+  function blockBox(be) {
+    return { id: be.dataset.block, x: be.offsetLeft, y: be.offsetTop, w: be.offsetWidth, h: be.offsetHeight };
+  }
+  function blockUnder(noteEl2, [x, y]) {
+    let best = null;
+    let bestD = Infinity;
+    for (const be of blockEls(noteEl2)) {
+      const b = blockBox(be);
+      const dy = y < b.y ? b.y - y : y > b.y + b.h ? y - (b.y + b.h) : 0;
+      const dx = x < b.x ? b.x - x : x > b.x + b.w ? x - (b.x + b.w) : 0;
+      const d = dy * 1e4 + dx;
+      if (d < bestD) {
+        bestD = d;
+        best = b;
+      }
+    }
+    return best;
+  }
+  function blocksOver(noteEl2, box) {
+    const out = [];
+    for (const be of blockEls(noteEl2)) {
+      const b = blockBox(be);
+      if (b.x <= box.x1 && b.x + b.w >= box.x0 && b.y <= box.y1 && b.y + b.h >= box.y0) out.push(b.id);
+    }
+    return out.slice(0, 20);
+  }
+  function strokeBox(noteEl2, st) {
+    const be = blockEls(noteEl2).find((e) => e.dataset.block === st.block);
+    if (!be || !Array.isArray(st.points) || !st.points.length) return null;
+    const b = blockBox(be);
+    const xs = st.points.map((p) => p[0] + b.x);
+    const ys = st.points.map((p) => p[1] + b.y);
+    return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+  }
+  function svgEl(tag, attrs) {
+    const n = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) if (v !== null && v !== void 0) n.setAttribute(k, String(v));
+    return n;
+  }
+  function drawStrokes(noteEl2, strokes, opts = {}) {
+    for (const old of noteEl2.querySelectorAll(":scope > svg.nd-layer")) old.remove();
+    const at = /* @__PURE__ */ new Map();
+    const show = opts.show ?? { ai: true, me: true };
+    const list = (strokes ?? []).filter((s) => s && !s.lost && show[s.layer] !== false && Array.isArray(s.points) && s.points.length);
+    if (!list.length) return at;
+    const numbers = noteStrokeNumbers(strokes);
+    const boxes = new Map(blockEls(noteEl2).map((be) => [be.dataset.block, blockBox(be)]));
+    const layer = svgEl("svg", { class: "nd-layer", width: noteEl2.offsetWidth, height: noteEl2.offsetHeight, "aria-hidden": "true" });
+    for (const name of LAYERS) {
+      for (const st of list.filter((s) => s.layer === name)) {
+        const b = boxes.get(st.block);
+        if (!b) continue;
+        const pts = st.points.map((p) => [r1(p[0] + b.x), r1(p[1] + b.y)]);
+        const text = pts.map((p) => `${p[0]},${p[1]}`).join(" ");
+        const g = svgEl("g", { class: `nd-stroke nd-${st.layer}`, "data-stroke": st.id, "data-layer": st.layer });
+        const halo = mpContrast(st.color);
+        const width = Number(st.width) || 3;
+        if (pts.length === 1) {
+          g.append(svgEl("circle", { class: "nd-line", cx: pts[0][0], cy: pts[0][1], r: r1(Math.max(2, width / 2 + 1)), fill: st.color, stroke: halo, "stroke-width": 1, "stroke-opacity": 0.7 }));
+        } else {
+          const tag = st.closed ? "polygon" : "polyline";
+          const base = { points: text, fill: "none", "stroke-linecap": "round", "stroke-linejoin": "round" };
+          g.append(svgEl(tag, { ...base, class: "nd-halo", stroke: halo, "stroke-opacity": 0.55, "stroke-width": r1(width + 2) }));
+          g.append(svgEl(tag, { ...base, class: "nd-line", stroke: st.color, "stroke-width": r1(width) }));
+        }
+        if (opts.hit) g.append(svgEl(pts.length === 1 ? "circle" : st.closed ? "polygon" : "polyline", pts.length === 1 ? { class: "nd-hit", cx: pts[0][0], cy: pts[0][1], r: r1(Math.max(8, width)), fill: "transparent" } : { class: "nd-hit", points: text, fill: "none", stroke: "transparent", "stroke-width": r1(Math.max(14, width + 10)), "stroke-linecap": "round", "stroke-linejoin": "round" }));
+        const n = numbers.get(st.id);
+        if (opts.badges && n) {
+          const cx = r1(pts[0][0] - 11);
+          const cy = r1(pts[0][1] - 11);
+          const badge2 = svgEl("g", { class: "nd-badge" });
+          badge2.append(svgEl("circle", { cx, cy, r: 8, fill: st.color, stroke: mpContrast(st.color), "stroke-width": 1.5 }));
+          const label = svgEl("text", { x: cx, y: cy, "text-anchor": "middle", "dominant-baseline": "central", "font-size": 11, "font-weight": 700, "font-family": "system-ui, sans-serif", fill: mpContrast(st.color) });
+          label.textContent = String(n);
+          badge2.append(label);
+          g.append(badge2);
+        }
+        layer.append(g);
+        at.set(st.id, g);
+      }
+    }
+    noteEl2.append(layer);
+    return at;
+  }
+
+  // screen/view.js
+  function viewStore(call2) {
+    let loaded = null;
+    let whole = {};
+    const load = () => {
+      loaded = loaded ?? Promise.resolve().then(() => call2("readViewState")).then((r) => {
+        whole = r && r.value && typeof r.value === "object" && !Array.isArray(r.value) ? r.value : {};
+        return whole;
+      }, () => whole);
+      return loaded;
+    };
+    return (key) => ({
+      get: () => load().then((w) => Object.prototype.hasOwnProperty.call(w, key) ? w[key] : null),
+      set: (value) => load().then(() => {
+        whole = { ...whole, [key]: value };
+        return call2("saveViewState", { value: whole });
+      }).catch(() => {
+      })
+    });
   }
 
   // ../plugin-table/src/chart.js
@@ -2119,6 +2237,8 @@ button.send { font: inherit; padding: 5px 12px; border-radius: 6px; border: 0; b
     "HTML page (.html), opens on its own": "HTML 페이지 (.html), 혼자 열립니다",
     "PNG picture (.png)": "PNG 그림 (.png)",
     "Include corrections": "첨삭 넣기",
+    "Include drawings": "그림 넣기",
+    "The drawings of the layers shown on the screen": "화면에 보이는 층의 그림",
     "Saved before ({n})": "앞서 저장한 파일 ({n})",
     "Save {name} to the work folder again": "{name} 을 작업 폴더에 다시 저장",
     "Making the HTML page": "HTML 페이지를 만드는 중",
@@ -2132,6 +2252,28 @@ button.send { font: inherit; padding: 5px 12px; border-radius: 6px; border: 0; b
     "Could not make the picture": "그림을 만들지 못했습니다",
     "The change was not saved": "변경이 저장되지 않았습니다",
     "Link to {href}. Links do not open on this screen.": "{href} 로 가는 링크입니다. 이 화면에서는 링크를 열지 않습니다.",
+    // 그림 층과 펜
+    "Drawing layers": "그림 층",
+    "Drawings by the AI ({n})": "AI 의 그림 ({n})",
+    "My drawings ({n})": "내 그림 ({n})",
+    "1 drawing lost its block, because the block was removed. It is not shown.": "그림 1개는 붙어 있던 블록이 지워져서 보이지 않습니다.",
+    "{n} drawings lost their block, because the block was removed. They are not shown.": "그림 {n}개는 붙어 있던 블록이 지워져서 보이지 않습니다.",
+    "Delete my drawings that lost their block ({n})": "블록을 잃은 내 그림 지우기 ({n})",
+    "Press again to delete all {n} of my drawings": "한 번 더 누르면 내 그림 {n}개를 모두 지웁니다",
+    "Delete all my drawings": "내 그림 모두 지우기",
+    "Your drawings are saved in the note. The AI reads them but does not change them.": "내 그림은 노트에 저장됩니다. AI 는 읽기만 하고 바꾸지 않습니다.",
+    "My drawing {n}": "내 그림 {n}",
+    "Drawing by the AI": "AI 의 그림",
+    "Delete my selected drawing": "고른 내 그림 지우기",
+    "Delete my {n} selected drawings": "고른 내 그림 {n}개 지우기",
+    "Deleted 1 drawing": "그림 1개를 지웠습니다",
+    "Deleted {n} drawings": "그림 {n}개를 지웠습니다",
+    "Pen": "펜",
+    "Pen: draw on the note. Each line you draw is saved in your layer": "펜: 노트 위에 그립니다. 그린 선은 하나씩 내 층에 저장됩니다",
+    "Esc ends drawing. Each line is saved in your layer; Ctrl+Z takes it back.": "Esc 로 그리기를 마칩니다. 선은 하나씩 내 층에 저장되고 Ctrl+Z 로 되돌립니다.",
+    "Each line you draw is saved in your layer of the note. Select a line to send it to the AI or to delete it. The layers button hides or clears your layer.": "그린 선은 하나씩 노트의 내 층에 저장됩니다. 선을 고르면 AI 에게 보내거나 지울 수 있습니다. 층 버튼으로 내 층을 감추거나 비웁니다.",
+    "Drawings can be saved while this screen is open for your work": "이 화면이 작업 화면으로 열려 있을 때 그림을 저장할 수 있습니다",
+    "There is nothing on the note to draw on yet": "노트가 비어 있어 아직 그릴 수 없습니다",
     // 도움말
     "Read, select, then tell the AI": "읽고, 고르고, AI 에게 말하기",
     "The AI writes this note and corrects it. You do not edit it yourself: you accept or dismiss each correction, and you tell the AI what to change.": "AI 가 이 노트를 쓰고 첨삭합니다. 직접 고치지는 않습니다. 첨삭마다 받아들이거나 버리고, 바꿀 것을 AI 에게 말합니다.",
@@ -2141,11 +2283,12 @@ button.send { font: inherit; padding: 5px 12px; border-radius: 6px; border: 0; b
     "Click a table cell; click it again for its row. Click a row number or a column name for the whole row or column.": "표의 칸을 누릅니다. 한 번 더 누르면 그 행을 고릅니다. 행 번호나 열 이름을 누르면 행이나 열 전체를 고릅니다.",
     "Click a bar, point or slice of a chart to select that value.": "차트의 막대, 점, 조각을 누르면 그 값을 고릅니다.",
     "Ctrl-click (Cmd-click on a Mac) adds or removes, and Shift-click selects the blocks in between.": "Ctrl(맥은 Cmd)을 누른 채 누르면 더하거나 빼고, Shift 를 누른 채 누르면 사이의 블록을 고릅니다.",
-    "Use the pen to draw on the note and show the AI what you mean.": "펜으로 노트 위에 그려서 AI 에게 뜻을 보일 수 있습니다.",
+    "Use the pen to draw on the note with a finger, a stylus or the mouse. Each line is saved in your layer; select it to send it to the AI, and press Delete to remove it.": "펜 버튼을 누르고 손가락, 터치펜, 마우스로 노트 위에 그립니다. 선은 하나씩 내 층에 저장됩니다. 선을 고르면 AI 에게 보낼 수 있고, Delete 를 누르면 지웁니다.",
     "Write what should change in the box next to the selection and press Enter or Send. Esc clears the selection.": "고른 곳 옆 칸에 바꿀 것을 적고 Enter 나 보내기를 누릅니다. Esc 는 고른 것을 풉니다.",
     "Corrections": "첨삭",
     "The AI marks corrections in color on the note and as numbered cards in the margin. Accept applies a replace, insert or delete to the note; Dismiss closes it. A correction that lost its place can only be dismissed.": "AI 의 첨삭은 노트 위에 색으로, 여백에 번호가 붙은 카드로 보입니다. 받아들이면 바꾸기, 넣기, 지우기가 노트에 들어가고, 버리면 닫힙니다. 가리키던 곳을 찾지 못하는 첨삭은 버리기만 할 수 있습니다.",
-    "Save the note as an HTML page that opens on its own (it also fits in another page) or as a PNG picture, with or without the corrections.": "노트를 혼자 열리는 HTML 페이지(다른 페이지 안에도 넣을 수 있습니다)나 PNG 그림으로, 첨삭을 넣거나 빼고 저장합니다."
+    "Save the note as an HTML page that opens on its own (it also fits in another page) or as a PNG picture, with or without the corrections and drawings.": "노트를 혼자 열리는 HTML 페이지(다른 페이지 안에도 넣을 수 있습니다)나 PNG 그림으로, 첨삭과 그림을 넣거나 빼고 저장합니다.",
+    "The note has two drawing layers: the AI draws arrows and circles on its layer, and what you draw with the pen goes to your layer. The layers button shows or hides each layer and clears yours.": "노트에는 그림 층이 둘 있습니다. AI 는 자기 층에 화살표와 동그라미를 그리고, 펜으로 그린 것은 내 층에 들어갑니다. 층 버튼으로 층마다 보이거나 감추고, 내 층을 비웁니다."
   };
   var warned = /* @__PURE__ */ new Set();
   function t(text, vars) {
@@ -2280,6 +2423,7 @@ button.send { font: inherit; padding: 5px 12px; border-radius: 6px; border: 0; b
   }
   function boxOf(els, base) {
     const b = base.getBoundingClientRect();
+    const k = base.offsetWidth ? b.width / base.offsetWidth || 1 : 1;
     let x0 = Infinity;
     let y0 = Infinity;
     let x1 = -Infinity;
@@ -2294,7 +2438,7 @@ button.send { font: inherit; padding: 5px 12px; border-radius: 6px; border: 0; b
         y1 = Math.max(y1, r.bottom);
       }
     }
-    return x0 === Infinity ? null : { x: x0 - b.left, y: y0 - b.top, w: x1 - x0, h: y1 - y0 };
+    return x0 === Infinity ? null : { x: (x0 - b.left) / k, y: (y0 - b.top) / k, w: (x1 - x0) / k, h: (y1 - y0) / k };
   }
   function drawInk(noteEl2, marks, at) {
     for (const old of noteEl2.querySelectorAll("svg.mk-ink")) old.remove();
@@ -2538,7 +2682,7 @@ ${css.join("\n")}
   });
 
   // screen/note.css
-  var note_default = '/* The note page and its corrections. The screen uses all of it, and saved HTML and PNG files carry it as it is. The note is always a light page. */\n.sheet { position: relative; width: 800px; margin: 0 auto; }\n.sheet.with-margin { width: 1080px; }\n.note {\n  position: relative; box-sizing: border-box; width: 800px; min-height: 200px; padding: 40px 48px 56px; background: #ffffff;\n  color: #1f2328; font: 16px/1.65 -apple-system, "Segoe UI", "Noto Sans", "Noto Sans KR", "Malgun Gothic", Helvetica, Arial, sans-serif;\n  box-shadow: 0 1px 3px rgba(31, 35, 40, .12), 0 8px 24px rgba(31, 35, 40, .08); border-radius: 4px; word-wrap: break-word;\n}\n.sheet.export .note { box-shadow: none; border: 1px solid #d8dee4; }\n.note .nt-title { font-size: 30px; line-height: 1.25; margin: 0 0 20px; font-weight: 700; }\n.note .nb { position: relative; margin: 0 0 14px; }\n.note h1.nb { font-size: 26px; line-height: 1.3; margin: 26px 0 12px; font-weight: 700; }\n.note h2.nb { font-size: 21px; line-height: 1.3; margin: 22px 0 10px; font-weight: 650; }\n.note h3.nb { font-size: 18px; line-height: 1.35; margin: 18px 0 8px; font-weight: 650; }\n.note .nb:first-child { margin-top: 0; }\n.note p.nb { margin: 0 0 12px; }\n.note code { font: .88em/1.5 ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; background: #f3f5f7; border-radius: 4px; padding: .1em .35em; }\n.note .link { color: #0b5fbd; text-decoration: underline; text-underline-offset: 2px; }\n.note .m.err { color: #b42318; }\n.note .nb-math .mb { overflow-x: auto; overflow-y: hidden; text-align: center; padding: 4px 0; }\n.note .nb-math.err .mb { text-align: left; border: 1px dashed #b42318; border-radius: 6px; padding: 8px 12px; color: #b42318; }\n.note .nb-math.err pre { margin: 4px 0 0; color: #1f2328; font: 13px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; }\n.note .err-msg { font-size: 13px; color: #b42318; }\n.note .cap { font-size: 13.5px; color: #59636e; text-align: center; margin-top: 6px; }\n.note .tw { overflow-x: auto; }\n.note table { border-collapse: collapse; margin: 0 auto; font-size: 14.5px; }\n.note th, .note td { border: 1px solid #d0d7de; padding: 5px 12px; position: relative; }\n.note thead th { background: #f3f5f7; font-weight: 600; }\n.note td.num, .note th.num { text-align: right; font-variant-numeric: tabular-nums; }\n.note th.rn { background: #f8f9fa; color: #8c959f; font-weight: 400; font-size: 12px; padding: 5px 7px; text-align: right; }\n.note .unit { color: #59636e; font-weight: 400; }\n.note .nb-chart .cw { text-align: center; }\n.note .nb-chart svg { max-width: 100%; height: auto; }\n.note .nb-image { margin: 0 0 14px; text-align: center; }\n.note .nb-image img { max-width: 100%; height: auto; border-radius: 3px; }\n.note .pic-note { display: inline-block; border: 1px dashed #d0d7de; border-radius: 6px; padding: 10px 14px; color: #59636e; font-size: 14px; }\n.note .nb-divider hr { border: 0; height: 1px; background: #d0d7de; margin: 22px 0; }\n\n/* Corrections on the page */\n.note .mk-n { display: inline-block; min-width: 16px; height: 16px; margin: 0 1px 0 2px; padding: 0 3px; box-sizing: border-box; border-radius: 8px; background: #d9480f; color: #fff; font: 600 10.5px/16px system-ui, sans-serif; text-align: center; vertical-align: super; cursor: pointer; }\n.note .mk-replace, .note .mk-delete { color: #c92a2a; text-decoration: line-through; text-decoration-color: #c92a2a; text-decoration-thickness: 2px; }\n.note .mk-new { color: #1b7f3b; background: #e6f6ea; text-decoration: none; border-radius: 3px; padding: 0 2px; margin-left: 2px; }\n.note .mk-comment { background: #fff3bf; border-bottom: 2px solid #f59f00; }\n.note .mk-underline { text-decoration: underline wavy #e8590c; text-decoration-thickness: 1.5px; text-underline-offset: 3px; }\n.note svg.mk-ink { position: absolute; pointer-events: none; overflow: visible; }\n.note svg.mk-ink polyline { fill: none; stroke: #e8590c; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; opacity: .9; }\n.note .katex .nmk.mk-replace, .note .katex .nmk.mk-delete { color: #c92a2a; background: #ffe3e3; border-radius: 3px; }\n.note .katex .nmk.mk-comment, .note .katex .nmk.mk-underline, .note .katex .nmk.mk-insert, .note .katex .nmk.mk-ink { background: #fff3bf; border-radius: 3px; }\n.note .nmk-whole .mb { outline: 2px solid #f59f00; outline-offset: 2px; border-radius: 4px; }\n.note .nb-math .mk-ns { position: absolute; right: 0; top: 4px; }\n.note td.mk-replace, .note td.mk-delete { text-decoration: none; }\n.note td.mk-replace, .note td.mk-delete, .note tr.mk-delete > td { color: #c92a2a; background: #fff5f5; }\n.note td.mk-delete, .note tr.mk-delete > td { text-decoration: line-through; }\n.note td.mk-comment, .note tr.mk-comment > td, .note td.mk-underline, .note td.mk-ink, .note tr.mk-underline > td, .note tr.mk-ink > td { background: #fff9db; }\n.note td .mk-new { display: block; margin: 2px 0 0; }\n.note .nb-chart .mk { stroke: #d9480f; stroke-width: 3px; }\n.note .mk-block { border-radius: 4px; }\n.note .mk-block.mk-delete { background: #fff5f5; outline: 2px solid #ffa8a8; outline-offset: 4px; }\n.note .mk-block.mk-replace { outline: 2px solid #ffa8a8; outline-offset: 4px; }\n.note .mk-block.mk-comment, .note .mk-block.mk-underline, .note .mk-block.mk-ink, .note .mk-block.mk-insert { outline: 2px solid #ffd43b; outline-offset: 4px; }\n.note .mk-block > .mk-n { position: absolute; left: -30px; top: 2px; }\n.note .mk-preview { margin: -6px 0 16px; padding: 6px 10px; border-left: 3px solid #2f9e44; background: #ebfbee; border-radius: 0 4px 4px 0; }\n.note .mk-preview .mk-new { background: none; margin: 0; }\n\n/* Cards in the margin */\n.margin { position: absolute; left: 820px; top: 0; width: 260px; }\n.margin .card {\n  position: absolute; left: 0; width: 260px; box-sizing: border-box; padding: 8px 10px; background: #ffffff; border: 1px solid #d8dee4; border-left: 4px solid #f59f00;\n  border-radius: 6px; font: 13px/1.45 -apple-system, "Segoe UI", "Noto Sans", "Noto Sans KR", "Malgun Gothic", sans-serif; color: #1f2328; box-shadow: 0 1px 2px rgba(31, 35, 40, .08);\n}\n.margin .card.k-replace, .margin .card.k-delete { border-left-color: #e03131; }\n.margin .card.k-insert { border-left-color: #2f9e44; }\n.margin .card.lost { border-left-color: #868e96; background: #f8f9fa; }\n.margin .cd-head { display: flex; align-items: center; gap: 6px; font-weight: 600; margin-bottom: 3px; }\n.margin .cd-n { display: inline-block; min-width: 18px; height: 18px; border-radius: 9px; background: #d9480f; color: #fff; text-align: center; font-size: 11px; line-height: 18px; padding: 0 4px; box-sizing: border-box; }\n.margin .cd-kind { color: #59636e; font-size: 12px; text-transform: uppercase; letter-spacing: .03em; }\n.margin .cd-state { margin-left: auto; font-size: 12px; color: #59636e; }\n.margin .cd-where { color: #59636e; font-size: 12px; }\n.margin .cd-quote { color: #59636e; overflow-wrap: anywhere; }\n.margin .cd-quote.old { color: #c92a2a; text-decoration: line-through; }\n.margin .cd-new { color: #1b7f3b; overflow-wrap: anywhere; }\n.margin .cd-new::before { content: "\\2192\\00a0"; color: #59636e; }\n.margin .cd-comment { margin-top: 3px; overflow-wrap: anywhere; }\n.margin .cd-lost { margin-top: 3px; color: #868e96; font-style: italic; }\n';
+  var note_default = '/* The note page and its corrections. The screen uses all of it, and saved HTML and PNG files carry it as it is. The note is always a light page. */\n.sheet { position: relative; width: 800px; margin: 0 auto; }\n.sheet.with-margin { width: 1080px; }\n.note {\n  position: relative; box-sizing: border-box; width: 800px; min-height: 200px; padding: 40px 48px 56px; background: #ffffff;\n  color: #1f2328; font: 16px/1.65 -apple-system, "Segoe UI", "Noto Sans", "Noto Sans KR", "Malgun Gothic", Helvetica, Arial, sans-serif;\n  box-shadow: 0 1px 3px rgba(31, 35, 40, .12), 0 8px 24px rgba(31, 35, 40, .08); border-radius: 4px; word-wrap: break-word;\n}\n.sheet.export .note { box-shadow: none; border: 1px solid #d8dee4; }\n.note .nt-title { font-size: 30px; line-height: 1.25; margin: 0 0 20px; font-weight: 700; }\n.note .nb { position: relative; margin: 0 0 14px; }\n.note h1.nb { font-size: 26px; line-height: 1.3; margin: 26px 0 12px; font-weight: 700; }\n.note h2.nb { font-size: 21px; line-height: 1.3; margin: 22px 0 10px; font-weight: 650; }\n.note h3.nb { font-size: 18px; line-height: 1.35; margin: 18px 0 8px; font-weight: 650; }\n.note .nb:first-child { margin-top: 0; }\n.note p.nb { margin: 0 0 12px; }\n.note code { font: .88em/1.5 ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; background: #f3f5f7; border-radius: 4px; padding: .1em .35em; }\n.note .link { color: #0b5fbd; text-decoration: underline; text-underline-offset: 2px; }\n.note .m.err { color: #b42318; }\n.note .nb-math .mb { overflow-x: auto; overflow-y: hidden; text-align: center; padding: 4px 0; }\n.note .nb-math.err .mb { text-align: left; border: 1px dashed #b42318; border-radius: 6px; padding: 8px 12px; color: #b42318; }\n.note .nb-math.err pre { margin: 4px 0 0; color: #1f2328; font: 13px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; }\n.note .err-msg { font-size: 13px; color: #b42318; }\n.note .cap { font-size: 13.5px; color: #59636e; text-align: center; margin-top: 6px; }\n.note .tw { overflow-x: auto; }\n.note table { border-collapse: collapse; margin: 0 auto; font-size: 14.5px; }\n.note th, .note td { border: 1px solid #d0d7de; padding: 5px 12px; position: relative; }\n.note thead th { background: #f3f5f7; font-weight: 600; }\n.note td.num, .note th.num { text-align: right; font-variant-numeric: tabular-nums; }\n.note th.rn { background: #f8f9fa; color: #8c959f; font-weight: 400; font-size: 12px; padding: 5px 7px; text-align: right; }\n.note .unit { color: #59636e; font-weight: 400; }\n.note .nb-chart .cw { text-align: center; }\n.note .nb-chart svg { max-width: 100%; height: auto; }\n.note .nb-image { margin: 0 0 14px; text-align: center; }\n.note .nb-image img { max-width: 100%; height: auto; border-radius: 3px; }\n.note .pic-note { display: inline-block; border: 1px dashed #d0d7de; border-radius: 6px; padding: 10px 14px; color: #59636e; font-size: 14px; }\n.note .nb-divider hr { border: 0; height: 1px; background: #d0d7de; margin: 22px 0; }\n\n/* Corrections on the page */\n.note .mk-n { display: inline-block; min-width: 16px; height: 16px; margin: 0 1px 0 2px; padding: 0 3px; box-sizing: border-box; border-radius: 8px; background: #d9480f; color: #fff; font: 600 10.5px/16px system-ui, sans-serif; text-align: center; vertical-align: super; cursor: pointer; }\n.note .mk-replace, .note .mk-delete { color: #c92a2a; text-decoration: line-through; text-decoration-color: #c92a2a; text-decoration-thickness: 2px; }\n.note .mk-new { color: #1b7f3b; background: #e6f6ea; text-decoration: none; border-radius: 3px; padding: 0 2px; margin-left: 2px; }\n.note .mk-comment { background: #fff3bf; border-bottom: 2px solid #f59f00; }\n.note .mk-underline { text-decoration: underline wavy #e8590c; text-decoration-thickness: 1.5px; text-underline-offset: 3px; }\n.note svg.mk-ink { position: absolute; pointer-events: none; overflow: visible; }\n/* Drawing layers: strokes the AI and the person drew, attached to blocks */\n.note svg.nd-layer { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }\n.note svg.mk-ink polyline { fill: none; stroke: #e8590c; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; opacity: .9; }\n.note .katex .nmk.mk-replace, .note .katex .nmk.mk-delete { color: #c92a2a; background: #ffe3e3; border-radius: 3px; }\n.note .katex .nmk.mk-comment, .note .katex .nmk.mk-underline, .note .katex .nmk.mk-insert, .note .katex .nmk.mk-ink { background: #fff3bf; border-radius: 3px; }\n.note .nmk-whole .mb { outline: 2px solid #f59f00; outline-offset: 2px; border-radius: 4px; }\n.note .nb-math .mk-ns { position: absolute; right: 0; top: 4px; }\n.note td.mk-replace, .note td.mk-delete { text-decoration: none; }\n.note td.mk-replace, .note td.mk-delete, .note tr.mk-delete > td { color: #c92a2a; background: #fff5f5; }\n.note td.mk-delete, .note tr.mk-delete > td { text-decoration: line-through; }\n.note td.mk-comment, .note tr.mk-comment > td, .note td.mk-underline, .note td.mk-ink, .note tr.mk-underline > td, .note tr.mk-ink > td { background: #fff9db; }\n.note td .mk-new { display: block; margin: 2px 0 0; }\n.note .nb-chart .mk { stroke: #d9480f; stroke-width: 3px; }\n.note .mk-block { border-radius: 4px; }\n.note .mk-block.mk-delete { background: #fff5f5; outline: 2px solid #ffa8a8; outline-offset: 4px; }\n.note .mk-block.mk-replace { outline: 2px solid #ffa8a8; outline-offset: 4px; }\n.note .mk-block.mk-comment, .note .mk-block.mk-underline, .note .mk-block.mk-ink, .note .mk-block.mk-insert { outline: 2px solid #ffd43b; outline-offset: 4px; }\n.note .mk-block > .mk-n { position: absolute; left: -30px; top: 2px; }\n.note .mk-preview { margin: -6px 0 16px; padding: 6px 10px; border-left: 3px solid #2f9e44; background: #ebfbee; border-radius: 0 4px 4px 0; }\n.note .mk-preview .mk-new { background: none; margin: 0; }\n\n/* Cards in the margin */\n.margin { position: absolute; left: 820px; top: 0; width: 260px; }\n.margin .card {\n  position: absolute; left: 0; width: 260px; box-sizing: border-box; padding: 8px 10px; background: #ffffff; border: 1px solid #d8dee4; border-left: 4px solid #f59f00;\n  border-radius: 6px; font: 13px/1.45 -apple-system, "Segoe UI", "Noto Sans", "Noto Sans KR", "Malgun Gothic", sans-serif; color: #1f2328; box-shadow: 0 1px 2px rgba(31, 35, 40, .08);\n}\n.margin .card.k-replace, .margin .card.k-delete { border-left-color: #e03131; }\n.margin .card.k-insert { border-left-color: #2f9e44; }\n.margin .card.lost { border-left-color: #868e96; background: #f8f9fa; }\n.margin .cd-head { display: flex; align-items: center; gap: 6px; font-weight: 600; margin-bottom: 3px; }\n.margin .cd-n { display: inline-block; min-width: 18px; height: 18px; border-radius: 9px; background: #d9480f; color: #fff; text-align: center; font-size: 11px; line-height: 18px; padding: 0 4px; box-sizing: border-box; }\n.margin .cd-kind { color: #59636e; font-size: 12px; text-transform: uppercase; letter-spacing: .03em; }\n.margin .cd-state { margin-left: auto; font-size: 12px; color: #59636e; }\n.margin .cd-where { color: #59636e; font-size: 12px; }\n.margin .cd-quote { color: #59636e; overflow-wrap: anywhere; }\n.margin .cd-quote.old { color: #c92a2a; text-decoration: line-through; }\n.margin .cd-new { color: #1b7f3b; overflow-wrap: anywhere; }\n.margin .cd-new::before { content: "\\2192\\00a0"; color: #59636e; }\n.margin .cd-comment { margin-top: 3px; overflow-wrap: anywhere; }\n.margin .cd-lost { margin-top: 3px; color: #868e96; font-style: italic; }\n';
 
   // screen/save.js
   var pause = () => new Promise((r) => {
@@ -2550,8 +2694,8 @@ ${css.join("\n")}
     const base = String(title || "Note").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120) || "Note";
     return `${base}.${ext}`;
   }
-  var SCREEN_ATTRS = ["data-s", "data-e", "data-n", "data-columns", "data-error", "data-file"];
-  async function sheetMarkup(app, withMarks) {
+  var SCREEN_ATTRS = ["data-s", "data-e", "data-n", "data-columns", "data-error", "data-file", "data-stroke", "data-layer"];
+  async function sheetMarkup(app, withMarks, withDrawings = false) {
     await app.pictures();
     const model2 = app.model();
     const host = el("div", { class: "export-host", "aria-hidden": "true" });
@@ -2578,6 +2722,7 @@ ${css.join("\n")}
         const bottom = buildCards(margin, model2.marks, n, tops, app.byId, null);
         sheet.style.minHeight = `${Math.ceil(bottom + 24)}px`;
       } else margin.remove();
+      if (withDrawings) drawStrokes(note, model2.strokes ?? [], { show: app.layers?.() ?? { ai: true, me: true }, badges: false, hit: false });
       for (const e of sheet.querySelectorAll("*")) for (const a of SCREEN_ATTRS) e.removeAttribute(a);
       const r = sheet.getBoundingClientRect();
       return { sheet, markup: sheet.outerHTML, width: Math.ceil(r.width), height: Math.ceil(r.height), host };
@@ -2632,6 +2777,7 @@ body { margin: 0; background: #eef0f3; }
   function makeSave(app) {
     let busy = false;
     let withMarks = true;
+    let withDrawings = true;
     const say = (text) => {
       const s = byId("status");
       s.dataset.busy = text ? `...${text}` : "";
@@ -2672,13 +2818,13 @@ body { margin: 0; background: #eef0f3; }
       else if (!r?.cancelled) toast(r?.summary ?? r?.error ?? t("Could not save the file"), true);
     }
     const saveHtml = () => run(async () => {
-      const s = await sheetMarkup(app, withMarks);
+      const s = await sheetMarkup(app, withMarks, withDrawings);
       s.host.remove();
       const html = pageHtml(app.title(), s.markup);
       await keep(fileName(app.title(), "html"), "html", new Blob([html], { type: "text/html" }));
     }, t("Making the HTML page"));
     const savePng = () => run(async () => {
-      const s = await sheetMarkup(app, withMarks);
+      const s = await sheetMarkup(app, withMarks, withDrawings);
       let blob;
       try {
         blob = await pngBlob(s.sheet, s.width, s.height, sheetCss(s.markup));
@@ -2702,10 +2848,17 @@ body { margin: 0; background: #eef0f3; }
         withMarks = ev.target.checked;
       } } });
       box.checked = withMarks;
+      const shown = app.layers?.() ?? { ai: true, me: true };
+      const hasDrawings = (app.model().strokes ?? []).some((x) => !x.lost && shown[x.layer] !== false);
+      const draw2 = el("input", { type: "checkbox", id: "withDrawings", on: { change: (ev) => {
+        withDrawings = ev.target.checked;
+      } } });
+      draw2.checked = withDrawings;
       return [
         el("button", { type: "button", role: "menuitem", "data-save": "html", disabled: Boolean(off), on: { click: go(saveHtml) } }, t("HTML page (.html), opens on its own")),
         el("button", { type: "button", role: "menuitem", "data-save": "png", disabled: Boolean(off), on: { click: go(savePng) } }, t("PNG picture (.png)")),
         hasMarks && el("label", { class: "m-check" }, box, t("Include corrections")),
+        hasDrawings && el("label", { class: "m-check", title: t("The drawings of the layers shown on the screen") }, draw2, t("Include drawings")),
         off && el("p", { class: "m-note" }, off),
         outputs.length > 0 && files.download === true && el("p", { class: "m-head" }, t("Saved before ({n})", { n: num(outputs.length) })),
         ...files.download === true ? outputs.slice(-8).reverse().map((o) => el("button", { type: "button", role: "menuitem", title: t("Save {name} to the work folder again", { name: o.name }), on: { click: go(() => again(o)) } }, o.name)) : []
@@ -2727,13 +2880,19 @@ body { margin: 0; background: #eef0f3; }
   var saidEl = byId("talkSaid");
   var menuEl = byId("menu");
   var helpEl = byId("help");
+  var layersEl = byId("layers");
   var problemEl = byId("problem");
   var caps = {};
   var canEdit = true;
   var concept = null;
   var drawPending = false;
-  var model = { note: null, title: "", blocks: [], marks: [], files: {}, outputs: [] };
+  var model = { note: null, title: "", blocks: [], marks: [], strokes: [], files: {}, outputs: [] };
   var showMarks = true;
+  var layers = { ai: true, me: true };
+  var layersStore = null;
+  var strokeEls = /* @__PURE__ */ new Map();
+  var pending = [];
+  var fitScale = 1;
   var picks = [];
   var anchorBlock = null;
   var stripFor = null;
@@ -2742,10 +2901,12 @@ body { margin: 0; background: #eef0f3; }
   var lastDrawn = /* @__PURE__ */ new Map();
   var firstDraw = true;
   var paintedAt = /* @__PURE__ */ new Map();
-  var panels = { help: false, menu: false };
+  var panels = { help: false, menu: false, layers: false };
   var readOnly = () => !canEdit || Boolean(concept && concept.editing && concept.instance && concept.editing.id !== concept.instance);
   var blockById = (id) => model.blocks.find((b) => b.id === id);
   var blockEl = (id) => noteEl.querySelector(`[data-block="${CSS.escape(id)}"]`);
+  var strokeById = (id) => model.strokes.find((x) => x.id === id);
+  var myPicked = () => picks.filter((p) => p.kind === "stroke" && strokeById(p.stroke)?.layer === "me").map((p) => p.stroke);
   var noteTitle = () => model.title || model.blocks.find((b) => b.kind === "heading")?.text || "Note";
   var inflight = null;
   var queued = null;
@@ -2786,6 +2947,7 @@ body { margin: 0; background: #eef0f3; }
       title: typeof body.title === "string" ? body.title : "",
       blocks: Array.isArray(body.blocks) ? body.blocks : [],
       marks: Array.isArray(body.marks) ? body.marks : [],
+      strokes: Array.isArray(body.strokes) ? body.strokes : [],
       files: body.files && typeof body.files === "object" ? body.files : {},
       outputs: Array.isArray(body.outputs) ? body.outputs : []
     };
@@ -2803,6 +2965,10 @@ body { margin: 0; background: #eef0f3; }
   function remapPicks() {
     picks = picks.filter((p) => {
       if (p.kind === "mark") return model.marks.some((m) => m.id === p.mark && m.state === "open");
+      if (p.kind === "stroke") {
+        const st = strokeById(p.stroke);
+        return Boolean(st && !st.lost && layers[st.layer] !== false);
+      }
       const b = blockById(p.block);
       if (!b) return false;
       if (p.kind === "text") return (b.text ?? "").slice(p.from, p.to) === p.quote;
@@ -2846,10 +3012,40 @@ body { margin: 0; background: #eef0f3; }
     const n = numberMarks(model.marks, model.blocks);
     paintedAt = showMarks ? paintMarks(noteEl, model.marks, n) : /* @__PURE__ */ new Map();
     drawMargin(n);
+    drawLayer();
+    fitPage();
     drawBar();
+    if (panels.layers) drawLayers();
     paintPicks();
     drawTalk();
     pen.redraw();
+  }
+  var PAGE_PAD = 24;
+  var FIT_PAD = 8;
+  function fitPage() {
+    const width = noteEl.offsetWidth || 800;
+    const room = pageEl.clientWidth - 2 * PAGE_PAD;
+    const k = room >= width ? 1 : Math.max(0.2, (pageEl.clientWidth - 2 * FIT_PAD) / width);
+    const changed = Math.abs(k - fitScale) > 5e-4;
+    fitScale = k;
+    pageEl.classList.toggle("fit", k < 1);
+    if (k < 1) {
+      sheetEl.style.transform = `scale(${k.toFixed(4)})`;
+      sheetEl.style.marginRight = `${(-(sheetEl.offsetWidth * (1 - k))).toFixed(1)}px`;
+      sheetEl.style.marginBottom = `${(-(sheetEl.offsetHeight * (1 - k))).toFixed(1)}px`;
+    } else {
+      sheetEl.style.transform = "";
+      sheetEl.style.marginRight = "";
+      sheetEl.style.marginBottom = "";
+    }
+    if (changed && concept) {
+      paintPicks();
+      if (!talkEl.hidden) placeTalk();
+      pen.redraw();
+    }
+  }
+  function drawLayer() {
+    strokeEls = drawStrokes(noteEl, [...model.strokes, ...pending], { show: layers, badges: true, hit: true });
   }
   function drawMargin(n = numberMarks(model.marks, model.blocks)) {
     sheetEl.classList.toggle("with-margin", showMarks && model.marks.some((m) => m.state === "open"));
@@ -2864,7 +3060,7 @@ body { margin: 0; background: #eef0f3; }
       if (m.state !== "open") continue;
       const els = paintedAt.get(m.id) ?? [blockEl(m.block)].filter(Boolean);
       const box = els.length ? boxOf(els, noteEl) : null;
-      tops.set(m.id, box ? box.y : (blockEl(m.block)?.getBoundingClientRect().top ?? base) - base);
+      tops.set(m.id, box ? box.y : ((blockEl(m.block)?.getBoundingClientRect().top ?? base) - base) / fitScale);
     }
     const bottom = buildCards(marginEl, model.marks, n, tops, blockById, { readOnly: readOnly() });
     sheetEl.style.minHeight = `${Math.ceil(bottom + 40)}px`;
@@ -2880,6 +3076,10 @@ body { margin: 0; background: #eef0f3; }
     mb.setAttribute("aria-label", mb.title);
     mb.hidden = model.marks.length === 0;
     byId("saveBtn").hidden = !caps.files;
+    byId("layersBtn").hidden = model.strokes.length === 0 && pending.length === 0;
+    const canDraw = canWrite();
+    pen.button().hidden = !canDraw;
+    if (!canDraw && pen.isOn()) pen.setOn(false);
   }
   function drawStrip() {
     if (!stripFor) return;
@@ -2895,6 +3095,7 @@ body { margin: 0; background: #eef0f3; }
     host.append(strip);
   }
   function pickTargets(p) {
+    if (p.kind === "stroke") return { els: [strokeEls.get(p.stroke)].filter(Boolean), rects: [] };
     if (p.kind === "mark") {
       const card = marginEl.querySelector(`.card[data-mark="${CSS.escape(p.mark)}"]`);
       return { els: [card, ...paintedAt.get(p.mark) ?? []].filter(Boolean), rects: [] };
@@ -2934,23 +3135,25 @@ body { margin: 0; background: #eef0f3; }
       }
     };
     const base = sheetEl.getBoundingClientRect();
+    const k = fitScale;
     for (const p of picks) {
       const { els, rects } = pickTargets(p);
       for (const e of els) mark(e, p.kind === "block" ? "picked" : "picked-part");
       for (const r of rects) {
         if (!r.width) continue;
-        overlayEl.append(el("div", { class: "pick-rect", style: `left:${(r.left - base.left).toFixed(1)}px;top:${(r.top - base.top).toFixed(1)}px;width:${r.width.toFixed(1)}px;height:${r.height.toFixed(1)}px` }));
+        overlayEl.append(el("div", { class: "pick-rect", style: `left:${((r.left - base.left) / k).toFixed(1)}px;top:${((r.top - base.top) / k).toFixed(1)}px;width:${(r.width / k).toFixed(1)}px;height:${(r.height / k).toFixed(1)}px` }));
       }
     }
     if (aiShow) {
       for (const id of aiShow.targets) {
         mark(blockEl(id), "ai-show");
+        mark(strokeEls.get(id), "ai-show");
         mark(marginEl.querySelector(`.card[data-mark="${CSS.escape(id)}"]`), "ai-show");
       }
     }
   }
   var mod = (ev) => ev.ctrlKey || ev.metaKey;
-  var pickKey = (p) => JSON.stringify([p.kind, p.block ?? p.mark, p.from, p.to, p.row, p.column]);
+  var pickKey = (p) => JSON.stringify([p.kind, p.block ?? p.mark ?? p.stroke, p.from, p.to, p.row, p.column]);
   function setPicks(next) {
     const seen = /* @__PURE__ */ new Set();
     picks = next.filter((p) => {
@@ -3002,6 +3205,11 @@ body { margin: 0; background: #eef0f3; }
     const tg = ev.target instanceof Element ? ev.target : ev.target?.parentElement;
     if (!tg) return;
     if (tg.closest(".tex-strip")) return;
+    const line = tg.closest("[data-stroke]");
+    if (line && noteEl.contains(line)) {
+      if (strokeById(line.dataset.stroke)) choose({ kind: "stroke", stroke: line.dataset.stroke }, ev);
+      return;
+    }
     const badge2 = tg.closest(".mk-n[data-mark]");
     if (badge2) {
       choose({ kind: "mark", mark: badge2.dataset.mark }, ev);
@@ -3119,6 +3327,7 @@ body { margin: 0; background: #eef0f3; }
   function pickLabel(p) {
     const n = numberMarks(model.marks, model.blocks);
     if (p.kind === "mark") return t("Correction {n}", { n: n.get(p.mark) ?? p.mark });
+    if (p.kind === "stroke") return strokeById(p.stroke)?.layer === "me" ? t("My drawing {n}", { n: noteStrokeNumbers(model.strokes).get(p.stroke) ?? "" }) : t("Drawing by the AI");
     const b = blockById(p.block);
     if (p.kind === "text") return t('Text "{text}"', { text: cut(p.quote, 40) });
     if (p.kind === "math") return t('Formula part "{text}"', { text: cut(p.quote, 40) });
@@ -3134,7 +3343,19 @@ body { margin: 0; background: #eef0f3; }
     const items = picks.slice(0, PICK_ITEMS).map((p) => {
       const it = { kind: p.kind };
       if (p.kind === "mark") it.mark = p.mark;
-      else it.block = p.block;
+      else if (p.kind === "stroke") {
+        it.stroke = p.stroke;
+        const st = strokeById(p.stroke);
+        const box = st ? strokeBox(noteEl, st) : null;
+        if (box) it.over = blocksOver(noteEl, box);
+      } else it.block = p.block;
+      if (p.kind === "block") {
+        const be2 = blockEl(p.block);
+        if (be2) {
+          const b = blockBox(be2);
+          it.size = [Math.round(b.w), Math.round(b.h)];
+        }
+      }
       if (p.kind === "text" || p.kind === "math") Object.assign(it, { from: p.from, to: p.to, quote: p.quote.slice(0, PICK_QUOTE) });
       if (p.row !== void 0) it.row = p.row;
       if (p.column !== void 0) it.column = p.column;
@@ -3144,30 +3365,35 @@ body { margin: 0; background: #eef0f3; }
     });
     const out = { format: SELECTION_FORMAT, rev: concept.base, items };
     if (picks.length > PICK_ITEMS) out.more = picks.length - PICK_ITEMS;
-    if (pen.count()) out.marks = pen.marks();
     return out;
   }
   function records(p) {
     const ids = /* @__PURE__ */ new Set();
-    for (const it of p.items) ids.add(it.mark ?? it.block);
-    for (const m of p.marks ?? []) for (const b of m.over?.blocks ?? []) ids.add(b);
+    for (const it of p.items) ids.add(it.mark ?? it.stroke ?? it.block);
+    for (const it of p.items) for (const b of it.over ?? []) ids.add(b);
     if (!ids.size && model.note) ids.add(model.note);
     return [...ids];
   }
   var canTalk = () => Boolean(caps.conceptSelection) && !readOnly() && Boolean(concept);
+  var canWrite = () => !readOnly() && Boolean(concept);
   function drawTalk() {
-    const has = picks.length > 0 || pen.count() > 0;
+    const has = picks.length > 0;
     const show = has && canTalk() && !pen.isOn();
     talkEl.hidden = !show;
     if (!show) return;
     const labels = picks.map(pickLabel);
-    if (pen.count()) labels.push(pen.summary());
+    const mine = myPicked().length;
+    const del = byId("talkDelete");
+    del.hidden = !mine || !canWrite();
+    del.title = mine === 1 ? t("Delete my selected drawing") : t("Delete my {n} selected drawings", { n: num(mine) });
+    del.setAttribute("aria-label", del.title);
     byId("talkCount").textContent = labels.length === 1 ? labels[0] : t("{n} selected", { n: num(labels.length) });
     byId("talkCount").title = labels.join("\n");
     placeTalk();
   }
   function placeTalk() {
-    const base = sheetEl.getBoundingClientRect();
+    const pr = pageEl.getBoundingClientRect();
+    const base = { left: pr.left + pageEl.clientLeft - pageEl.scrollLeft, top: pr.top + pageEl.clientTop - pageEl.scrollTop };
     let box = null;
     const last = picks[picks.length - 1];
     if (last) {
@@ -3178,18 +3404,14 @@ body { margin: 0; background: #eef0f3; }
         box = { left: Math.min(...all.map((x) => x.left)) - base.left, bottom: r.bottom - base.top };
       }
     }
-    if (!box && pen.count()) {
-      const m = pen.marks({ over: false }).at(-1);
-      if (m) box = { left: m.bbox[0] + noteEl.offsetLeft, bottom: m.bbox[1] + m.bbox[3] + noteEl.offsetTop };
-    }
-    if (!box) box = { left: noteEl.offsetLeft + 24, bottom: pageEl.scrollTop + 24 };
+    if (!box) box = { left: noteEl.getBoundingClientRect().left - base.left + 24, bottom: pageEl.scrollTop + 24 };
     const w = talkEl.offsetWidth || 380;
-    const left = Math.max(8, Math.min(box.left, sheetEl.clientWidth - w - 8));
+    const left = Math.max(pageEl.scrollLeft + 8, Math.min(box.left, pageEl.scrollLeft + pageEl.clientWidth - w - 8));
     talkEl.style.left = `${Math.round(left)}px`;
     talkEl.style.top = `${Math.round(box.bottom + 8)}px`;
   }
   async function share() {
-    if (!concept || !canTalk() || picks.length === 0 && pen.count() === 0) return;
+    if (!concept || !canTalk() || picks.length === 0) return;
     const said = saidEl.value.trim();
     if (said === "") {
       toast(t("Write what you want the AI to do"), true);
@@ -3218,52 +3440,114 @@ body { margin: 0; background: #eef0f3; }
   byId("talkSend").addEventListener("click", () => void share());
   byId("talkClear").addEventListener("click", () => {
     setPicks([]);
-    pen.clear();
   });
+  byId("talkDelete").addEventListener("click", () => void deleteMine());
+  async function deleteMine() {
+    const ids = myPicked();
+    if (!ids.length || !canWrite()) return;
+    const res = await send([{ op: "stroke.remove", input: { layer: "me", strokes: ids } }]);
+    if (res) toast(ids.length === 1 ? t("Deleted 1 drawing") : t("Deleted {n} drawings", { n: num(ids.length) }));
+  }
   var pickSent = "";
   function syncPick() {
     if (!caps.conceptPick || readOnly() || !concept) return;
-    const p = picks.length || pen.count() ? payload() : null;
+    const p = picks.length ? payload() : null;
     const key = p ? JSON.stringify(p) : "";
     if (key === pickSent) return;
     pickSent = key;
     call("setPick", p ? { base: p.rev, payload: p, records: records(p) } : null).catch(() => {
     });
   }
+  function toNote(x, y) {
+    const r = noteEl.getBoundingClientRect();
+    const k = noteEl.offsetWidth ? r.width / noteEl.offsetWidth : 1;
+    return [(x - r.left) / (k || 1), (y - r.top) / (k || 1)];
+  }
   var pen = createMarkPen({
     host: sheetEl,
-    toContent: (x, y) => {
-      const r = noteEl.getBoundingClientRect();
-      return [x - r.left, y - r.top];
-    },
+    toContent: toNote,
+    // 펜의 층은 #sheet 안에 있어 노트와 같은 배율로 줄어든다. 그래서 #sheet 안의 px 를 준다
     toScreen: ([x, y]) => [x + noteEl.offsetLeft, y + noteEl.offsetTop],
-    describeAt: (points) => {
-      const r = noteEl.getBoundingClientRect();
-      const xs = points.map((p) => p[0]);
-      const ys = points.map((p) => p[1]);
-      const box = { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
-      const blocks = [];
-      for (const be of noteEl.querySelectorAll("[data-block]")) {
-        const b = be.getBoundingClientRect();
-        const x0 = b.left - r.left;
-        const y0 = b.top - r.top;
-        if (x0 <= box.x1 && x0 + b.width >= box.x0 && y0 <= box.y1 && y0 + b.height >= box.y0) blocks.push(be.dataset.block);
-      }
-      return blocks.length ? { blocks: blocks.slice(0, 20) } : null;
-    },
     lang: "en",
     notify: (text, bad) => toast(text, bad)
   });
+  function fitPen() {
+    const box = pen.button();
+    const btn = box.querySelector('[data-mark-pen="button"]');
+    btn.title = t("Pen: draw on the note. Each line you draw is saved in your layer");
+    btn.setAttribute("aria-label", t("Pen"));
+    box.querySelector('[data-mark-pen="panel"]')?.setAttribute("aria-label", t("Pen"));
+    const note = box.querySelector(".mp-note");
+    if (note) {
+      note.textContent = t("Esc ends drawing. Each line is saved in your layer; Ctrl+Z takes it back.");
+      note.title = t("Each line you draw is saved in your layer of the note. Select a line to send it to the AI or to delete it. The layers button hides or clears your layer.");
+    }
+    const clear = box.querySelectorAll('.mp-side [role="group"] button')[2];
+    if (clear) clear.hidden = true;
+  }
+  var strokeQueue = Promise.resolve();
+  var pendingNo = 0;
+  var r12 = (v) => Math.round(v * 10) / 10 || 0;
+  function keepStroke(m) {
+    if (!canWrite()) {
+      toast(t("Drawings can be saved while this screen is open for your work"), true);
+      return;
+    }
+    const b = blockUnder(noteEl, m.points[0]);
+    if (!b) {
+      toast(t("There is nothing on the note to draw on yet"), true);
+      return;
+    }
+    const stroke = {
+      block: b.id,
+      points: m.points.map(([x, y]) => [r12(x - b.x), r12(y - b.y)]),
+      color: m.color,
+      width: Math.min(40, Math.max(0.5, r12(m.width))),
+      mode: m.kind === "polyline" ? "lines" : "free",
+      closed: Boolean(m.closed),
+      created: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    const shown = { id: `pending-${pendingNo += 1}`, layer: "me", lost: false, ...stroke };
+    pending.push(shown);
+    if (!layers.me) setLayer("me", true);
+    else {
+      drawLayer();
+      drawBar();
+    }
+    strokeQueue = strokeQueue.then(async () => {
+      await send([{ op: "stroke.add", input: { layer: "me", strokes: [stroke] } }]);
+      pending = pending.filter((x) => x !== shown);
+      drawLayer();
+      drawBar();
+      paintPicks();
+    });
+  }
+  var taking = false;
   pen.onChange(() => {
+    if (!taking && pen.count()) {
+      taking = true;
+      const got = pen.marks({ over: false });
+      pen.clear();
+      taking = false;
+      for (const m of got) keepStroke(m);
+    }
     drawTalk();
     syncPick();
   });
+  function setLayer(name, on) {
+    layers = { ...layers, [name]: Boolean(on) };
+    layersStore?.set({ ...layers });
+    const keep = picks.filter((p) => p.kind !== "stroke" || layers[strokeById(p.stroke)?.layer] !== false);
+    draw();
+    if (keep.length !== picks.length) setPicks(keep);
+    if (panels.layers) drawLayers();
+  }
   onEvent("show", (d) => {
     const s = showRead(d, showSeen);
     if (!s) return;
     aiShow = s;
     paintPicks();
-    const first = s.targets.map((id) => blockEl(id) ?? marginEl.querySelector(`.card[data-mark="${CSS.escape(id)}"]`) ?? (model.marks.find((m) => m.id === id) ? blockEl(model.marks.find((m) => m.id === id).block) : null)).find(Boolean);
+    const first = s.targets.map((id) => blockEl(id) ?? strokeEls.get(id) ?? marginEl.querySelector(`.card[data-mark="${CSS.escape(id)}"]`) ?? (model.marks.find((m) => m.id === id) ? blockEl(model.marks.find((m) => m.id === id).block) : null)).find(Boolean);
     if (first) first.scrollIntoView({ block: "center" });
     else {
       const out = model.outputs.find((o) => s.targets.includes(o.id));
@@ -3315,7 +3599,8 @@ body { margin: 0; background: #eef0f3; }
     refresh: () => refresh(),
     pictures: () => loadPictures(),
     pics,
-    byId: blockById
+    byId: blockById,
+    layers: () => layers
   });
   function drawMenu() {
     menuEl.hidden = !panels.menu;
@@ -3329,6 +3614,58 @@ body { margin: 0; background: #eef0f3; }
     menuEl.style.top = `${r.bottom + 4}px`;
     menuEl.style.right = `${Math.max(8, window.innerWidth - r.right)}px`;
   }
+  var clearArmed = 0;
+  function drawLayers() {
+    layersEl.hidden = !panels.layers;
+    byId("layersBtn").setAttribute("aria-expanded", String(panels.layers));
+    if (!panels.layers) return;
+    const count = (layer, lost) => model.strokes.filter((x) => x.layer === layer && Boolean(x.lost) === lost).length;
+    const check = (name, label) => {
+      const box = el("input", { type: "checkbox", "data-layer": name, on: { change: (ev) => setLayer(name, ev.target.checked) } });
+      box.checked = layers[name] !== false;
+      return el("label", { class: "m-check" }, box, label);
+    };
+    const mine = count("me", false) + count("me", true);
+    const lostAi = count("ai", true);
+    const lostMe = count("me", true);
+    const write = canWrite();
+    const armed = Date.now() - clearArmed < 4e3;
+    const rows = [
+      el("p", { class: "m-head" }, t("Drawing layers")),
+      check("ai", t("Drawings by the AI ({n})", { n: num(count("ai", false)) })),
+      check("me", t("My drawings ({n})", { n: num(count("me", false)) })),
+      lostAi + lostMe > 0 && el("p", { class: "m-note" }, lostAi + lostMe === 1 ? t("1 drawing lost its block, because the block was removed. It is not shown.") : t("{n} drawings lost their block, because the block was removed. They are not shown.", { n: num(lostAi + lostMe) })),
+      write && lostMe > 0 && el("button", { type: "button", role: "menuitem", "data-act": "lost", on: { click: () => void removeMine(model.strokes.filter((x) => x.layer === "me" && x.lost).map((x) => x.id)) } }, t("Delete my drawings that lost their block ({n})", { n: num(lostMe) })),
+      write && mine > 0 && el("button", { type: "button", role: "menuitem", class: armed ? "warn" : "", "data-act": "clear", on: { click: () => void clearMine() } }, armed ? t("Press again to delete all {n} of my drawings", { n: num(mine) }) : t("Delete all my drawings")),
+      el("p", { class: "m-note" }, t("Your drawings are saved in the note. The AI reads them but does not change them."))
+    ];
+    layersEl.replaceChildren(...rows.filter(Boolean));
+    const r = byId("layersBtn").getBoundingClientRect();
+    layersEl.style.top = `${r.bottom + 4}px`;
+    layersEl.style.right = `${Math.max(8, window.innerWidth - r.right)}px`;
+  }
+  async function removeMine(ids) {
+    if (!ids.length || !canWrite()) return;
+    const res = await send([{ op: "stroke.remove", input: { layer: "me", strokes: ids } }]);
+    if (res) toast(ids.length === 1 ? t("Deleted 1 drawing") : t("Deleted {n} drawings", { n: num(ids.length) }));
+    if (panels.layers) drawLayers();
+  }
+  async function clearMine() {
+    if (!canWrite()) return;
+    if (Date.now() - clearArmed >= 4e3) {
+      clearArmed = Date.now();
+      drawLayers();
+      setTimeout(() => {
+        if (panels.layers) drawLayers();
+      }, 4100);
+      return;
+    }
+    clearArmed = 0;
+    const n = model.strokes.filter((x) => x.layer === "me").length;
+    const res = await send([{ op: "stroke.clear", input: { layer: "me" } }]);
+    if (res) toast(n === 1 ? t("Deleted 1 drawing") : t("Deleted {n} drawings", { n: num(n) }));
+    if (panels.layers) drawLayers();
+  }
   var HELP = () => [
     ["h2", t("Read, select, then tell the AI")],
     ["p", t("The AI writes this note and corrects it. You do not edit it yourself: you accept or dismiss each correction, and you tell the AI what to change.")],
@@ -3340,12 +3677,14 @@ body { margin: 0; background: #eef0f3; }
       t("Click a table cell; click it again for its row. Click a row number or a column name for the whole row or column."),
       t("Click a bar, point or slice of a chart to select that value."),
       t("Ctrl-click (Cmd-click on a Mac) adds or removes, and Shift-click selects the blocks in between."),
-      t("Use the pen to draw on the note and show the AI what you mean."),
+      t("Use the pen to draw on the note with a finger, a stylus or the mouse. Each line is saved in your layer; select it to send it to the AI, and press Delete to remove it."),
       t("Write what should change in the box next to the selection and press Enter or Send. Esc clears the selection.")
     ],
     ["h2", t("Corrections")],
     ["p", t("The AI marks corrections in color on the note and as numbered cards in the margin. Accept applies a replace, insert or delete to the note; Dismiss closes it. A correction that lost its place can only be dismissed.")],
-    ["p", t("Save the note as an HTML page that opens on its own (it also fits in another page) or as a PNG picture, with or without the corrections.")]
+    ["h2", t("Drawing layers")],
+    ["p", t("The note has two drawing layers: the AI draws arrows and circles on its layer, and what you draw with the pen goes to your layer. The layers button shows or hides each layer and clears yours.")],
+    ["p", t("Save the note as an HTML page that opens on its own (it also fits in another page) or as a PNG picture, with or without the corrections and drawings.")]
   ];
   function drawHelp() {
     helpEl.hidden = !panels.help;
@@ -3362,6 +3701,11 @@ body { margin: 0; background: #eef0f3; }
     panels.menu = !panels.menu;
     drawMenu();
   });
+  byId("layersBtn").addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    panels.layers = !panels.layers;
+    drawLayers();
+  });
   byId("helpBtn").addEventListener("click", (ev) => {
     ev.stopPropagation();
     panels.help = !panels.help;
@@ -3369,6 +3713,7 @@ body { margin: 0; background: #eef0f3; }
   });
   document.addEventListener("click", (ev) => {
     const tg = ev.target instanceof Element ? ev.target : null;
+    if (tg && !tg.isConnected) return;
     if (panels.menu && !tg?.closest("#menu, #saveBtn")) {
       panels.menu = false;
       drawMenu();
@@ -3377,20 +3722,31 @@ body { margin: 0; background: #eef0f3; }
       panels.help = false;
       drawHelp();
     }
+    if (panels.layers && !tg?.closest("#layers, #layersBtn")) {
+      panels.layers = false;
+      drawLayers();
+    }
   });
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape" && !pen.isOn()) {
-      if (panels.menu || panels.help) {
+      if (panels.menu || panels.help || panels.layers) {
         panels.menu = false;
         panels.help = false;
+        panels.layers = false;
         drawMenu();
         drawHelp();
+        drawLayers();
         return;
       }
       if (picks.length && !ev.target?.closest?.("input, textarea, select")) {
         setPicks([]);
         return;
       }
+    }
+    if ((ev.key === "Delete" || ev.key === "Backspace") && !pen.isOn() && myPicked().length && !ev.target?.closest?.("input, textarea, select, [contenteditable]")) {
+      ev.preventDefault();
+      void deleteMine();
+      return;
     }
     if (readOnly() || !(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.isComposing || ev.target?.closest?.("input, textarea, select, [contenteditable]")) return;
     const key = String(ev.key).toLowerCase();
@@ -3400,17 +3756,34 @@ body { margin: 0; background: #eef0f3; }
     call(redo ? "redo" : "undo").catch((err) => toast(err.message, true));
   });
   window.addEventListener("resize", () => {
+    fitPage();
     if (concept) {
       drawMargin();
+      drawLayer();
       paintPicks();
       if (!talkEl.hidden) placeTalk();
       pen.redraw();
     }
   });
+  if (typeof ResizeObserver === "function") {
+    new ResizeObserver(() => {
+      if (concept) {
+        drawLayer();
+        paintPicks();
+      }
+    }).observe(noteEl);
+    const fitWatch = new ResizeObserver(() => fitPage());
+    fitWatch.observe(sheetEl);
+    fitWatch.observe(pageEl);
+  }
   function applyLanguage(language) {
     setLang(language);
     pen.setLang(language === "ko" ? "ko" : "en");
+    fitPen();
     document.documentElement.lang = language === "ko" ? "ko" : "en";
+    byId("layersBtn").title = t("Drawing layers");
+    byId("layersBtn").setAttribute("aria-label", t("Drawing layers"));
+    layersEl.setAttribute("aria-label", t("Drawing layers"));
     byId("bar").setAttribute("aria-label", t("Note tools"));
     byId("saveBtn").title = t("Save as an HTML page or a PNG picture");
     byId("saveBtn").setAttribute("aria-label", t("Save"));
@@ -3426,18 +3799,28 @@ body { margin: 0; background: #eef0f3; }
     byId("talkClear").setAttribute("aria-label", t("Clear the selection"));
   }
   byId("tools").append(pen.button());
+  fitPen();
   tell("ready", { rendered: true, supports: ["show"] });
   call("capabilities", {}).then((cap) => {
     caps = cap ?? {};
     if (cap && cap.edit === false) canEdit = false;
     applyLanguage(caps.language);
-    if (caps.viewState === true) pen.setStorage(mpViewStateStorage(call, "markPen"));
-    pen.button().hidden = !caps.conceptSelection;
+    if (caps.viewState === true) {
+      const store = viewStore(call);
+      pen.setStorage(store("markPen"));
+      layersStore = store("layers");
+      layersStore.get().then((v) => {
+        if (!v || typeof v !== "object") return;
+        layers = { ai: v.ai !== false, me: v.me !== false };
+        if (concept) draw();
+      }).catch(() => {
+      });
+    }
     if (concept) apply(concept);
     else drawBar();
   }).catch(() => {
   });
-  window.__note = { picks: () => picks, payload: () => concept ? payload() : null, model: () => model, numbers: () => Object.fromEntries(numberMarks(model.marks, model.blocks)) };
+  window.__note = { picks: () => picks, payload: () => concept ? payload() : null, model: () => model, numbers: () => Object.fromEntries(numberMarks(model.marks, model.blocks)), layers: () => layers, pending: () => pending.length };
 })();
 </script>
 </body>

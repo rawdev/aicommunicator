@@ -28,7 +28,46 @@ const NOTE_LIMITS = {
   comment: 2000,
   strokes: 20,
   strokePoints: 200,
+  // 그림 층의 선(stroke record, 0.2.0). 노트 하나의 선, 선 하나의 점, 모든 선의 점, 조작 하나가 더하는 선
+  drawStrokes: 1000,
+  drawPoints: 500,
+  drawPointsAll: 50000,
+  drawPerStep: 100,
 };
+
+/** 그림 층. ai 는 AI 가, me 는 사람이 그린다(0.2.0, rawdev 2026-12-21). */
+const NOTE_LAYERS = ['ai', 'me'];
+/** 선을 그린 방식. free 는 끌어서 그린 선, lines 는 점을 하나씩 찍은 꺾은선이다. */
+const NOTE_STROKE_MODES = ['free', 'lines'];
+/** 선의 굵기(px)와 점의 범위(블록의 왼쪽 위에서 잰 px). 선은 블록 밖으로 나가도 된다. */
+const NOTE_STROKE_WIDTH = { min: 0.5, max: 40 };
+const NOTE_STROKE_RANGE = { x: [-800, 1600], y: [-20000, 20000] };
+
+/** id 의 숫자로 견준다(sk2 가 sk10 앞). */
+const noteIdNumber = (id) => Number(String(id).replace(/\D/g, '')) || 0;
+
+/** 사람의 층(me)의 선에 1부터 번호를 준다. id 의 차례이고, 블록을 잃은 선도 번호를 지닌다. 화면의 작은 번호와 AI 가 읽는 글이 같다. */
+function noteStrokeNumbers(strokes) {
+  const mine = (strokes || []).filter((s) => s && s.layer === 'me').sort((a, b) => noteIdNumber(a.id) - noteIdNumber(b.id) || (a.id < b.id ? -1 : 1));
+  return new Map(mine.map((s, i) => [s.id, i + 1]));
+}
+
+/** 점들을 둘러싼 [x, y, 너비, 높이]. 소수 한 자리로 맞춘다. */
+function noteStrokeBox(points) {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const p of points || []) {
+    if (p[0] < x0) x0 = p[0];
+    if (p[1] < y0) y0 = p[1];
+    if (p[0] > x1) x1 = p[0];
+    if (p[1] > y1) y1 = p[1];
+  }
+  if (!(x1 >= x0)) return [0, 0, 0, 0];
+  const r = (v) => Math.round(v * 10) / 10 || 0;
+  return [r(x0), r(y0), r(x1 - x0), r(y1 - y0)];
+}
 
 /** 칸 값의 글. 빈 값은 빈 글이다. */
 function noteCellText(v) {
@@ -115,6 +154,13 @@ export {
   NOTE_FILE_ID,
   NOTE_WIDTH,
   NOTE_LIMITS,
+  NOTE_LAYERS,
+  NOTE_STROKE_MODES,
+  NOTE_STROKE_WIDTH,
+  NOTE_STROKE_RANGE,
+  noteIdNumber,
+  noteStrokeNumbers,
+  noteStrokeBox,
   noteCellText,
   noteRowText,
   noteColumnIndex,

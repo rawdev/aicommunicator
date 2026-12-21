@@ -1672,4 +1672,18 @@ globalThis.AIC_LANG_EN = {
     ' The bundle holds the database host and user name ({user}@{host}) but no password. Do not hand it to anyone who should not see these.',
   ' SQLite 저장소의 작업이라 작업의 사본(work.sqlite)도 담았습니다.': ' The work is in a SQLite storage, so a copy of the work (work.sqlite) is in it too.',
   ' 다른 컴퓨터에서는 작업 목록 위의 가져오기 버튼으로 넣습니다.': ' On the other computer, import it with the import button above the work list.',
+  // 휴대폰에서 접속하기(install-and-cli.md 12절 8번). 위쪽 줄의 버튼과 그 창이다
+  '휴대폰에서 접속하기': 'Connect from your phone',
+  '휴대폰을 이 컴퓨터와 같은 와이파이에 연결하고 카메라로 이 코드를 비추세요.': 'Connect your phone to the same Wi-Fi as this computer and point its camera at this code.',
+  '화면 주소의 QR 코드': 'QR code of the screen address',
+  '화면 주소': 'Screen address',
+  '이 컴퓨터의 주소 고르기': 'Choose an address of this computer',
+  '이 망에서 이 코드나 접속 구분자를 본 사람은 작업을 읽고 고칠 수 있습니다. 믿을 수 있는 망에서만 쓰세요.':
+    'Anyone on this network who sees this code or the connection ID can read and change your works. Use it only on a network you trust.',
+  '지금은 이 컴퓨터에서만 접속할 수 있습니다. 같은 와이파이의 휴대폰에서 접속하려면 터미널에서 AIC 를 끄고 --lan 을 붙여 다시 켜세요.':
+    'Right now only this computer can connect. To connect from a phone on the same Wi-Fi, stop AIC in a terminal and start it again with --lan.',
+  '다시 켠 뒤 이 창을 다시 열면 QR 코드가 보입니다.': 'After AIC starts again, open this window again to see the QR code.',
+  '이 컴퓨터에서 192.168 주소를 찾지 못했습니다. 이 컴퓨터가 192.168 주소를 쓰는 망에 들어가면 다른 컴퓨터가 접속할 수 있습니다.':
+    'No 192.168 address was found on this computer. Other computers can connect when this computer joins a network with a 192.168 address.',
+  '코어가 이 기능을 알지 못합니다. AIC 를 새 버전으로 다시 켜세요.': 'The core does not know this feature. Start AIC again with the new version.',
 };

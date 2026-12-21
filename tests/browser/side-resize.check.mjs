@@ -3,7 +3,8 @@
 //   node tests/browser/side-resize.check.mjs
 // 빈 데이터 폴더로 코어(소스)를 켜고 aic.story 작업에 화면 둘을 둔 뒤, 칸이 보일 때만 손잡이가 있는지, 끌어 바꾼 너비가 다시 열어도
 // 남는지, 메모함 탭의 너비와 결과물과 보기 탭의 너비가 따로인지, 두 번 누르면 처음 너비로 돌아가는지, 화살표, 240px 과 창 너비 60% 의
-// 한도, 창이 좁아지면 보이는 너비만 줄어드는지, 좁은 창(390px)에서 손잡이가 없는지, 왼쪽 목록과 함께 가장 넓게 끌어도 주 화면이 320px 은
+// 한도, 창이 좁아지면 보이는 너비만 줄어드는지, 좁은 창(390px)에서 칸이 접힌 채 시작하고 열면 플러그인 화면 위에 겹치며 손잡이가
+// 없는지, 왼쪽 목록과 함께 가장 넓게 끌어도 주 화면이 320px 은
 // 남는지 본다. Edge 나 Chrome 이 필요하다. 포트는
 // AIC_PORT(기본 4475)와 그다음 번호(브라우저 조종)를 쓴다. 화면 사진은 AIC_SHOTS 폴더(없으면 임시 폴더 아래 aic-side-resize-shots-*)에
 // 남긴다.
@@ -335,12 +336,16 @@ try {
     assert.equal(await sideW(), 660);
   });
 
-  await step('좁은 창(390px)에서는 칸이 아래에 놓이고 손잡이가 없으며, 칸은 탭과 상관없이 창 너비를 쓴다', async () => {
+  await step('좁은 창(390px)이 되면 칸이 접히고, 열면 플러그인 화면 위에 겹치며 손잡이가 없고, 칸은 탭과 상관없이 창 너비를 쓴다', async () => {
     await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
-    await sleep(300);
+    await waitFor(() => hostEval(`sideClosed()`), '좁아지면 칸이 접힘');
+    assert.equal(await hostEval(`localStorage.getItem('aic.sidePanel.closed')`), '0', '접어도 넓은 창의 기억은 그대로다');
+    await hostEval(`document.getElementById('sideMemo').click(), true`);
+    await waitFor(async () => !(await hostEval(`sideClosed()`)), '칸이 열림');
     assert.equal(await hostEval(`getComputedStyle(document.getElementById('sideGrip')).display`), 'none', '너비 손잡이');
     assert.equal(await gripShown(), false);
     assert.equal(await hostEval(`document.documentElement.scrollWidth > window.innerWidth`), false, '화면이 옆으로 넘치지 않는다');
+    assert.equal(await hostEval(`Math.round(document.getElementById('view').getBoundingClientRect().width) === document.documentElement.clientWidth`), true, '플러그인 화면은 칸이 열려도 창 너비다');
     const full = () => hostEval(`Math.round(document.getElementById('side').getBoundingClientRect().width) === document.documentElement.clientWidth`);
     assert.equal(await full(), true, '메모함 탭');
     await tab('tabArtifact');

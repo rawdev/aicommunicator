@@ -32,7 +32,7 @@ import { Tips } from '../activity/tips.ts';
 import { Archives } from '../archive/archive.ts';
 import { WorkTrash } from '../trash/trash.ts';
 import { ScreenGroups } from '../groups/groups.ts';
-import { AI_ID, Auth, checkLocalRequest, HUMAN_ID, lanPeerAllowed } from '../auth/auth.ts';
+import { AI_ID, Auth, checkLocalRequest, HUMAN_ID, lanAddresses, lanPeerAllowed } from '../auth/auth.ts';
 import { LOCAL_ONLY, LOCAL_ONLY_TEXT, onThisComputer, ParticipantError, Participants, participantsRefusal, REMOTE_FOLDER_MISSING_TEXT, withoutFolderPath } from '../auth/participants.ts';
 import { listedParticipant } from '../auth/work-access.ts';
 import { ConceptScreens } from '../concept/concept.ts';
@@ -275,6 +275,8 @@ export function startCoreServer(opts: {
    * 끊으며, 192.168.a.b:<port> 의 Host 와 Origin 도 받는다. 빼면 127.0.0.1 에서만 받는다.
    */
   lan?: boolean;
+  /** 이 컴퓨터의 192.168 주소(GET /api/network, install-and-cli.md 12절 8번). 빼면 이 컴퓨터의 망 장치에서 읽는다. 시험이 바꿔 넣는다. */
+  lanAddresses?: () => string[];
   /**
    * 코어의 출력에 남기는 한 줄(사람 키의 MCP 거절). 빼면 표준 출력이다. aic 가 뒤에서 켠 코어는 표준 출력이 core.log 로 가고 키와 접속 주소의
    * 비밀번호를 가린다(core-log.ts).
@@ -1796,6 +1798,13 @@ export function startCoreServer(opts: {
       if (await isAi(participant)) return json(res, 403, { error: 'The person reads the core\'s process number with the aic command' });
       return json(res, 200, { ok: true, pid: process.pid });
     }
+    // 휴대폰에서 접속하기(install-and-cli.md 12절 8번). 브라우저는 이 컴퓨터의 내부망 주소를 알 수 없어 코어가 알린다. 이 컴퓨터의 사람 화면만
+    // 읽는다. --lan 으로 켠 코어만 192.168 주소를 싣고, 키는 싣지 않는다. 화면이 가진 사람의 접속 구분자로 화면 주소와 QR 코드를 만든다
+    if (url.pathname === '/api/network' && req.method === 'GET') {
+      if (!localCaller(req, participant)) return localOnly(res);
+      if (await isAi(participant)) return json(res, 403, { error: 'Only the person\'s screen reads the network addresses' });
+      return json(res, 200, { ok: true, lan, port, addresses: lan ? (opts.lanAddresses ?? lanAddresses)() : [] });
+    }
     if (url.pathname === '/api/watch-focus' && req.method === 'GET') {
       // 그 Codex 대화의 AI 가 지금 일하는 작업(from: ai). 아직 작업 도구를 부르지 않았거나 대화 번호가 없으면(--document 없이 켠 aic watch) 사람이
       // 화면에서 마지막으로 연 작업이고(from: screen, rawdev 2026-12-07), 그것도 없으면 null 이다. 사람의 화면은 이 컴퓨터의 참여자에게만 알린다.
@@ -2437,6 +2446,8 @@ export function startCoreServer(opts: {
     if (req.method === 'GET' && url.pathname === '/host.js') return sendFile(res, path.join(hostUiDir, 'host.js'), HOST_CSP);
     // 영어 화면의 사전. 한국어 원문을 열쇠로 한 글 묶음이고 host.js 앞에 읽는다
     if (req.method === 'GET' && url.pathname === '/lang-en.js') return sendFile(res, path.join(hostUiDir, 'lang-en.js'), HOST_CSP);
+    // 휴대폰에서 접속하기 창의 QR 코드를 이 브라우저 안에서 만든다. 바깥 서비스에 주소(사람의 접속 구분자가 든다)를 보내지 않는다
+    if (req.method === 'GET' && url.pathname === '/qr.js') return sendFile(res, path.join(hostUiDir, 'qr.js'), HOST_CSP);
     const pluginFile = /^\/plugin\/([^/]+)\/ui\/([\w.-]+)$/.exec(url.pathname);
     if (req.method === 'GET' && pluginFile) {
       const plugin = plugins.get(decodeURIComponent(pluginFile[1]));

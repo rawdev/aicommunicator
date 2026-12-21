@@ -39,10 +39,12 @@
 | AI 연결 | `guideOpen`, `aiDot` | AI 연결 칸을 연다(7절) |
 | 새 작업 | `newWork` | 새 작업 창을 연다 |
 | 플러그인 | `pluginsOpen` | 플러그인 창(설치, 설명서, 등록 사이트)을 연다 |
+| 휴대폰에서 접속하기 | `phoneOpen` | `--lan` 으로 켰으면 이 망의 화면 주소를 QR 코드와 글로, 아니면 끄고 다시 켜는 명령을 보이는 작은 창을 연다. 원격 화면에서는 숨긴다([install-and-cli.md](install-and-cli.md) 12절 8번) |
 | 설정 | `settingsOpen` | 전체 설정(언어, 저장소)을 연다 |
 
 - **상태 글의 규칙.** 보통은 한 줄로 줄인다. 잘못된 것을 알리는 글(`bad`)은 줄이지 않고 다 보인다. 사람이 반드시 읽어야 하는 글(예: 선택을 보낸 뒤의 안내, watch 아이콘을 누른 때)도 줄이지 않는다.
 - **좁은 창.** 위쪽 줄이 한 줄에 들지 않으면 오른쪽 버튼 묶음이 다음 줄로 내려가고, 창이 묶음보다도 좁으면 묶음 안에서 줄을 바꾼다. 버튼은 숨기지 않고 화면도 옆으로 넘치지 않는다(2026-12-07). 사람이 반드시 읽어야 하는 안내가 떠 있는 동안 상태 글은 적어도 320px 를 쓰고, 그만큼 남지 않으면 버튼 묶음이 다음 줄로 내려가 안내가 한 줄을 다 쓴다. 전에는 중간 너비 창에서 상태 글이 60px 남짓까지 좁아져 안내가 열 줄 넘게 늘어났다. rawdev 가 세 안 가운데 "가 안으로" 골랐다(2026-12-07).
+- **휴대폰과 세로 태블릿(창 너비 800px 이하, rawdev 2026-12-21).** 플러그인 화면이 창 너비와 위쪽 줄 아래의 높이를 다 쓴다. 왼쪽 화면 목록과 오른쪽 칸(메모함, 결과물, 보기)은 세로로 쌓지 않고 처음에는 접혀 있으며, 넓은 창과 같은 위쪽 줄의 버튼으로 열면 플러그인 화면 위에 겹쳐 열린다(너비는 창 너비, 많아야 420px). 두 칸이 같은 자리를 쓰므로 하나를 열면 다른 하나는 접힌다. AI 연결 칸은 AI 가 연결하기 전에도 스스로 열지 않고 버튼으로 연다(Codex 전달 문제는 지금처럼 스스로 연다). 좁은 창에서 열고 닫은 것은 기억하지 않고, 창이 넓어지면 넓은 창에서 기억한 대로 돌아온다. 넓은 창의 배치는 바뀌지 않는다. 기준 너비는 `index.html` 의 `@media (max-width: 800px)` 와 `host.js` 의 `NARROW` 가 같이 쓴다. `tests/e2e/host-narrow.test.ts` 와 `tests/browser/narrow-layout.check.mjs`(터치를 켠 375x812, 768x1024 와 1300px 창)가 본다. 머리 없는 Edge 에서 화소 비율 2 로 흉내 내면 플러그인 화면이 iframe 의 절반 칸에만 그려지는데, 다른 프로세스에서 그리는 iframe 의 흉내 문제이고 iframe 과 그 안의 창 너비는 맞으므로 확인은 화소 비율 1 로 한다.
 - 작업이 없을 때의 안내는 "위쪽 줄의 + 버튼(새 작업)" 처럼 아이콘의 이름으로 가리킨다.
 
 ### 2.2 작업 열기 목록
@@ -73,7 +75,7 @@
    - [+ 외부 결과] 로 플러그인이 없는 바깥 도구의 결과(도구 이름, 링크, 그림)를 메모로 남긴다. 그림은 2MB 까지의 png, jpeg, webp, gif 이다.
    - 커서가 AI 에게 있어도 메모는 쓴다.
 4. **결과물 탭.** AI 가 만든 글 결과물과 플러그인이 저장한 출력 파일의 목록, 고른 결과물의 본문, 재료 글과 본문을 클립보드에 쓰는 [글 복사] 가 있다. 결과물의 부분을 고르면 선택 칸(`#selectionBox`)에 사람이 AI 에게 할 말을 적어 보낸다. 외부 연결로 보낸 결과물은 장면 옆에 표현 이름과 처리하지 않은 보고 수를 작게 보인다.
-5. **너비 조절(rawdev 2026-12-02 "왼쪽 플러그인 리스트는 width 조절이 되는데, 오른쪽 메모나 보기창은 조절이 안돼. 되게 해줘").** 왼쪽 화면 목록의 손잡이(`#switchMenuGrip`)와 같은 방식으로 오른쪽 칸의 왼쪽 가장자리에 손잡이를 둔다. 끌어서 너비를 바꾸고, 두 번 누르면 처음 너비로 돌아가며, 손잡이에 초점이 있을 때 왼쪽과 오른쪽 화살표로 16px 씩 바꾼다. 너비는 두 가지를 따로 기억한다. 메모함 탭의 너비(처음 300px)와, 칸을 넓히는 결과물과 보기 탭의 너비(처음 `max(360px, 40vw)`)다. 넓힌 탭을 쓰는 까닭(2번)을 지키기 위해서다. 한도는 가장 작게 240px, 가장 크게 창 너비의 60% 이되 지금 보이는 왼쪽 목록 옆에 주 화면 320px 을 남기는 너비까지이고(창이 1040px 보다 좁으면 240px 바닥 때문에 주 화면이 320px 보다 좁아질 수 있으나 옆으로 넘치지는 않는다), 창이 좁아지면 보이는 너비만 줄이고 고른 너비는 그대로 둔다. 이 브라우저에만 기억한다(`localStorage`). 좁은 창(칸이 아래로 놓이는 배치)에서는 손잡이를 숨긴다. 끄는 동안 주 화면 iframe 이 포인터를 가져가지 않게 한다.
+5. **너비 조절(rawdev 2026-12-02 "왼쪽 플러그인 리스트는 width 조절이 되는데, 오른쪽 메모나 보기창은 조절이 안돼. 되게 해줘").** 왼쪽 화면 목록의 손잡이(`#switchMenuGrip`)와 같은 방식으로 오른쪽 칸의 왼쪽 가장자리에 손잡이를 둔다. 끌어서 너비를 바꾸고, 두 번 누르면 처음 너비로 돌아가며, 손잡이에 초점이 있을 때 왼쪽과 오른쪽 화살표로 16px 씩 바꾼다. 너비는 두 가지를 따로 기억한다. 메모함 탭의 너비(처음 300px)와, 칸을 넓히는 결과물과 보기 탭의 너비(처음 `max(360px, 40vw)`)다. 넓힌 탭을 쓰는 까닭(2번)을 지키기 위해서다. 한도는 가장 작게 240px, 가장 크게 창 너비의 60% 이되 지금 보이는 왼쪽 목록 옆에 주 화면 320px 을 남기는 너비까지이고(창이 1040px 보다 좁으면 240px 바닥 때문에 주 화면이 320px 보다 좁아질 수 있으나 옆으로 넘치지는 않는다), 창이 좁아지면 보이는 너비만 줄이고 고른 너비는 그대로 둔다. 이 브라우저에만 기억한다(`localStorage`). 좁은 창(칸이 플러그인 화면 위에 겹쳐 열리는 배치, 2.1절)에서는 손잡이를 숨긴다. 끄는 동안 주 화면 iframe 이 포인터를 가져가지 않게 한다.
 6. **링크 칸(rawdev 2026-12-11).** 사람이 주 화면에서 record 를 고르면(`setPick`) 오른쪽 칸의 탭 위에 "링크" 칸(`#linkSection`)이 나와, 고른 record 에서 나가는 링크와 그 record 를 가리키는 링크를 보인다. 링크는 AI 가 만드는 코어 record 다([메모, 결과물, 작업의 파일](memos-and-files.md) 1절 9번).
    - **읽는 것.** 고른 record 마다 `GET /api/documents/:id/record-links?record=` 를 부르고, 한 번에 고른 record 5개까지 읽는다. 상태는 사람의 화면과 같다(`withOthers`). 고른 것이 없거나 고른 record 에 링크가 하나도 없으면 칸을 숨긴다. 읽기에 실패하면(링크를 모르는 옛 코어 같은 때) 칸을 새로 그리지 않는다. 칸은 오른쪽 칸 안에 있으므로 숨겨 둔 오른쪽 칸을 스스로 열지 않는다.
    - **모양.** 고른 record 마다 "{record} 에서 나가는 링크" 와 "{record} 를 가리키는 링크" 아래에 링크를 메모처럼 한 상자씩 둔다. 상자에는 링크의 이름(없으면 "이름 없는 링크")과 오른쪽 위에 작은 링크 id(`lnk3`)가 있고, 그 아래에 끝 record 가 버튼으로 있다. 나가는 링크는 대상들을, 가리키는 링크는 출발 record 를 보인다. 버튼의 글은 그 화면 플러그인의 `resolveTarget` 이 준 이름이고, 묻지 못하면 id 다. 지워진 record 는 줄을 그어 보이고 누르지 않는다(풍선 도움말 "지워진 {type}").
@@ -167,6 +169,7 @@
 - `packages/host-ui/src/index.html`: 화면의 틀, 위쪽 줄의 버튼, 스타일.
 - `packages/host-ui/src/host.js`: 띠(`renderBand`), 기다림 상자(`renderWaitBox`), 팁 줄(`BUILTIN_TIPS`, `TIP_TURN_MS`), watch 아이콘(`watchStateNow`, `renderWatchState`), 커서를 쥐고 있다는 줄(`renderCursorNote`), AI 가 보인 곳의 띠(`receiveShow`, `closeAiShow`, `renderAiShowBand`, `refreshShowings`), AI 연결 칸(`refreshGuide`), 옆 칸과 화면 목록의 숨기기, 언어(`t`, `tIn`), 작업 목록의 휴지통(`trashWork`, `restoreWork`, `purgeWork`, `trashView`), 링크 칸(`showRecordLinks`, `refreshRecordLinks`, `recordLinkGroup`, `goToLinkEnd`, `RECORD_LINKS_MAX`), 연결된 파일의 띠(`refreshSyncBand`, `renderSyncBand`, `runSync`, `chooseSyncSide`, 작업 폴더 창의 `syncLinkSection`), 내보내기의 종류 고르기와 이어 하기 묶음(`chooseExportKind`, `exportHandoffWork`, `isHandoffFile`, `startHandoff`, `recheckHandoff`, `runHandoff`, `handoffView`).
 - `packages/host-ui/src/lang-en.js`: 영어 사전.
+- `packages/host-ui/src/qr.js`: 휴대폰에서 접속하기 창의 QR 코드를 브라우저 안에서 만든다(`AIC_QR`). 창은 host.js 의 `renderPhone`, `refreshPhone` 이고 시험은 `tests/e2e/host-qr.test.ts`, `tests/e2e/phone-connect.test.ts` 다.
 - `packages/core/src/trash/trash.ts`: 휴지통으로 옮기기, 되살리기, 영구 삭제(`WorkTrash`). `packages/core/src/trash/marks.ts`: 메모리에 둔 휴지통 표시(`TrashMarks`).
 - `packages/core/src/activity/activity.ts`: AI 의 활동(`DOING_MAX`), `packages/core/src/activity/tips.ts`: AI 의 팁(`TIP_MAX`, `TIPS_KEPT`).
 - `packages/core/src/settings/language.ts`: 언어 설정.

@@ -705,9 +705,10 @@ try {
     const over = await hostEval(`[...document.querySelectorAll('#switchMenu .menu-row')].filter((r) => r.scrollWidth > r.clientWidth || r.getBoundingClientRect().right > window.innerWidth).length`);
     assert.equal(over, 0, '목록의 줄');
     assert.equal(await hostEval(`document.getElementById('switchMenu').scrollWidth > document.getElementById('switchMenu').clientWidth`), false, '목록');
-    // 목록이 위에 놓이는 배치에서는 너비 손잡이가 없고 목록은 창 너비를 쓴다
+    // 목록이 플러그인 화면 위에 겹치는 배치에서는 너비 손잡이가 없고 목록은 창 너비를 쓴다(420px 보다 좁은 창). 플러그인 화면도 창 너비다
     assert.equal(await hostEval(`getComputedStyle(document.getElementById('switchMenuGrip')).display`), 'none', '너비 손잡이');
     assert.equal(await hostEval(`Math.round(document.getElementById('switchMenuWrap').getBoundingClientRect().width) === document.documentElement.clientWidth`), true, '목록의 너비');
+    assert.equal(await hostEval(`Math.round(document.getElementById('view').getBoundingClientRect().width) === document.documentElement.clientWidth`), true, '플러그인 화면의 너비');
     await shot('03-좁은-창');
     await send('Emulation.setDeviceMetricsOverride', WIDE);
   });

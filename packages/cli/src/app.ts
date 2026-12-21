@@ -4,7 +4,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { isLanIpv4 } from '../../core/src/auth/auth.ts';
+import { lanAddresses } from '../../core/src/auth/auth.ts';
 import { assertDataWritable } from '../../core/src/data-folder.ts';
 import { openInBrowser } from '../../core/src/host/open-browser.ts';
 import { folderPicker } from '../../core/src/host/pick-folder.ts';
@@ -46,14 +46,8 @@ export function screenUrl(url: string, humanKey: string): string {
   return `${url}/#key=${humanKey}`;
 }
 
-/** 이 컴퓨터의 192.168.0.0/16 IPv4 주소(install-and-cli.md 12절 4번). 다른 컴퓨터가 붙을 주소다. interfaces 는 시험이 바꿔 넣는다. */
-export function lanAddresses(interfaces: NodeJS.Dict<os.NetworkInterfaceInfo[]> = os.networkInterfaces()): string[] {
-  const found = Object.values(interfaces)
-    .flatMap((list) => list ?? [])
-    .filter((a) => a.family === 'IPv4' && !a.internal && isLanIpv4(a.address))
-    .map((a) => a.address);
-  return [...new Set(found)];
-}
+// 이 컴퓨터의 192.168 주소(install-and-cli.md 12절 4번). 화면의 휴대폰에서 접속하기(GET /api/network)도 같은 함수를 쓰므로 코어에 두고 여기서는 내보내기만 한다
+export { lanAddresses };
 
 /**
  * --lan 으로 켠 코어를 알리는 글(install-and-cli.md 12절 4번). 이 컴퓨터의 192.168 주소마다 화면 주소, 키를 본 사람은 작업을 읽고 고칠 수

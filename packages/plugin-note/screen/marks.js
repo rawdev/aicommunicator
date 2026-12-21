@@ -131,9 +131,13 @@ export function paintMarks(noteEl, marks, n) {
   return at;
 }
 
-/** 요소들을 모두 둘러싼 네모(base 요소 기준 px). */
+/**
+ * 요소들을 모두 둘러싼 네모(base 요소 기준 px). 화면이 쪽을 줄여 보여도(좁은 화면에 맞추기) base 안의 px 로 돌려준다.
+ * 줄인 비율은 base 의 화면 너비와 레이아웃 너비를 견주어 얻는다.
+ */
 export function boxOf(els, base) {
   const b = base.getBoundingClientRect();
+  const k = base.offsetWidth ? b.width / base.offsetWidth || 1 : 1;
   let x0 = Infinity;
   let y0 = Infinity;
   let x1 = -Infinity;
@@ -148,7 +152,7 @@ export function boxOf(els, base) {
       y1 = Math.max(y1, r.bottom);
     }
   }
-  return x0 === Infinity ? null : { x: x0 - b.left, y: y0 - b.top, w: x1 - x0, h: y1 - y0 };
+  return x0 === Infinity ? null : { x: (x0 - b.left) / k, y: (y0 - b.top) / k, w: (x1 - x0) / k, h: (y1 - y0) / k };
 }
 
 /** 손글씨 첨삭을 그린다. 획의 점은 붙은 곳의 네모에 맞춘 단위(0,0 왼쪽 위, 1,1 오른쪽 아래)다. 레이아웃이 끝난 뒤 부른다. */

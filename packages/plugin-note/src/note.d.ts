@@ -64,7 +64,28 @@ export const NOTE_WIDTH: number;
 export const NOTE_LIMITS: {
   blocks: number; marks: number; bytes: number; columns: number; rows: number; charts: number; title: number; text: number; tex: number; cell: number;
   caption: number; alt: number; columnName: number; markText: number; comment: number; strokes: number; strokePoints: number;
+  drawStrokes: number; drawPoints: number; drawPointsAll: number; drawPerStep: number;
 };
+export type NoteLayer = 'ai' | 'me';
+export type StrokeMode = 'free' | 'lines';
+/** 그림 층의 선 하나(stroke record). 점은 붙은 블록의 왼쪽 위에서 잰 px 다. */
+export interface StrokeContent {
+  layer: NoteLayer;
+  block: string;
+  color: string;
+  width: number;
+  mode: StrokeMode;
+  closed: boolean;
+  points: number[][];
+  created?: string;
+}
+export const NOTE_LAYERS: NoteLayer[];
+export const NOTE_STROKE_MODES: StrokeMode[];
+export const NOTE_STROKE_WIDTH: { min: number; max: number };
+export const NOTE_STROKE_RANGE: { x: [number, number]; y: [number, number] };
+export function noteIdNumber(id: string): number;
+export function noteStrokeNumbers(strokes: Array<{ id: string; layer: string }>): Map<string, number>;
+export function noteStrokeBox(points: number[][]): [number, number, number, number];
 export function noteCellText(v: unknown): string;
 export function noteRowText(row: unknown): string;
 export function noteColumnIndex(columns: NoteColumn[] | undefined, name: string): number;

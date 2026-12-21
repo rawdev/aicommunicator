@@ -519,9 +519,10 @@ function acceptOf(accept) {
 }
 
 /** 파일 고르는 창을 연다. 고른 파일이나 취소면 null 이다. 창이 닫혔는데 아무 알림이 없는 브라우저도 다시 이 창으로 돌아오면 취소로 본다. */
-function chooseFile(accept) {
+function chooseFile(accept, capture = null) {
   return new Promise((resolve) => {
-    const input = h('input', { type: 'file', hidden: true, 'data-pick-file': '', ...(accept ? { accept } : {}) });
+    // capture 는 휴대폰에서 사진첩 대신 카메라를 바로 연다(environment 뒤 카메라, user 앞 카메라). 컴퓨터 브라우저는 무시하고 고르는 창을 연다(rawdev 2026-12-21)
+    const input = h('input', { type: 'file', hidden: true, 'data-pick-file': '', ...(accept ? { accept } : {}), ...(capture ? { capture } : {}) });
     document.body.append(input);
     let done = false;
     const finish = (file) => {
@@ -2257,7 +2258,7 @@ const METHODS = {
       // 작업의 파일. readFile 은 커서가 AI 에게 있어도 된다(그림이 사라지지 않게). 더하기(pickFile, addFile)는 edit 가 false 가 아닐 때만이다. 옛 코어에는
       // 없다. addFile 은 이 호스트가 그 부름을 안다는 표시다. 플러그인이 옛 호스트(답하지 않는다)와 가려 쓴다. 보기 화면은 더하지 않으므로 싣지 않는다.
       // download 는 downloadFile 을 안다는 표시다. 내려받기는 작업을 바꾸지 않으므로 readFile 처럼 늘 싣는다
-      ...(files ? { files: { maxBytes: files.maxBytes, largeBytes: files.largeBytes, addFile: true, download: true } } : {}),
+      ...(files ? { files: { maxBytes: files.maxBytes, largeBytes: files.largeBytes, addFile: true, download: true, capture: true } } : {}),
       // 플러그인 화면에서 외부 연결 시작(032 44절). 연결과 설정 고르기, 로그아웃(032 46.5절)은 커서와 상관없는 사람의 일이라 AI 가 커서를 쥐어도 싣는다
       external: { connect: true, disconnect: true },
       // 중개기(relay.md 5절 2번). 주 화면만 부른다. 이 호스트가 relayCall 을 안다는 표시이기도 하다
@@ -2309,7 +2310,8 @@ const METHODS = {
     // 고르는 동안 화면이 바뀌어도 처음의 화면의 파일로 더한다
     const inst = shownInstance;
     const limits = await addableFileLimits(doc);
-    const file = await chooseFile(acceptOf(params?.accept));
+    const capture = params?.capture === 'environment' || params?.capture === 'user' ? params.capture : null;
+    const file = await chooseFile(acceptOf(params?.accept), capture);
     if (!file) return { ok: false, cancelled: true };
     return uploadWorkFile(doc, file, file.name, limits, inst);
   },
@@ -5837,6 +5839,137 @@ document.addEventListener('keydown', (ev) => {
 });
 // ---- 사용 통계 보내기 끝 ----
 
+// ---- 휴대폰에서 접속하기(install-and-cli.md 12절 8번, host-screen.md 2.1절) ----
+// 위쪽 줄의 휴대폰 버튼 하나가 작은 창을 연다. 브라우저는 이 컴퓨터의 내부망 주소를 모르므로 사람 키만 받는 GET /api/network 로 읽는다. 코어를
+// --lan 으로 켰고 192.168 주소가 있으면 그 주소의 화면 주소(이 화면이 가진 사람의 접속 구분자를 붙인 것)를 QR 코드와 글로 보이고, 주소가
+// 여럿이면 고른다. QR 코드는 이 브라우저 안에서 만들고(qr.js) 창이 열린 동안만 보이며 아무 데도 적지 않는다. --lan 없이 켰으면 지금은 이
+// 컴퓨터만 접속할 수 있다고 알리고 끄고 다시 켜는 명령을 보인다. 원격 화면에서는 버튼을 숨긴다(applyLocalScreen).
+const phoneBtn = document.getElementById('phoneOpen');
+const phoneDialog = document.getElementById('phoneDialog');
+const phoneBody = document.getElementById('phoneBody');
+let phoneState = null; // GET /api/network 의 답 { lan, port, addresses }
+let phoneError = '';
+let phoneAddress = null; // 고른 192.168 주소
+let phoneSeq = 0;
+
+const PHONE_WARNING = () => t('이 망에서 이 코드나 접속 구분자를 본 사람은 작업을 읽고 고칠 수 있습니다. 믿을 수 있는 망에서만 쓰세요.');
+
+/** 휴대폰이 열 화면 주소. 코어가 터미널에 적는 주소(screenUrl)와 같은 모양이다. */
+const phoneUrl = (address, port) => `http://${address}:${port}/#key=${key}`;
+
+/** text 의 QR 코드 그림. 바깥에 밝은 테두리 4모듈을 두고, 어두운 화면에서도 흰 바탕에 검은 모듈로 그린다. */
+function qrSvg(text, label) {
+  const qr = globalThis.AIC_QR.encode(text, 'M');
+  const n = qr.size + 8;
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${n} ${n}`);
+  svg.setAttribute('class', 'phone-qr');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', label);
+  svg.setAttribute('data-phone-qr', '');
+  const bg = document.createElementNS(SVG_NS, 'rect');
+  bg.setAttribute('width', String(n));
+  bg.setAttribute('height', String(n));
+  bg.setAttribute('fill', '#fff');
+  const dark = document.createElementNS(SVG_NS, 'path');
+  dark.setAttribute('d', globalThis.AIC_QR.svgPath(qr, 4));
+  dark.setAttribute('fill', '#000');
+  svg.append(bg, dark);
+  return svg;
+}
+
+/** 복사할 한 줄(명령이나 주소)과 그 [복사] 버튼. */
+function phoneLine(text, label, kind) {
+  const field = h('input', { type: 'text', class: 'guide-cmd', readonly: true, value: text, 'aria-label': label, 'data-phone-text': kind });
+  return [field, copyRow(text, field, label)];
+}
+
+function renderPhone() {
+  const s = phoneState;
+  const parts = [];
+  if (phoneError) parts.push(h('p', { class: 'pl-notice', role: 'alert' }, phoneError));
+  const close = h('div', { class: 'actions' }, button(t('닫기'), closePhone, 'btn', { 'data-phone-action': 'close' }));
+  const warning = h('p', { class: 'meta phone-warn', 'data-phone-warning': '' }, PHONE_WARNING());
+  if (!s) {
+    if (!phoneError) parts.push(h('p', { class: 'empty' }, t('불러오는 중')));
+    phoneBody.replaceChildren(...parts, close);
+    return;
+  }
+  if (!s.lan) {
+    parts.push(
+      h('p', { 'data-phone-state': 'local' }, t('지금은 이 컴퓨터에서만 접속할 수 있습니다. 같은 와이파이의 휴대폰에서 접속하려면 터미널에서 AIC 를 끄고 --lan 을 붙여 다시 켜세요.')),
+      ...phoneLine('aic stop', t('끄는 명령'), 'stop'),
+      ...phoneLine('aic start --lan', t('켜는 명령'), 'start'),
+      h('p', { class: 'meta' }, t('다시 켠 뒤 이 창을 다시 열면 QR 코드가 보입니다.')),
+      warning,
+    );
+  } else if (s.addresses.length === 0) {
+    parts.push(h('p', { 'data-phone-state': 'no-address' }, t('이 컴퓨터에서 192.168 주소를 찾지 못했습니다. 이 컴퓨터가 192.168 주소를 쓰는 망에 들어가면 다른 컴퓨터가 접속할 수 있습니다.')), warning);
+  } else {
+    if (!s.addresses.includes(phoneAddress)) phoneAddress = s.addresses[0];
+    const url = phoneUrl(phoneAddress, s.port);
+    const picker =
+      s.addresses.length > 1
+        ? h(
+            'select',
+            { 'aria-label': t('이 컴퓨터의 주소 고르기'), 'data-phone-address': '', on: { change: (ev) => { phoneAddress = ev.target.value; renderPhone(); } } },
+            ...s.addresses.map((a) => h('option', { value: a, selected: a === phoneAddress }, a)),
+          )
+        : null;
+    parts.push(
+      h('p', { 'data-phone-state': 'lan' }, t('휴대폰을 이 컴퓨터와 같은 와이파이에 연결하고 카메라로 이 코드를 비추세요.')),
+      qrSvg(url, t('화면 주소의 QR 코드')),
+      picker ? h('div', { class: 'guide-row' }, picker) : null,
+      ...phoneLine(url, t('화면 주소'), 'url'),
+      warning,
+    );
+  }
+  // replaceChildren 은 null 을 "null" 글로 넣으므로 빈 칸(주소가 하나면 고르는 칸)을 뺀다
+  phoneBody.replaceChildren(...parts.filter(Boolean), close);
+}
+
+async function refreshPhone() {
+  const mine = ++phoneSeq;
+  let r = null;
+  let error = '';
+  try {
+    r = await api('/api/network');
+    if (r.ok === false) throw new Error(refusalText(r));
+  } catch (e) {
+    error = e.message;
+    r = null;
+  }
+  if (mine !== phoneSeq || phoneDialog.hidden) return;
+  phoneState = r && typeof r.lan === 'boolean' && Array.isArray(r.addresses) ? r : null;
+  phoneError = error || (phoneState ? '' : t('코어가 이 기능을 알지 못합니다. AIC 를 새 버전으로 다시 켜세요.'));
+  renderPhone();
+}
+
+function openPhone() {
+  phoneDialog.hidden = false;
+  phoneState = null;
+  phoneError = '';
+  renderPhone();
+  // 주소는 열 때마다 새로 읽는다(망을 바꿨을 수 있다)
+  refreshPhone();
+}
+
+/** 닫으면 QR 코드와 주소를 화면에서 지운다. */
+function closePhone() {
+  phoneDialog.hidden = true;
+  phoneSeq += 1;
+  phoneState = null;
+  phoneError = '';
+  phoneBody.replaceChildren();
+}
+
+phoneBtn.addEventListener('click', openPhone);
+closeOnBackdrop(phoneDialog, closePhone);
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && !phoneDialog.hidden) closePhone();
+});
+// ---- 휴대폰에서 접속하기 끝 ----
+
 /**
  * 제안과 띠의 답. base 는 화면이 마지막으로 다시 읽고 그린 revision 이다(032 3.4절). 그 뒤의 AI 변경이 있으면 코어가
  * stale_view 로 돌려주고, 화면은 다시 읽어 그린 뒤 띠를 다시 보인다. 응답을 잃으면 같은 요청 id 로 한 번 더 보낸다.
@@ -5903,19 +6036,34 @@ async function sendSwitch(body) {
 // 왼쪽 화면 목록을 숨기고 보이기(032 27절). 이 브라우저에만 기억한다. 어느 화면을 쓰고 있고 무엇으로 옮길 수 있는지는 한눈에 보여야
 // 하므로 보인 채 시작한다. 칸 머리의 버튼이나 위쪽 줄의 버튼으로 숨기고, 숨기면 칸이 모두 사라진다(rawdev 2026-11-24)
 const PANEL_KEY = 'aic.instancePanel.collapsed';
+// 좁은 창(휴대폰, 세로 태블릿, rawdev 2026-12-21). index.html 의 @media (max-width: 800px) 와 같은 너비다. 좁으면 왼쪽 화면 목록과 오른쪽 칸이
+// 플러그인 화면 위에 겹쳐 열리므로 접은 채 시작하고, 하나를 열면 다른 하나를 접는다. 좁은 창에서 열고 닫은 것은 기억하지 않는다(넓은 창의
+// 설정이다). 넓어지면 기억한 대로 되돌린다
+const NARROW = typeof matchMedia === 'function' ? matchMedia('(max-width: 800px)') : null;
+const narrowScreen = () => Boolean(NARROW?.matches);
 function setPanelCollapsed(collapsed) {
   switchWrap.classList.toggle('collapsed', collapsed);
   instanceToggle.title = collapsed ? t('이 작업의 화면 목록 보이기') : t('이 작업의 화면 목록 숨기기');
   instanceToggle.setAttribute('aria-expanded', String(!collapsed));
 }
-try {
-  setPanelCollapsed(localStorage.getItem(PANEL_KEY) === '1');
-} catch {
-  setPanelCollapsed(false);
+/** 기억한 화면 목록의 상태. 좁은 창이면 접는다. */
+function storedPanelCollapsed() {
+  if (narrowScreen()) return true;
+  try {
+    return localStorage.getItem(PANEL_KEY) === '1';
+  } catch {
+    return false;
+  }
 }
+setPanelCollapsed(storedPanelCollapsed());
 function togglePanel() {
   const collapsed = !switchWrap.classList.contains('collapsed');
   setPanelCollapsed(collapsed);
+  if (narrowScreen()) {
+    // 두 칸이 같은 자리에 겹치므로 오른쪽 칸을 접는다
+    if (!collapsed && !sideClosed()) setSideClosed(true);
+    return;
+  }
   try {
     localStorage.setItem(PANEL_KEY, collapsed ? '1' : '0');
   } catch {
@@ -6510,10 +6658,15 @@ function syncSideButtons() {
 }
 function setSideClosed(closed) {
   side.classList.toggle('closed', closed);
-  try {
-    localStorage.setItem(SIDE_KEY, closed ? '1' : '0');
-  } catch {
-    // 기억하지 못해도 지금 화면에서는 숨긴다
+  // 좁은 창에서는 기억하지 않고, 왼쪽 화면 목록과 겹치지 않게 접는다(narrowScreen)
+  if (narrowScreen()) {
+    if (!closed && !switchWrap.classList.contains('collapsed')) setPanelCollapsed(true);
+  } else {
+    try {
+      localStorage.setItem(SIDE_KEY, closed ? '1' : '0');
+    } catch {
+      // 기억하지 못해도 지금 화면에서는 숨긴다
+    }
   }
   syncSideButtons();
 }
@@ -6526,11 +6679,22 @@ function toggleSide(tab) {
   showTab(tab);
   setSideClosed(false);
 }
-try {
-  side.classList.toggle('closed', localStorage.getItem(SIDE_KEY) !== '0');
-} catch {
-  side.classList.add('closed');
+/** 기억한 오른쪽 칸의 상태. 좁은 창이면 접는다. */
+function storedSideClosed() {
+  if (narrowScreen()) return true;
+  try {
+    return localStorage.getItem(SIDE_KEY) !== '0';
+  } catch {
+    return true;
+  }
 }
+side.classList.toggle('closed', storedSideClosed());
+// 창이 좁아지면 두 칸을 접고, 넓어지면 기억한 대로 되돌린다(narrowScreen). 기억한 값은 바꾸지 않는다
+NARROW?.addEventListener('change', () => {
+  setPanelCollapsed(storedPanelCollapsed());
+  side.classList.toggle('closed', storedSideClosed());
+  syncSideButtons();
+});
 sideMemoBtn.addEventListener('click', () => toggleSide('memo'));
 sideArtifactBtn.addEventListener('click', () => toggleSide('artifact'));
 
@@ -9011,7 +9175,8 @@ async function refreshGuide() {
   // 문제로 스스로 연 칸은 문제가 모두 풀리면 닫는다. 사람이 버튼으로 연 칸은 그대로 둔다(rawdev 2026-12-09)
   if (guideByProblem && !guidePanel.hidden && problems.length === 0) closeGuide(false);
   if (!r.aiConnectedAt) {
-    if (guidePanel.hidden && storageGet(GUIDE_CLOSED) !== r.since) openGuide();
+    // 좁은 창(휴대폰, 세로 태블릿)에서는 플러그인 화면을 밀어내지 않게 스스로 열지 않는다. 위쪽 줄의 AI 연결 버튼으로 연다(rawdev 2026-12-21)
+    if (guidePanel.hidden && storageGet(GUIDE_CLOSED) !== r.since && !narrowScreen()) openGuide();
     else if (!guidePanel.hidden) renderGuide();
     return;
   }
@@ -10681,10 +10846,14 @@ function localScreen() {
 function applyLocalScreen() {
   if (localScreen()) {
     guideOpenEl.hidden = false;
+    phoneBtn.hidden = false;
     return;
   }
   guideOpenEl.hidden = true;
   if (!guidePanel.hidden) closeGuide(false);
+  // 휴대폰에서 접속하기는 이 컴퓨터의 내부망 주소를 읽으므로 코어가 원격 화면에는 local_only 로 거절한다
+  phoneBtn.hidden = true;
+  if (!phoneDialog.hidden) closePhone();
   statsState = null;
   renderStatsButton();
   renderStatsPrompt();
