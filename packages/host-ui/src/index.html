@@ -97,9 +97,10 @@
   /* 옮기기(032 10.1절). 지금 편집 인스턴스(#editing)는 읽어 주는 프로그램에만 남기고 눈으로는 왼쪽 화면 목록에서 본다 */
   /* 쓰이지 않게 된 큰 파일의 띠(#fileBand)도 같은 모양이다. 원본을 지울지 남길지 묻는다. 작업 폴더의 띠(#folderBand)는 폴더의 파일이 기록과 어긋났거나 폴더가 정해지지 않았을 때 보인다 */
   /* 띠는 알림이라 노란색을 그대로 둔다. 메모는 녹색이 되어(rawdev 2026-12-08) 띠의 색은 --band 로 따로 둔다 */
-  #band, #fileBand, #folderBand { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 16px; background: var(--band); color: var(--band-text); border-bottom: 1px solid var(--band-line); }
-  #band .text, #fileBand .text, #folderBand .text { flex: 1; min-width: 200px; overflow-wrap: anywhere; }
-  #fileBand .btn, #folderBand .btn { border-color: var(--band-line); }
+  /* 주 화면과 연결된 파일의 띠(#syncBand, draft_file_sync.md 6절 3번)도 같은 모양이다. 연결된 화면에서만 보인다 */
+  #band, #fileBand, #folderBand, #syncBand { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 16px; background: var(--band); color: var(--band-text); border-bottom: 1px solid var(--band-line); }
+  #band .text, #fileBand .text, #folderBand .text, #syncBand .text { flex: 1; min-width: 200px; overflow-wrap: anywhere; }
+  #fileBand .btn, #folderBand .btn, #syncBand .btn { border-color: var(--band-line); }
   #folderBand { border-left: 4px solid var(--warn); }
   #dialog .folder-form input.folder-input { width: 100%; box-sizing: border-box; margin: 4px 0 8px; font: inherit; padding: 4px 6px; }
   /* 경로 입력 칸과 [찾아보기](work-folder.md 12절 30번). 버튼이 없는 코어에서는 입력 칸이 줄을 다 쓴다 */
@@ -733,6 +734,7 @@
 <div id="band" role="region" aria-label="옮기기 제안" hidden></div>
 <div id="fileBand" role="region" aria-label="쓰지 않게 된 파일" hidden></div>
 <div id="folderBand" role="region" aria-label="작업 폴더" hidden></div>
+<div id="syncBand" role="region" aria-label="연결된 파일" hidden></div>
 <div id="waitBox" role="region" aria-label="AI 를 기다리는 동안" data-wait-box hidden></div>
 <div id="tipLine" role="note" aria-label="팁" hidden>
   <span class="tip-mark" aria-hidden="true">팁</span>

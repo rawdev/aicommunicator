@@ -309,6 +309,8 @@ test('MCP: 원격 AI 의 add_file, set_work_folder, save_output 의 폴더 쓰�
   for (const [tool, args] of [
     ['add_file', { document: doc, path: pic }],
     ['set_work_folder', { document: doc, path: folder }],
+    // 화면과 연결된 파일 맞추기(draft_file_sync.md 2절 3번)도 이 컴퓨터의 파일이다
+    ['sync_file', { document: doc, path: 'notes.md' }],
     ['save_output', { document: doc, format: 'svg', to_folder: true }],
     ['save_output', { document: doc, output: 'out1' }],
   ] as Array<[string, Record<string, unknown>]>) {

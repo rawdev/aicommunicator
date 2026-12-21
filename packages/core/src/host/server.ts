@@ -43,6 +43,7 @@ import { ExternalConnections, type ExternalConnectRequest, type ExternalDisconne
 import { Links } from '../link/links.ts';
 import { Relays } from '../link/relay.ts';
 import { WorkFiles } from '../files/files.ts';
+import { FileSync } from '../files/sync.ts';
 import { verifiedStream } from '../files/folder.ts';
 import { dataMediaType } from '../files/merge.ts';
 import { exportSample, Manuals } from '../manual/manual.ts';
@@ -286,6 +287,8 @@ export function startCoreServer(opts: {
   const trash = new WorkTrash(engine, reads, log);
   const concepts = new ConceptScreens(engine, reads);
   const workFiles = new WorkFiles(engine, reads);
+  // 화면과 작업 폴더의 파일 맞추기(draft_file_sync.md). 화면의 [맞추기] 와 작업 폴더 창의 연결 칸이 부른다
+  const fileSync = new FileSync(engine, reads);
   // 폴더 고르는 창이 열려 있는가(POST .../folder/pick). 한 번에 하나만 띄운다
   let picking = false;
   const links = opts.links ?? new Links(engine);
@@ -1841,6 +1844,33 @@ export function startCoreServer(opts: {
       if (b.kind === 'copy' && b.action === 'rewrite') return json(res, 200, { ok: true, ...(await concepts.rewriteCopy(fctx, id)) });
       if (b.kind === 'copy' && b.action === 'leave') return json(res, 200, { ok: true, ...(await concepts.leaveCopy(fctx, id)) });
       throw new AicError('INVALID_INPUT', 'kind is file, output or copy, and action is accept or restore for a file, accept or remake for an output, rewrite or leave for a copy');
+    }
+    // 화면과 연결된 파일 맞추기(draft_file_sync.md 2절 3번). 이 컴퓨터의 파일이라 이 컴퓨터의 사람만 다룬다. AI 는 sync_file 을 쓴다
+    // - GET .../sync: 이 작업의 연결과 파일 쪽 상태(same, changed, missing, unknown), 파일과 맞출 수 있는 화면(screens). 작업을 열 때와 창으로 돌아올 때
+    //   화면이 읽는다(6절 2번)
+    // - POST .../sync { instance?, path?, prefer?, unlink? }: 연결을 만들거나 끊고, 맞춘다. 사람이 버튼으로 고른 쪽이 prefer 다
+    const sy = /^\/api\/documents\/([^/]+)\/sync$/.exec(url.pathname);
+    if (sy) {
+      if (!localCaller(req, participant)) return localOnly(res);
+      if (await isAi(participant)) return json(res, 403, { error: 'The AI syncs a screen with its file with the sync_file tool' });
+      const sctx: RequestContext = { documentId: decodeURIComponent(sy[1]), participant, tool: { name: 'host' } };
+      if (req.method === 'GET') return json(res, 200, { ok: true, uses: Boolean(engine.workFolders), links: await fileSync.links(sctx), screens: await fileSync.screens(sctx) });
+      if (req.method !== 'POST') return json(res, 405, { error: 'GET, POST' });
+      const b = (await body(req)) as { instance?: unknown; path?: unknown; prefer?: unknown; unlink?: unknown };
+      for (const [k, v] of [['instance', b.instance], ['path', b.path]] as const) {
+        if (v !== undefined && v !== null && typeof v !== 'string') throw new AicError('INVALID_INPUT', `${k} is text`);
+      }
+      if (b.prefer !== undefined && b.prefer !== null && b.prefer !== 'file' && b.prefer !== 'screen') throw new AicError('INVALID_INPUT', 'prefer is "file" or "screen"');
+      return json(
+        res,
+        200,
+        await fileSync.sync(sctx, {
+          ...(typeof b.instance === 'string' && b.instance ? { instance: b.instance } : {}),
+          ...(typeof b.path === 'string' ? { path: b.path } : {}),
+          ...(b.prefer === 'file' || b.prefer === 'screen' ? { prefer: b.prefer } : {}),
+          ...(b.unlink === true ? { unlink: true } : {}),
+        }),
+      );
     }
     // 작업의 파일(rawdev 2026-11-25). 사람 키로만 받는다. AI 는 파일을 직접 읽지 않고 플러그인을 거친다
     const wf = /^\/api\/documents\/([^/]+)\/files(?:\/([^/]+)(?:\/(card|remove|keep|download))?)?$/.exec(url.pathname);

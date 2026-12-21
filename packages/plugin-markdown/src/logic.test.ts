@@ -320,3 +320,34 @@ test('설명서와 예제: 코어가 manifest 의 설명서와 예제 둘을 읽
   assert.match(manuals.sample('aic.markdown', 'readme').text, /Both are done now\. Check them\./);
   await w.storage.close();
 });
+
+test('파일 맞추기(draft_file_sync.md 7절): sync 를 밝히고, syncText 는 문서의 원문이며 syncFrom 은 제목을 두고 doc.set 과 같은 변경을 낸다', async () => {
+  const w = await withDesign();
+  const desc = callExtra('describe', []);
+  assert.deepEqual({ ...desc.sync, summary: typeof desc.sync.summary }, { extensions: ['.md', '.markdown'], maxBytes: 1024 * 1024, write: true, summary: 'string' });
+  const s = await snap(w);
+  assert.equal(callExtra('syncText', [s]).text, `${DESIGN}\n`);
+  const ctx = { tempNames: [], stepIndex: 0 };
+  // 같은 글이면 바꾸지 않는다. 마지막 줄바꿈이 없는 파일과 끝에 빈 줄이 여럿인 파일도 문서와 같은 글이다
+  for (const text of [`${DESIGN}\n`, DESIGN, `${DESIGN}\n\n\n\n`]) {
+    const same = callExtra('syncFrom', [s, { text }, ctx]);
+    assert.deepEqual(same.changes, [], JSON.stringify(text.slice(-5)));
+    assert.match(same.summary, /already like that/);
+  }
+  // 새 글: 제목은 그대로이고 그림(files)은 글 안의 파일 id 로 다시 구한다. doc.set 의 변경과 같다
+  const next = '# New\n\n![chart](file-3)\n\nText.\n\n\n';
+  const r = callExtra('syncFrom', [s, { text: next }, ctx]);
+  assert.equal(r.changes.length, 1);
+  assert.deepEqual(r.changes[0].after, { title: 'Upload', text: '# New\n\n![chart](file-3)\n\nText.\n', files: ['file-3'] });
+  assert.match(r.summary, /^Brought the file into the document md1\. The document has 5 lines/);
+  const set = callExtra('plan', [s, { op: 'doc.set', input: { text: next } }, ctx]);
+  assert.deepEqual(r.changes, set.changes);
+  // 빈 문서의 syncText 는 빈 글이다
+  const b = await blank();
+  assert.equal(callExtra('syncText', [await snap(b)]).text, '');
+  // 1MB 를 넘는 글은 doc.set 처럼 거절한다
+  const big = callExtra('syncFrom', [s, { text: 'a'.repeat(1024 * 1024 + 1) }, ctx]);
+  assert.equal(big.error, 'INVALID_INPUT');
+  await w.storage.close();
+  await b.storage.close();
+});

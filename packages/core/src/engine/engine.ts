@@ -66,6 +66,7 @@ import { collectFileIds, planFileFacts } from '../files/facts.ts';
 import { checkPlanFiles, collectNames, collectTempNames, findName, PLUGIN_FILE_MEDIA_TYPE, replaceFileNames, type CheckedPlanFile } from '../files/plugin-files.ts';
 // 작업 폴더는 엔진의 AicError 를 쓰므로 형식만 가져온다(실행할 때 두 모듈이 서로 부르는 고리가 생기지 않는다)
 import type { WorkFolders } from '../files/folder.ts';
+import { syncDeclarationProblem } from '../files/sync-text.ts';
 import type { ExchangeState } from '../exchange/exchange.ts';
 import {
   compareVersions,
@@ -179,12 +180,19 @@ export function joinSummaries(summaries: readonly string[]): string {
   return out;
 }
 
-/** 플러그인의 describe 가 코어가 예약한 조작 이름을 내면 불러올 때 거절한다(029 3.1절). */
+/**
+ * 플러그인의 describe 가 코어가 예약한 조작 이름을 내면 불러올 때 거절한다(029 3.1절). 파일 맞추기의 선언(sync)이 틀렸거나 선언했는데 syncText 와
+ * syncFrom 이 없어도 거절한다(draft_file_sync.md 5.1절).
+ */
 export function checkPluginDescription(runner: PluginRunner, plugin: LoadedPlugin): void {
-  const bad = runner.call(plugin, 'describe', []).operations.filter((o) => o.op.startsWith(CORE_OP_PREFIX));
+  const desc = runner.call(plugin, 'describe', []);
+  const bad = desc.operations.filter((o) => o.op.startsWith(CORE_OP_PREFIX));
   if (bad.length > 0) {
     throw new AicError('PLUGIN_FAILURE', `Plugin ${plugin.manifest.id} declares operation names the core reserved: ${bad.map((o) => o.op).join(', ')}`);
   }
+  if (desc.sync === undefined) return;
+  const problem = syncDeclarationProblem(desc.sync, { syncText: runner.has(plugin, 'syncText'), syncFrom: runner.has(plugin, 'syncFrom') });
+  if (problem) throw new AicError('PLUGIN_FAILURE', `Plugin ${plugin.manifest.id} declares file sync wrongly: ${problem}`);
 }
 
 /**
@@ -2746,6 +2754,41 @@ export class Engine {
     const { ops: _ops, ...rest } = await this.causeOf(tx, ctx, op);
     const out = await this.commitPlanned(ctx, tx, plugin, op, { ...rest, ...importCause(planned.temp) }, merged, planned);
     return { out, changes: planned.changes };
+  }
+
+  /**
+   * 화면과 연결된 파일 맞추기의 실제 쓰기(draft_file_sync.md 4절). event 안에서 부른다. importer 가 있으면 파일에서 가져오기이고 applyImport 와 같은
+   * 길(임시 이름, owner 검사, id 정하기, validate)을 지난다. 그 뒤 link 가 가져온 뒤의 상태와 플러그인의 요약을 받아 연결 record 의 변경과 이 revision 의
+   * 요약을 낸다. 둘을 그 참여자의 revision 하나로 남기므로 restore 와 사람의 되돌리기가 함께 되돌린다. importer 가 없으면(파일에 쓰기, 연결 만들기와
+   * 끊기) 연결 record 의 변경만 남는다. 원인은 사람의 말에 syncFile 을 더한 것이다(4.4절).
+   */
+  async applySync(
+    ctx: RequestContext,
+    tx: DocTx,
+    plugin: PluginGetter,
+    merged: MergeResult,
+    req: { requestId: string; base: RevisionId; humanWords?: string },
+    instance: RecordId,
+    importer: Importer | null,
+    syncFile: NonNullable<Cause['syncFile']>,
+    link: (after: StateView, pluginSummary: string) => { change: ChangeRow | null; summary: string },
+  ): Promise<OperationOk> {
+    const op: OperationRequest = { requestId: req.requestId, base: req.base, steps: [], ...(req.humanWords ? { humanWords: req.humanWords } : {}) };
+    const view = await this.history.view(tx, ctx.participant);
+    const planned = importer
+      ? await this.planned(tx, plugin, view, op, ctx.participant, instance, undefined, importer)
+      : { changes: [] as ChangeRow[], ids: {}, created: [] as RecordId[], summary: '', notices: [] as Notice[] };
+    const after: StateView = new Map(view);
+    for (const c of planned.changes) {
+      if (c.after === null) after.delete(c.record);
+      else after.set(c.record, { id: c.record, type: c.type, owner: c.owner, content: c.after, rev: '' });
+    }
+    const { change, summary } = link(after, planned.summary);
+    const changes = change ? [...planned.changes, change] : planned.changes;
+    const created = change && change.before === null ? [...planned.created, change.record] : planned.created;
+    // 조작이 없으므로 ops 는 남기지 않는다
+    const { ops: _ops, ...rest } = await this.causeOf(tx, ctx, op);
+    return this.commitPlanned(ctx, tx, plugin, op, { ...rest, syncFile }, merged, { changes, ids: planned.ids, created, summary, notices: planned.notices });
   }
 
   /**

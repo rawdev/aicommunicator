@@ -722,8 +722,9 @@ let fileBusy = false;
 async function refreshFileBand() {
   const mine = ++fileSeq;
   const doc = documentId;
-  // 작업 폴더의 띠도 같은 때에 다시 읽는다(파일 알림, 작업 열기)
+  // 작업 폴더의 띠와 연결된 파일의 띠도 같은 때에 다시 읽는다(파일 알림, 작업 열기)
   refreshFolderBand();
+  refreshSyncBand();
   if (!doc) {
     fileAsk = [];
     renderFileBand();
@@ -1011,6 +1012,8 @@ async function chooseWorkFolder(doc, opts = {}) {
         ? t('이 컴퓨터의 폴더 경로를 입력하거나 [찾아보기] 로 고릅니다. 파일은 옮기지 않습니다. AIC 는 그 폴더의 aic-files, aic-outputs, aic-screens 폴더에만 씁니다.')
         : t('이 컴퓨터의 폴더 경로를 입력합니다. 파일은 옮기지 않습니다. AIC 는 그 폴더의 aic-files, aic-outputs, aic-screens 폴더에만 씁니다.'),
     ),
+    // 주 화면과 작업 폴더의 파일 연결(draft_file_sync.md 6절 3번). 폴더가 정해졌고 주 화면이 파일과 맞출 수 있을 때만 보인다
+    cur.folder && doc === documentId ? await syncLinkSection(doc) : null,
   );
   const yes = await confirmDialog(t('작업 폴더'), [], { ok: t('정하기'), danger: false, extra, focus: input, wide: true, ...(opts.required ? { cancel: t('기본 폴더로 정하기') } : {}) });
   if (!yes) return 'cancelled';
@@ -1063,6 +1066,167 @@ async function pickWorkFolder(doc, input, btn) {
     input.value = r.path;
     input.focus?.();
   }
+}
+
+// ---- 화면과 연결된 파일 맞추기(draft_file_sync.md 6절, rawdev 2026-12-18) ----
+// 주 화면이 작업 폴더의 파일과 연결되어 있으면 위쪽 띠(syncBand)에 파일 이름과 [맞추기] 를 보인다. 코어는 파일을 지켜보지 않으므로 작업을 열 때,
+// 창으로 돌아올 때, revision 이 올 때 다시 읽어 파일이 바뀌었으면 알린다. 가져오기와 쓰기는 사람이 [맞추기] 를 누를 때만 한다. 둘 다 바뀌었으면 어느
+// 쪽을 남길지 사람이 고른다. 연결과 끊기는 작업 폴더 창에서 한다. 모두 사람의 키로만 되는 일이고 그 revision 은 사람의 것이다.
+const syncBand = document.getElementById('syncBand');
+let syncState = null; // { doc, view } GET .../sync 의 답
+let syncConflict = null; // { doc, instance, path } 둘 다 바뀌어 [맞추기] 가 거절된 연결. 다음 맞추기나 연결이 바뀌면 지운다
+let syncSeq = 0;
+let syncBusy = false;
+
+/** 연결과 파일 쪽 상태를 다시 읽어 띠를 그린다. 폴더 기능이 없는 코어와 원격 화면은 읽지 않는다. */
+async function refreshSyncBand() {
+  const mine = ++syncSeq;
+  const doc = documentId;
+  if (!doc || homeData?.features?.workFolder === false) {
+    syncState = null;
+    renderSyncBand();
+    return;
+  }
+  // 뒤에서 되풀이하는 읽기라 다른 작업을 기다리는 표시에서 뺀다
+  const out = await api(`/api/documents/${encodeURIComponent(doc)}/sync`, { waitNote: false }).catch(() => null);
+  if (mine !== syncSeq || doc !== documentId) return;
+  syncState = out?.ok ? { doc, view: out } : null;
+  renderSyncBand();
+}
+
+/** 주 화면의 연결. 없으면 null 이다. */
+function shownSyncLink() {
+  if (!syncState || syncState.doc !== documentId || !shownInstance) return null;
+  return syncState.view.links?.find((l) => l.instance === shownInstance) ?? null;
+}
+
+function renderSyncBand() {
+  const l = shownSyncLink();
+  if (!l) {
+    syncBand.hidden = true;
+    syncBand.replaceChildren();
+    return;
+  }
+  syncBand.hidden = false;
+  const conflict = syncConflict?.doc === documentId && syncConflict.instance === l.instance ? syncConflict : null;
+  const text = conflict
+    ? t('{path} 와 이 화면이 지난 맞추기 뒤에 둘 다 바뀌었습니다. 어느 쪽을 남길지 고르세요.', { path: l.path })
+    : {
+        changed: t('연결된 파일 {path} 가 AIC 밖에서 바뀌었습니다. [맞추기] 를 누르면 이 화면으로 가져옵니다.', { path: l.path }),
+        missing: t('연결된 파일 {path} 가 작업 폴더에 없습니다. 이 화면의 내용으로 다시 만들 수 있습니다.', { path: l.path }),
+        unknown: t('연결된 파일 {path} 를 읽지 못했습니다. 작업 폴더를 확인하세요.', { path: l.path }),
+      }[l.file] ?? t('이 화면은 작업 폴더의 {path} 와 연결되어 있습니다. [맞추기] 를 누르면 바뀐 쪽을 다른 쪽에 맞춥니다.', { path: l.path });
+  const buttons = conflict
+    ? [
+        button(t('파일 것 남기기'), () => chooseSyncSide(l, 'file'), 'btn', { 'data-sync-prefer': 'file' }),
+        button(t('화면 것 남기기'), () => chooseSyncSide(l, 'screen'), 'btn', { 'data-sync-prefer': 'screen' }),
+      ]
+    : l.file === 'missing'
+      ? [button(t('화면으로 다시 만들기'), () => chooseSyncSide(l, 'screen'), 'btn', { 'data-sync-prefer': 'screen' })]
+      : [button(t('맞추기'), () => runSync(documentId, { instance: l.instance }), 'btn', { 'data-sync-run': l.instance })];
+  syncBand.replaceChildren(h('span', { class: 'text', 'data-sync-band': l.instance, 'data-sync-file': conflict ? 'conflict' : l.file }, text), ...buttons, button(t('다시 보기'), () => refreshSyncBand(), 'btn', { 'data-sync-recheck': '' }));
+}
+
+// 사람이 탐색기나 편집기에서 파일을 고치고 이 창으로 돌아오면 다시 본다. 코어는 파일을 지켜보지 않는다(draft_file_sync.md 6절 1번)
+window.addEventListener('focus', () => {
+  if (syncState?.view?.uses) refreshSyncBand();
+});
+
+/** 맞추기의 결과 글. */
+function syncDoneText(sync) {
+  const path = sync?.path ?? '';
+  return (
+    {
+      imported: t('{path} 를 이 화면으로 가져왔습니다', { path }),
+      wrote: t('이 화면을 {path} 에 썼습니다', { path }),
+      linked: t('이 화면을 {path} 와 연결했습니다. 둘의 내용이 같습니다', { path }),
+      unlinked: t('{path} 와의 연결을 끊었습니다. 파일과 화면은 그대로입니다', { path }),
+    }[sync?.action] ?? t('{path} 와 이 화면이 이미 같습니다', { path })
+  );
+}
+
+/**
+ * 맞추기를 코어에 보낸다(POST .../sync). 답을 돌려준다. 둘 다 바뀌어 거절되면 그 연결을 고르기 상태로 두고, 거절은 상태 줄에 알린다. 읽지 못하면 null 이다.
+ */
+async function runSync(doc, body) {
+  if (syncBusy || !doc) return null;
+  syncBusy = true;
+  let out = null;
+  try {
+    out = await api(`/api/documents/${encodeURIComponent(doc)}/sync`, { method: 'POST', body: JSON.stringify(body) });
+    if (out?.ok === false) {
+      syncConflict = out.reason === 'sync_conflict' && body.instance ? { doc, instance: body.instance, path: out.details?.path ?? body.path ?? '' } : null;
+      setStatus(out.reason === 'sync_conflict' ? t('{path} 와 이 화면이 둘 다 바뀌었습니다. 어느 쪽을 남길지 고르세요', { path: out.details?.path ?? body.path ?? '' }) : refusalText(out), true);
+    } else {
+      syncConflict = null;
+      setStatus(syncDoneText(out?.sync));
+    }
+  } catch (err) {
+    setStatus(err.message, true);
+  } finally {
+    syncBusy = false;
+  }
+  if (doc === documentId) await refreshSyncBand();
+  return out;
+}
+
+/** 둘 다 바뀌었거나 파일이 없을 때 사람이 남길 쪽을 고른다. 버리는 쪽을 한 번 더 알린다. */
+async function chooseSyncSide(l, prefer) {
+  const doc = documentId;
+  const ask =
+    prefer === 'file'
+      ? [t('{path} 의 내용으로 이 화면을 바꿉니다. 화면에서 바꾼 내용은 작업 기록에 남아 되돌릴 수 있습니다.', { path: l.path }), t('파일 것 남기기'), false]
+      : l.file === 'missing'
+        ? [t('이 화면의 내용으로 작업 폴더에 {path} 를 다시 만듭니다.', { path: l.path }), t('다시 만들기'), false]
+        : [t('이 화면의 내용으로 {path} 를 덮어씁니다. 파일에서 고친 내용은 사라집니다.', { path: l.path }), t('화면 것 남기기'), true];
+  const yes = await confirmDialog(ask[0], [], { ok: ask[1], danger: ask[2] });
+  if (!yes || doc !== documentId) return;
+  await runSync(doc, { instance: l.instance, prefer });
+}
+
+/**
+ * 작업 폴더 창의 연결 칸(draft_file_sync.md 6절 3번). 주 화면이 파일과 맞출 수 있으면 연결된 파일과 [연결 끊기], 연결이 없으면 경로 칸과 [연결하기] 를
+ * 보인다. 처음 연결에 두 쪽 모두 내용이 있고 다르면 남길 쪽을 고르게 한다. 창이 열려 있는 동안 칸만 다시 그린다.
+ */
+async function syncLinkSection(doc) {
+  const out = await api(`/api/documents/${encodeURIComponent(doc)}/sync`, { waitNote: false }).catch(() => null);
+  const instance = shownInstance;
+  const screen = out?.ok ? out.screens?.find((s) => s.instance === instance) : null;
+  if (!screen) return null;
+  const box = h('div', { class: 'sync-link', 'data-sync-link': instance });
+  let links = out.links ?? [];
+  const draw = (note = null, conflictPath = null) => {
+    const link = links.find((l) => l.instance === instance);
+    const title = screen.title ? `${screen.title} (${instance})` : instance;
+    if (link) {
+      box.replaceChildren(
+        h('p', { class: 'meta' }, t('이 화면({screen})은 작업 폴더의 {path} 와 연결되어 있습니다. 끊어도 파일과 화면은 그대로입니다.', { screen: title, path: link.path }), ' ', button(t('연결 끊기'), () => act({ instance, unlink: true }), 'btn', { 'data-sync-unlink': instance })),
+      );
+      return;
+    }
+    const field = h('input', { type: 'text', class: 'folder-input', 'data-sync-path': '', value: conflictPath ?? '', placeholder: `notes${screen.extensions[0]}`, 'aria-label': t('연결할 파일의 경로'), spellcheck: 'false' });
+    // 처음 연결에 두 쪽 모두 내용이 있고 다르다(draft_file_sync.md 4.2절). 사람이 남길 쪽을 고른다
+    const choose = conflictPath
+      ? [
+          button(t('파일 것 남기기'), () => act({ instance, path: conflictPath, prefer: 'file' }), 'btn', { 'data-sync-prefer': 'file' }),
+          button(t('화면 것 남기기'), () => act({ instance, path: conflictPath, prefer: 'screen' }), 'btn', { 'data-sync-prefer': 'screen' }),
+        ]
+      : [];
+    box.replaceChildren(
+      h('p', { class: 'meta' }, t('이 화면({screen})을 작업 폴더의 파일과 연결할 수 있습니다. 작업 폴더 안의 경로를 입력하세요({extensions}). 다른 편집기에서 고친 파일을 [맞추기] 로 가져옵니다.', { screen: title, extensions: screen.extensions.join(', ') })),
+      h('div', { class: 'folder-row' }, field, button(t('연결하기'), () => (field.value.trim() ? act({ instance, path: field.value.trim() }) : field.focus?.()), 'btn', { 'data-sync-link-run': '' })),
+      note ? h('p', { class: 'meta', 'data-sync-link-note': '' }, note) : null,
+      ...(choose.length ? [h('div', { class: 'folder-row' }, ...choose)] : []),
+    );
+  };
+  const act = async (body) => {
+    const done = await runSync(doc, body);
+    if (done?.ok) links = syncState?.doc === doc ? (syncState.view.links ?? []) : links;
+    const conflict = done?.ok === false && done.reason === 'sync_conflict' && body.path ? body.path : null;
+    draw(done?.ok === false ? (conflict ? t('{path} 와 이 화면에 모두 내용이 있고 서로 다릅니다. 어느 쪽을 남길지 고르세요.', { path: body.path }) : refusalText(done)) : null, conflict);
+  };
+  draw();
+  return box;
 }
 
 // 작업 폴더를 꼭 써야 하는 화면의 작업 폴더 창(work-folder.md 12절 32번). 같은 작업에 창을 둘 열지 않는다
@@ -2496,6 +2660,8 @@ async function listen(doc) {
             // 기본 화면도 새 revision 에서 다시 읽는다. 지워진 장면 표시와 그린 기준이 그 revision 에 맞는다
             if (screenKind === 'link') loadLinkScreen();
             if (viewInstance?.kind === 'link') loadViewLink();
+            // 연결을 만들거나 끊은 것도 revision 이다. 파일과 맞출 수 있는 화면이 있는 작업만 다시 읽는다(draft_file_sync.md 6절 3번)
+            if (syncState?.view?.screens?.length) refreshSyncBand();
           }
         }
       }
@@ -2611,6 +2777,8 @@ async function showScreen() {
   const screen = await api(`/api/documents/${encodeURIComponent(doc)}/screen`);
   if (doc !== documentId || screen.ok === false) return;
   shownInstance = screen.instance;
+  // 연결된 파일의 띠는 주 화면의 것이다. 새로 더한 화면일 수 있어 다시 읽는다
+  refreshSyncBand();
   // 외부 연결 표시의 설명은 누르면 열 화면이 이미 주 화면인지에 따라 다르다
   renderLinkLights();
   // AI 가 보인 곳의 띠에 [보기] 를 붙일지는 그것이 주 화면의 것인지에 따라 다르다

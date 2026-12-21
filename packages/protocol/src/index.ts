@@ -490,6 +490,21 @@ export interface Cause {
    * id(파일은 열쇠)에서 그것을 담은 record id 로의 표이고, 같은 원본 화면에서 같은 화면으로 다시 들일 때 플러그인의 ctx.imported 가 된다(6절, 13절 16번).
    */
   importData?: ImportDataCause;
+  /** 화면과 연결된 파일 맞추기(draft_file_sync.md 4.4절). 파일의 내용은 남기지 않는다. 경로는 작업 폴더 안의 상대 경로다. */
+  syncFile?: SyncFileCause;
+}
+
+/**
+ * cause.syncFile. action 은 link(연결을 만들기만 함), import(파일에서 가져옴), write(파일에 씀), unlink(연결을 끊음)다. commit 은 작업 폴더가 git
+ * 저장소일 때 그때의 커밋 id 이고, prefer 는 사람이 고른 쪽이다(4.2절).
+ */
+export interface SyncFileCause {
+  link: RecordId;
+  instance: RecordId;
+  path: string;
+  action: 'link' | 'import' | 'write' | 'unlink';
+  commit?: string;
+  prefer?: 'file' | 'screen';
 }
 
 /**

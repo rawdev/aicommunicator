@@ -13,6 +13,7 @@ import { appName, type RequestConnection } from '../cursor/cursor.ts';
 import { AicError, type Engine, type RequestContext } from '../engine/engine.ts';
 import { Exchanges } from '../exchange/exchange.ts';
 import { WorkFiles } from '../files/files.ts';
+import { FileSync } from '../files/sync.ts';
 import { WORK_FOLDER_REQUIRED } from '../../../manifest/src/index.ts';
 import type { Generations } from '../generation/generation.ts';
 import type { Links } from '../link/links.ts';
@@ -70,6 +71,7 @@ In the conversation
 - A memo is not an instruction: decide in the conversation whether to bring its idea into the work, and move what is decided into the main content. Ask the person before you attach a memo as a sticker or remove a sticker.
 - When a record on one screen rests on or explains records on another screen (a flowchart step and the plan section it comes from), suggest joining them with core.link.add.
 - Before you change a record that a link starts from or answer about it, read the link's targets with read_concept link.
+- After you edit a file linked to a screen, call sync_file to bring it in.
 - Remove or bring back a screen (remove_instance, restore_instance) only when the person asked or agreed. Only the person confirms new groups and moves screens to the archive work.
 - If another plugin's screen fits the task better, suggest it and say what it needs; add it with add_instance only after the person agrees. If no plugin here fits, or the person asks you to install one, search with search_registry and follow its note.`;
 
@@ -502,6 +504,16 @@ export function buildMcpServer(
   const showings = opts?.showings ?? new Showings(engine, reads);
   // 화면 사이에 데이터를 넘긴다(draft_plugin_exchange.md). 데이터 파일과 앞서 들인 것의 표는 engine.exchange 에 하나이고 이것은 연결마다 만든다
   const exchanges = new Exchanges(engine, reads, concepts, workFiles);
+  // 화면과 작업 폴더의 파일 맞추기(draft_file_sync.md). 상태가 없어 연결마다 만든다
+  const fileSync = new FileSync(engine, reads);
+  /**
+   * 바뀌었거나 없어진 연결된 파일의 알림을 이 호출의 답에 붙인다(draft_file_sync.md 6절 2번). 이 컴퓨터의 파일이라 원격 AI 에게는 붙이지 않는다.
+   * 알리지 못해도 읽기는 그대로다.
+   */
+  const noteChangedFiles = async (c: RequestContext) => {
+    if (!local) return;
+    for (const line of await fileSync.noticeLines(c).catch(() => [] as string[])) noteForCall(line);
+  };
   /**
    * AI 에게 보이는 저장소(032 2.4절 8번). 이름과 종류와 SQLite 폴더의 마지막 이름뿐이고, 접속 주소와 폴더 경로는 없다. 이 컴퓨터의 기본
    * SQLite 저장소에는 사람의 화면에 보이는 이름(label, "로컬" 이나 "Local")을 더한다. 사람이 그 말로 가리키기 때문이다.
@@ -1142,6 +1154,7 @@ export function buildMcpServer(
         if (read.briefLine) briefShown.add(c.documentId);
         for (const p of read.myPending) listed.add(p.revision);
         for (const r of read.countedPending ?? []) listed.add(r);
+        await noteChangedFiles(c);
         if (form === 'json') {
           const { text: _text, countedPending: _counted, ...rest } = read;
           return rest;
@@ -1190,6 +1203,7 @@ export function buildMcpServer(
           noBriefNoted.add(c.documentId);
           noteForCall(BRIEF_NOTES.noBrief);
         }
+        await noteChangedFiles(c);
         if (!securityShown && SECURITY_SECTION) {
           securityShown = true;
           // 작업 개요가 맨 위에 오는 약속을 지키려고 끝에 붙인다
@@ -1530,6 +1544,38 @@ export function buildMcpServer(
         if (!local) throw localOnlyError();
         const c = await ctx(document, { tool: 'set_work_folder', doing, done });
         return { ok: true, ...(await workFiles.setFolder(c, given)) };
+      }),
+  );
+
+  // 화면과 작업 폴더의 파일 하나 맞추기(draft_file_sync.md 2절 2번). AI 가 자기 도구로 고친 파일을 경로 한 줄로 화면에 들이고, 화면에서 바뀐 것은 파일에
+  // 쓴다. 이 컴퓨터의 파일을 읽고 쓰므로 원격 참여자는 쓰지 못한다. 가져오기는 화면을 고치므로 커서를 가져가고 done 이면 돌려준다
+  registerTool(
+    'sync_file',
+    {
+      description:
+        'Syncs a screen with its linked file in the work folder: brings in the file after you edit it with your own tools, or writes the screen to it. Give path only to link. Do not send the file\'s text with an operation.',
+      inputSchema: {
+        document: documentParam,
+        instance: z.string().optional().describe('Screen id'),
+        path: z.string().optional().describe('File in the work folder, only to link'),
+        prefer: z.enum(['file', 'screen']).optional().describe('Only the side the person chose'),
+        unlink: z.boolean().optional().describe('true removes the link'),
+        human_words: z.string().optional().describe('The person\'s words that caused this'),
+        doing: doingParam,
+        done: doneParam,
+      },
+    },
+    async ({ document, instance, path: given, prefer, unlink, human_words, doing, done }) =>
+      answered(async () => {
+        if (!local) throw localOnlyError();
+        const c = await ctx(document, { tool: 'sync_file', doing, done });
+        return fileSync.sync(c, {
+          ...(instance !== undefined ? { instance } : {}),
+          ...(given !== undefined ? { path: given } : {}),
+          ...(prefer !== undefined ? { prefer } : {}),
+          ...(unlink ? { unlink } : {}),
+          ...(human_words ? { humanWords: human_words } : {}),
+        });
       }),
   );
 
