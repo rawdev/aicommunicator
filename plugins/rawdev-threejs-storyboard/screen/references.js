@@ -6,15 +6,35 @@ const button = (text, click, props = {}) => el('button', { type: 'button', ...pr
 const rounded = (time) => Math.round(time * 10000) / 10000;
 const caption = (ref) => `${ref.file ?? 'Empty'} at ${ref.t.toFixed(2)} s`;
 
+function uploadControl(id, label, help, click) {
+  const control = button(label, click, { id, title: help });
+  const target = el('span', { class: 'ref-upload-hint' }, control);
+  let previous;
+  return { target, update(reason) {
+    if (reason === previous) return;
+    previous = reason;
+    control.disabled = Boolean(reason);
+    control.title = reason || help;
+    target.title = reason;
+    if (reason) {
+      target.tabIndex = 0;
+      target.setAttribute('aria-label', `${label}. ${reason}`);
+    } else {
+      target.removeAttribute('tabindex');
+      target.removeAttribute('aria-label');
+    }
+  } };
+}
+
 export function makeReferences(app, root) {
   const picture = el('div', { class: 'ref-picture' });
   const thumbs = el('div', { class: 'ref-thumbs', 'aria-label': 'Nearby references' });
-  const range = el('input', { type: 'range', min: 25, max: 55, value: 35, 'aria-label': 'Reference panel width', on: { input: () => width(), change: () => app.keep() } });
+  const range = el('input', { type: 'range', min: 25, max: 55, value: 35, 'aria-label': 'Reference panel width', title: 'Resize the reference panel beside the 3D view.', on: { input: () => width(), change: () => app.keep() } });
   const width = () => root.style.setProperty('--reference-width', `${range.value}%`);
-  const fileID = el('input', { placeholder: 'file-…', 'aria-label': 'Existing work image file ID', list: 'ref-work-files' });
+  const fileID = el('input', { placeholder: 'file-…', 'aria-label': 'Existing work image file ID', title: 'Enter the ID of an image already in this work, such as file-244.', list: 'ref-work-files' });
   const fileChoices = el('datalist', { id: 'ref-work-files' });
   const rows = el('div', { class: 'ref-entries' });
-  const details = el('details', {}, el('summary', {}, 'Image starts in this cut'), rows);
+  const details = el('details', {}, el('summary', { title: 'Show each image start in this cut. Times are measured from the cut start.' }, 'Image starts in this cut'), rows);
   const original = el('dialog', { class: 'ref-original' });
   const originalImage = el('div');
   original.append(button('Close', () => original.close()), originalImage);
@@ -52,7 +72,14 @@ export function makeReferences(app, root) {
     void asset(file).then(({ src }) => { if (image.parentNode === target) image.src = src; }, unavailable);
   }
   const currentShot = () => app.ix?.shots.get(app.watch?.shot);
-  const editable = () => currentShot() && app.base && !app.readOnly() && !app.playing && !busy;
+  function editBlock() {
+    if (!currentShot()) return 'Select a cut to edit its references.';
+    if (!app.base || busy) return 'Wait for the current change to finish.';
+    if (app.readOnly()) return 'Open this cut in an editable view to change its references.';
+    if (app.playing) return 'Pause playback to edit reference images.';
+    return '';
+  }
+  const editable = () => !editBlock();
   const currentTime = (shot) => Math.max(0, Math.min(rounded(app.now), rounded(shot.length - .0001)));
   function visibility() {
     root.hidden = !(mode ?? [...(app.ix?.shots.values() ?? [])].some((shot) => shot.references?.length));
@@ -103,10 +130,10 @@ export function makeReferences(app, root) {
     uploadRequest = { shot: shot.id, t };
     upload.click();
   }
-  const add = button('Add image at playhead', () => choose(false), { id: 'ref-add' });
-  const replace = button('Replace current image', () => choose(true), { id: 'ref-replace' });
-  const reuse = button('Use file ID', () => edit((shot, list) => upsert(list, currentTime(shot), fileID.value.trim())));
-  const gap = button('Clear image at playhead', () => edit((shot, list) => upsert(list, currentTime(shot), null)));
+  const add = uploadControl('ref-add', 'Add image at playhead', 'Choose a local image and start showing it at the playhead.', () => choose(false));
+  const replace = uploadControl('ref-replace', 'Replace current image', 'Choose a local image and keep the current reference start time.', () => choose(true));
+  const reuse = button('Use file ID', () => edit((shot, list) => upsert(list, currentTime(shot), fileID.value.trim())), { title: 'Show an existing work image starting at the playhead.' });
+  const gap = button('Clear image at playhead', () => edit((shot, list) => upsert(list, currentTime(shot), null)), { title: 'Show no reference from the playhead until the next image starts.' });
   const pin = button('Pin image', () => { pinned = pinned ? null : active; signature = ''; tick(); });
   const zoom = button('Open original', async () => {
     const file = (pinned ?? active)?.file;
@@ -120,9 +147,9 @@ export function makeReferences(app, root) {
       original.addEventListener('close', () => revoke(value), { once: true });
       originalImage.replaceChildren(el('img', { src: value.src, alt: 'Original reference image' }));
     } catch (error) { if (original.open && request === originalRequest) originalImage.replaceChildren(error.message); }
-  }, { id: 'ref-open-original' });
-  root.replaceChildren(el('header', {}, el('b', {}, 'Reference images'), range, button('Hide', toggle)), picture, thumbs,
-    el('div', { class: 'ref-actions' }, pin, zoom), el('div', { class: 'ref-actions' }, add, replace, gap),
+  }, { id: 'ref-open-original', title: 'Open the full-size source image in a separate viewer.' });
+  root.replaceChildren(el('header', {}, el('b', {}, 'Reference images'), range, button('Hide', toggle, { title: 'Collapse the reference panel. Reopen it with the picture icon.' })), picture, thumbs,
+    el('div', { class: 'ref-actions' }, pin, zoom), el('div', { class: 'ref-actions' }, add.target, replace.target, gap),
     el('div', { class: 'ref-actions' }, fileID, fileChoices, reuse), details, original, upload);
 
   function updateRows(shot) {
@@ -132,7 +159,7 @@ export function makeReferences(app, root) {
     const canEdit = Boolean(editable());
     rows.replaceChildren(...(shot?.references ?? []).map((ref) => {
       const outside = ref.t >= shot.length;
-      const input = el('input', { type: 'number', value: ref.t, min: 0, step: 'any', 'aria-label': `Start time for ${caption(ref)}`, disabled: !canEdit });
+      const input = el('input', { type: 'number', value: ref.t, min: 0, step: 'any', 'aria-label': `Start time for ${caption(ref)}`, title: 'Seconds after the start of this cut. Enter 0 for the first moment.', disabled: !canEdit });
       const save = () => edit((_shot, list) => {
         if (input.value === '' || !input.checkValidity()) throw new Error('Enter a start time within the cut.');
         const t = rounded(Number(input.value));
@@ -140,7 +167,8 @@ export function makeReferences(app, root) {
         return upsert(list.filter((item) => item.t !== ref.t), t, ref.file);
       });
       return el('div', { class: 'ref-entry', 'data-outside': outside }, el('span', {}, `${ref.file ?? 'Empty span'}${outside ? ' (past cut end)' : ''}`), input,
-        button('Move', save, { disabled: !canEdit }), button('Remove', () => edit((_shot, list) => list.filter((item) => item.t !== ref.t)), { disabled: !canEdit }));
+        button('Move', save, { title: 'Save the new start time for this reference.', disabled: !canEdit }),
+        button('Remove', () => edit((_shot, list) => list.filter((item) => item.t !== ref.t)), { title: 'Remove this start from the cut. The original file stays in the work.', disabled: !canEdit }));
     }));
   }
 
@@ -185,17 +213,20 @@ export function makeReferences(app, root) {
           app.setNow(entry.t);
           app.strip.reveal(entry.shot);
           app.keep();
-        }, { disabled: !entry, 'aria-label': `${label} reference`, title: entry ? caption(entry) : label });
+        }, { disabled: !entry, 'aria-label': `${label} reference`, title: entry ? `Jump to ${caption(entry)} in its cut.` : `No ${label.toLowerCase()} reference.` });
         if (entry) show(go, entry.file, label);
         return go;
       }));
     }
     pin.textContent = pinned ? 'Follow playhead' : 'Pin image';
+    pin.title = pinned ? 'Show the reference at the current 3D playhead again.' : 'Keep this image visible while you play or jump to other cuts.';
     pin.disabled = !pinned && !active;
     zoom.disabled = !shown;
-    gap.disabled = reuse.disabled = !editable();
-    add.disabled = !editable() || !app.caps.files?.addFile;
-    replace.disabled = add.disabled || !active;
+    const blocked = editBlock();
+    gap.disabled = reuse.disabled = Boolean(blocked);
+    const uploadBlocked = blocked || (app.caps.files?.addFile ? '' : 'This view cannot add files. Use a work image ID to link an existing image.');
+    add.update(uploadBlocked);
+    replace.update(uploadBlocked || (active ? '' : 'Move the playhead to an existing reference image to replace it.'));
     updateRows(shot);
   }
   return { tick, toggle, view: () => ({ shown: mode, width: Number(range.value) }), restore(value) {

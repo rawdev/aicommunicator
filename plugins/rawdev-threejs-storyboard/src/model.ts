@@ -27,7 +27,7 @@ export const isInline = (c: AnyModelContent): c is InlineModelContent => Array.i
 export const meshSize = (mesh: MeshPart[]) => mesh.reduce((n, m) => n + m.v.length + m.i.length + (m.w?.length ?? 0) + (m.n?.length ?? 0), 0);
 export type ShotContent = Omit<Shot, 'id'>;
 export interface SceneContent { background: string; floor: boolean; active: When; shots: string[] }
-export type OutputFormat = 'mp4' | 'glb' | 'bvh' | 'html';
+export type OutputFormat = 'mp4' | 'glb' | 'bvh' | 'html' | 'zip';
 export interface OutputOf { shots?: string[]; character?: string; clip?: string; ids?: string[] }
 export interface OutputContent { name: string; file: string; format: OutputFormat; of: OutputOf | null }
 export interface Output extends OutputContent { id: string }
@@ -36,7 +36,7 @@ export const TYPES = ['character', 'pose', 'clip', 'track', 'prop', 'model', 'sh
 export type Type = (typeof TYPES)[number];
 export const PREFIX: Record<Type, string> = { character: 'c', pose: 'ps', clip: 'k', track: 'tr', prop: 'pr', model: 'm', shot: 's', camera: 'cam', light: 'li', scene: 'sc', output: 'ex' };
 export const TYPE_WORD: Record<Type, string> = { character: 'a character', pose: 'a pose', clip: 'a clip', track: 'a track', prop: 'a prop', model: 'a shape made by code', shot: 'a cut', camera: 'the scene camera', light: 'the light', scene: 'the scene', output: 'an output file' };
-export const FORMATS: readonly OutputFormat[] = ['mp4', 'glb', 'bvh', 'html'];
+export const FORMATS: readonly OutputFormat[] = ['mp4', 'glb', 'bvh', 'html', 'zip'];
 export const SHAPES = ['box', 'sphere', 'cylinder', 'cone', 'plane', 'model', 'group'] as const;
 /** 도형마다 꼭 있어야 하는 칸. */
 export const SHAPE_FIELDS: Record<(typeof SHAPES)[number], string[]> = { box: ['size'], sphere: ['radius'], cylinder: ['radius', 'height'], cone: ['radius', 'height'], plane: ['size'], model: ['model'], group: [] };
@@ -346,7 +346,7 @@ const CHECKS: Record<Type, (c: Record<string, unknown>, newFiles: NewFiles | und
     if (!keys(c, ['name', 'file', 'format', 'of'])) return 'fields';
     const o = c.of;
     if (o !== null && !(keys(o, [], ['shots', 'character', 'clip', 'ids']) && Object.keys(o).length > 0 && (o.shots === undefined || refs(o.shots, LIMIT.shot)) && (o.character === undefined || ref(o.character)) && (o.clip === undefined || ref(o.clip)) && (o.ids === undefined || refs(o.ids, LIMIT.prop + LIMIT.character)))) return 'of is { shots, character, clip, ids }';
-    return !line(c.name) ? 'name' : typeof c.file !== 'string' || !FILE_ID.test(c.file) ? 'file is an id such as file-3' : !FORMATS.includes(c.format as OutputFormat) ? 'format is mp4, glb, bvh or html' : '';
+    return !line(c.name) ? 'name' : typeof c.file !== 'string' || !FILE_ID.test(c.file) ? 'file is an id such as file-3' : !FORMATS.includes(c.format as OutputFormat) ? 'format is mp4, glb, bvh, html or zip' : '';
   },
 };
 /** newFiles 는 이 요청에서 만든 모양 파일의 글이다(파일 id 마다). 그 파일을 가리키는 모양은 점까지 본다. */

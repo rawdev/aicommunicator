@@ -19,7 +19,7 @@ import { draw, lookOf, VIEWS } from './render.ts';
 import { fmt, got, group, LIMIT, many, q, Reject, some } from './values.ts';
 
 export const PACKAGE_ID = 'rawdev.threejs-storyboard';
-export const VERSION = '0.4.0';
+export const VERSION = '0.5.0';
 /** 플러그인 이름. manifest 의 title 과 같다. */
 export const TITLE = 'three.js storyboard';
 const SVG_MEDIA = 'image/svg+xml; charset=utf-8';
@@ -282,7 +282,7 @@ const DESCRIPTION: Description = {
     { op: 'light.set', input: { yaw: 'Degrees around', pitch: 'Degrees up', ambient: '0 to 1, the light everywhere', bloom: '0 to 2, glow from emissive surfaces' }, summary: 'Set the light', example: { op: 'light.set', input: { yaw: -60, pitch: 20, ambient: 0.35 } } },
     { op: 'scene.set', input: { background: '"#rrggbb"', floor: 'true or false: draw the floor', active: 'What to show when it opens: { shot, t }, { clip, t }, { pose } or null' }, summary: 'Set the background, the floor and what opens first', example: { op: 'scene.set', input: { background: '#26313b' } } },
     { op: 'prop.glb', input: { id: 'Existing prop id', files: '[{ file, offset?, scale? }] using GLB work file ids and prop-local transforms, or null to unlink' }, summary: 'Render linked GLBs with the existing prop transform, visibility and keys', example: { op: 'prop.glb', input: { id: 'pr2', files: [{ file: 'file-4' }] } } },
-    { op: 'output.add', input: { file: 'File id such as file-3, already in this work', format: 'mp4, glb, bvh or html', name: 'Name', of: '{ shots, character, clip, ids }: what it holds. Everything when left out' }, summary: 'Keep a finished file with the storyboard. The screen does this when the person exports', example: { op: 'output.add', input: { file: 'file-3', format: 'mp4', name: 'First cut', of: { shots: ['s1', 's2'] } } } },
+    { op: 'output.add', input: { file: 'File id such as file-3, already in this work', format: 'mp4, glb, bvh, html or zip', name: 'Name', of: '{ shots, character, clip, ids }: what it holds. Everything when left out' }, summary: 'Keep a finished file with the storyboard. The screen does this when the person exports', example: { op: 'output.add', input: { file: 'file-3', format: 'mp4', name: 'First cut', of: { shots: ['s1', 's2'] } } } },
     { op: 'output.remove', input: { id: 'Output id', ids: 'Or several ids' }, summary: 'Take files out of the outputs. The files stay in the work', example: { op: 'output.remove', input: { id: 'ex1' } } },
     {
       op: 'scene.import', input: { objects: 'Static props converted from a Preview GLB by the storyboard screen' },

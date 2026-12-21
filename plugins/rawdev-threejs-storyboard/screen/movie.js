@@ -24,8 +24,14 @@ export async function movieConfig() {
 const rest = () => new Promise((resolve) => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); resolve(); }; c.port2.postMessage(0); });
 
 /** 컷들(shots)로 mp4 Blob 을 만든다. report(만든 장면, 전체)가 false 를 돌려주면 그만두고 null 이다. */
-export async function makeMovie({ ix, shots, config, maxBytes, report }) {
+export async function makeMovie({ ix, shots, config, maxBytes, report, clipDuration }) {
   const frames = movieFrames(shots);
+  if (clipDuration !== undefined && shots.length === 1) {
+    const count = Math.round(clipDuration * MOVIE.fps);
+    if (frames.length > count) frames.length = count;
+    const hold = { shot: shots[0].id, t: shots[0].length, first: false };
+    while (frames.length < count) frames.push(hold);
+  }
   const canvas = document.createElement('canvas');
   canvas.width = MOVIE.width;
   canvas.height = MOVIE.height;
@@ -53,9 +59,11 @@ export async function makeMovie({ ix, shots, config, maxBytes, report }) {
       if (failed) throw failed;
       // 그래픽을 잃으면 그린 것 없이 검은 장면이 들어가므로 멈춘다
       if (stage.renderer.getContext().isContextLost()) throw new Error('The graphics card stopped for a moment. Try again');
-      const world = TD.worldAt(ix, { shot: frames[k].shot, t: frames[k].t });
-      stage.setWorld(world);
-      stage.render(world.camera, frame, false);
+      if (k === 0 || frames[k] !== frames[k - 1]) {
+        const world = TD.worldAt(ix, { shot: frames[k].shot, t: frames[k].t });
+        stage.setWorld(world);
+        stage.render(world.camera, frame, false);
+      }
       const vf = new VideoFrame(canvas, { timestamp: Math.round(k * 1e6 / MOVIE.fps), duration: Math.round(1e6 / MOVIE.fps) });
       encoder.encode(vf, { keyFrame: frames[k].first || k % KEY_EVERY === 0 });
       vf.close();

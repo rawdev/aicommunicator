@@ -30,6 +30,8 @@ try {
 
   await shot(first);
   await b.press('[data-tool="references"]');
+  assert.match(await b.frame(`document.querySelector('#ref-add').title`), /start showing it at the playhead/);
+  assert.match(await b.frame(`document.querySelector('#ref-replace').parentElement.title`), /existing reference image/);
   async function upload(button: string, color: string) {
     await b.press(button);
     await b.frame(`(() => {
@@ -61,6 +63,13 @@ try {
   await apply([{ op: 'shot.references', input: { id: last, references: [{ t: .6, file: reference }] } }]);
   await b.waitFor(() => b.frame(`Boolean(document.querySelector('[aria-label="Next reference"]:not(:disabled)'))`), 'next thumbnail');
   await b.press('#play-all');
+  const disabledHint = await b.frame(`(() => {
+    const button = document.querySelector('#ref-add');
+    const rect = button.getBoundingClientRect();
+    const hoverTarget = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    return { disabled: button.disabled, hoverTitle: hoverTarget.closest('.ref-upload-hint')?.title, tabIndex: hoverTarget.closest('.ref-upload-hint')?.tabIndex };
+  })()`);
+  assert.deepEqual(disabledHint, { disabled: true, hoverTitle: 'Pause playback to edit reference images.', tabIndex: 0 });
   await b.waitFor(async () => (await file()) === '' && await b.frame(`Boolean(document.querySelector('.cut[data-shot="${gap}"].on'))`), 'empty cut clears image during playback');
   await b.waitFor(async () => (await file()) === reference && await b.frame(`Boolean(document.querySelector('.cut[data-shot="${last}"].on'))`), 'image starts midway through last cut');
   await b.waitFor(() => b.frame(`document.querySelector('#time .ic').title === 'Play (Space)'`), 'end of playback');
@@ -73,6 +82,7 @@ try {
     document.querySelector('.ref-entry input').value = '0.7';
     document.querySelector('.ref-entry button').click();
   })()`);
+  assert.match(await b.frame(`document.querySelector('.ref-entry input').title`), /Seconds after the start of this cut/);
   await b.waitFor(async () => (await board()).shots.find((cut: Any) => cut.id === last).references?.[0]?.t === .7, 'moved reference start');
   await b.frame(`Array.from(document.querySelectorAll('#references button')).find((button) => button.textContent === 'Pin image').click()`);
   await shot(gap);

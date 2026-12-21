@@ -17,6 +17,7 @@ import { byId, el, toast } from './dom.js';
 import { makeMovie } from './movie.js';
 import { linkedFiles } from './linked-glb.js';
 import { motionOf } from './time.js';
+import { makeVideoPackage, VIDEO_PROFILES } from './video-package.js';
 
 /** PNG 의 긴 변(픽셀). */
 const PNG_SIZE = 1920;
@@ -80,6 +81,26 @@ export function makeExports(app) {
   const panel = byId('making');
   const notes = byId('notes');
   let job = null;
+  const videoPackage = { steps: true, why: (state) => noMovie(state) || rough(state), make: makeVideoPackage };
+  const profile = el('select', { 'aria-label': 'Video tool profile' }, Object.entries(VIDEO_PROFILES).map(([value, item]) => el('option', { value }, item.label)));
+  const currentCut = el('option', { value: 'cut' }, 'Current cut');
+  const scope = el('select', { 'aria-label': 'Cuts to export' }, el('option', { value: 'all' }, 'All cuts'), currentCut);
+  const guide = el('p', { class: 'why' });
+  const exportPackage = () => {
+    const options = { profile: profile.value, scope: scope.value };
+    dialog.close();
+    void run(videoPackage, options);
+  };
+  const dialog = el('dialog', { id: 'video-package', 'aria-labelledby': 'video-package-title' },
+    el('h2', { id: 'video-package-title' }, 'Video tool package'),
+    el('label', {}, 'Video tool', profile), el('label', {}, 'Cut range', scope), guide,
+    el('p', {}, 'Includes a 3D MP4, linked 2D originals, cut prompts and a file list for manual upload.'),
+    el('div', { class: 'ref-actions' },
+      el('button', { type: 'button', on: { click: () => dialog.close() } }, 'Cancel'),
+      el('button', { type: 'button', 'data-package-save': true, on: { click: exportPackage } }, 'Export ZIP')));
+  const updateGuide = () => { guide.textContent = VIDEO_PROFILES[profile.value].guide; };
+  profile.addEventListener('change', updateGuide);
+  document.body.append(dialog);
   const draw = () => {
     panel.hidden = !job;
     if (!job) { panel.replaceChildren(); return; }
@@ -106,8 +127,8 @@ export function makeExports(app) {
   const twice = async (ask) => { const base = app.base; const r = await ask(); if (r?.ok || r?.cancelled) return r; await app.refresh(); return app.base === base ? r : ask(); };
   const told = (r) => { if (r?.ok) toast(r.savedTo === 'folder' ? `Saved ${r.fileName} to the work folder: ${r.path ?? r.fileName}` : `Downloaded ${r.fileName}`); else if (!r?.cancelled) toast(r?.summary ?? r?.error ?? 'Could not save the file', true); };
 
-  async function make(entry, state) {
-    const made = await entry.make(state, (done, total) => { job.done = done; job.total = total; draw(); return !job.cancel; });
+  async function make(entry, state, options) {
+    const made = await entry.make(state, (done, total) => { job.done = done; job.total = total; draw(); return !job.cancel; }, options);
     if (!made) { toast('Stopped. Nothing was saved'); return; }
     job.words = 'Saving the file';
     draw();
@@ -121,15 +142,17 @@ export function makeExports(app) {
     if (app.caps.files.download !== true) { if (wrote?.ok) toast(`Added ${made.name} to the work`); return; }
     told(await call('downloadFile', { file: added.file.id, fileName: made.name }));
   }
-  async function run(entry) {
+  async function run(entry, options) {
     if (job) return;
     const state = stateOf();
+    const why = app.readOnly() ? 'Files can be made while you hold the cursor' : off(entry) || entry.why(state);
+    if (why) { toast(why, true); return; }
     job = { done: 0, total: 0, cancel: false, steps: entry.steps === true, words: entry.steps ? null : 'Making the file' };
     draw();
     tell();
     try {
       await painted();
-      if (entry.make) await make(entry, state); else told(await twice(() => call('saveOutput', { base: app.base, ...entry.save(state) })));
+      if (entry.make) await make(entry, state, options); else told(await twice(() => call('saveOutput', { base: app.base, ...entry.save(state) })));
     } catch (err) {
       toast(`Could not make the file: ${err.message}`, true);
     } finally {
@@ -142,7 +165,15 @@ export function makeExports(app) {
   const rows = (close) => {
     const wait = app.readOnly() ? 'Files can be made while you hold the cursor' : job ? 'Wait until the file being made is done' : '';
     const state = stateOf();
+    const packageWhy = wait || off(videoPackage) || videoPackage.why(state);
     return [
+      el('button', { type: 'button', 'data-export': 'video-package', disabled: Boolean(packageWhy), on: { click: () => {
+        close();
+        currentCut.disabled = !watched(state);
+        if (currentCut.disabled) scope.value = 'all';
+        updateGuide();
+        dialog.showModal();
+      } } }, 'Video tool package (ZIP)', packageWhy && !wait ? el('small', {}, packageWhy) : null),
       ...EXPORTS.filter((x) => x.label(state)).map((x) => {
         const why = wait ? '' : off(x) || x.why(state);
         return el('button', { type: 'button', 'data-export': x.id, disabled: Boolean(wait || why), on: { click: () => { close(); void run(x); } } }, x.label(state), why ? el('small', {}, why) : null);
