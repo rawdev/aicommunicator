@@ -954,120 +954,6 @@ async function resolveFolder(m, action) {
   if (m.kind === 'copy') await refreshOutputs();
 }
 
-/**
- * 작업 폴더를 정하는 창(work-folder.md 6절 2번). 경로를 입력하거나, 코어가 이 컴퓨터의 폴더 고르는 창을 띄울 수 있으면(features.pickFolder)
- * [찾아보기] 로 고른다(12절 30번). 고른 경로는 입력 칸에 들어가고 [정하기] 를 눌러야 정해진다. 파일은 옮기지 않고, 코어가 기록된 파일을 견준 수를
- * 알린다. 작업 목록 줄의 [작업 폴더], 띠의 [폴더 정하기], 결과물 탭의 작업 폴더 줄의 [폴더 정하기] 와 [폴더 바꾸기] 가 부른다(15절 9번). 사람의
- * 저장(downloadFile, saveOutput, [폴더에 저장])이 폴더가 없어 부르면 forSave 이고 먼저 폴더를 정해야 한다는 줄을 보인다(12절 31번). 작업 폴더를 꼭
- * 써야 하는 화면(askRequiredFolder)이 부르면 required 이고, 이 화면에는 작업 폴더가 있어야 한다는 줄을 보이며 [취소] 대신 [기본 폴더로 정하기] 다.
- * 그때는 코어가 경로를 거절하거나 경로가 비어도 까닭을 알리고 창을 다시 연다(12절 32번). 답은 정했으면 'set', 창을 닫았으면 'cancelled', 코어가
- * 경로를 거절했거나 경로가 비었으면 'refused' 다(상태 줄이 까닭을 알린다). required 의 'refused' 는 폴더의 상태를 읽지 못했을 때뿐이다.
- */
-async function chooseWorkFolder(doc, opts = {}) {
-  const cur = await api(`/api/documents/${encodeURIComponent(doc)}/folder`).catch(() => null);
-  if (!cur || cur.ok === false) {
-    setStatus(cur ? refusalText(cur) : t('작업 폴더를 읽지 못했습니다'), true);
-    return 'refused';
-  }
-  if (!cur.uses) {
-    setStatus(t('이 코어는 작업 폴더를 쓰지 않습니다'), true);
-    return 'refused';
-  }
-  const input = h('input', { type: 'text', class: 'folder-input', 'data-folder-input': '', value: opts.typed ?? cur.folder ?? '', placeholder: cur.defaultFolder ?? '', 'aria-label': t('작업 폴더 경로'), spellcheck: 'false' });
-  // 이 컴퓨터의 폴더 고르는 창. 코어가 창을 띄울 수 있을 때만이다(AIC_NO_BROWSER 로 켠 코어, 창을 띄울 도구가 없는 Linux 에는 없다)
-  const pickable = homeData?.features?.pickFolder === true;
-  const browse = pickable ? button(t('찾아보기'), () => pickWorkFolder(doc, input, browse), 'btn', { 'data-folder-pick': '' }) : null;
-  const extra = h(
-    'div',
-    { class: 'folder-form' },
-    opts.forSave ? h('p', { class: 'meta', 'data-folder-for-save': '' }, t('저장하려면 먼저 이 작업의 작업 폴더를 정해야 합니다. 정하면 그 폴더 안의 aic-screens 에 화면마다 나누어 저장합니다.')) : null,
-    // 작업 폴더를 꼭 써야 하는 화면(work-folder.md 12절 32번). 코어가 AI 를 위해 기본 폴더로 정해 두었으면 그렇다고 알린다
-    opts.required
-      ? h(
-          'p',
-          { class: 'meta', 'data-folder-required': cur.folder ? 'default' : '' },
-          cur.folder
-            ? t('이 화면은 작업 폴더가 있어야 합니다. AI 가 쓸 수 있게 기본 폴더로 정해 두었습니다. 다른 폴더를 쓰려면 지금 정하세요.')
-            : t('이 화면은 작업 폴더가 있어야 합니다. 폴더를 정하지 않으면 기본 폴더를 씁니다.'),
-        )
-      : null,
-    h(
-      'p',
-      { class: 'meta' },
-      cur.folder
-        ? t('지금 폴더: {folder}', { folder: cur.folder })
-        : opts.required
-          ? t('아직 정하지 않았습니다. [기본 폴더로 정하기] 를 누르면 {folder} 를 만들어 정합니다.', { folder: cur.defaultFolder ?? '' })
-          : t('아직 정하지 않았습니다. 처음 파일을 쓸 때 {folder} 를 만듭니다.', { folder: cur.defaultFolder ?? '' }),
-      // 정한 폴더를 파일 관리자로 연다. 폴더를 여는 방법이 있는 코어만이다(AIC_NO_BROWSER 로 켠 코어에는 없다)
-      cur.folder && homeData?.features?.openFolder ? [' ', button(t('폴더 열기'), () => openWorkFolder(doc), 'btn', { 'data-folder-open': '' })] : null,
-    ),
-    // 보관 작업은 제 폴더가 없고 원래 작업의 폴더를 쓴다(work-folder.md 12절)
-    cur.archiveOf ? h('p', { class: 'meta', 'data-folder-archive': cur.archiveOf }, t('보관 작업은 원래 작업({work})의 작업 폴더를 씁니다. 여기서 정하면 원래 작업의 작업 폴더가 정해집니다.', { work: workTitleOf(cur.archiveOf) })) : null,
-    h('div', { class: 'folder-row' }, input, browse),
-    h(
-      'p',
-      { class: 'meta' },
-      pickable
-        ? t('이 컴퓨터의 폴더 경로를 입력하거나 [찾아보기] 로 고릅니다. 파일은 옮기지 않습니다. AIC 는 그 폴더의 aic-files, aic-outputs, aic-screens 폴더에만 씁니다.')
-        : t('이 컴퓨터의 폴더 경로를 입력합니다. 파일은 옮기지 않습니다. AIC 는 그 폴더의 aic-files, aic-outputs, aic-screens 폴더에만 씁니다.'),
-    ),
-    // 주 화면과 작업 폴더의 파일 연결(draft_file_sync.md 6절 3번). 폴더가 정해졌고 주 화면이 파일과 맞출 수 있을 때만 보인다
-    cur.folder && doc === documentId ? await syncLinkSection(doc) : null,
-  );
-  const yes = await confirmDialog(t('작업 폴더'), [], { ok: t('정하기'), danger: false, extra, focus: input, wide: true, ...(opts.required ? { cancel: t('기본 폴더로 정하기') } : {}) });
-  if (!yes) return 'cancelled';
-  const wanted = input.value.trim();
-  if (!wanted) {
-    setStatus(t('작업 폴더의 경로를 입력하세요'), true);
-    // 작업 폴더를 꼭 써야 하는 화면은 정하거나 닫을 때까지 다시 묻는다
-    return opts.required ? chooseWorkFolder(doc, { ...opts, typed: '' }) : 'refused';
-  }
-  const out = await api(`/api/documents/${encodeURIComponent(doc)}/folder`, { method: 'POST', body: JSON.stringify({ path: wanted }) }).catch((e) => ({ ok: false, summary: e.message }));
-  if (out?.ok === false) {
-    setStatus(refusalText(out), true);
-    return opts.required ? chooseWorkFolder(doc, { ...opts, typed: wanted }) : 'refused';
-  }
-  setStatus(t('작업 폴더를 {folder} 로 정했습니다. 기록된 파일 가운데 맞는 것 {matched}개, 없는 것 {missing}개, 바뀐 것 {changed}개입니다. 파일은 옮기지 않았습니다.', { folder: out.folder, matched: out.matched, missing: out.missing, changed: out.changed }), false, true);
-  if (doc === documentId) {
-    forgetFiles();
-    for (const k of [...fileReads.keys()]) if (k.startsWith(`${doc}\u0000`)) fileReads.delete(k);
-    await refreshFolderBand();
-  }
-  return 'set';
-}
-
-/**
- * 작업 폴더 창의 [찾아보기](work-folder.md 6절 2번, 12절 30번). 코어가 이 컴퓨터의 폴더 고르는 창을 띄우고, 사람이 고른 경로를 입력 칸에 넣는다.
- * 폴더는 [정하기] 를 눌러야 정해진다. 창이 열려 있는 동안 버튼은 기다린다고 보이고 눌리지 않는다. 취소하면 아무것도 바꾸지 않고, 거절(이미 열린 창,
- * 창을 띄우지 못함)은 상태 줄에 알린다. 사람의 키로만 되는 일이다.
- */
-async function pickWorkFolder(doc, input, btn) {
-  if (btn.disabled) return;
-  btn.disabled = true;
-  btn.textContent = t('고르는 중');
-  btn.setAttribute('aria-busy', 'true');
-  let r;
-  try {
-    // 사람이 폴더를 고를 때까지 답이 오지 않으므로 다른 작업을 기다리는 표시에서 뺀다
-    r = await api(`/api/documents/${encodeURIComponent(doc)}/folder/pick`, { method: 'POST', body: '{}', waitNote: false });
-  } catch (e) {
-    r = { ok: false, summary: e.message };
-  } finally {
-    btn.disabled = false;
-    btn.textContent = t('찾아보기');
-    btn.removeAttribute('aria-busy');
-  }
-  if (r?.ok === false) {
-    setStatus(t('폴더 고르는 창을 쓰지 못했습니다: {message}', { message: refusalText(r) ?? '' }), true);
-    return;
-  }
-  if (typeof r?.path === 'string' && r.path) {
-    input.value = r.path;
-    input.focus?.();
-  }
-}
-
 // ---- 화면과 연결된 파일 맞추기(draft_file_sync.md 6절, rawdev 2026-12-18) ----
 // 주 화면이 작업 폴더의 파일과 연결되어 있으면 위쪽 띠(syncBand)에 파일 이름과 [맞추기] 를 보인다. 코어는 파일을 지켜보지 않으므로 작업을 열 때,
 // 창으로 돌아올 때, revision 이 올 때 다시 읽어 파일이 바뀌었으면 알린다. 가져오기와 쓰기는 사람이 [맞추기] 를 누를 때만 한다. 둘 다 바뀌었으면 어느
@@ -1227,6 +1113,120 @@ async function syncLinkSection(doc) {
   };
   draw();
   return box;
+}
+
+/**
+ * 작업 폴더를 정하는 창(work-folder.md 6절 2번). 경로를 입력하거나, 코어가 이 컴퓨터의 폴더 고르는 창을 띄울 수 있으면(features.pickFolder)
+ * [찾아보기] 로 고른다(12절 30번). 고른 경로는 입력 칸에 들어가고 [정하기] 를 눌러야 정해진다. 파일은 옮기지 않고, 코어가 기록된 파일을 견준 수를
+ * 알린다. 작업 목록 줄의 [작업 폴더], 띠의 [폴더 정하기], 결과물 탭의 작업 폴더 줄의 [폴더 정하기] 와 [폴더 바꾸기] 가 부른다(15절 9번). 사람의
+ * 저장(downloadFile, saveOutput, [폴더에 저장])이 폴더가 없어 부르면 forSave 이고 먼저 폴더를 정해야 한다는 줄을 보인다(12절 31번). 작업 폴더를 꼭
+ * 써야 하는 화면(askRequiredFolder)이 부르면 required 이고, 이 화면에는 작업 폴더가 있어야 한다는 줄을 보이며 [취소] 대신 [기본 폴더로 정하기] 다.
+ * 그때는 코어가 경로를 거절하거나 경로가 비어도 까닭을 알리고 창을 다시 연다(12절 32번). 답은 정했으면 'set', 창을 닫았으면 'cancelled', 코어가
+ * 경로를 거절했거나 경로가 비었으면 'refused' 다(상태 줄이 까닭을 알린다). required 의 'refused' 는 폴더의 상태를 읽지 못했을 때뿐이다.
+ */
+async function chooseWorkFolder(doc, opts = {}) {
+  const cur = await api(`/api/documents/${encodeURIComponent(doc)}/folder`).catch(() => null);
+  if (!cur || cur.ok === false) {
+    setStatus(cur ? refusalText(cur) : t('작업 폴더를 읽지 못했습니다'), true);
+    return 'refused';
+  }
+  if (!cur.uses) {
+    setStatus(t('이 코어는 작업 폴더를 쓰지 않습니다'), true);
+    return 'refused';
+  }
+  const input = h('input', { type: 'text', class: 'folder-input', 'data-folder-input': '', value: opts.typed ?? cur.folder ?? '', placeholder: cur.defaultFolder ?? '', 'aria-label': t('작업 폴더 경로'), spellcheck: 'false' });
+  // 이 컴퓨터의 폴더 고르는 창. 코어가 창을 띄울 수 있을 때만이다(AIC_NO_BROWSER 로 켠 코어, 창을 띄울 도구가 없는 Linux 에는 없다)
+  const pickable = homeData?.features?.pickFolder === true;
+  const browse = pickable ? button(t('찾아보기'), () => pickWorkFolder(doc, input, browse), 'btn', { 'data-folder-pick': '' }) : null;
+  const extra = h(
+    'div',
+    { class: 'folder-form' },
+    opts.forSave ? h('p', { class: 'meta', 'data-folder-for-save': '' }, t('저장하려면 먼저 이 작업의 작업 폴더를 정해야 합니다. 정하면 그 폴더 안의 aic-screens 에 화면마다 나누어 저장합니다.')) : null,
+    // 작업 폴더를 꼭 써야 하는 화면(work-folder.md 12절 32번). 코어가 AI 를 위해 기본 폴더로 정해 두었으면 그렇다고 알린다
+    opts.required
+      ? h(
+          'p',
+          { class: 'meta', 'data-folder-required': cur.folder ? 'default' : '' },
+          cur.folder
+            ? t('이 화면은 작업 폴더가 있어야 합니다. AI 가 쓸 수 있게 기본 폴더로 정해 두었습니다. 다른 폴더를 쓰려면 지금 정하세요.')
+            : t('이 화면은 작업 폴더가 있어야 합니다. 폴더를 정하지 않으면 기본 폴더를 씁니다.'),
+        )
+      : null,
+    h(
+      'p',
+      { class: 'meta' },
+      cur.folder
+        ? t('지금 폴더: {folder}', { folder: cur.folder })
+        : opts.required
+          ? t('아직 정하지 않았습니다. [기본 폴더로 정하기] 를 누르면 {folder} 를 만들어 정합니다.', { folder: cur.defaultFolder ?? '' })
+          : t('아직 정하지 않았습니다. 처음 파일을 쓸 때 {folder} 를 만듭니다.', { folder: cur.defaultFolder ?? '' }),
+      // 정한 폴더를 파일 관리자로 연다. 폴더를 여는 방법이 있는 코어만이다(AIC_NO_BROWSER 로 켠 코어에는 없다)
+      cur.folder && homeData?.features?.openFolder ? [' ', button(t('폴더 열기'), () => openWorkFolder(doc), 'btn', { 'data-folder-open': '' })] : null,
+    ),
+    // 보관 작업은 제 폴더가 없고 원래 작업의 폴더를 쓴다(work-folder.md 12절)
+    cur.archiveOf ? h('p', { class: 'meta', 'data-folder-archive': cur.archiveOf }, t('보관 작업은 원래 작업({work})의 작업 폴더를 씁니다. 여기서 정하면 원래 작업의 작업 폴더가 정해집니다.', { work: workTitleOf(cur.archiveOf) })) : null,
+    h('div', { class: 'folder-row' }, input, browse),
+    h(
+      'p',
+      { class: 'meta' },
+      pickable
+        ? t('이 컴퓨터의 폴더 경로를 입력하거나 [찾아보기] 로 고릅니다. 파일은 옮기지 않습니다. AIC 는 그 폴더의 aic-files, aic-outputs, aic-screens 폴더에만 씁니다.')
+        : t('이 컴퓨터의 폴더 경로를 입력합니다. 파일은 옮기지 않습니다. AIC 는 그 폴더의 aic-files, aic-outputs, aic-screens 폴더에만 씁니다.'),
+    ),
+    // 주 화면과 작업 폴더의 파일 연결(draft_file_sync.md 6절 3번). 폴더가 정해졌고 주 화면이 파일과 맞출 수 있을 때만 보인다
+    cur.folder && doc === documentId ? await syncLinkSection(doc) : null,
+  );
+  const yes = await confirmDialog(t('작업 폴더'), [], { ok: t('정하기'), danger: false, extra, focus: input, wide: true, ...(opts.required ? { cancel: t('기본 폴더로 정하기') } : {}) });
+  if (!yes) return 'cancelled';
+  const wanted = input.value.trim();
+  if (!wanted) {
+    setStatus(t('작업 폴더의 경로를 입력하세요'), true);
+    // 작업 폴더를 꼭 써야 하는 화면은 정하거나 닫을 때까지 다시 묻는다
+    return opts.required ? chooseWorkFolder(doc, { ...opts, typed: '' }) : 'refused';
+  }
+  const out = await api(`/api/documents/${encodeURIComponent(doc)}/folder`, { method: 'POST', body: JSON.stringify({ path: wanted }) }).catch((e) => ({ ok: false, summary: e.message }));
+  if (out?.ok === false) {
+    setStatus(refusalText(out), true);
+    return opts.required ? chooseWorkFolder(doc, { ...opts, typed: wanted }) : 'refused';
+  }
+  setStatus(t('작업 폴더를 {folder} 로 정했습니다. 기록된 파일 가운데 맞는 것 {matched}개, 없는 것 {missing}개, 바뀐 것 {changed}개입니다. 파일은 옮기지 않았습니다.', { folder: out.folder, matched: out.matched, missing: out.missing, changed: out.changed }), false, true);
+  if (doc === documentId) {
+    forgetFiles();
+    for (const k of [...fileReads.keys()]) if (k.startsWith(`${doc}\u0000`)) fileReads.delete(k);
+    await refreshFolderBand();
+  }
+  return 'set';
+}
+
+/**
+ * 작업 폴더 창의 [찾아보기](work-folder.md 6절 2번, 12절 30번). 코어가 이 컴퓨터의 폴더 고르는 창을 띄우고, 사람이 고른 경로를 입력 칸에 넣는다.
+ * 폴더는 [정하기] 를 눌러야 정해진다. 창이 열려 있는 동안 버튼은 기다린다고 보이고 눌리지 않는다. 취소하면 아무것도 바꾸지 않고, 거절(이미 열린 창,
+ * 창을 띄우지 못함)은 상태 줄에 알린다. 사람의 키로만 되는 일이다.
+ */
+async function pickWorkFolder(doc, input, btn) {
+  if (btn.disabled) return;
+  btn.disabled = true;
+  btn.textContent = t('고르는 중');
+  btn.setAttribute('aria-busy', 'true');
+  let r;
+  try {
+    // 사람이 폴더를 고를 때까지 답이 오지 않으므로 다른 작업을 기다리는 표시에서 뺀다
+    r = await api(`/api/documents/${encodeURIComponent(doc)}/folder/pick`, { method: 'POST', body: '{}', waitNote: false });
+  } catch (e) {
+    r = { ok: false, summary: e.message };
+  } finally {
+    btn.disabled = false;
+    btn.textContent = t('찾아보기');
+    btn.removeAttribute('aria-busy');
+  }
+  if (r?.ok === false) {
+    setStatus(t('폴더 고르는 창을 쓰지 못했습니다: {message}', { message: refusalText(r) ?? '' }), true);
+    return;
+  }
+  if (typeof r?.path === 'string' && r.path) {
+    input.value = r.path;
+    input.focus?.();
+  }
 }
 
 // 작업 폴더를 꼭 써야 하는 화면의 작업 폴더 창(work-folder.md 12절 32번). 같은 작업에 창을 둘 열지 않는다
@@ -3966,6 +3966,23 @@ const TRANSFER_REFUSALS = (d) => ({
   import_check_failed: () => t('넣은 뒤 다시 읽은 것이 파일과 달라 넣은 것을 모두 버렸습니다'),
   export_check_failed: () => t('내보낸 뒤 다시 읽은 것이 저장소와 달라 파일을 만들지 않았습니다'),
   upload_too_large: () => t('파일이 한도({limitMb}MB)를 넘습니다', { limitMb: d.limitMb }),
+  // 다른 컴퓨터에서 이어 하기 묶음(draft_work_handoff.md)
+  handoff_bundle: () => t('다른 컴퓨터에서 이어 하기 묶음입니다. 작업 목록 위의 가져오기 버튼으로 넣으면 작업 폴더의 파일도 함께 풉니다'),
+  handoff_damaged: () => t('묶음이 손상되었거나 꾸며진 것이라 받지 않았습니다: {why}', { why: d.why ?? '' }),
+  handoff_newer: () => t('더 새 aic 로 만든 묶음입니다(형식 {version}). 이 컴퓨터의 aic 를 올린 뒤 가져오세요', { version: d.version }),
+  not_handoff: () => t('다른 컴퓨터에서 이어 하기 묶음이 아닙니다'),
+  handoff_password_needed: () => t('이 작업의 데이터베이스가 이 컴퓨터에 등록되어 있지 않습니다. 비밀번호를 넣으세요'),
+  handoff_work_missing: () => t('작업 "{title}" 이 그 데이터베이스에 없어 가져오지 않았습니다', { title: d.title ?? '' }),
+  handoff_work_trashed: () => t('작업 "{title}" 이 그 데이터베이스의 휴지통에 있습니다. 먼저 되살린 뒤 다시 가져오세요', { title: d.title ?? '' }),
+  handoff_work_purged: () => t('작업 "{title}" 은 영구 삭제되어 이어 할 수 없습니다', { title: d.title ?? '' }),
+  handoff_trashed: () => t('휴지통에 있는 작업이라 내보내지 않았습니다'),
+  handoff_archive: () => t('보관 작업은 원래 작업 {original} 의 작업 폴더를 씁니다. 원래 작업을 내보내세요', { original: d.original ?? '' }),
+  handoff_storage_unknown: () => t('저장소 {name} 의 접속 정보를 이 컴퓨터에서 찾지 못해 묶음을 만들지 않았습니다', { name: storageLabelOf(d.name) }),
+  handoff_no_catalog: () => t('이 코어는 저장소를 더하지 않아 데이터베이스 서버의 작업을 이어 하지 못합니다'),
+  handoff_no_folders: () => t('이 코어는 작업 폴더를 쓰지 않아 이 묶음을 다루지 못합니다'),
+  handoff_upload_gone: () => t('올린 묶음이 없습니다. 파일을 다시 고르세요'),
+  handoff_path_conflict: () => t('폴더의 {path} 가 묶음과 모양이 달라(파일과 폴더) 풀지 않았습니다', { path: d.path ?? '' }),
+  no_space: () => t('디스크의 빈 공간이 모자랍니다. 필요한 크기 {needed}, 남은 크기 {free}', { needed: sizeText(d.needed ?? 0), free: sizeText(d.free ?? 0) }),
 });
 
 /** fetch 로 받은 거절(JSON 이면 out)의 글. 까닭을 알면 화면의 언어이고, 글이 없으면 응답 코드를 적는다. */
@@ -10083,7 +10100,181 @@ async function exportAll(s, row, rerender) {
 }
 
 function newImportState(storage = null) {
-  return { storage, file: null, plan: null, result: null, busy: '', error: '' };
+  return { storage, file: null, plan: null, result: null, busy: '', error: '', handoff: null };
+}
+
+// ---- 다른 컴퓨터에서 이어 하기 묶음(draft_work_handoff.md 6절) ----
+
+/** 고른 파일이 다른 컴퓨터에서 이어 하기 묶음인가. zip 의 머리와 끝만 읽는다(목록 handoff.json 이 중앙 디렉터리의 마지막 항목이다). 큰 파일을 메모리에 올리지 않는다. */
+async function isHandoffFile(file) {
+  if (!file || file.size < 22) return false;
+  const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+  if (head[0] !== 0x50 || head[1] !== 0x4b || head[2] !== 0x03 || head[3] !== 0x04) return false;
+  const tail = new Uint8Array(await file.slice(Math.max(0, file.size - 70_000)).arrayBuffer());
+  const name = new TextEncoder().encode('handoff.json');
+  for (let i = tail.length - name.length; i >= 0; i -= 1) {
+    let same = true;
+    for (let j = 0; j < name.length && same; j += 1) same = tail[i + j] === name[j];
+    if (same) return true;
+  }
+  return false;
+}
+
+/** 이어 하기 묶음의 요청. 거절이면 까닭의 글로 던진다(까닭은 e.reason 에 둔다). */
+async function handoffCall(path, body) {
+  const res = await fetch(path, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const out = await res.json().catch(() => null);
+  if (!res.ok || !out || out.ok === false) throw Object.assign(new Error(coreFailText(out, res)), { reason: out?.reason });
+  return out;
+}
+
+/**
+ * 묶음을 코어에 올린 뒤 확인 단계를 받는다. 파일은 브라우저가 디스크에서 흘려 보내고, 코어는 data 폴더 안에 흘려 쓴다. 목록이 이 묶음이 아니라고 하면
+ * (not_handoff) 보통의 가져오기로 돌아간다.
+ */
+async function startHandoff(state, rerender) {
+  state.handoff = { token: null, plan: null, folder: '', password: '', result: null };
+  state.busy = t('묶음을 코어에 올리는 중입니다. 파일이 크면 시간이 걸립니다.');
+  state.error = '';
+  rerender();
+  try {
+    const res = await fetch('/api/handoff/upload', { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/octet-stream' }, body: state.file });
+    const out = await res.json().catch(() => null);
+    if (!res.ok || !out || out.ok === false) throw new Error(coreFailText(out, res));
+    state.handoff.token = out.token;
+    state.busy = t('묶음을 살펴보는 중입니다.');
+    rerender();
+    const checked = await handoffCall('/api/handoff/check', { token: out.token });
+    state.handoff.plan = checked.plan;
+    state.handoff.folder = checked.plan.folder.path;
+  } catch (e) {
+    const token = state.handoff?.token;
+    state.handoff = null;
+    if (e.reason === 'not_handoff') {
+      if (token) handoffCall('/api/handoff/cancel', { token }).catch(() => undefined);
+      state.busy = '';
+      return runImport(state, true, rerender);
+    }
+    if (token) handoffCall('/api/handoff/cancel', { token }).catch(() => undefined);
+    state.error = t('이 묶음은 가져올 수 없습니다: {message}', { message: e.message });
+  } finally {
+    state.busy = '';
+    rerender();
+  }
+}
+
+/** 고른 폴더나 넣은 비밀번호로 확인 단계를 다시 받는다. 아무것도 바꾸지 않는다. */
+async function recheckHandoff(state, rerender) {
+  const ho = state.handoff;
+  state.busy = ho.password ? t('비밀번호로 데이터베이스를 열어 보는 중입니다.') : t('묶음을 살펴보는 중입니다.');
+  state.error = '';
+  rerender();
+  try {
+    const checked = await handoffCall('/api/handoff/check', { token: ho.token, folder: ho.folder, ...(ho.password ? { password: ho.password } : {}) });
+    ho.plan = checked.plan;
+  } catch (e) {
+    state.error = e.message;
+  } finally {
+    state.busy = '';
+    rerender();
+  }
+}
+
+/** 가져온다. 성공하면 그 작업을 연다(done). 실패하면 올린 묶음을 두어 다시 할 수 있다. */
+async function runHandoff(state, rerender, done) {
+  const ho = state.handoff;
+  state.busy = t('가져오는 중입니다. 파일이 많으면 시간이 걸립니다.');
+  state.error = '';
+  rerender();
+  try {
+    const out = await handoffCall('/api/handoff/import', { token: ho.token, folder: ho.folder, ...(ho.password ? { password: ho.password } : {}) });
+    const r = out.result;
+    ho.result = r;
+    ho.plan = null;
+    ho.password = '';
+    // 작업을 연다. 처음 화면의 가져오기와 같은 모양으로 넘긴다
+    await done?.({ works: [{ id: r.work.id, title: r.work.title }], folder: { files: r.folder.placed, folders: [{ work: r.work.id, path: r.folder.path }] }, handoff: r });
+  } catch (e) {
+    state.error = t('가져오지 못했습니다: {message}', { message: e.message });
+  } finally {
+    state.busy = '';
+    rerender();
+  }
+}
+
+/** 확인 단계와 결과의 칸(6절). 저장소, 비밀번호(등록되지 않았을 때), 풀 폴더, 새 파일과 같은 파일과 다른 파일의 수를 보인다. */
+function handoffView(state, storageName, rerender) {
+  const ho = state.handoff;
+  if (ho.result) {
+    const r = ho.result;
+    return h(
+      'div',
+      { class: 'st-box', 'data-handoff-result': '', role: 'status' },
+      h('p', null, t('가져왔습니다. 작업 "{title}" 이 이 컴퓨터에서 {folder} 를 작업 폴더로 씁니다.', { title: r.work.title, folder: r.folder.path })),
+      r.storage.registered ? h('p', null, t('데이터베이스를 저장소 "{name}" 로 등록했습니다. 접속 주소는 이 컴퓨터의 비밀 파일에 둡니다.', { name: r.storage.name })) : null,
+      r.storage.newCopy ? h('p', null, t('작업을 저장소 "{name}" 에 새 사본으로 넣었습니다.', { name: storageLabelOf(r.storage.name) })) : null,
+      h('p', null, t('파일 {placed}개를 폴더에 두었습니다.', { placed: r.folder.placed }) + (r.folder.replaced ? t(' 원래 파일 {replaced}개는 {to} 로 옮겼습니다.', { replaced: r.folder.replaced, to: r.folder.replacedTo }) : '')),
+    );
+  }
+  const p = ho.plan;
+  if (!p) return null;
+  const s = p.storage;
+  const c = p.folder.counts;
+  const cancel = () => {
+    if (ho.token) handoffCall('/api/handoff/cancel', { token: ho.token }).catch(() => undefined);
+    Object.assign(state, newImportState(storageName));
+    rerender();
+  };
+  return h(
+    'div',
+    { class: 'st-warn', 'data-handoff-plan': '' },
+    h('p', null, t('다른 컴퓨터에서 이어 할 작업 "{title}" 의 묶음입니다({date} 에 내보냄).', { title: p.work.title, date: p.exportedOn })),
+    s.newCopy
+      ? h('p', null, t('SQLite 저장소의 작업이라 이 컴퓨터의 기본 저장소에 새 사본으로 넣습니다.'))
+      : h('p', null, t('데이터베이스: {user}@{host}:{port}/{database}', { user: s.user, host: s.host, port: s.port, database: s.database })),
+    !s.newCopy && s.registered ? h('p', null, t('이 컴퓨터에 저장소 "{name}" 로 등록되어 있어 같은 작업을 엽니다.', { name: storageLabelOf(s.registered) })) : null,
+    s.needsPassword
+      ? h(
+          'div',
+          null,
+          h('p', null, t('이 데이터베이스는 이 컴퓨터에 등록되어 있지 않습니다. 비밀번호를 넣으면 열어 본 뒤에만 등록합니다. 비밀번호는 AI 에게 알리지 않습니다.')),
+          h(
+            'label',
+            { class: 'st-label' },
+            t('비밀번호 '),
+            h('input', { type: 'password', class: 'st-input', value: ho.password, autocomplete: 'off', spellcheck: 'false', 'data-handoff-password': '', on: { input: (ev) => (ho.password = ev.target.value) } }),
+          ),
+          s.passwordChecked ? h('p', { class: 'meta', 'data-handoff-password-ok': '' }, t('이 비밀번호로 열어 보았습니다.')) : null,
+        )
+      : null,
+    h(
+      'label',
+      { class: 'st-label' },
+      t('풀 폴더 '),
+      h('input', { type: 'text', class: 'st-input', value: ho.folder, spellcheck: 'false', 'data-handoff-folder': '', on: { input: (ev) => (ho.folder = ev.target.value) } }),
+    ),
+    p.folder.current ? h('p', { class: 'meta' }, t('이 컴퓨터에서 이 작업의 작업 폴더입니다.')) : null,
+    p.folder.problem
+      ? h('p', { class: 'warn-text', role: 'alert', 'data-handoff-folder-problem': p.folder.problem.reason }, t('이 폴더는 쓸 수 없습니다: {message}', { message: refusalText(p.folder.problem) ?? p.folder.problem.summary }))
+      : h(
+          'div',
+          { 'data-handoff-counts': '' },
+          h('p', null, t('새 파일 {new}개, 같은 파일 {same}개, 내용이 다른 파일 {different}개', { new: c.new, same: c.same, different: c.different })),
+          c.different ? h('p', null, t('내용이 다른 파일은 묶음의 것으로 바꾸고, 원래 파일은 폴더의 aic-replaced/ 로 옮깁니다.')) : null,
+          h('p', { class: 'meta' }, t('이 폴더에만 있는 파일은 그대로 둡니다.')),
+        ),
+    h(
+      'div',
+      { class: 'actions' },
+      button(t('다시 확인'), () => recheckHandoff(state, rerender), 'btn', { 'data-handoff-recheck': '' }),
+      button(t('가져오기'), () => runHandoff(state, rerender, state.handoffDone), 'btn primary', {
+        'data-handoff-go': '',
+        // 폴더나 비밀번호를 바꾸면 [다시 확인] 뒤에 누른다. 코어는 가져올 때도 같은 검사를 한다
+        disabled: Boolean(p.folder.problem),
+      }),
+      button(t('그만두기'), cancel, 'btn'),
+    ),
+  );
 }
 
 /** 고른 파일을 코어에 올린다. check 면 아무것도 넣지 않고 무엇을 할지만 받는다. */
@@ -10136,6 +10327,7 @@ function importBoxView(state, storageName, rerender, done) {
   const parts = [
     h('p', null, t('작업 내보내기로 받은 파일(.zip)이나 [전체 내보내기] 로 받은 파일(.sqlite)의 작업물을 모두 이 저장소({storage})에 더합니다. 이 저장소에 있던 작업물은 그대로 둡니다.', { storage: storageLabelOf(storageName) })),
     h('p', { class: 'meta' }, t('이름이 같은 작업물이 있으면 가져온 작업물 이름 뒤에 (imported) 를 붙이고, 작업물 id 가 겹치면 새 id 를 줍니다. 접속 구분자는 가져오지 않습니다. 넣기 전에 무엇을 할지 먼저 보여 드립니다.')),
+    h('p', { class: 'meta' }, t('다른 컴퓨터에서 이어 하기로 내보낸 묶음을 고르면 같은 작업을 이어 하도록 작업 폴더의 파일을 고른 폴더에 풉니다.')),
     h(
       'label',
       { class: 'st-label' },
@@ -10146,12 +10338,16 @@ function importBoxView(state, storageName, rerender, done) {
         'data-import-file': '',
         disabled: Boolean(state.busy),
         on: {
-          change: (ev) => {
+          change: async (ev) => {
+            if (state.handoff?.token) handoffCall('/api/handoff/cancel', { token: state.handoff.token }).catch(() => undefined);
             state.file = ev.target.files?.[0] ?? null;
             state.plan = null;
             state.result = null;
+            state.handoff = null;
             state.error = '';
-            if (state.file) runImport(state, true, rerender);
+            // 다른 컴퓨터에서 이어 하기 묶음은 따로 다룬다(draft_work_handoff.md 6절)
+            if (state.file && (await isHandoffFile(state.file).catch(() => false))) startHandoff(state, rerender);
+            else if (state.file) runImport(state, true, rerender);
             else rerender();
           },
         },
@@ -10161,6 +10357,11 @@ function importBoxView(state, storageName, rerender, done) {
   if (state.file) parts.push(h('div', { class: 'meta' }, t('고른 파일: {name} ({v2}KB)', { name: state.file.name, v2: Math.max(1, Math.round(state.file.size / 1024)).toLocaleString(dateLocale()) })));
   if (state.busy) parts.push(h('div', { class: 'meta', role: 'status' }, state.busy));
   if (state.error) parts.push(h('div', { class: 'warn-text', role: 'alert' }, state.error));
+  if (state.handoff) {
+    state.handoffDone = done;
+    if (!state.busy) parts.push(handoffView(state, storageName, rerender));
+    return h('div', { class: 'st-box', 'data-import-box': storageName }, ...parts);
+  }
   const p = state.plan;
   if (p && !state.busy) {
     const added = p.participants.added.map((x) => x.name || x.id);
@@ -11430,6 +11631,10 @@ async function exportWork(w) {
   const day = new Date().toISOString().slice(0, 10).replaceAll('-', '');
   // 코어가 붙이는 파일 이름과 같은 모양이다(server.ts 의 fileNamePart)
   const part = w.title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 60) || t('작업');
+  // 남에게 사본을 건네는 작업 묶음과 같은 사람이 다른 컴퓨터에서 이어 하는 묶음 가운데 고른다(draft_work_handoff.md 3절). 묶음의 저장할 곳은 고른 뒤에 묻는다
+  const kind = await chooseExportKind();
+  if (kind === null) return;
+  if (kind === 'handoff') return exportHandoffWork(w, part, day);
   const target = await pickSaveFile(`aic-${part}-${day}.zip`, t('AIC 작업 파일'), { 'application/zip': ['.zip'] });
   if (target === 'cancel') return;
   // 보관 작업이 있으면 함께 담을지 묻는다(032 43.3절 4번). 담으면 묶음 안에 작업이 둘 들어간다
@@ -11522,6 +11727,89 @@ async function exportWork(w) {
   }
 }
 
+/** 작업 내보내기의 종류를 고르는 창. 'bundle'(남에게 건네는 사본), 'handoff'(다른 컴퓨터에서 이어 하기), 취소면 null 이다. */
+async function chooseExportKind() {
+  let kind = 'bundle';
+  const option = (value, label, note) =>
+    h(
+      'label',
+      { class: 'st-label' },
+      h('input', { type: 'radio', name: 'export-kind', value, checked: value === kind, 'data-export-kind': value, on: { change: () => (kind = value) } }),
+      ` ${label}`,
+      h('div', { class: 'meta' }, note),
+    );
+  const ok = await confirmDialog(
+    t('어떻게 내보낼까요?'),
+    [],
+    {
+      ok: t('계속'),
+      danger: false,
+      extra: h(
+        'div',
+        null,
+        option('bundle', t('다른 사람에게 사본 건네기'), t('작업 파일, 결과물 파일, 고른 원본과 작업 폴더의 기록된 파일을 담습니다. 받는 사람에게는 새 작업이 됩니다.')),
+        option('handoff', t('다른 컴퓨터에서 이어 하기'), t('같은 사람이 다른 컴퓨터에서 같은 작업을 이어 하도록 작업 폴더 전체와 저장소 정보를 담습니다. 비밀 파일과 비밀번호는 넣지 않습니다. 데이터베이스 서버의 작업이면 호스트와 사용자 이름이 묶음에 들어갑니다.')),
+      ),
+    },
+  );
+  return ok ? kind : null;
+}
+
+/**
+ * 다른 컴퓨터에서 이어 하기 묶음으로 저장한다(draft_work_handoff.md 3절, 5절). 묶음은 동영상 때문에 클 수 있어 메모리에 모으지 않고 고른 파일에 흘려 쓴다.
+ * 저장할 곳을 고르는 창이 없는 브라우저는 명령을 알린다. 넣은 파일 수와 뺀 수, 묶음에 든 데이터베이스의 호스트와 사용자 이름을 알린다.
+ */
+async function exportHandoffWork(w, part, day) {
+  const target = await pickSaveFile(`aic-${part}-handoff-${day}.zip`, t('다른 컴퓨터에서 이어 하기 묶음'), { 'application/zip': ['.zip'] });
+  if (target === 'cancel') return;
+  if (!target) {
+    setStatus(t('이 브라우저는 저장할 곳을 고르는 창이 없어 큰 묶음을 저장하지 못합니다. 명령으로 만드세요: aic export {id} --handoff --out <파일>', { id: w.id }), true);
+    return;
+  }
+  homeState.exporting = w.id;
+  renderHome();
+  setStatus(t('다른 컴퓨터에서 이어 할 묶음을 만드는 중입니다: {title}. 작업 폴더가 크면 시간이 걸립니다.', { title: w.title }));
+  try {
+    const res = await fetch(`/api/documents/${encodeURIComponent(w.id)}/export?handoff=1`, { headers: { authorization: `Bearer ${key}` } });
+    if (!res.ok || !(res.headers.get('content-type') ?? '').includes('zip') || !res.body) {
+      const out = await res.json().catch(() => null);
+      throw new Error(coreFailText(out, res));
+    }
+    const count = (name) => Number(res.headers.get(name) ?? '0') || 0;
+    let storage = null;
+    try {
+      storage = JSON.parse(decodeURIComponent(res.headers.get('x-aic-handoff-storage') ?? ''));
+    } catch {
+      // 옛 코어
+    }
+    const out = await target.createWritable();
+    // pipeTo 는 다 쓰면 파일을 닫는다
+    await res.body.pipeTo(out);
+    const left = [
+      count('x-aic-handoff-secret') ? t('키나 비밀번호가 들 수 있는 파일 {count}개', { count: count('x-aic-handoff-secret') }) : '',
+      count('x-aic-handoff-hidden-folders') ? t('점으로 시작하는 폴더(.git 같은 것) {count}개', { count: count('x-aic-handoff-hidden-folders') }) : '',
+      count('x-aic-handoff-links') ? t('링크나 정션 {count}개', { count: count('x-aic-handoff-links') }) : '',
+      count('x-aic-handoff-names') ? t('다른 컴퓨터에서 쓸 수 없는 이름의 파일 {count}개', { count: count('x-aic-handoff-names') }) : '',
+    ].filter(Boolean);
+    const text =
+      t('다른 컴퓨터에서 이어 할 묶음을 저장했습니다: {title}.', { title: w.title }) +
+      (res.headers.get('x-aic-handoff-folder') === '1'
+        ? t(' 작업 폴더의 파일 {count}개({size})를 담았습니다.', { count: count('x-aic-handoff-files'), size: sizeText(count('x-aic-handoff-bytes')) })
+        : t(' 이 컴퓨터에 작업 폴더가 정해지지 않아 폴더의 파일은 담지 않았습니다.')) +
+      (left.length ? t(' 넣지 않은 것: {list}.', { list: left.join(', ') }) : '') +
+      (storage && storage.kind !== 'sqlite'
+        ? t(' 묶음에 데이터베이스의 호스트와 사용자 이름({user}@{host})이 들어 있고 비밀번호는 없습니다. 이 값을 보면 안 되는 사람에게는 건네지 마세요.', { user: storage.user, host: storage.host })
+        : t(' SQLite 저장소의 작업이라 작업의 사본(work.sqlite)도 담았습니다.')) +
+      t(' 다른 컴퓨터에서는 작업 목록 위의 가져오기 버튼으로 넣습니다.');
+    setStatus(text);
+  } catch (e) {
+    setStatus(t('내보내지 못했습니다: {message}', { message: e.message }), true);
+  } finally {
+    homeState.exporting = null;
+    renderHome();
+  }
+}
+
 function toggleImport() {
   if (homeState.importing?.busy) return;
   homeState.importing = homeState.importing ? null : newImportState(defaultStorageName());
@@ -11548,7 +11836,7 @@ async function homeImported(r) {
   refreshStorages();
   const one = r.works.length === 1 ? r.works[0] : null;
   if (one) {
-    workDocs = [...workDocs.filter((d) => d.id !== one.id), { id: one.id, title: one.title, storage: homeState.importing?.storage ?? defaultStorageName() }];
+    workDocs = [...workDocs.filter((d) => d.id !== one.id), { id: one.id, title: one.title, storage: r.handoff?.storage?.name ?? homeState.importing?.storage ?? defaultStorageName() }];
     homeState.importing = null;
     closeHomeDialog(false);
     try {
@@ -11558,6 +11846,9 @@ async function homeImported(r) {
       noteAfterOpen(
         t('가져왔습니다: {title}', { title: one.title }) +
           (placed ? t(' 작업 폴더의 파일 {count}개를 {folder} 에 풀었습니다.', { count: r.folder.files, folder: placed.path }) : '') +
+          // 다른 컴퓨터에서 이어 하기 묶음이 바꾼 파일의 원래 것(draft_work_handoff.md 6절)
+          (r.handoff?.folder?.replaced ? t(' 원래 파일 {replaced}개는 {to} 로 옮겼습니다.', { replaced: r.handoff.folder.replaced, to: r.handoff.folder.replacedTo }) : '') +
+          (r.handoff?.storage?.registered ? t(' 데이터베이스를 저장소 "{name}" 로 등록했습니다.', { name: r.handoff.storage.name }) : '') +
           (r.folder?.error ? t(' 작업 폴더를 정하지 못했습니다: {message}', { message: r.folder.error }) : ''),
       );
     } catch (e) {

@@ -940,6 +940,31 @@ export class WorkFolders {
   async setFolder(documentId: string, given: unknown, by?: string): Promise<PlacedFolder> {
     // 보관 작업은 제 폴더가 없다. 보관 작업에 정하면 원래 작업의 폴더를 정한다(work-folder.md 12절)
     const owner = await this.ownerOf(documentId);
+    const { wanted, exists } = await this.checkFolder(owner, given);
+    if (!exists) await fs.promises.mkdir(wanted, { recursive: true });
+    const folder = await fs.promises.realpath(wanted);
+    const before = readMarker(folder);
+    const marker = before === null || before === 'unreadable' || before.work !== owner;
+    if (marker) await this.writeMarker(folder, owner);
+    const now = new Date().toISOString();
+    const previous = await this.engine.storage.transaction(owner, async (tx) => {
+      const was = await this.folderIn(tx);
+      await tx.setWorkFolder(this.computer, folder, now);
+      return was;
+    });
+    // 사람이나 AI(사람이 시킬 때)가 고른 폴더다. 코어가 정한 기본 폴더의 표시를 지운다(12절 32번)
+    this.unchosen.delete(owner);
+    // 바뀌었으면 다른 참여자에게 알린다. 화면의 폴더도 이 폴더 안으로 함께 바뀐다(12절 34번)
+    if (by && !(previous && samePlace(previous, folder))) this.noteFolderChange(owner, folder, by, false);
+    return { folder, created: !exists, marker, owner };
+  }
+
+  /**
+   * 폴더를 정할 수 있는지 본다(setFolder 의 거절과 같다). owner 는 폴더를 정할 작업(보관 작업이 아닌 원래 작업)이고, null 이면 아직 없는 작업(가져와
+   * 새로 생길 작업, 다른 컴퓨터에서 이어 하기 묶음)이라 이 코어의 어느 작업의 폴더나 표시 파일과도 겹치면 거절한다. 폴더는 만들지 않는다. 돌려주는 것은
+   * 실제 경로(없으면 만들 경로)와 이미 있는지다.
+   */
+  async checkFolder(owner: string | null, given: unknown): Promise<{ wanted: string; exists: boolean }> {
     const problem = localPathProblem(given);
     if (problem) throw new AicError('INVALID_INPUT', `The work folder must be the absolute path of a folder on this computer (${problem.message})`, problem.reason);
     const wanted = await realOrPlanned(given as string);
@@ -987,22 +1012,7 @@ export class WorkFolders {
         }
       }
     }
-    if (!exists) await fs.promises.mkdir(wanted, { recursive: true });
-    const folder = await fs.promises.realpath(wanted);
-    const before = readMarker(folder);
-    const marker = before === null || before === 'unreadable' || before.work !== owner;
-    if (marker) await this.writeMarker(folder, owner);
-    const now = new Date().toISOString();
-    const previous = await this.engine.storage.transaction(owner, async (tx) => {
-      const was = await this.folderIn(tx);
-      await tx.setWorkFolder(this.computer, folder, now);
-      return was;
-    });
-    // 사람이나 AI(사람이 시킬 때)가 고른 폴더다. 코어가 정한 기본 폴더의 표시를 지운다(12절 32번)
-    this.unchosen.delete(owner);
-    // 바뀌었으면 다른 참여자에게 알린다. 화면의 폴더도 이 폴더 안으로 함께 바뀐다(12절 34번)
-    if (by && !(previous && samePlace(previous, folder))) this.noteFolderChange(owner, folder, by, false);
-    return { folder, created: !exists, marker, owner };
+    return { wanted, exists };
   }
 
   /**

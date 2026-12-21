@@ -263,9 +263,9 @@ test('플러그인이 보이는 것: 읽기, 선택 설명, 출력이 그 인스
   assert.equal(files[t.id].text, text.slice(0, 20_000), '줄인 글은 처음 2만 자다');
   assert.deepEqual({ ...files[p.id] }, { kind: 'image', mediaType: 'image/png', bytes: p.bytes, fileName: 'p.png', large: false, originalRemoved: false, width: 20, height: 10 });
   assert.ok(!JSON.stringify(files).includes('data:'), '바이트와 data: 주소는 건네지 않는다');
-  // 파일을 읽는 MCP 도구는 없다. 파일의 도구는 이 컴퓨터의 그림을 더하는 add_file 하나뿐이고 그것도 바이트를 돌려주지 않는다(tests/e2e/add-file.test.ts)
+  // 파일을 읽는 MCP 도구는 없다. 파일의 도구는 이 컴퓨터의 그림을 더하는 add_file 과 연결된 파일을 맞추는 sync_file 둘이고, 둘 다 바이트를 돌려주지 않는다(tests/e2e/add-file.test.ts, draft_file_sync.md)
   const tools = (await ai.listTools()).tools.map((x) => x.name);
-  assert.deepEqual(tools.filter((x) => /file/.test(x)), ['add_file'], tools.join(','));
+  assert.deepEqual(tools.filter((x) => /file/.test(x)), ['add_file', 'sync_file'], tools.join(','));
   // 선택 설명과 출력도 같은 사실을 받는다
   const base = await latestOf(doc);
   const sel = await api(`/api/documents/${doc}/concept-selections`, { base, payload: { note: 'k1' }, records: [] });

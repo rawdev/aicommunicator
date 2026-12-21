@@ -262,6 +262,8 @@ test('호스트 화면: 그런 화면이 있는 작업은 플러그인 화면을
   let setAnswer: (p: string) => Record<string, unknown> = (p) => ({ ok: true, folder: p, matched: 0, missing: 0, changed: 0 });
   const frameAttrs: Record<string, string> = {};
   const env = vm.createContext({
+    refreshSyncBand: () => {}, // 연결된 파일의 띠(파일 동기화)는 이 시험이 보는 것이 아니다
+    syncLinkSection: async () => null, // 작업 폴더 창 안의 연결 칸도 이 시험이 보는 것이 아니다
     t: (s: string, v: Record<string, unknown> = {}) => s.replace(/\{(\w+)\}/g, (_m, k: string) => String(v[k])),
     documentId: 'd1',
     homeData: { features: { workFolder: true, pickFolder: false } },
@@ -432,6 +434,7 @@ test('호스트 화면: 화면들의 플러그인이 바뀌면(화면을 더함)
   const asked: string[] = [];
   let instances: Array<{ id: string; package: string; kind: string }> = [{ id: 'p1', package: 'aic.fixture-files', kind: 'concept' }];
   const env = vm.createContext({
+    refreshSyncBand: () => {}, // 연결된 파일의 띠(파일 동기화)는 이 시험이 보는 것이 아니다
     documentId: 'd1',
     instancesSeq: 0,
     instancesState: null,

@@ -1,7 +1,7 @@
 // 작업 하나를 건네는 zip 묶음(bundle.ts, transfer.ts 의 exportWorkBundle, rawdev 2026-11-25). zip 쓰기와 읽기의 왕복(UTF-8 이름과
 // 한국어 작업 이름), 다른 도구로 열리는지(있을 때만), 묶음의 모양(README.txt, work.sqlite, outputs/)과 work.sqlite 가 보통의 작업
 // 내보내기와 같은지, 결과물 파일의 이름, 안내 파일의 글, 묶음 가져오기가 그 안의 work.sqlite 를 가져온 것과 같은지, 다른 사람이 준 zip 을
-// 믿지 않고 거절하는 것(암호, zip64, work.sqlite 없음, 폴더 안의 work.sqlite, CRC, 한도를 넘게 풀리는 것, 잘린 파일, 아무 글)과 임시
+// 믿지 않고 거절하는 것(암호, 모양이 틀린 zip64, work.sqlite 없음, 폴더 안의 work.sqlite, CRC, 한도를 넘게 풀리는 것, 잘린 파일, 아무 글)과 임시
 // 파일을 남기지 않고 zip 안의 이름으로 파일을 만들지 않는 것을 본다. 모두 SQLite 로 돈다.
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,10 +10,11 @@ import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import zlib from 'node:zlib';
 import Database from 'better-sqlite3';
 import { AI_ID, Auth, exportWork, exportWorkBundle, HUMAN_ID, importStorage, openStorage, TransferError, type Storage } from '../../packages/core/src/index.ts';
-import { BundleError, bundleGuide, fileKind, GUIDE_LABELS, listZip, readZipEntry, safeOutputName, writeZip, type ZipInput } from '../../packages/core/src/store/bundle.ts';
+import { BUNDLE_LIMITS, BundleError, bundleGuide, fileKind, GUIDE_LABELS, listZip, readZipEntry, safeOutputName, writeZip, type ZipInput } from '../../packages/core/src/store/bundle.ts';
 import { story, world, type World } from '../conformance/helpers.ts';
 import { englishDictionary } from '../e2e/host-lang.ts';
 
@@ -128,13 +129,13 @@ describe('zip 쓰기와 읽기', () => {
     assert.ok(raw.includes(Buffer.from('한글 폴더/이름 😀.txt', 'utf8')));
   });
 
-  test('있는 파일은 덮어쓰지 않고, 한도(zip64 가 필요한 크기)를 넘으면 만들지 않고 파일을 남기지 않으며, 위험한 이름은 넣지 않는다', async () => {
+  test('있는 파일은 덮어쓰지 않고, 묶음 하나의 한도를 넘으면 만들지 않고 파일을 남기지 않으며, 위험한 이름은 넣지 않는다', async () => {
     const zip = file('limit', 'zip');
-    await assert.rejects(writeZip(zip, [{ name: 'a.bin', data: randomBytes(5000) }], NOW, { limit: 4000 }), (e: Error) => e instanceof BundleError && e.code === 'RESOURCE_LIMIT' && /4GB/.test(e.message));
+    await assert.rejects(writeZip(zip, [{ name: 'a.bin', data: randomBytes(5000) }], NOW, { limit: 4000 }), (e: Error) => e instanceof BundleError && e.code === 'RESOURCE_LIMIT' && /the limit of one bundle/.test(e.message));
     assert.equal(fs.existsSync(zip), false);
     const big = file('limit-big', 'bin');
     fs.writeFileSync(big, randomBytes(50_000));
-    await assert.rejects(writeZip(zip, [{ name: 'a.txt', data: Buffer.from('a') }, { name: 'b.bin', file: big }], NOW, { limit: 20_000 }), (e: Error) => e instanceof BundleError && /zip64/.test(e.message));
+    await assert.rejects(writeZip(zip, [{ name: 'a.txt', data: Buffer.from('a') }, { name: 'b.bin', file: big }], NOW, { limit: 20_000 }), (e: Error) => e instanceof BundleError && /the limit of one bundle/.test(e.message));
     assert.equal(fs.existsSync(zip), false, '흘려 쓰던 파일도 지운다');
     for (const name of ['../x', '/x', 'a\\b', 'a//b', 'C:/x', 'a/./b', '']) await assert.rejects(writeZip(file('bad-name', 'zip'), [{ name, data: Buffer.from('x') }], NOW), /cannot go into the bundle/, name);
     fs.writeFileSync(zip, 'before');
@@ -241,6 +242,125 @@ describe('작업 묶음 내보내기', () => {
   });
 });
 
+// zip64(draft_work_handoff.md 8절 B). 4GB 파일을 만들지 않고, 쓰기의 문턱을 작게 주어 크기, 위치, 항목 수를 zip64 로 적게 한 뒤 읽는다
+describe('zip64 쓰기와 읽기', () => {
+  /** 크기와 위치가 1000 바이트, 항목 수가 3 이상이면 zip64 로 적는다. */
+  const SMALL = { zip64At: 1000, zip64Entries: 3 };
+  const SIG = (n: number) => {
+    const b = Buffer.alloc(4);
+    b.writeUInt32LE(n);
+    return b;
+  };
+
+  test('작은 문턱으로 쓰면 zip64 끝 기록과 덧붙임 칸이 들고, 읽기가 왕복한다. 다른 도구(Python 의 zipfile)도 읽는다', async (t) => {
+    const big = file('z64-big', 'bin');
+    fs.writeFileSync(big, Buffer.concat([randomBytes(40_000), Buffer.alloc(20_000)]));
+    const streamed = randomBytes(30_000);
+    const zip = file('z64', 'zip');
+    const entries = [
+      { name: 'README.txt', data: Buffer.from('안내\n', 'utf8') },
+      { name: 'random.bin', data: randomBytes(5000) },
+      { name: 'big.bin', file: big },
+      { name: 'stored.mp4', file: big, store: true },
+      { name: '한글/흐름.bin', size: streamed.length, open: async () => Readable.from([streamed]) },
+      { name: 'last.txt', data: Buffer.from('끝') },
+    ];
+    await writeZip(zip, entries, NOW, SMALL);
+    const raw = fs.readFileSync(zip);
+    assert.ok(raw.includes(SIG(0x06064b50)), 'zip64 끝 기록');
+    assert.ok(raw.includes(SIG(0x07064b50)), 'zip64 끝 기록의 위치 표시');
+    assert.equal(raw.readUInt16LE(raw.length - 22 + 10), 0xffff, '보통 끝 기록의 항목 수는 표시');
+    const listed = await listZip(zip);
+    assert.deepEqual(listed.map((e) => e.name), entries.map((e) => e.name));
+    assert.equal(listed.find((e) => e.name === 'stored.mp4')!.method, 0, 'store 는 그대로 넣는다');
+    assert.ok((await readZipEntry(zip, 'random.bin')).equals((entries[1] as { data: Buffer }).data));
+    assert.ok((await readZipEntry(zip, 'big.bin')).equals(fs.readFileSync(big)));
+    assert.ok((await readZipEntry(zip, 'stored.mp4')).equals(fs.readFileSync(big)));
+    assert.ok((await readZipEntry(zip, '한글/흐름.bin')).equals(streamed));
+    assert.equal((await readZipEntry(zip, 'last.txt')).toString('utf8'), '끝');
+    const py = spawnSync('python', ['-c', 'import sys'], { stdio: 'ignore' });
+    if (py.error || py.status !== 0) return t.skip('python 이 없다');
+    const script = [
+      'import sys, zipfile, hashlib',
+      "sys.stdout.reconfigure(encoding='utf-8')",
+      'z = zipfile.ZipFile(sys.argv[1])',
+      'assert z.testzip() is None',
+      'for i in z.infolist(): print(i.filename, i.file_size, hashlib.sha256(z.read(i)).hexdigest())',
+    ].join('\n');
+    const out = spawnSync('python', ['-I', '-c', script, zip], { encoding: 'utf8' });
+    assert.equal(out.status, 0, out.stderr);
+    const lines = out.stdout.trim().split(/\r?\n/);
+    assert.equal(lines.length, entries.length);
+    assert.equal(lines[2], `big.bin 60000 ${sha(fs.readFileSync(big))}`);
+    assert.equal(lines[4], `한글/흐름.bin 30000 ${sha(streamed)}`);
+  });
+
+  test('흐름이 짐작한 크기보다 자라 머리에 둔 칸에 들지 않으면 만들지 않고 파일을 지운다', async () => {
+    const zip = file('z64-grew', 'zip');
+    // 짐작(10 바이트)에 넉넉한 몫을 더해도 문턱(200,000 바이트) 아래라 머리에 zip64 칸을 두지 않았는데 300,000 바이트가 온다
+    await assert.rejects(writeZip(zip, [{ name: 'grew.bin', size: 10, store: true, open: async () => Readable.from([randomBytes(300_000)]) }], NOW, { zip64At: 200_000 }), /grew larger than expected/);
+    assert.equal(fs.existsSync(zip), false);
+  });
+
+  test('항목 수와 크기 합의 한도: 쓰기는 maxEntries 를 넘으면 만들지 않고, 읽기는 zip64 의 항목 수와 푼 크기 합을 한도로 본다', async () => {
+    const many = Array.from({ length: 5 }, (_, i) => ({ name: `${i}.txt`, data: Buffer.from(String(i)) }));
+    await assert.rejects(writeZip(file('z64-many', 'zip'), many, NOW, { maxEntries: 4 }), /5 entries, over the limit \(4\)/);
+    const zip = file('z64-limits', 'zip');
+    await writeZip(zip, many, NOW, SMALL);
+    await assert.rejects(listZip(zip, { ...BUNDLE_LIMITS, entries: 4 }), (e: Error) => e instanceof BundleError && /has 5 entries, over the limit \(4\)/.test(e.message));
+    await assert.rejects(listZip(zip, { ...BUNDLE_LIMITS, totalBytes: 4 }), (e: Error) => e instanceof BundleError && e.code === 'RESOURCE_LIMIT');
+    assert.equal((await listZip(zip)).length, 5);
+  });
+
+  /** 작은 문턱으로 쓴 zip 의 한 곳을 고쳐 거절을 본다. */
+  const tampered = async (name: string, change: (b: Buffer) => void) => {
+    const zip = file(`z64-${name}`, 'zip');
+    await writeZip(zip, [{ name: 'a.bin', data: randomBytes(3000) }, { name: 'b.bin', data: randomBytes(3000) }, { name: 'c.txt', data: Buffer.from('c') }], NOW, SMALL);
+    const b = fs.readFileSync(zip);
+    change(b);
+    fs.writeFileSync(zip, b);
+    return zip;
+  };
+  const eocd64 = (b: Buffer) => b.length - 22 - 20 - 56;
+  const centralOf = (b: Buffer) => Number(b.readBigUInt64LE(eocd64(b) + 48));
+  const rejects: Array<{ what: string; change: (b: Buffer) => void; message: RegExp }> = [
+    { what: '보통 끝 기록과 zip64 끝 기록의 항목 수가 다름', change: (b) => b.writeUInt16LE(2, b.length - 22 + 10), message: /differs from its zip64 end record/ },
+    { what: '정확히 다룰 수 없는 큰 값', change: (b) => b.writeBigUInt64LE(2n ** 60n, eocd64(b) + 48), message: /too large to be real/ },
+    { what: '파일 밖을 가리키는 중앙 디렉터리', change: (b) => b.writeBigUInt64LE(BigInt(centralOf(b) + 7), eocd64(b) + 48), message: /does not match the end record/ },
+    { what: 'zip64 끝 기록의 크기 칸', change: (b) => b.writeBigUInt64LE(45n, eocd64(b) + 4), message: /zip64 end record of the zip has the wrong shape/ },
+    { what: '여러 조각의 위치 표시', change: (b) => b.writeUInt32LE(3, b.length - 22 - 20 + 16), message: /split into several parts/ },
+    {
+      what: '중앙 디렉터리의 zip64 크기를 고침',
+      change: (b) => {
+        // 첫 항목(a.bin, 3000 바이트)의 덧붙임 칸의 푼 크기
+        const at = centralOf(b);
+        b.writeBigUInt64LE(2999n, at + 46 + 'a.bin'.length + 4);
+      },
+      message: /size in the header of zip entry a\.bin differs|unpacked size/,
+    },
+    {
+      what: '항목이 중앙 디렉터리 뒤를 가리킴',
+      change: (b) => {
+        // 둘째 항목(b.bin)의 위치(덧붙임 칸의 셋째 값). 첫 항목은 크기 둘만 zip64 다
+        const at = centralOf(b);
+        const second = at + 46 + 'a.bin'.length + 4 + 16;
+        b.writeBigUInt64LE(BigInt(at + 100), second + 46 + 'b.bin'.length + 4 + 16);
+      },
+      message: /outside the file/,
+    },
+  ];
+  for (const c of rejects) {
+    test(`zip64 거절: ${c.what}`, async () => {
+      const zip = await tampered(c.what.length.toString(36), c.change);
+      await assert.rejects(readZipEntry(zip, 'a.bin'), (e: Error) => {
+        assert.ok(e instanceof BundleError, `${e.constructor.name}: ${e.message}`);
+        assert.match(e.message, c.message);
+        return true;
+      });
+    });
+  }
+});
+
 describe('안내 파일', () => {
   test('영어 다음 한국어이고, 작업 이름, 내보낸 날, 결과물 수, 플러그인과 버전이 있으며, 폴더 경로나 키는 없다', async () => {
     const guide = (await readZipEntry(bundle, 'README.txt')).toString('utf8');
@@ -293,6 +413,14 @@ interface Raw {
   size?: number;
   body?: Buffer;
   extra?: Buffer;
+}
+/** zip64 덧붙임 칸(id 1). values 는 8 바이트 값의 차례다. */
+function zip64Extra(values: Array<number | bigint>): Buffer {
+  const b = Buffer.alloc(4 + values.length * 8);
+  b.writeUInt16LE(1, 0);
+  b.writeUInt16LE(values.length * 8, 2);
+  values.forEach((v, i) => b.writeBigUInt64LE(BigInt(v), 4 + i * 8));
+  return b;
 }
 function craft(entries: Raw[], opts: { zip64Locator?: boolean; total?: number } = {}): Buffer {
   const locals: Buffer[] = [];
@@ -417,9 +545,10 @@ describe('작업 묶음 가져오기', () => {
   const cases: Array<{ what: string; zip: () => Buffer; message: RegExp; code?: string; limits?: Record<string, number> }> = [
     { what: '암호를 건 항목', zip: () => craft([{ name: 'work.sqlite', data: sqlite, flags: 0x0801 }]), message: /password-protected zip/ },
     { what: '다른 항목에 건 암호', zip: () => craft([{ name: 'work.sqlite', data: sqlite }, { name: 'other.txt', data: Buffer.from('x'), flags: 0x0801 }]), message: /password-protected zip entry \(other\.txt\)/ },
-    { what: 'zip64 끝 기록의 위치 표시', zip: () => craft([{ name: 'work.sqlite', data: sqlite }], { zip64Locator: true }), message: /zip64/ },
-    { what: 'zip64 의 항목 수 표시', zip: () => craft([{ name: 'work.sqlite', data: sqlite }], { total: 0xffff }), message: /zip64/ },
-    { what: 'zip64 의 크기 기록', zip: () => craft([{ name: 'work.sqlite', data: sqlite, extra: Buffer.from([0x01, 0x00, 0x08, 0x00, 0, 0, 0, 0, 0, 0, 0, 0]) }]), message: /zip64/ },
+    { what: 'zip64 끝 기록이 없는 위치 표시', zip: () => craft([{ name: 'work.sqlite', data: sqlite }], { zip64Locator: true }), message: /zip64 end record is not right before its locator/ },
+    { what: 'zip64 끝 기록 없이 적은 항목 수 표시', zip: () => craft([{ name: 'work.sqlite', data: sqlite }], { total: 0xffff }), message: /uses zip64, but the zip64 end record is missing/ },
+    { what: 'zip64 칸이 모자란 크기 표시', zip: () => craft([{ name: 'work.sqlite', data: sqlite, size: 0xffffffff, extra: Buffer.from([0x01, 0x00, 0x04, 0x00, 0, 0, 0, 0]) }]), message: /zip64 field, but the field is missing or too short/ },
+    { what: '두 번 나오는 zip64 칸', zip: () => craft([{ name: 'work.sqlite', data: sqlite, extra: Buffer.concat([zip64Extra([sqlite.length]), zip64Extra([sqlite.length])]) }]), message: /two zip64 fields/ },
     { what: 'work.sqlite 가 없음', zip: () => craft([{ name: 'README.txt', data: Buffer.from('안내') }]), message: /The zip has no work\.sqlite/ },
     { what: '폴더 안에만 있는 work.sqlite', zip: () => craft([{ name: 'sub/work.sqlite', data: sqlite }]), message: /top of the zip has no work\.sqlite \(sub\/work\.sqlite/ },
     { what: '대소문자가 다른 이름', zip: () => craft([{ name: 'Work.SQLite', data: sqlite }]), message: /top of the zip has no work\.sqlite/ },

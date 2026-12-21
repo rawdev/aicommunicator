@@ -2,9 +2,11 @@
 // aic export <작업 id> --out <이름>.zip 이 zip 파일 하나에 안내 파일(README.txt), 작업 파일(work.sqlite, 작업 하나 내보내기와 같은 파일),
 // 결과물을 보통 파일로 꺼낸 outputs/ 를 담는다. 가져오기가 읽는 것은 work.sqlite 하나뿐이다.
 //
-// zip 은 새 의존 없이 Node 의 zlib(deflateRaw, crc32)으로 쓰고 읽는다. zip64 는 쓰지도 읽지도 않는다(4GB 를 넘는 묶음은 만들지 않는다).
+// zip 은 새 의존 없이 Node 의 zlib(deflateRaw, crc32)으로 쓰고 읽는다. 동영상이 든 묶음은 4GB 를 쉽게 넘으므로 zip64 를 쓰고 읽는다(draft_work_handoff.md
+// 8절 B, rawdev 2026-12-21). 4GB 를 넘는 크기와 위치, 65,535 개를 넘는 항목만 zip64 로 적고 나머지는 전처럼 적는다. 묶음 하나의 한도는 항목 100,000개,
+// 푼 크기 합 256GB 다. 이 작업 묶음과 다른 컴퓨터에서 이어 하기 묶음(handoff.ts)이 같은 코드를 쓴다.
 // 가져오기는 다른 사람이 준 zip 을 믿지 않는 입력으로 본다. 끝 기록과 중앙 디렉터리를 직접 읽고, 저장(0)과 deflate(8)만 받으며, 암호,
-// zip64, 여러 조각, 모르는 것은 거절한다. 맨 위의 이름이 정확히 work.sqlite 인 항목 하나만 풀고, 항목 수와 중앙 디렉터리 크기와 풀린
+// 여러 조각, 모르는 것은 거절한다. zip64 의 끝 기록과 덧붙임 칸은 모양과 값의 범위를 모두 본다. 맨 위의 이름이 정확히 work.sqlite 인 항목 하나만 풀고, 항목 수와 중앙 디렉터리 크기와 풀린
 // 크기에 한도를 둔다. 풀 때는 바이트를 재며 한도에서 멈추고 CRC 를 견준다. zip 안의 이름으로 파일을 만들지 않는다. 코어가 정한 임시
 // 파일에만 푼다. 작업 폴더의 파일(folder/, work-folder.md 10절)만은 폴더 안의 경로로 풀어야 하므로, 가져오는 작업이 기록한 경로와 이름이 정확히 같고
 // 모양 검사(transfer.ts)를 지난 항목만 코어가 정한 빈 임시 폴더 안에 푼다.
@@ -29,11 +31,19 @@ export const ORIGINAL_ENTRY = /^originals\/([0-9a-f]{64})\.([a-z0-9]{1,8})$/;
  * 파일만이고, 폴더의 다른 파일과 비밀 파일은 넣지 않는다.
  */
 export const BUNDLE_FOLDER = 'folder/';
+/** 다른 컴퓨터에서 이어 하기 묶음의 목록(handoff.ts). 맨 위에 이 이름이 있는 zip 은 작업 묶음이 아니라 그 묶음이다. */
+export const BUNDLE_HANDOFF = 'handoff.json';
+
+/** 묶음 하나의 항목 수 한도(draft_work_handoff.md 8절 B). 쓰기와 읽기가 같이 쓴다. */
+export const BUNDLE_MAX_ENTRIES = 100_000;
+/** 묶음 하나의 크기 한도(256GB, draft_work_handoff.md 8절 B). 쓰기는 파일 크기를, 읽기는 중앙 디렉터리에 적힌 푼 크기의 합을 본다. */
+export const BUNDLE_MAX_BYTES = 256 * 1024 * 1024 * 1024;
 
 /**
  * 가져올 때의 한도. sqliteBytes 는 work.sqlite 를 푼 크기의 한도로, 화면이 올리는 파일의 한도(server.ts 의 IMPORT_MAX, 1GB)와 같다.
  * 중앙 디렉터리는 항목 하나가 이름까지 수백 바이트이므로 한도 항목 수에 넉넉한 크기다. originalBytes 는 큰 파일 원본 하나를 푼 크기의 한도로
  * 작업 파일 하나의 한도(1GB)와 같고, originalsBytes 는 원본을 모두 푼 크기의 합의 한도다(압축이 잘 되는 글 원본이 있어 올린 파일보다 크게 둔다).
+ * totalBytes 는 중앙 디렉터리에 적힌 모든 항목의 푼 크기 합의 한도다.
  */
 export interface BundleLimits {
   entries: number;
@@ -41,24 +51,31 @@ export interface BundleLimits {
   sqliteBytes: number;
   originalBytes: number;
   originalsBytes: number;
+  totalBytes: number;
 }
 export const BUNDLE_LIMITS: BundleLimits = {
-  entries: 10_000,
-  centralBytes: 16 * 1024 * 1024,
+  entries: BUNDLE_MAX_ENTRIES,
+  centralBytes: 64 * 1024 * 1024,
   sqliteBytes: 1024 * 1024 * 1024,
   originalBytes: 1024 * 1024 * 1024,
   originalsBytes: 4 * 1024 * 1024 * 1024,
+  totalBytes: BUNDLE_MAX_BYTES,
 };
 
-/** zip64 없이 적을 수 있는 가장 큰 크기와 위치. 0xffffffff 는 zip64 의 표시다. */
-const ZIP32_MAX = 0xfffffffe;
-/** zip64 없이 적을 수 있는 가장 많은 항목 수. */
-const ZIP32_ENTRIES = 0xfffe;
+/** 32 비트 칸과 16 비트 칸의 zip64 표시. 이 값이면 실제 값은 zip64 의 덧붙임 칸이나 zip64 끝 기록에 있다. */
+const MARK32 = 0xffffffff;
+const MARK16 = 0xffff;
 
 const SIG_LOCAL = 0x04034b50;
 const SIG_CENTRAL = 0x02014b50;
 const SIG_END = 0x06054b50;
+const SIG_ZIP64_END = 0x06064b50;
 const SIG_ZIP64_LOCATOR = 0x07064b50;
+/** zip64 덧붙임 칸의 id. */
+const ZIP64_EXTRA = 0x0001;
+/** zip64 를 쓰는 항목과 끝 기록의 "필요한 버전"(4.5). */
+const VERSION_ZIP64 = 45;
+const VERSION_PLAIN = 20;
 /** 일반 목적 비트. 0 은 암호, 3 은 뒤에 붙는 크기 기록(data descriptor), 6 은 강한 암호, 11 은 UTF-8 이름이다. */
 const FLAG_ENCRYPTED = 0x0001;
 const FLAG_DESCRIPTOR = 0x0008;
@@ -101,10 +118,29 @@ export function fileKind(file: string): 'sqlite' | 'zip' | null {
 
 // ---- 쓰기 ----
 
+/**
+ * 흘려 넣는 항목의 덧붙임. store 면 deflate 하지 않고 그대로 넣는다(이미 압축된 동영상과 그림). size 는 넣을 바이트의 짐작이고, 4GB 를 넘을 수
+ * 있으면 머리에 zip64 칸을 미리 둔다. 디스크의 파일(file)은 빼면 파일의 크기다.
+ */
+export interface ZipStreamHints {
+  store?: boolean;
+  size?: number;
+}
 /** 묶음에 넣을 것. data 는 메모리의 바이트이고, file 은 디스크의 파일을 읽어 넣는다(작업 파일처럼 클 수 있는 것). */
-export type ZipInput = { name: string; data: Buffer } | { name: string; file: string };
+export type ZipInput = { name: string; data: Buffer } | ({ name: string; file: string } & ZipStreamHints);
 /** 넣을 때 여는 흐름(큰 파일의 원본, 파일을 합친 출력). file 처럼 조금씩 읽어 넣는다. */
-export type ZipStreamInput = { name: string; open: () => Promise<NodeJS.ReadableStream> };
+export type ZipStreamInput = { name: string; open: () => Promise<NodeJS.ReadableStream> } & ZipStreamHints;
+
+/**
+ * zip 쓰기의 설정. limit 는 파일 전체의 한도(빼면 256GB), maxEntries 는 항목 수의 한도(빼면 100,000)다. zip64At 이상인 크기와 위치, zip64Entries
+ * 이상인 항목 수는 zip64 로 적는다(빼면 zip 의 32 비트와 16 비트 칸에 들지 않는 값). 시험이 작은 값으로 주어 4GB 파일 없이 zip64 를 본다.
+ */
+export interface ZipWriteOptions {
+  limit?: number;
+  maxEntries?: number;
+  zip64At?: number;
+  zip64Entries?: number;
+}
 
 /** zip 의 날짜와 시각(MS-DOS 모양). 세계 표준시로 적는다. 이 컴퓨터의 시각으로 적으면 작업 파일의 시각과 견주어 내보낸 사람의 시간대가 드러난다. */
 function dosTime(d: Date): { time: number; date: number } {
@@ -123,13 +159,20 @@ function checkEntryName(name: string): Buffer {
   return bytes;
 }
 
-const TOO_BIG = 'The bundle was not made because it is over 4GB. zip64 is not used. Export as a work file (.sqlite)';
+/** 사람이 읽는 크기(거절 글). */
+function sizeWords(bytes: number): string {
+  const gb = bytes / 1024 / 1024 / 1024;
+  return gb >= 1 ? `${Math.round(gb * 10) / 10}GB` : `${bytes} bytes`;
+}
+
+const tooBig = (limit: number) => new BundleError('RESOURCE_LIMIT', `The bundle was not made because it would be over ${sizeWords(limit)}, the limit of one bundle`);
 
 /** 바이트를 모두 쓴다. at 을 주면 그 위치에, 빼면 지금 위치에 쓴다. */
 function writeAll(fd: number, b: Buffer, at?: number): void {
   for (let done = 0; done < b.length; ) done += fs.writeSync(fd, b, done, b.length - done, at === undefined ? null : at + done);
 }
 
+/** 쓴 항목 하나. local64 는 머리에 zip64 칸(크기 둘)을 두었는지다. */
 interface Written {
   name: Buffer;
   method: number;
@@ -137,51 +180,113 @@ interface Written {
   compressed: number;
   size: number;
   offset: number;
+  local64: boolean;
 }
 
-function localHeader(name: Buffer, method: number, when: { time: number; date: number }, crc: number, compressed: number, size: number): Buffer {
+/** 8 바이트 수. Number 로 다루는 값(256GB 한도 안)만 쓴다. */
+function u64(value: number): Buffer {
+  const b = Buffer.alloc(8);
+  b.writeBigUInt64LE(BigInt(value));
+  return b;
+}
+
+/** 머리의 zip64 덧붙임 칸(4.5.3). 머리에는 푼 크기와 압축한 크기를 둘 다 둔다. */
+function zip64Local(size: number, compressed: number): Buffer {
+  const b = Buffer.alloc(4);
+  b.writeUInt16LE(ZIP64_EXTRA, 0);
+  b.writeUInt16LE(16, 2);
+  return Buffer.concat([b, u64(size), u64(compressed)]);
+}
+
+function localHeader(name: Buffer, method: number, when: { time: number; date: number }, crc: number, compressed: number, size: number, zip64: boolean): Buffer {
+  const extra = zip64 ? zip64Local(size, compressed) : Buffer.alloc(0);
   const b = Buffer.alloc(30);
   b.writeUInt32LE(SIG_LOCAL, 0);
-  b.writeUInt16LE(20, 4);
+  b.writeUInt16LE(zip64 ? VERSION_ZIP64 : VERSION_PLAIN, 4);
   b.writeUInt16LE(FLAG_UTF8, 6);
   b.writeUInt16LE(method, 8);
   b.writeUInt16LE(when.time, 10);
   b.writeUInt16LE(when.date, 12);
   b.writeUInt32LE(crc >>> 0, 14);
-  b.writeUInt32LE(compressed, 18);
-  b.writeUInt32LE(size, 22);
+  b.writeUInt32LE(zip64 ? MARK32 : compressed, 18);
+  b.writeUInt32LE(zip64 ? MARK32 : size, 22);
   b.writeUInt16LE(name.length, 26);
-  b.writeUInt16LE(0, 28);
-  return Buffer.concat([b, name]);
+  b.writeUInt16LE(extra.length, 28);
+  return Buffer.concat([b, name, extra]);
 }
 
-function centralHeader(e: Written, when: { time: number; date: number }): Buffer {
+/**
+ * 중앙 디렉터리의 항목 하나. zip64At 이상인 크기와 위치는 32 비트 칸에 표시를 적고 zip64 덧붙임 칸에 푼 크기, 압축한 크기, 위치의 차례로 적는다(4.5.3).
+ * 머리에 zip64 칸을 둔 항목은 크기 둘을 늘 zip64 로 적는다(머리와 중앙 디렉터리가 같은 모양이 되게).
+ */
+function centralHeader(e: Written, when: { time: number; date: number }, zip64At: number): Buffer {
+  const big = { size: e.local64 || e.size >= zip64At, compressed: e.local64 || e.compressed >= zip64At, offset: e.offset >= zip64At };
+  const fields = [...(big.size ? [u64(e.size)] : []), ...(big.compressed ? [u64(e.compressed)] : []), ...(big.offset ? [u64(e.offset)] : [])];
+  const zip64 = fields.length > 0;
+  const head = Buffer.alloc(4);
+  head.writeUInt16LE(ZIP64_EXTRA, 0);
+  head.writeUInt16LE(fields.length * 8, 2);
+  const extra = zip64 ? Buffer.concat([head, ...fields]) : Buffer.alloc(0);
   const b = Buffer.alloc(46);
   b.writeUInt32LE(SIG_CENTRAL, 0);
-  // 만든 곳 MS-DOS(0), 버전 2.0. 바깥 속성은 비워 둔다(보통 파일)
-  b.writeUInt16LE(20, 4);
-  b.writeUInt16LE(20, 6);
+  // 만든 곳 MS-DOS(0), 버전 2.0(zip64 면 4.5). 바깥 속성은 비워 둔다(보통 파일)
+  b.writeUInt16LE(zip64 ? VERSION_ZIP64 : VERSION_PLAIN, 4);
+  b.writeUInt16LE(zip64 ? VERSION_ZIP64 : VERSION_PLAIN, 6);
   b.writeUInt16LE(FLAG_UTF8, 8);
   b.writeUInt16LE(e.method, 10);
   b.writeUInt16LE(when.time, 12);
   b.writeUInt16LE(when.date, 14);
   b.writeUInt32LE(e.crc >>> 0, 16);
-  b.writeUInt32LE(e.compressed, 20);
-  b.writeUInt32LE(e.size, 24);
+  b.writeUInt32LE(big.compressed ? MARK32 : e.compressed, 20);
+  b.writeUInt32LE(big.size ? MARK32 : e.size, 24);
   b.writeUInt16LE(e.name.length, 28);
-  b.writeUInt32LE(e.offset, 42);
-  return Buffer.concat([b, e.name]);
+  b.writeUInt16LE(extra.length, 30);
+  b.writeUInt32LE(big.offset ? MARK32 : e.offset, 42);
+  return Buffer.concat([b, e.name, extra]);
+}
+
+/**
+ * 끝 기록. 항목 수가 zip64Entries 이상이거나 중앙 디렉터리의 위치나 크기가 zip64At 이상이면 zip64 끝 기록(56 바이트)과 그 위치 표시(20 바이트)를
+ * 먼저 두고, 보통 끝 기록의 넘치는 칸에는 표시를 적는다(4.3.14, 4.3.15).
+ */
+function endRecords(count: number, centralAt: number, centralSize: number, zip64At: number, zip64Entries: number): Buffer {
+  const many = count >= zip64Entries;
+  const [farAt, farSize] = [centralAt >= zip64At, centralSize >= zip64At];
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(SIG_END, 0);
+  end.writeUInt16LE(many ? MARK16 : count, 8);
+  end.writeUInt16LE(many ? MARK16 : count, 10);
+  end.writeUInt32LE(farSize ? MARK32 : centralSize, 12);
+  end.writeUInt32LE(farAt ? MARK32 : centralAt, 16);
+  if (!many && !farAt && !farSize) return end;
+  const z = Buffer.alloc(56);
+  z.writeUInt32LE(SIG_ZIP64_END, 0);
+  z.writeBigUInt64LE(44n, 4);
+  z.writeUInt16LE(VERSION_ZIP64, 12);
+  z.writeUInt16LE(VERSION_ZIP64, 14);
+  z.writeBigUInt64LE(BigInt(count), 24);
+  z.writeBigUInt64LE(BigInt(count), 32);
+  z.writeBigUInt64LE(BigInt(centralSize), 40);
+  z.writeBigUInt64LE(BigInt(centralAt), 48);
+  const locator = Buffer.alloc(20);
+  locator.writeUInt32LE(SIG_ZIP64_LOCATOR, 0);
+  locator.writeBigUInt64LE(BigInt(centralAt + centralSize), 8);
+  locator.writeUInt32LE(1, 16);
+  return Buffer.concat([z, locator, end]);
 }
 
 /**
  * entries 를 zip 파일 file 로 쓴다. 파일이 이미 있으면 덮어쓰지 않는다. 이름은 UTF-8(일반 목적 비트 11)이다. 메모리의 바이트는 deflate 가
- * 더 작을 때만 deflate 로, 아니면 그대로(PNG 같은 것) 넣고, 디스크의 파일은 조금씩 읽어 deflate 로 넣은 뒤 머리의 CRC 와 크기를 고쳐
- * 쓴다. 어느 항목이나 전체가 zip64 를 써야 하는 크기(4GB)면 만들지 않는다. limit 는 시험이 작은 값으로 준다. 실패하면 쓰던 파일을 지운다.
- * 돌려주는 것은 파일의 바이트 수다.
+ * 더 작을 때만 deflate 로, 아니면 그대로(PNG 같은 것) 넣고, 디스크의 파일과 흐름은 조금씩 읽어 deflate 로(store 면 그대로) 넣은 뒤 머리의 CRC 와
+ * 크기를 고쳐 쓴다. 4GB 를 넘는 크기와 위치는 zip64 로 적는다(ZipWriteOptions). 흐름의 짐작(size)보다 크게 자라 머리에 둔 칸에 들지 않으면, 파일
+ * 전체가 limit 를 넘으면, 항목이 maxEntries 보다 많으면 만들지 않는다. 실패하면 쓰던 파일을 지운다. 돌려주는 것은 파일의 바이트 수다.
  */
-export async function writeZip(file: string, entries: Array<ZipInput | ZipStreamInput>, when: Date, opts: { limit?: number } = {}): Promise<number> {
-  const limit = opts.limit ?? ZIP32_MAX;
-  if (entries.length > ZIP32_ENTRIES) throw new BundleError('RESOURCE_LIMIT', `The bundle has ${entries.length} entries, more than can be written without zip64`);
+export async function writeZip(file: string, entries: Array<ZipInput | ZipStreamInput>, when: Date, opts: ZipWriteOptions = {}): Promise<number> {
+  const limit = opts.limit ?? BUNDLE_MAX_BYTES;
+  const zip64At = opts.zip64At ?? MARK32;
+  const zip64Entries = opts.zip64Entries ?? MARK16;
+  const maxEntries = opts.maxEntries ?? BUNDLE_MAX_ENTRIES;
+  if (entries.length > maxEntries) throw new BundleError('RESOURCE_LIMIT', `The bundle would have ${entries.length} entries, over the limit (${maxEntries})`);
   const names = entries.map((e) => checkEntryName(e.name));
   const seen = new Set<string>();
   for (const e of entries) {
@@ -192,7 +297,7 @@ export async function writeZip(file: string, entries: Array<ZipInput | ZipStream
   const fd = fs.openSync(file, 'wx');
   let pos = 0;
   const put = (b: Buffer) => {
-    if (pos + b.length > limit) throw new BundleError('RESOURCE_LIMIT', TOO_BIG);
+    if (pos + b.length > limit) throw tooBig(limit);
     writeAll(fd, b, pos);
     pos += b.length;
   };
@@ -202,59 +307,65 @@ export async function writeZip(file: string, entries: Array<ZipInput | ZipStream
       const name = names[i];
       const offset = pos;
       if ('data' in e) {
-        if (e.data.length > limit) throw new BundleError('RESOURCE_LIMIT', TOO_BIG);
+        if (e.data.length > limit) throw tooBig(limit);
         const crc = zlib.crc32(e.data);
         const deflated = zlib.deflateRawSync(e.data);
         const [method, body] = deflated.length < e.data.length ? [DEFLATE, deflated] : [STORED, e.data];
-        put(localHeader(name, method, dos, crc, body.length, e.data.length));
+        const local64 = e.data.length >= zip64At || body.length >= zip64At;
+        put(localHeader(name, method, dos, crc, body.length, e.data.length, local64));
         put(body);
-        written.push({ name, method, crc, compressed: body.length, size: e.data.length, offset });
+        written.push({ name, method, crc, compressed: body.length, size: e.data.length, offset, local64 });
         continue;
       }
-      // 머리를 먼저 쓰고 내용을 흘려 쓴 뒤 CRC 와 크기를 머리에 고쳐 쓴다
-      put(localHeader(name, DEFLATE, dos, 0, 0, 0));
+      // 머리를 먼저 쓰고 내용을 흘려 쓴 뒤 CRC 와 크기를 머리에 고쳐 쓴다. 짐작한 크기가 zip64 에 가까우면 머리에 zip64 칸을 미리 둔다
+      // (deflate 가 조금 커지는 것과 읽는 사이 조금 자라는 것을 넉넉히 본다)
+      const hint = e.size ?? ('file' in e ? fs.statSync(e.file).size : 0);
+      const local64 = hint + Math.ceil(hint / 1000) + 65_536 >= zip64At;
+      const method = e.store ? STORED : DEFLATE;
+      put(localHeader(name, method, dos, 0, 0, 0, local64));
       let crc = 0;
       let size = 0;
       let compressed = 0;
-      await pipeline(
-        'file' in e ? fs.createReadStream(e.file) : await e.open(),
-        new Transform({
-          transform(chunk: Buffer, _enc, cb) {
-            size += chunk.length;
-            if (size > limit) return cb(new BundleError('RESOURCE_LIMIT', TOO_BIG));
-            crc = zlib.crc32(chunk, crc);
-            cb(null, chunk);
-          },
-        }),
-        zlib.createDeflateRaw(),
-        new Writable({
-          write(chunk: Buffer, _enc, cb) {
-            try {
-              put(chunk);
-              compressed += chunk.length;
-              cb();
-            } catch (err) {
-              cb(err as Error);
-            }
-          },
-        }),
-      );
-      const fix = Buffer.alloc(12);
-      fix.writeUInt32LE(crc >>> 0, 0);
-      fix.writeUInt32LE(compressed, 4);
-      fix.writeUInt32LE(size, 8);
-      writeAll(fd, fix, offset + 14);
-      written.push({ name, method: DEFLATE, crc, compressed, size, offset });
+      const sink = new Writable({
+        write(chunk: Buffer, _enc, cb) {
+          try {
+            put(chunk);
+            compressed += chunk.length;
+            cb();
+          } catch (err) {
+            cb(err as Error);
+          }
+        },
+      });
+      const count = new Transform({
+        transform(chunk: Buffer, _enc, cb) {
+          size += chunk.length;
+          if (size > limit) return cb(tooBig(limit));
+          crc = zlib.crc32(chunk, crc);
+          cb(null, chunk);
+        },
+      });
+      const source = 'file' in e ? fs.createReadStream(e.file) : await e.open();
+      if (method === STORED) await pipeline(source, count, sink);
+      else await pipeline(source, count, zlib.createDeflateRaw(), sink);
+      if (!local64 && (size >= zip64At || compressed >= zip64At)) {
+        throw new BundleError('RESOURCE_LIMIT', `${e.name} grew larger than expected while the bundle was being made, so the bundle was not made. Make it again`);
+      }
+      const fixCrc = Buffer.alloc(4);
+      fixCrc.writeUInt32LE(crc >>> 0, 0);
+      writeAll(fd, fixCrc, offset + 14);
+      if (local64) writeAll(fd, Buffer.concat([u64(size), u64(compressed)]), offset + 30 + name.length + 4);
+      else {
+        const fix = Buffer.alloc(8);
+        fix.writeUInt32LE(compressed, 0);
+        fix.writeUInt32LE(size, 4);
+        writeAll(fd, fix, offset + 18);
+      }
+      written.push({ name, method, crc, compressed, size, offset, local64 });
     }
     const centralAt = pos;
-    for (const w of written) put(centralHeader(w, dos));
-    const end = Buffer.alloc(22);
-    end.writeUInt32LE(SIG_END, 0);
-    end.writeUInt16LE(written.length, 8);
-    end.writeUInt16LE(written.length, 10);
-    end.writeUInt32LE(pos - centralAt, 12);
-    end.writeUInt32LE(centralAt, 16);
-    put(end);
+    for (const w of written) put(centralHeader(w, dos, zip64At));
+    put(endRecords(written.length, centralAt, pos - centralAt, zip64At, zip64Entries));
   } catch (e) {
     fs.closeSync(fd);
     fs.rmSync(file, { force: true });
@@ -294,22 +405,77 @@ function readAt(fd: number, at: number, length: number): Buffer {
   return b;
 }
 
-/** 항목의 덧붙임 칸에 zip64 의 크기 기록(id 1)이 있는가. 덧붙임 칸의 모양이 틀리면 거절한다. */
-function hasZip64Extra(extra: Buffer): boolean {
+/** 8 바이트 수를 읽는다. Number 로 정확히 다룰 수 없는 값(2^53 이상)은 손상으로 거절한다. */
+function readU64(b: Buffer, at: number, what: string): number {
+  const v = b.readBigUInt64LE(at);
+  if (v > BigInt(Number.MAX_SAFE_INTEGER)) throw bad(`The zip64 ${what} is too large to be real. The file is damaged or forged`);
+  return Number(v);
+}
+
+/**
+ * 덧붙임 칸에서 zip64 칸(id 1)의 값을 읽는다(4.5.3). 칸에는 32 비트 칸이 표시(0xffffffff)인 값만, 푼 크기, 압축한 크기, 위치, 시작 조각(4 바이트)의
+ * 차례로 든다. want 는 그 가운데 읽어야 하는 것이다. 덧붙임 칸의 모양이 틀리거나, zip64 칸이 둘이거나, 읽어야 하는 값이 칸에 없으면 거절한다.
+ * 읽어야 하는 것이 없으면 zip64 칸이 있어도 그 값은 쓰지 않는다.
+ */
+function zip64Values(extra: Buffer, want: { size: boolean; compressed: boolean; offset?: boolean; disk?: boolean }, what: string): { size?: number; compressed?: number; offset?: number; disk?: number } {
+  let block: Buffer | null = null;
   for (let p = 0; p < extra.length; ) {
-    if (p + 4 > extra.length) throw bad('The extra field of a zip entry has the wrong shape');
+    if (p + 4 > extra.length) throw bad(`The extra field of zip entry ${what} has the wrong shape`);
     const id = extra.readUInt16LE(p);
     const len = extra.readUInt16LE(p + 2);
-    if (p + 4 + len > extra.length) throw bad('The extra field of a zip entry has the wrong shape');
-    if (id === 0x0001) return true;
+    if (p + 4 + len > extra.length) throw bad(`The extra field of zip entry ${what} has the wrong shape`);
+    if (id === ZIP64_EXTRA) {
+      if (block) throw bad(`Zip entry ${what} has two zip64 fields. The file is damaged or forged`);
+      block = extra.subarray(p + 4, p + 4 + len);
+    }
     p += 4 + len;
   }
-  return false;
+  const out: { size?: number; compressed?: number; offset?: number; disk?: number } = {};
+  if (!want.size && !want.compressed && !want.offset && !want.disk) return out;
+  const need = (want.size ? 8 : 0) + (want.compressed ? 8 : 0) + (want.offset ? 8 : 0) + (want.disk ? 4 : 0);
+  if (!block || block.length < need) throw bad(`Zip entry ${what} says its sizes are in a zip64 field, but the field is missing or too short. The file is damaged or forged`);
+  let q = 0;
+  if (want.size) [out.size, q] = [readU64(block, q, `size of ${what}`), q + 8];
+  if (want.compressed) [out.compressed, q] = [readU64(block, q, `compressed size of ${what}`), q + 8];
+  if (want.offset) [out.offset, q] = [readU64(block, q, `position of ${what}`), q + 8];
+  if (want.disk) out.disk = block.readUInt32LE(q);
+  return out;
+}
+
+/** zip64 끝 기록(4.3.14)과 그 위치 표시(4.3.15). 보통 끝 기록의 칸이 표시가 아니면 zip64 의 값과 같아야 한다. */
+function readZip64End(fd: number, endAt: number, end: { disk: number; centralDisk: number; onDisk: number; total: number; centralSize: number; centralAt: number }) {
+  const locatorAt = endAt - 20;
+  const locator = readAt(fd, locatorAt, 20);
+  const [endDisk, zipEndAt, disks] = [locator.readUInt32LE(4), readU64(locator, 8, 'end record position'), locator.readUInt32LE(16)];
+  if (endDisk !== 0 || disks > 1) throw bad('A zip split into several parts is not accepted');
+  // 끝 기록 사이에 다른 것(덧붙인 자료)을 두지 않는다. AIC 가 쓰는 모양만 받는다
+  if (zipEndAt + 56 !== locatorAt) throw bad('The zip64 end record is not right before its locator. The file is cut short or damaged');
+  const z = readAt(fd, zipEndAt, 56);
+  if (z.readUInt32LE(0) !== SIG_ZIP64_END || z.readBigUInt64LE(4) !== 44n) throw bad('The zip64 end record of the zip has the wrong shape');
+  const [disk, centralDisk] = [z.readUInt32LE(16), z.readUInt32LE(20)];
+  const onDisk = readU64(z, 24, 'number of entries');
+  const total = readU64(z, 32, 'number of entries');
+  const centralSize = readU64(z, 40, 'size of the central directory');
+  const centralAt = readU64(z, 48, 'position of the central directory');
+  if (disk !== 0 || centralDisk !== 0 || onDisk !== total) throw bad('A zip split into several parts is not accepted');
+  const agrees = (legacy: number, mark: number, value: number) => legacy === mark || legacy === value;
+  if (
+    !agrees(end.disk, MARK16, 0) ||
+    !agrees(end.centralDisk, MARK16, 0) ||
+    !agrees(end.onDisk, MARK16, total) ||
+    !agrees(end.total, MARK16, total) ||
+    !agrees(end.centralSize, MARK32, centralSize) ||
+    !agrees(end.centralAt, MARK32, centralAt)
+  ) {
+    throw bad('The end record of the zip differs from its zip64 end record. The file is damaged or forged');
+  }
+  return { total, centralSize, centralAt, directoryEnd: zipEndAt };
 }
 
 /**
  * 끝 기록과 중앙 디렉터리를 읽는다. 끝 기록은 파일 끝에 딱 맞아야 하고(뒤에 붙은 것이 없다), 중앙 디렉터리는 끝 기록 바로 앞에 빈틈 없이
- * 있어야 한다. zip64, 여러 조각, 암호, 저장과 deflate 가 아닌 방식은 어느 항목에 있든 거절한다.
+ * 있어야 한다(zip64 면 zip64 끝 기록 바로 앞). 여러 조각, 암호, 저장과 deflate 가 아닌 방식은 어느 항목에 있든 거절한다. 끝 기록에 zip64 표시가
+ * 있는데 zip64 끝 기록이 없으면 거절한다.
  */
 function readIndex(fd: number, limits: BundleLimits): ZipIndex {
   const size = fs.fstatSync(fd).size;
@@ -325,37 +491,50 @@ function readIndex(fd: number, limits: BundleLimits): ZipIndex {
   }
   if (at < 0) throw bad('Could not find the end record of the zip file. It is cut short or it is not a zip file');
   const endAt = size - tailLength + at;
-  const end = tail.subarray(at, at + 22);
-  const [disk, centralDisk, onDisk, total] = [end.readUInt16LE(4), end.readUInt16LE(6), end.readUInt16LE(8), end.readUInt16LE(10)];
-  const [centralSize, centralAt] = [end.readUInt32LE(12), end.readUInt32LE(16)];
-  const zip64 = 'A zip made with zip64 is not accepted. Choose a zip made by the work export of AIC';
-  if (endAt >= 20 && readAt(fd, endAt - 20, 4).readUInt32LE(0) === SIG_ZIP64_LOCATOR) throw bad(zip64);
-  if (total === 0xffff || onDisk === 0xffff || centralSize === 0xffffffff || centralAt === 0xffffffff) throw bad(zip64);
-  if (disk !== 0 || centralDisk !== 0 || onDisk !== total) throw bad('A zip split into several parts is not accepted');
+  const raw = tail.subarray(at, at + 22);
+  const end = { disk: raw.readUInt16LE(4), centralDisk: raw.readUInt16LE(6), onDisk: raw.readUInt16LE(8), total: raw.readUInt16LE(10), centralSize: raw.readUInt32LE(12), centralAt: raw.readUInt32LE(16) };
+  let [total, centralSize, centralAt, directoryEnd] = [end.total, end.centralSize, end.centralAt, endAt];
+  if (endAt >= 20 && readAt(fd, endAt - 20, 4).readUInt32LE(0) === SIG_ZIP64_LOCATOR) {
+    ({ total, centralSize, centralAt, directoryEnd } = readZip64End(fd, endAt, end));
+  } else {
+    if (end.total === MARK16 || end.onDisk === MARK16 || end.centralSize === MARK32 || end.centralAt === MARK32) {
+      throw bad('The end record of the zip says the zip uses zip64, but the zip64 end record is missing. The file is cut short or damaged');
+    }
+    if (end.disk !== 0 || end.centralDisk !== 0 || end.onDisk !== end.total) throw bad('A zip split into several parts is not accepted');
+  }
   if (total > limits.entries) throw new BundleError('RESOURCE_LIMIT', `The zip has ${total} entries, over the limit (${limits.entries})`);
   if (centralSize > limits.centralBytes) throw new BundleError('RESOURCE_LIMIT', `The central directory of the zip is ${centralSize} bytes, over the limit (${limits.centralBytes} bytes)`);
-  if (centralAt + centralSize !== endAt) throw bad('The position of the zip\'s central directory does not match the end record. The file is cut short or damaged');
+  if (centralAt + centralSize !== directoryEnd) throw bad('The position of the zip\'s central directory does not match the end record. The file is cut short or damaged');
   const central = readAt(fd, centralAt, centralSize);
   const entries: ZipEntry[] = [];
+  let unpacked = 0;
   let p = 0;
   for (let i = 0; i < total; i += 1) {
     if (p + 46 > central.length || central.readUInt32LE(p) !== SIG_CENTRAL) throw bad('The central directory of the zip has the wrong shape');
     const flags = central.readUInt16LE(p + 8);
     const method = central.readUInt16LE(p + 10);
     const crc = central.readUInt32LE(p + 16);
-    const compressed = central.readUInt32LE(p + 20);
-    const usize = central.readUInt32LE(p + 24);
+    let compressed = central.readUInt32LE(p + 20);
+    let usize = central.readUInt32LE(p + 24);
     const [nameLength, extraLength, commentLength] = [central.readUInt16LE(p + 28), central.readUInt16LE(p + 30), central.readUInt16LE(p + 32)];
-    const diskStart = central.readUInt16LE(p + 34);
-    const offset = central.readUInt32LE(p + 42);
+    let diskStart = central.readUInt16LE(p + 34);
+    let offset = central.readUInt32LE(p + 42);
     const next = p + 46 + nameLength + extraLength + commentLength;
     if (next > central.length) throw bad('The central directory of the zip has the wrong shape');
     const bytes = Buffer.from(central.subarray(p + 46, p + 46 + nameLength));
     const name = bytes.toString(flags & FLAG_UTF8 ? 'utf8' : 'latin1');
     if (flags & (FLAG_ENCRYPTED | FLAG_STRONG) || method === 99) throw bad(`There is a password-protected zip entry (${name}). A password-protected zip is not accepted`);
-    if (compressed === 0xffffffff || usize === 0xffffffff || offset === 0xffffffff || diskStart === 0xffff || hasZip64Extra(central.subarray(p + 46 + nameLength, p + 46 + nameLength + extraLength))) throw bad(zip64);
+    const z = zip64Values(
+      central.subarray(p + 46 + nameLength, p + 46 + nameLength + extraLength),
+      { size: usize === MARK32, compressed: compressed === MARK32, offset: offset === MARK32, disk: diskStart === MARK16 },
+      name,
+    );
+    [usize, compressed, offset, diskStart] = [z.size ?? usize, z.compressed ?? compressed, z.offset ?? offset, z.disk ?? diskStart];
     if (diskStart !== 0) throw bad('A zip split into several parts is not accepted');
     if (method !== STORED && method !== DEFLATE) throw bad(`The compression method (${method}) of zip entry ${name} is not handled. Only stored and deflate are accepted`);
+    if (offset >= centralAt || compressed > centralAt) throw bad(`The position or size of zip entry ${name} is outside the file. The file is damaged or forged`);
+    unpacked += usize;
+    if (unpacked > limits.totalBytes) throw new BundleError('RESOURCE_LIMIT', `Unpacking the zip would give more than ${sizeWords(limits.totalBytes)}, over the limit of one bundle`);
     entries.push({ name, bytes, flags, method, crc, compressed, size: usize, offset });
     p = next;
   }
@@ -375,9 +554,14 @@ async function inflateEntry(file: string, fd: number, index: ZipIndex, e: ZipEnt
   const start = e.offset + 30 + nameLength + extraLength;
   if (start + e.compressed > index.centralAt) throw bad(`The content of zip entry ${e.name} is cut short or overlaps the central directory`);
   if (!readAt(fd, e.offset + 30, nameLength).equals(e.bytes)) throw bad(`The name in the header of zip entry ${e.name} differs from the central directory`);
-  // 크기를 뒤에 적는 항목(비트 3)이 아니면 머리의 CRC 와 크기도 중앙 디렉터리와 같아야 한다
-  if (!(flags & FLAG_DESCRIPTOR) && (local.readUInt32LE(14) !== e.crc || local.readUInt32LE(18) !== e.compressed || local.readUInt32LE(22) !== e.size)) {
-    throw bad(`The size in the header of zip entry ${e.name} differs from the central directory`);
+  // 크기를 뒤에 적는 항목(비트 3)이 아니면 머리의 CRC 와 크기도 중앙 디렉터리와 같아야 한다. 머리의 크기가 zip64 표시면 머리의 zip64 칸의 값과 견준다
+  if (!(flags & FLAG_DESCRIPTOR)) {
+    let [lcompressed, lsize] = [local.readUInt32LE(18), local.readUInt32LE(22)];
+    if (lcompressed === MARK32 || lsize === MARK32) {
+      const z = zip64Values(extraLength ? readAt(fd, e.offset + 30 + nameLength, extraLength) : Buffer.alloc(0), { size: lsize === MARK32, compressed: lcompressed === MARK32 }, e.name);
+      [lcompressed, lsize] = [z.compressed ?? lcompressed, z.size ?? lsize];
+    }
+    if (local.readUInt32LE(14) !== e.crc || lcompressed !== e.compressed || lsize !== e.size) throw bad(`The size in the header of zip entry ${e.name} differs from the central directory`);
   }
   if (e.size > maxBytes) throw new BundleError('RESOURCE_LIMIT', `Unpacking ${e.name} gives ${e.size} bytes, over the limit (${maxBytes} bytes)`);
   if (e.method === STORED && e.compressed !== e.size) throw bad(`The size of zip entry ${e.name} is wrong`);
@@ -431,9 +615,75 @@ export function listZip(file: string, limits: BundleLimits = BUNDLE_LIMITS): Pro
   return withZip(file, limits, async (_fd, index) => index.entries.map((e) => ({ name: e.name, size: e.size, compressed: e.compressed, method: e.method })));
 }
 
-/** 이름이 정확히 name 인 항목 하나를 바이트로 읽는다(시험과 확인용). 없거나 둘 이상이면 거절한다. */
-export function readZipEntry(file: string, name: string, maxBytes = BUNDLE_LIMITS.sqliteBytes): Promise<Buffer> {
-  return withZip(file, BUNDLE_LIMITS, async (fd, index) => {
+/** zip 의 항목 하나(indexZip). name 은 UTF-8 로 읽은 이름이고, utf8 이 거짓이면 이름이 UTF-8 로 적히지 않았거나 바른 UTF-8 이 아니다. */
+export interface ZipListing {
+  name: string;
+  utf8: boolean;
+  size: number;
+}
+
+/** zip 의 항목 목록과 이름이 바른 UTF-8 인지(다른 컴퓨터에서 이어 하기 묶음, handoff.ts). 읽는 검사는 extractWorkSqlite 와 같다. */
+export function indexZip(file: string, limits: Partial<BundleLimits> = {}): Promise<ZipListing[]> {
+  return withZip(file, { ...BUNDLE_LIMITS, ...limits }, async (_fd, index) =>
+    index.entries.map((e) => {
+      const name = e.bytes.toString('utf8');
+      return { name, utf8: Boolean(e.flags & FLAG_UTF8) && Buffer.from(name, 'utf8').equals(e.bytes), size: e.size };
+    }),
+  );
+}
+
+/** 풀 항목 하나(extractListed). name 은 zip 안의 이름, size 와 sha256 은 목록에 적힌 값, target 은 부르는 쪽이 정한 빈 임시 폴더 안의 파일이다. */
+export interface ListedPick {
+  name: string;
+  size: number;
+  sha256: string;
+  target: string;
+}
+
+/**
+ * zip 파일 file 에서 목록에 적힌 항목을 target 에 푼다(다른 컴퓨터에서 이어 하기 묶음, draft_work_handoff.md 7절). 이름은 바이트로 정확히 같아야 하고
+ * 하나뿐이어야 한다. 적힌 크기가 목록과 다르거나 푼 내용의 sha256 이 목록과 다르면 거절한다. 하나를 풀 때 목록의 크기를 넘으면 그 자리에서 멈춘다.
+ * target 의 위 폴더는 만들고 있는 파일은 덮어쓰지 않는다. 실패하면 쓴 파일을 지운다. 항목이 많아도 이름으로 한 번에 찾는다.
+ */
+export async function extractListed(file: string, picks: ListedPick[], limits: Partial<BundleLimits> = {}): Promise<void> {
+  if (picks.length === 0) return;
+  await withZip(file, { ...BUNDLE_LIMITS, ...limits }, async (fd, index) => {
+    const byName = new Map<string, ZipEntry[]>();
+    for (const e of index.entries) {
+      const key = e.bytes.toString('latin1');
+      byName.set(key, [...(byName.get(key) ?? []), e]);
+    }
+    const written: string[] = [];
+    try {
+      for (const p of picks) {
+        const found = byName.get(Buffer.from(p.name, 'utf8').toString('latin1')) ?? [];
+        if (found.length !== 1) throw bad(`The zip ${found.length === 0 ? 'has no' : 'has more than one'} ${p.name}. The file is damaged or forged`);
+        const e = found[0];
+        if (e.size !== p.size) throw bad(`The size of ${e.name} (${e.size} bytes) differs from the size in the list (${p.size} bytes). The file is damaged or forged`);
+        fs.mkdirSync(path.dirname(p.target), { recursive: true });
+        const fdOut = fs.openSync(p.target, 'wx');
+        written.push(p.target);
+        const hash = createHash('sha256');
+        try {
+          await inflateEntry(file, fd, index, e, p.size, (c) => {
+            hash.update(c);
+            writeAll(fdOut, c);
+          });
+        } finally {
+          fs.closeSync(fdOut);
+        }
+        if (hash.digest('hex') !== p.sha256) throw bad(`The content of ${e.name} differs from the sha256 in the list. The file is damaged or forged`);
+      }
+    } catch (err) {
+      for (const w of written) fs.rmSync(w, { force: true });
+      throw err;
+    }
+  });
+}
+
+/** 이름이 정확히 name 인 항목 하나를 바이트로 읽는다(시험과 확인, 다른 컴퓨터에서 이어 하기 묶음의 목록). 없거나 둘 이상이면 거절한다. */
+export function readZipEntry(file: string, name: string, maxBytes = BUNDLE_LIMITS.sqliteBytes, limits: Partial<BundleLimits> = {}): Promise<Buffer> {
+  return withZip(file, { ...BUNDLE_LIMITS, ...limits }, async (fd, index) => {
     const want = Buffer.from(name, 'utf8');
     const found = index.entries.filter((e) => e.bytes.equals(want));
     if (found.length !== 1) throw bad(`The zip ${found.length === 0 ? 'has no' : 'has more than one'} ${name}`);
