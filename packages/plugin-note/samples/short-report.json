@@ -1,0 +1,631 @@
+{
+ "format": "aic-sample/1",
+ "title": "Quarterly sales report",
+ "plugins": [
+  {
+   "package": "aic.note",
+   "version": "0.1.0",
+   "title": "Note"
+  }
+ ],
+ "instances": [
+  {
+   "id": "p1",
+   "package": "aic.note",
+   "title": "Note"
+  }
+ ],
+ "revisions": [
+  {
+   "revision": "h1",
+   "who": "AI",
+   "kind": "init",
+   "summary": "Created the work: Quarterly sales report",
+   "changes": [
+    {
+     "record": "p1",
+     "type": "instance",
+     "owner": null,
+     "before": null,
+     "after": {
+      "package": "aic.note",
+      "version": "0.1.0",
+      "digest": "5014e869b94590bdd25e3efe40f368b51520f7dc98de0634fb009e3129952548",
+      "dataVersion": 1,
+      "active": true
+     }
+    },
+    {
+     "record": "nt1",
+     "type": "note",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "title": "",
+      "width": 800
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h2",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "Make a one-page sales report: store and online sales per quarter in a table and a stacked bar chart, and the growth from Q1 to Q4 as a formula.",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "Set the title of nt1 to \"Sales report, first half\". Added text bk1 \"Sales grew in every quarter. The new **online shop** opened ... (97 characters)\" at the end. Added table bk2 \"Sales by quarter\" (3 columns, 4 rows) at the end. Added bar chart bk3 \"Sales by quarter (k$)\" at the end. Check: 1 value is empty or not a number and is not drawn. Added heading bk4 \"Growth\" at the end. Added math bk5 \"g = \\\\frac{S_{Q4} - S_{Q1}}{S_{Q1}} = \\\\frac{211 - 120}{120} \\\\... (71 characters)\" at the end. Added text bk6 \"Store sales alone grew by about 17%, so the shop is not the ... (72 characters)\" at the end.",
+   "operations": [
+    {
+     "op": "note.set",
+     "input": {
+      "title": "Sales report, first half"
+     }
+    },
+    {
+     "op": "block.add",
+     "input": {
+      "kind": "text",
+      "text": "Sales grew in every quarter. The new **online shop** opened in Q2 and brought most of the growth."
+     }
+    },
+    {
+     "op": "block.add",
+     "as": "$t",
+     "input": {
+      "kind": "table",
+      "columns": [
+       {
+        "name": "Quarter",
+        "type": "text"
+       },
+       {
+        "name": "Store",
+        "type": "number",
+        "unit": "k$"
+       },
+       {
+        "name": "Online",
+        "type": "number",
+        "unit": "k$"
+       }
+      ],
+      "rows": [
+       [
+        "Q1",
+        120,
+        0
+       ],
+       [
+        "Q2",
+        126,
+        34
+       ],
+       [
+        "Q3",
+        131,
+        null
+       ],
+       [
+        "Q4",
+        140,
+        71
+       ]
+      ],
+      "caption": "Sales by quarter"
+     }
+    },
+    {
+     "op": "block.add",
+     "input": {
+      "kind": "chart",
+      "table": "$t",
+      "chart": {
+       "kind": "bar",
+       "x": "Quarter",
+       "y": [
+        "Store",
+        "Online"
+       ],
+       "stacked": true,
+       "title": "Sales by quarter (k$)"
+      }
+     }
+    },
+    {
+     "op": "block.add",
+     "input": {
+      "kind": "heading",
+      "text": "Growth",
+      "level": 2
+     }
+    },
+    {
+     "op": "block.add",
+     "input": {
+      "kind": "math",
+      "tex": "g = \\frac{S_{Q4} - S_{Q1}}{S_{Q1}} = \\frac{211 - 120}{120} \\approx 76\\%"
+     }
+    },
+    {
+     "op": "block.add",
+     "input": {
+      "kind": "text",
+      "text": "Store sales alone grew by about 17%, so the shop is not the only reason."
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "nt1",
+     "type": "note",
+     "owner": "p1",
+     "before": {
+      "title": "",
+      "width": 800
+     },
+     "after": {
+      "title": "Sales report, first half",
+      "width": 800
+     }
+    },
+    {
+     "record": "bk1",
+     "type": "block",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "text",
+      "order": 1,
+      "text": "Sales grew in every quarter. The new **online shop** opened in Q2 and brought most of the growth."
+     }
+    },
+    {
+     "record": "bk2",
+     "type": "block",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "table",
+      "order": 2,
+      "columns": [
+       {
+        "name": "Quarter",
+        "type": "text"
+       },
+       {
+        "name": "Store",
+        "type": "number",
+        "unit": "k$"
+       },
+       {
+        "name": "Online",
+        "type": "number",
+        "unit": "k$"
+       }
+      ],
+      "rows": [
+       [
+        "Q1",
+        120,
+        0
+       ],
+       [
+        "Q2",
+        126,
+        34
+       ],
+       [
+        "Q3",
+        131,
+        null
+       ],
+       [
+        "Q4",
+        140,
+        71
+       ]
+      ],
+      "caption": "Sales by quarter"
+     }
+    },
+    {
+     "record": "bk3",
+     "type": "block",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "chart",
+      "order": 3,
+      "table": "bk2",
+      "chart": {
+       "kind": "bar",
+       "x": "Quarter",
+       "y": [
+        "Store",
+        "Online"
+       ],
+       "stacked": true,
+       "title": "Sales by quarter (k$)"
+      }
+     }
+    },
+    {
+     "record": "bk4",
+     "type": "block",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "heading",
+      "order": 4,
+      "text": "Growth",
+      "level": 2
+     }
+    },
+    {
+     "record": "bk5",
+     "type": "block",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "math",
+      "order": 5,
+      "tex": "g = \\frac{S_{Q4} - S_{Q1}}{S_{Q1}} = \\frac{211 - 120}{120} \\approx 76\\%"
+     }
+    },
+    {
+     "record": "bk6",
+     "type": "block",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "text",
+      "order": 6,
+      "text": "Store sales alone grew by about 17%, so the shop is not the only reason."
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h3",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "Read it once more and suggest what to make clearer.",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "Added correction mk1 (comment) on bk2, cell at row 3, column \"Online\" (\"\"). Added correction mk2 (replace) on bk1, text \"brought most of the growth\" (characters 70 to 96). Added correction mk3 (underline) on bk6, text \"about 17%\" (characters 26 to 35).",
+   "operations": [
+    {
+     "op": "mark.add",
+     "input": {
+      "block": "bk2",
+      "kind": "comment",
+      "row": 3,
+      "column": "Online",
+      "comment": "Online sales of Q3 are missing. The chart shows no online bar for Q3."
+     }
+    },
+    {
+     "op": "mark.add",
+     "input": {
+      "block": "bk1",
+      "kind": "replace",
+      "quote": "brought most of the growth",
+      "text": "brought about 80% of the growth",
+      "comment": "A number says more than \"most\"."
+     }
+    },
+    {
+     "op": "mark.add",
+     "input": {
+      "block": "bk6",
+      "kind": "underline",
+      "quote": "about 17%",
+      "comment": "(140 − 120) / 120 ≈ 16.7%."
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "mk1",
+     "type": "mark",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "block": "bk2",
+      "anchor": {
+       "at": "cell",
+       "row": 3,
+       "column": "Online",
+       "quote": ""
+      },
+      "kind": "comment",
+      "author": "ai",
+      "state": "open",
+      "order": 1,
+      "comment": "Online sales of Q3 are missing. The chart shows no online bar for Q3."
+     }
+    },
+    {
+     "record": "mk2",
+     "type": "mark",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "block": "bk1",
+      "anchor": {
+       "at": "text",
+       "from": 70,
+       "to": 96,
+       "quote": "brought most of the growth"
+      },
+      "kind": "replace",
+      "author": "ai",
+      "state": "open",
+      "order": 2,
+      "text": "brought about 80% of the growth",
+      "comment": "A number says more than \"most\"."
+     }
+    },
+    {
+     "record": "mk3",
+     "type": "mark",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "block": "bk6",
+      "anchor": {
+       "at": "text",
+       "from": 26,
+       "to": 35,
+       "quote": "about 17%"
+      },
+      "kind": "underline",
+      "author": "ai",
+      "state": "open",
+      "order": 3,
+      "comment": "(140 − 120) / 120 ≈ 16.7%."
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h5",
+   "who": "Person",
+   "kind": "op",
+   "summary": "Accepted correction mk2. Replaced \"brought most of the growth\" with \"brought about 80% of the growth\" in bk1.",
+   "operations": [
+    {
+     "op": "mark.accept",
+     "input": {
+      "mark": "mk2"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "bk1",
+     "type": "block",
+     "owner": "p1",
+     "before": {
+      "kind": "text",
+      "order": 1,
+      "text": "Sales grew in every quarter. The new **online shop** opened in Q2 and brought most of the growth."
+     },
+     "after": {
+      "kind": "text",
+      "order": 1,
+      "text": "Sales grew in every quarter. The new **online shop** opened in Q2 and brought about 80% of the growth."
+     }
+    },
+    {
+     "record": "mk2",
+     "type": "mark",
+     "owner": "p1",
+     "before": {
+      "block": "bk1",
+      "anchor": {
+       "at": "text",
+       "from": 70,
+       "to": 96,
+       "quote": "brought most of the growth"
+      },
+      "kind": "replace",
+      "author": "ai",
+      "state": "open",
+      "order": 2,
+      "text": "brought about 80% of the growth",
+      "comment": "A number says more than \"most\"."
+     },
+     "after": {
+      "block": "bk1",
+      "anchor": {
+       "at": "text",
+       "from": 70,
+       "to": 96,
+       "quote": "brought most of the growth"
+      },
+      "kind": "replace",
+      "author": "ai",
+      "state": "accepted",
+      "order": 2,
+      "text": "brought about 80% of the growth",
+      "comment": "A number says more than \"most\"."
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h7",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "selection": {
+     "kind": "concept",
+     "instance": "p1",
+     "role": "change",
+     "said": "Online sales in Q3 were 52. Fill it in.",
+     "records": [
+      "bk3",
+      "bk2"
+     ]
+    }
+   },
+   "summary": "Changed 1 cell of bk2.",
+   "operations": [
+    {
+     "op": "cells.set",
+     "input": {
+      "block": "bk2",
+      "cells": [
+       {
+        "row": 3,
+        "column": "Online",
+        "value": 52
+       }
+      ]
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "bk2",
+     "type": "block",
+     "owner": "p1",
+     "before": {
+      "kind": "table",
+      "order": 2,
+      "columns": [
+       {
+        "name": "Quarter",
+        "type": "text"
+       },
+       {
+        "name": "Store",
+        "type": "number",
+        "unit": "k$"
+       },
+       {
+        "name": "Online",
+        "type": "number",
+        "unit": "k$"
+       }
+      ],
+      "rows": [
+       [
+        "Q1",
+        120,
+        0
+       ],
+       [
+        "Q2",
+        126,
+        34
+       ],
+       [
+        "Q3",
+        131,
+        null
+       ],
+       [
+        "Q4",
+        140,
+        71
+       ]
+      ],
+      "caption": "Sales by quarter"
+     },
+     "after": {
+      "kind": "table",
+      "order": 2,
+      "columns": [
+       {
+        "name": "Quarter",
+        "type": "text"
+       },
+       {
+        "name": "Store",
+        "type": "number",
+        "unit": "k$"
+       },
+       {
+        "name": "Online",
+        "type": "number",
+        "unit": "k$"
+       }
+      ],
+      "rows": [
+       [
+        "Q1",
+        120,
+        0
+       ],
+       [
+        "Q2",
+        126,
+        34
+       ],
+       [
+        "Q3",
+        131,
+        52
+       ],
+       [
+        "Q4",
+        140,
+        71
+       ]
+      ],
+      "caption": "Sales by quarter"
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h8",
+   "who": "AI",
+   "kind": "op",
+   "summary": "Removed correction mk1.",
+   "operations": [
+    {
+     "op": "mark.remove",
+     "input": {
+      "mark": "mk1"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "mk1",
+     "type": "mark",
+     "owner": "p1",
+     "before": {
+      "block": "bk2",
+      "anchor": {
+       "at": "cell",
+       "row": 3,
+       "column": "Online",
+       "quote": ""
+      },
+      "kind": "comment",
+      "author": "ai",
+      "state": "open",
+      "order": 1,
+      "comment": "Online sales of Q3 are missing. The chart shows no online bar for Q3."
+     },
+     "after": null
+    }
+   ]
+  }
+ ]
+}

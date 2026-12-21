@@ -1,0 +1,84 @@
+/* The note page and its corrections. The screen uses all of it, and saved HTML and PNG files carry it as it is. The note is always a light page. */
+.sheet { position: relative; width: 800px; margin: 0 auto; }
+.sheet.with-margin { width: 1080px; }
+.note {
+  position: relative; box-sizing: border-box; width: 800px; min-height: 200px; padding: 40px 48px 56px; background: #ffffff;
+  color: #1f2328; font: 16px/1.65 -apple-system, "Segoe UI", "Noto Sans", "Noto Sans KR", "Malgun Gothic", Helvetica, Arial, sans-serif;
+  box-shadow: 0 1px 3px rgba(31, 35, 40, .12), 0 8px 24px rgba(31, 35, 40, .08); border-radius: 4px; word-wrap: break-word;
+}
+.sheet.export .note { box-shadow: none; border: 1px solid #d8dee4; }
+.note .nt-title { font-size: 30px; line-height: 1.25; margin: 0 0 20px; font-weight: 700; }
+.note .nb { position: relative; margin: 0 0 14px; }
+.note h1.nb { font-size: 26px; line-height: 1.3; margin: 26px 0 12px; font-weight: 700; }
+.note h2.nb { font-size: 21px; line-height: 1.3; margin: 22px 0 10px; font-weight: 650; }
+.note h3.nb { font-size: 18px; line-height: 1.35; margin: 18px 0 8px; font-weight: 650; }
+.note .nb:first-child { margin-top: 0; }
+.note p.nb { margin: 0 0 12px; }
+.note code { font: .88em/1.5 ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; background: #f3f5f7; border-radius: 4px; padding: .1em .35em; }
+.note .link { color: #0b5fbd; text-decoration: underline; text-underline-offset: 2px; }
+.note .m.err { color: #b42318; }
+.note .nb-math .mb { overflow-x: auto; overflow-y: hidden; text-align: center; padding: 4px 0; }
+.note .nb-math.err .mb { text-align: left; border: 1px dashed #b42318; border-radius: 6px; padding: 8px 12px; color: #b42318; }
+.note .nb-math.err pre { margin: 4px 0 0; color: #1f2328; font: 13px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; }
+.note .err-msg { font-size: 13px; color: #b42318; }
+.note .cap { font-size: 13.5px; color: #59636e; text-align: center; margin-top: 6px; }
+.note .tw { overflow-x: auto; }
+.note table { border-collapse: collapse; margin: 0 auto; font-size: 14.5px; }
+.note th, .note td { border: 1px solid #d0d7de; padding: 5px 12px; position: relative; }
+.note thead th { background: #f3f5f7; font-weight: 600; }
+.note td.num, .note th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.note th.rn { background: #f8f9fa; color: #8c959f; font-weight: 400; font-size: 12px; padding: 5px 7px; text-align: right; }
+.note .unit { color: #59636e; font-weight: 400; }
+.note .nb-chart .cw { text-align: center; }
+.note .nb-chart svg { max-width: 100%; height: auto; }
+.note .nb-image { margin: 0 0 14px; text-align: center; }
+.note .nb-image img { max-width: 100%; height: auto; border-radius: 3px; }
+.note .pic-note { display: inline-block; border: 1px dashed #d0d7de; border-radius: 6px; padding: 10px 14px; color: #59636e; font-size: 14px; }
+.note .nb-divider hr { border: 0; height: 1px; background: #d0d7de; margin: 22px 0; }
+
+/* Corrections on the page */
+.note .mk-n { display: inline-block; min-width: 16px; height: 16px; margin: 0 1px 0 2px; padding: 0 3px; box-sizing: border-box; border-radius: 8px; background: #d9480f; color: #fff; font: 600 10.5px/16px system-ui, sans-serif; text-align: center; vertical-align: super; cursor: pointer; }
+.note .mk-replace, .note .mk-delete { color: #c92a2a; text-decoration: line-through; text-decoration-color: #c92a2a; text-decoration-thickness: 2px; }
+.note .mk-new { color: #1b7f3b; background: #e6f6ea; text-decoration: none; border-radius: 3px; padding: 0 2px; margin-left: 2px; }
+.note .mk-comment { background: #fff3bf; border-bottom: 2px solid #f59f00; }
+.note .mk-underline { text-decoration: underline wavy #e8590c; text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+.note svg.mk-ink { position: absolute; pointer-events: none; overflow: visible; }
+.note svg.mk-ink polyline { fill: none; stroke: #e8590c; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; opacity: .9; }
+.note .katex .nmk.mk-replace, .note .katex .nmk.mk-delete { color: #c92a2a; background: #ffe3e3; border-radius: 3px; }
+.note .katex .nmk.mk-comment, .note .katex .nmk.mk-underline, .note .katex .nmk.mk-insert, .note .katex .nmk.mk-ink { background: #fff3bf; border-radius: 3px; }
+.note .nmk-whole .mb { outline: 2px solid #f59f00; outline-offset: 2px; border-radius: 4px; }
+.note .nb-math .mk-ns { position: absolute; right: 0; top: 4px; }
+.note td.mk-replace, .note td.mk-delete { text-decoration: none; }
+.note td.mk-replace, .note td.mk-delete, .note tr.mk-delete > td { color: #c92a2a; background: #fff5f5; }
+.note td.mk-delete, .note tr.mk-delete > td { text-decoration: line-through; }
+.note td.mk-comment, .note tr.mk-comment > td, .note td.mk-underline, .note td.mk-ink, .note tr.mk-underline > td, .note tr.mk-ink > td { background: #fff9db; }
+.note td .mk-new { display: block; margin: 2px 0 0; }
+.note .nb-chart .mk { stroke: #d9480f; stroke-width: 3px; }
+.note .mk-block { border-radius: 4px; }
+.note .mk-block.mk-delete { background: #fff5f5; outline: 2px solid #ffa8a8; outline-offset: 4px; }
+.note .mk-block.mk-replace { outline: 2px solid #ffa8a8; outline-offset: 4px; }
+.note .mk-block.mk-comment, .note .mk-block.mk-underline, .note .mk-block.mk-ink, .note .mk-block.mk-insert { outline: 2px solid #ffd43b; outline-offset: 4px; }
+.note .mk-block > .mk-n { position: absolute; left: -30px; top: 2px; }
+.note .mk-preview { margin: -6px 0 16px; padding: 6px 10px; border-left: 3px solid #2f9e44; background: #ebfbee; border-radius: 0 4px 4px 0; }
+.note .mk-preview .mk-new { background: none; margin: 0; }
+
+/* Cards in the margin */
+.margin { position: absolute; left: 820px; top: 0; width: 260px; }
+.margin .card {
+  position: absolute; left: 0; width: 260px; box-sizing: border-box; padding: 8px 10px; background: #ffffff; border: 1px solid #d8dee4; border-left: 4px solid #f59f00;
+  border-radius: 6px; font: 13px/1.45 -apple-system, "Segoe UI", "Noto Sans", "Noto Sans KR", "Malgun Gothic", sans-serif; color: #1f2328; box-shadow: 0 1px 2px rgba(31, 35, 40, .08);
+}
+.margin .card.k-replace, .margin .card.k-delete { border-left-color: #e03131; }
+.margin .card.k-insert { border-left-color: #2f9e44; }
+.margin .card.lost { border-left-color: #868e96; background: #f8f9fa; }
+.margin .cd-head { display: flex; align-items: center; gap: 6px; font-weight: 600; margin-bottom: 3px; }
+.margin .cd-n { display: inline-block; min-width: 18px; height: 18px; border-radius: 9px; background: #d9480f; color: #fff; text-align: center; font-size: 11px; line-height: 18px; padding: 0 4px; box-sizing: border-box; }
+.margin .cd-kind { color: #59636e; font-size: 12px; text-transform: uppercase; letter-spacing: .03em; }
+.margin .cd-state { margin-left: auto; font-size: 12px; color: #59636e; }
+.margin .cd-where { color: #59636e; font-size: 12px; }
+.margin .cd-quote { color: #59636e; overflow-wrap: anywhere; }
+.margin .cd-quote.old { color: #c92a2a; text-decoration: line-through; }
+.margin .cd-new { color: #1b7f3b; overflow-wrap: anywhere; }
+.margin .cd-new::before { content: "\2192\00a0"; color: #59636e; }
+.margin .cd-comment { margin-top: 3px; overflow-wrap: anywhere; }
+.margin .cd-lost { margin-top: 3px; color: #868e96; font-style: italic; }

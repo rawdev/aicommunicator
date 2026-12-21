@@ -1,0 +1,122 @@
+# Note manual
+
+This is the full manual for the Note (`aic.note`) screen. Both people and the AI read it. You open it with [설명서] (Manual) in the plugin window of the AIC screen, and the AI reads it with `read_plugin_manual`.
+
+## What this screen is for
+
+This screen shows one note: a single page, 800 px wide, that grows in length. The AI writes the note as blocks: text, headings, math, tables, charts, pictures and dividers. The AI also corrects the note, the way a teacher marks a page: it strikes out words, writes new ones, circles a formula or leaves a comment in the margin.
+
+You read the note, accept or dismiss each correction, and select the places you mean to tell the AI what to change. You do not edit the note yourself. When you are done, you save it as one HTML page or as a PNG picture.
+
+Some uses:
+
+- A worked solution of a math problem, with the AI's corrections of your own answer.
+- A short report with a table, a chart and a few paragraphs.
+- Feedback on a piece of writing, with changes you accept one by one.
+- A page to put into a web page, a blog or a document as a picture.
+
+## How the screen looks
+
+- The note takes most of the screen, on white paper. The corrections are in the right margin next to the place they mark.
+- The bar at the top shows the title of the note, the number of blocks and open corrections, and these buttons: [Pen], [Hide corrections], [Save] and [Help].
+- When you select something, a small box opens next to it: "What should change here?". Write there and press Enter or [Send].
+
+### Blocks
+
+| Block | How it shows |
+| --- | --- |
+| Text | One paragraph. **bold**, *italic*, `code`, links and `$...$` math work inside it |
+| Heading | Level 1, 2 or 3 |
+| Math | One formula drawn with KaTeX, in the middle of the line. Several lines work with `\begin{aligned}` |
+| Table | A header row, then rows with row numbers. Number columns are right-aligned. Merged cells are not supported |
+| Chart | Bar, horizontal bar, line, area, pie, donut, scatter or bubble. A chart is drawn from a table of the note or from its own data |
+| Picture | A picture file of this work, with a description |
+| Divider | A thin line |
+
+A price such as `$5 and $10` is not math. Math needs no space right after the opening `$` and no digit right after the closing `$`. Links are shown but do not open; clicking one shows its address.
+
+## Corrections
+
+Each open correction has a number. The number is on the note where the correction is, and on its card in the margin. Numbers follow the reading order of the note.
+
+| Kind | On the note | Accept does |
+| --- | --- | --- |
+| Replace | The old text struck out in red, the new text in green after it | Puts the new text in place of the old |
+| Insert | The new text in green where it goes | Puts the new text there |
+| Delete | The text struck out in red | Removes the text |
+| Comment | The text in yellow, the comment on the card | Closes the correction |
+| Underline | A wavy line under the text | Closes the correction |
+| Drawing | Lines drawn by the AI over the place, such as a circle or a check mark | Closes the correction |
+
+A correction can mark a few characters of a paragraph or heading, part of a formula, a table cell, a table row, a value of a chart or a whole block. A correction on a whole text block can insert a new paragraph after it, or delete the block.
+
+Press [Accept] or [Dismiss] on a card. Accepting a change is your change of the note, so undo brings the old note back.
+
+When the AI changes a block, its corrections keep their place if the text they mark is still there. If it is not, the card says that the correction lost its place and why. A correction that lost its place can only be dismissed. The screen never guesses a new place.
+
+[Hide corrections] hides the colors and the cards, to read the note as it is. Press it again to see them.
+
+## Selecting and telling the AI
+
+| What you do | What is selected |
+| --- | --- |
+| Click a paragraph, heading, formula, table, chart or picture | That block |
+| Drag over a few words | Just those characters. The AI gets them as they are written, with their Markdown |
+| Click a formula, then drag over part of the LaTeX shown under it | That part of the formula |
+| Click a table cell | That cell. Click it again for its row |
+| Click a row number or a column name | The whole row or column |
+| Click a bar, point or slice of a chart | That value, with its row of the data |
+| Click a number on the note, or a card | That correction |
+| Ctrl+click (Cmd+click on a Mac) | Adds or removes |
+| Shift+click | The blocks from the one you clicked before to this one |
+| Esc, or the × in the box | Clears the selection |
+
+What you select goes to the AI as soon as you select it, so the AI can see it even before you write. Your words go with it when you press Enter or [Send].
+
+### The pen
+
+[Pen] lets you draw on the note in several colors and widths, to show the AI what you mean. The marks go to the AI with your selection, and the AI is told which block is under each mark. The marks are not part of the note and are not saved with it.
+
+## Saving
+
+[Save] opens a menu:
+
+- **HTML page (.html)**: one file that opens on its own in a browser. It has no scripts and loads nothing from the internet: the math fonts and the pictures are inside the file. You can also put it into another web page with an `<iframe>`.
+- **PNG picture (.png)**: a picture of the note at twice the screen size.
+- **Include corrections**: with it, the file shows the corrections in color and the cards in the margin. Without it, the file shows the note alone.
+
+The saved file is added to the work and kept with the note as a saved file. When the work has a folder, it is also written there; otherwise the browser downloads it. Saved files are listed at the bottom of the menu, where you can save one again.
+
+A very long note may not fit in one picture. Save it as an HTML page instead.
+
+## Limits
+
+| What | Limit |
+| --- | --- |
+| Blocks | 300 |
+| Corrections | 500 |
+| All text of the note | 1 MB |
+| A table | 100 columns and 2,000 rows |
+| Charts | 20 |
+| One text block | 20,000 characters |
+| One formula | 5,000 characters |
+
+## For the AI
+
+- Write a note with one `apply_operation` of several `block.add` steps. Give a table `"as": "$t"` and use `"$t"` as the `table` of a chart in a later step.
+- `quote` of `mark.add` is copied exactly from the block's text, with its Markdown, such as `product **2**`. When it occurs more than once, give `occurrence`.
+- Rows count from 1, the first row under the header. Columns are named by their names.
+- Points of `ink` go from 0,0 at the top left to 1,1 at the bottom right of the marked place. They may go a little outside, from -1 to 2.
+- Do not accept or dismiss corrections for the person unless asked.
+- `read_concept` lists the blocks with their ids, the open corrections and the closed ones. A long table shows its first 20 rows; read more with scope `bk4:21-80`.
+- `export_data` sends one table of the note (scope records: the table id) to another screen.
+
+## Problems
+
+| Problem | What to do |
+| --- | --- |
+| A formula shows in red | KaTeX cannot draw it. The error is shown; select the formula and ask the AI to fix it |
+| A picture shows only its description | The file is not a picture of this work. Ask the AI to add it with `add_file` |
+| A card says the correction lost its place | The marked text changed. Dismiss it, or ask the AI for a new correction |
+| [Save] says files cannot be saved | Saving needs a recent AIC, and the screen open for your work (not a screen shown for another work) |
+| The PNG is not made | The note is too long for one picture. Save it as an HTML page |
