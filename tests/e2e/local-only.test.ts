@@ -249,6 +249,7 @@ test('HTTP: 이 컴퓨터의 경로, 폴더, 저장소, 설치한 코드에 닿�
     ['POST', '/api/stop', {}],
     ['GET', '/api/usage-stats'],
     ['GET', '/api/process'],
+    ['GET', '/api/network'],
     ['GET', `/api/documents/${doc}/folder`],
     ['POST', `/api/documents/${doc}/folder`, { path: project }],
     ['POST', `/api/documents/${doc}/folder/resolve`, { kind: 'file', id: 'file-1', action: 'accept' }],
@@ -592,7 +593,7 @@ test('화면: 코어가 local_only 로 거절하면 고른 언어의 까닭을 �
   }
 });
 
-test('화면: 원격 화면이면 위쪽 줄의 AI 연결과 사용 통계 버튼을 숨기고 묻지 않는다. 위쪽 알림 줄은 원격 화면도 읽는다. 이 컴퓨터의 화면이나 아직 모르면 그대로다', () => {
+test('화면: 원격 화면이면 위쪽 줄의 AI 연결, 휴대폰에서 접속하기, 사용 통계 버튼을 숨기고 묻지 않는다. 위쪽 알림 줄은 원격 화면도 읽는다. 이 컴퓨터의 화면이나 아직 모르면 그대로다', () => {
   const drawn: string[] = [];
   const env = vm.createContext({
     homeData: null as unknown,
@@ -601,6 +602,11 @@ test('화면: 원격 화면이면 위쪽 줄의 AI 연결과 사용 통계 버�
     closeGuide: () => {
       (env as unknown as { guidePanel: { hidden: boolean } }).guidePanel.hidden = true;
     },
+    phoneBtn: { hidden: true },
+    phoneDialog: { hidden: false },
+    closePhone: () => {
+      (env as unknown as { phoneDialog: { hidden: boolean } }).phoneDialog.hidden = true;
+    },
     statsState: { on: false },
     updateState: { package: null, plugins: [], site: { home: 'https://registry.test/' } },
     renderStatsButton: () => drawn.push(`stats:${(env as unknown as { statsState: unknown }).statsState === null ? 'none' : 'shown'}`),
@@ -608,16 +614,24 @@ test('화면: 원격 화면이면 위쪽 줄의 AI 연결과 사용 통계 버�
     renderUpdates: () => drawn.push('updates'),
   });
   vm.runInContext(LOCAL_SCREEN, env);
-  const e = env as unknown as { homeData: unknown; guideOpenEl: { hidden: boolean }; guidePanel: { hidden: boolean }; statsState: unknown; updateState: unknown };
+  const e = env as unknown as {
+    homeData: unknown;
+    guideOpenEl: { hidden: boolean };
+    guidePanel: { hidden: boolean };
+    phoneBtn: { hidden: boolean };
+    phoneDialog: { hidden: boolean };
+    statsState: unknown;
+    updateState: unknown;
+  };
   // 아직 처음 화면을 읽지 않았으면 이 컴퓨터의 화면으로 본다(옛 코어도 local 이 없다)
   assert.equal(vm.runInContext('localScreen()', env), true);
   e.homeData = { local: true };
   vm.runInContext('applyLocalScreen()', env);
-  assert.deepEqual([e.guideOpenEl.hidden, e.guidePanel.hidden, drawn], [false, false, []]);
+  assert.deepEqual([e.guideOpenEl.hidden, e.guidePanel.hidden, e.phoneBtn.hidden, e.phoneDialog.hidden, drawn], [false, false, false, false, []]);
   e.homeData = { local: false };
   assert.equal(vm.runInContext('localScreen()', env), false);
   vm.runInContext('applyLocalScreen()', env);
-  assert.deepEqual([e.guideOpenEl.hidden, e.guidePanel.hidden, e.statsState], [true, true, null]);
+  assert.deepEqual([e.guideOpenEl.hidden, e.guidePanel.hidden, e.phoneBtn.hidden, e.phoneDialog.hidden, e.statsState], [true, true, true, true, null]);
   assert.notEqual(e.updateState, null, '알림 줄의 소식은 지우지 않는다(코어가 원격 화면에는 사이트 소식만 준다)');
   assert.deepEqual(drawn, ['stats:none']);
   // AI 연결과 사용 통계의 읽기 함수는 원격 화면이면 코어에 묻지 않는다. 알림 줄은 묻는다

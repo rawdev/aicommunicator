@@ -1,6 +1,7 @@
 // 참여자와 접속 키(017 4.8절). 요청 본문에 적힌 이름은 믿지 않는다.
 import { createHash, randomBytes } from 'node:crypto';
 import net from 'node:net';
+import os from 'node:os';
 import type { ParticipantId } from '@aic/protocol';
 import type { Storage } from '../store/store.ts';
 
@@ -60,6 +61,18 @@ function ipv4Parts(ip: string): number[] | null {
 export function isLanIpv4(ip: string): boolean {
   const p = ipv4Parts(ip);
   return p !== null && p[0] === 192 && p[1] === 168;
+}
+
+/**
+ * 이 컴퓨터의 192.168.0.0/16 IPv4 주소(install-and-cli.md 12절 4번, 8번). 다른 컴퓨터와 휴대폰이 붙을 주소다. aic start --lan 의 안내와 화면의
+ * 휴대폰에서 접속하기(GET /api/network)가 함께 쓴다. interfaces 는 시험이 바꿔 넣는다.
+ */
+export function lanAddresses(interfaces: NodeJS.Dict<os.NetworkInterfaceInfo[]> = os.networkInterfaces()): string[] {
+  const found = Object.values(interfaces)
+    .flatMap((list) => list ?? [])
+    .filter((a) => a.family === 'IPv4' && !a.internal && isLanIpv4(a.address))
+    .map((a) => a.address);
+  return [...new Set(found)];
 }
 
 /**
