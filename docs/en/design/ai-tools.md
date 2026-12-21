@@ -104,7 +104,7 @@ The tool list was taken from `packages/core/src/mcp/mcp.ts` (2026-12-19, 38 tool
 | `read_reports` | For each representation, gives runs, the mapping table and unhandled reports. Called when starting work |
 | `settle_reports` | Records how a report was handled (`applied`, `deferred`, `ignored`) and why |
 
-Some tools are deliberately missing. Making and changing groups, moving to an archived work, deleting work files, moving a work to the trash, restoring it from the trash and deleting it permanently, installing plugins, and answering registry site warnings are done only by the person, on the screen. The three trash actions are done only by the person on this computer, and the core refuses requests with the AI's connection ID with 403 ([storage.md](storage.md) section 4 item 10).
+Some tools are deliberately missing. Making and changing groups, moving to an archived work, deleting work files, moving a work to the trash, restoring it from the trash and deleting it permanently, installing plugins, and answering registry site warnings are done only by the person, on the screen. The three trash actions are done only by the person on this computer, and the core refuses requests with the AI's connection ID with 403 ([storage.md](storage.md) section 4 item 10). Exporting and importing a bundle to continue on another computer has no tool either. The person does it on the screen or with `aic export --handoff` and `aic import`, and the core refuses requests with the AI's connection ID on those routes (`/api/documents/<id>/handoff`, `/api/handoff/*`) with 403. Import takes the database password, so it must not pass through the AI ([storage.md](storage.md) section 9 items 7 and 8).
 
 ### 2.8 Showing on the person's screen
 

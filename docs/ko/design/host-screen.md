@@ -60,6 +60,7 @@
 9. **휴지통 칸.** 작업 목록 아래에 접힌 칸 "휴지통 (n)" 이 있고, 펼치면 휴지통의 작업이 최근에 옮긴 것부터 나온다. 이 칸도 고른 저장소 탭과 이름으로 찾기를 따른다. 보관 작업은 작업 목록과 같이 원래 작업의 저장소 탭을 따른다. 줄마다 [되살리기] 와 [영구 삭제] 가 있다. 휴지통이 비면 칸이 없다. 휴지통의 작업은 열리지 않는다. 코어가 그 작업의 요청을 `in_trash` 로 거절하기 때문이다.
 10. **되살리기.** 휴지통으로 옮긴 때를 지워 작업이 작업 목록으로 돌아온다. 원래 작업을 되살리면 함께 옮긴 보관 작업(원래 작업과 같은 때 옮긴 것)도 함께 되살아난다. 원래 작업이 휴지통에 있는 동안 보관 작업만 되살리면 그 보관 작업은 작업 목록에 보통의 작업 줄로 나온다.
 11. **영구 삭제.** 확인을 한 번 더 받는다. 확인 창은 "되돌릴 수 없습니다" 와 "작업 폴더의 파일은 지우지 않습니다" 를 보이고, 함께 지울 휴지통의 보관 작업이 있으면 그 이름도 보인다. 휴지통 밖에 그 작업의 보관 작업이 있으면 코어가 `archive_live` 로 거절한다. 자동으로 비우는 기한은 없으므로 휴지통의 작업은 사람이 영구 삭제할 때까지 남는다. 영구 삭제한 작업은 작업 목록에도 휴지통 칸에도 나오지 않는다. 영구 삭제한 것이 보관 작업이면, 원래 작업의 왼쪽 화면 목록 아래 "보관 작업으로 옮긴 화면" 칸의 줄은 [열기] 대신 "영구 삭제됨" 을 보인다([instances-and-switching.md](instances-and-switching.md) 7절 4번, 10절 9번). 무엇을 지우고 무엇을 남기는지는 [storage.md](storage.md) 4절 10번에 있다.
+12. **작업 내보내기와 이어 하기 묶음 가져오기(rawdev 2026-12-21).** 작업 줄의 내보내기 버튼은 먼저 "어떻게 내보낼까요?" 창을 연다. 선택지는 [다른 사람에게 사본 건네기](기본, 작업 파일, 결과물 파일, 고른 원본과 작업 폴더의 기록된 파일을 담고 받는 사람에게는 새 작업이 된다)와 [다른 컴퓨터에서 이어 하기](작업 폴더 전체와 저장소 정보를 담고 비밀 파일과 비밀번호는 넣지 않는다)이고 [계속] 으로 넘어간다. 이어 하기를 고르면 저장할 곳을 묻고, 다 만들면 넣은 파일 수와 크기, 넣지 않은 것, 묶음에 든 데이터베이스의 호스트와 사용자 이름을 알린다. 가져오기 버튼이나 작업 시작의 선택창에 이 묶음을 넣으면 확인 화면이 열린다. 묶음의 작업 이름과 내보낸 날, 저장소(SQLite 면 새 사본으로 넣는다는 줄, 서버 DB 면 `사용자@호스트:포트/데이터베이스` 와 이 컴퓨터에 등록된 저장소 이름), 등록되어 있지 않으면 비밀번호 칸과 "비밀번호는 AI 에게 알리지 않습니다", 풀 폴더 칸(이 컴퓨터의 작업 폴더가 기본값), 새 파일, 같은 파일, 내용이 다른 파일의 수, 그리고 [다시 확인], [가져오기], [그만두기] 가 있다. 비밀번호나 폴더를 바꾸면 [다시 확인] 으로 다시 본다. 규칙은 [storage.md](storage.md) 9절 7번에서 9번에 있다.
 
 ## 3. 오른쪽 칸(숨긴 옆 칸)
 
@@ -164,14 +165,14 @@
 ## 11. 코드 위치
 
 - `packages/host-ui/src/index.html`: 화면의 틀, 위쪽 줄의 버튼, 스타일.
-- `packages/host-ui/src/host.js`: 띠(`renderBand`), 기다림 상자(`renderWaitBox`), 팁 줄(`BUILTIN_TIPS`, `TIP_TURN_MS`), watch 아이콘(`watchStateNow`, `renderWatchState`), 커서를 쥐고 있다는 줄(`renderCursorNote`), AI 가 보인 곳의 띠(`receiveShow`, `closeAiShow`, `renderAiShowBand`, `refreshShowings`), AI 연결 칸(`refreshGuide`), 옆 칸과 화면 목록의 숨기기, 언어(`t`, `tIn`), 작업 목록의 휴지통(`trashWork`, `restoreWork`, `purgeWork`, `trashView`), 링크 칸(`showRecordLinks`, `refreshRecordLinks`, `recordLinkGroup`, `goToLinkEnd`, `RECORD_LINKS_MAX`), 연결된 파일의 띠(`refreshSyncBand`, `renderSyncBand`, `runSync`, `chooseSyncSide`, 작업 폴더 창의 `syncLinkSection`).
+- `packages/host-ui/src/host.js`: 띠(`renderBand`), 기다림 상자(`renderWaitBox`), 팁 줄(`BUILTIN_TIPS`, `TIP_TURN_MS`), watch 아이콘(`watchStateNow`, `renderWatchState`), 커서를 쥐고 있다는 줄(`renderCursorNote`), AI 가 보인 곳의 띠(`receiveShow`, `closeAiShow`, `renderAiShowBand`, `refreshShowings`), AI 연결 칸(`refreshGuide`), 옆 칸과 화면 목록의 숨기기, 언어(`t`, `tIn`), 작업 목록의 휴지통(`trashWork`, `restoreWork`, `purgeWork`, `trashView`), 링크 칸(`showRecordLinks`, `refreshRecordLinks`, `recordLinkGroup`, `goToLinkEnd`, `RECORD_LINKS_MAX`), 연결된 파일의 띠(`refreshSyncBand`, `renderSyncBand`, `runSync`, `chooseSyncSide`, 작업 폴더 창의 `syncLinkSection`), 내보내기의 종류 고르기와 이어 하기 묶음(`chooseExportKind`, `exportHandoffWork`, `isHandoffFile`, `startHandoff`, `recheckHandoff`, `runHandoff`, `handoffView`).
 - `packages/host-ui/src/lang-en.js`: 영어 사전.
 - `packages/core/src/trash/trash.ts`: 휴지통으로 옮기기, 되살리기, 영구 삭제(`WorkTrash`). `packages/core/src/trash/marks.ts`: 메모리에 둔 휴지통 표시(`TrashMarks`).
 - `packages/core/src/activity/activity.ts`: AI 의 활동(`DOING_MAX`), `packages/core/src/activity/tips.ts`: AI 의 팁(`TIP_MAX`, `TIPS_KEPT`).
 - `packages/core/src/settings/language.ts`: 언어 설정.
 - `packages/core/src/host/start-guide.ts`: AI 연결 칸의 내용(`START_LINE`).
 - `packages/cli/plugin-guide.md` 4.4절과 9절: 보내는 칸의 권유 사항.
-- 시험: `tests/e2e/tips.test.ts`, `tests/e2e/host-lang.test.ts`, `tests/e2e/start-guide.test.ts`, `tests/e2e/host-show.test.ts`, `tests/browser/show.check.mjs`, `tests/browser/tips.check.mjs`, `tests/browser/start-guide.check.mjs`, `tests/browser/watch-state.check.mjs`, 휴지통은 `tests/e2e/trash.test.ts`, `tests/e2e/host-trash.test.ts`, `tests/storage/trash.test.ts`, `tests/browser/work-start.check.mjs`, 링크 칸이 읽는 API 는 `tests/e2e/record-links.test.ts`.
+- 시험: `tests/e2e/tips.test.ts`, `tests/e2e/host-lang.test.ts`, `tests/e2e/start-guide.test.ts`, `tests/e2e/host-show.test.ts`, `tests/browser/show.check.mjs`, `tests/browser/tips.check.mjs`, `tests/browser/start-guide.check.mjs`, `tests/browser/watch-state.check.mjs`, 휴지통은 `tests/e2e/trash.test.ts`, `tests/e2e/host-trash.test.ts`, `tests/storage/trash.test.ts`, `tests/browser/work-start.check.mjs`, 링크 칸이 읽는 API 는 `tests/e2e/record-links.test.ts`, 이어 하기 묶음의 창은 `tests/browser/handoff.check.mjs`.
 
 ## 결정 기록
 
@@ -185,4 +186,5 @@
 - [032 36절 화면의 언어](../history/032_common_protocol_detail_design.md)
 - [032 40절 팁](../history/032_common_protocol_detail_design.md)
 - [AI 가 보인 곳 초안 5절과 11절](../history/draft_ai_show_on_screen.md)
+- [다른 컴퓨터에서 이어 하기 묶음 초안](../history/draft_work_handoff.md) (2.2절 12번)
 - [999 4절 화면과 입력](../history/999_decisions.md)

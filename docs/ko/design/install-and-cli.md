@@ -79,6 +79,8 @@ AI 와 AIC 의 통신은 MCP 하나다. CLI 는 AI 가 쓰는 통로가 아니�
 | `aic export --out <파일> [--storage <이름>]` | 저장소 전체를 SQLite 파일 하나로 내보낸다(화면의 [전체 내보내기]) |
 | `aic export <작업 id> --out <파일> [--originals]` | 작업 하나를 결과물과 함께 내보낸다. 이름이 `.zip` 으로 끝나면 화면의 작업 내보내기와 같은 zip 묶음이다 |
 | `aic import <파일> [--storage <이름>] [--yes]` | 내보낸 파일(SQLite 나 zip)의 작업을 저장소에 더한다. 먼저 무엇을 할지 보이고 묻는다 |
+| `aic export <작업 id> --handoff --out <파일>` | 같은 사람이 다른 컴퓨터에서 같은 작업을 이어 하도록 작업 폴더 전체와 비밀번호를 뺀 저장소 정보를 묶음 하나로 만든다. 다른 옵션과 함께 쓰지 않는다([storage.md](storage.md) 9절 7번) |
+| `aic import <이어 하기 묶음> [--folder <폴더>] [--yes]` | 그 묶음으로 작업을 이어 한다. 먼저 저장소, 작업, 풀 폴더와 파일 수를 보이고 묻는다. 저장소가 이 컴퓨터에 등록되어 있지 않으면 비밀번호를 터미널에서 숨긴 입력으로 묻는다. `--folder` 가 없으면 이 컴퓨터에 정해진 그 작업의 작업 폴더에 푼다. `--folder` 는 이 묶음에만 쓴다(9절 8번) |
 | `aic login`, `aic logout` | 등록 사이트의 키를 받거나 지운다([registry.md](registry.md) 2절) |
 | `aic plugin new <id> [폴더]` | 시작 틀로 새 플러그인 폴더를 만든다. `--title` 로 이름을 준다 |
 | `aic plugin guide` | 플러그인 지침서를 보인다 |
@@ -231,6 +233,7 @@ rawdev 2026-12-02: "aic를 시작하면 로컬만 접속가능하게 했어. 이
 - [999 4.1절](../history/999_decisions.md): MCP 와 CLI 의 역할, npm 먼저, 패키지 이름, 접속 구분자를 설정 파일에 넣지 않음, bridge 가 코어를 켬, 새 버전 알림
 - [999 4절](../history/999_decisions.md): 작업은 AI 대화창에서 시작, aic watch 의 역할과 표시, Codex 의 watch, 동기화 폴더 없앰, 내린 플러그인 알림
 - [999 4.2절](../history/999_decisions.md): 명령 출력의 영어
+- [다른 컴퓨터에서 이어 하기 묶음 초안](../history/draft_work_handoff.md): `aic export --handoff` 와 그 묶음의 `aic import`
 - [035](../history/035_install_design.md): 3절(패키지와 이름), 4절(명령), 5절(데이터 폴더), 6절(대화창 등록), 8절(빌드), 11절(rawdev 가 정한 것), 14절(새 버전 알리기)
 - [032 35.1절, 35.5절, 35.7절](../history/032_common_protocol_detail_design.md): 시작하는 차례, 동기화 폴더 없앰, Codex 전달 연결
 - [032 33절 12번](../history/032_common_protocol_detail_design.md): 대화창이 닫힐 때 세션 닫기
