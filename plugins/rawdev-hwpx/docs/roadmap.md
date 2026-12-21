@@ -33,8 +33,9 @@ an unchanged round trip must stay byte-identical.
    new paragraph after a given one, in the line or floating; the record keeps only the work file id and the screen
    reads the bytes to show it and to write BinData and content.hpf on Save. Floating pictures are drawn by their
    wrap (top and bottom, square, behind or in front of text) relative to the paragraph that holds them, not the
-   page. Not opened in Hangul or Hancom Office Web yet: check that the new BinData entry (stored uncompressed), the
-   content.hpf item and "image/jpg" are accepted.
+   page. Checked in Hancom Office Web on 2026-12-21: the PNG put in by the corpus check (stored uncompressed, with
+   its content.hpf item) opened in all four government files. Not checked yet: a JPEG ("image/jpg"), floating
+   pictures drawn in a real browser, and desktop Hangul.
 
 ## How the source edit was planned
 
