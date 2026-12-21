@@ -156,6 +156,14 @@ function postgresKey(dsn: string): string {
   }
 }
 
+/**
+ * 같은 서버 DB 인지 보는 키(다른 컴퓨터에서 이어 하기 묶음, draft_work_handoff.md 4절). 저장소를 등록할 때 쓰는 키(postgresKey, loginKey)와 같다.
+ * 비밀번호는 들지 않으므로 비밀번호 없이 만든 접속 주소로도 같은 키가 나온다.
+ */
+export function serverStorageKey(kind: 'postgres' | LoginKind, dsn: string): string {
+  return kind === 'postgres' ? postgresKey(dsn) : loginKey(kind, dsn);
+}
+
 function folderKey(folder: string): string {
   const p = path.resolve(folder);
   return `sqlite:${process.platform === 'win32' ? p.toLowerCase() : p}`;
@@ -583,6 +591,81 @@ export class StorageCatalog {
     await this.onOpened(this.routed.slot(name)!).catch((e) => this.o.log?.(`Could not match the plugins of storage ${name}: ${(e as Error).message}`));
     this.onChange();
     return this.views().find((v) => v.name === name)!;
+  }
+
+  /**
+   * 같은 서버 DB 의 저장소(다른 컴퓨터에서 이어 하기 묶음, draft_work_handoff.md 6절 1번). dsn 은 비밀번호 없이 만든 접속 주소여도 된다(키에 비밀번호가
+   * 들지 않는다). 기본 저장소도 본다. 없으면 null 이다.
+   */
+  findServer(kind: 'postgres' | LoginKind, dsn: string): StorageSlot | null {
+    const key = serverStorageKey(kind, dsn);
+    const defaultKind = kindOfDsn(this.o.defaultDsn);
+    if (defaultKind === kind && serverStorageKey(kind, this.o.defaultDsn) === key) return this.routed.main;
+    const entry = this.readConfig().storages.find((s) => s.kind === kind && serverStorageKey(kind, this.o.secrets.get(secretName(s.name))?.env?.DSN ?? '') === key);
+    return entry ? (this.routed.slot(entry.name) ?? null) : null;
+  }
+
+  /**
+   * 서버 DB 저장소의 접속 주소(기본 저장소 포함). 코어 안에서 이어 하기 묶음의 저장소 정보를 만들 때만 쓰고(handoff.ts 의 serverDescriptor 가 비밀번호와
+   * 모르는 칸을 뺀다) 어느 응답에도 싣지 않는다. SQLite 저장소거나 비밀 파일에 없으면 null 이다.
+   */
+  serverDsnOf(name: string): { kind: 'postgres' | LoginKind; dsn: string } | null {
+    const slot = this.routed.slot(name);
+    if (!slot || slot.kind === 'sqlite') return null;
+    const dsn = slot === this.routed.main ? this.o.defaultDsn : (this.o.secrets.get(secretName(slot.name))?.env?.DSN ?? null);
+    return dsn ? { kind: slot.kind, dsn } : null;
+  }
+
+  /** 그 서버 DB 를 지금 등록하면 받을 앞 글자(이어 하기 묶음의 확인 단계가 기본 폴더를 보일 때). */
+  nextPrefix(kind: 'postgres' | LoginKind, dsn: string): string {
+    return this.prefixFor(this.readConfig(), serverStorageKey(kind, dsn), kind);
+  }
+
+  /** 겹치지 않는 저장소 이름. base 를 쓸 수 있으면 그대로, 아니면 " 2", " 3" 을 붙인다. */
+  private freeName(base: string): string {
+    const head = (base.replace(/[\u0000-\u001f\u007f]/g, ' ').trim() || 'storage').slice(0, STORAGE_NAME_MAX - 4);
+    for (let n = 1; ; n++) {
+      const name = n === 1 ? head : `${head} ${n}`;
+      if (!isDefaultStorageName(name) && !this.routed.slot(name)) return name;
+    }
+  }
+
+  /**
+   * 서버 DB 를 열어 use 에 준 뒤 닫는다(다른 컴퓨터에서 이어 하기 묶음의 확인 단계). 등록하지 않는다. 열지 못하면 addPostgres 와 같은 까닭으로 거절한다.
+   */
+  async withServer<T>(dsn: string, use: (storage: Storage) => Promise<T>): Promise<T> {
+    const storage = await this.tryOpen(dsn);
+    try {
+      return await use(storage);
+    } finally {
+      await storage.close().catch(() => undefined);
+    }
+  }
+
+  /**
+   * 다른 컴퓨터에서 이어 하기 묶음의 서버 DB 를 등록한다(draft_work_handoff.md 6절 1번). 사람이 넣은 비밀번호로 만든 dsn 으로 열어 보고, accept(그 작업이
+   * 있는지 보기)가 지나야 등록한다. 접속 주소는 addPostgres 처럼 비밀 파일의 storage:<이름> 에만 둔다. 이름은 묶음이 적은 이름을 쓰되 겹치면 " 2" 를
+   * 붙인다(사람이 이름을 넣는 칸이 없다). 같은 DB 가 이미 목록에 있으면 거절한다.
+   */
+  async addServerFromHandoff(kind: 'postgres' | LoginKind, dsn: string, nameHint: string, accept: (storage: Storage) => Promise<void>): Promise<StorageView> {
+    if (this.findServer(kind, dsn)) throw new StorageRequestError('This database is already in the list', kind === 'postgres' ? 'dsn_taken' : 'database_taken');
+    const key = serverStorageKey(kind, dsn);
+    const storage = await this.tryOpen(dsn);
+    try {
+      await accept(storage);
+    } catch (e) {
+      await storage.close().catch(() => undefined);
+      throw e;
+    }
+    const c = this.readConfig();
+    const name = this.freeName(nameHint);
+    this.o.secrets.set(secretName(name), { env: { DSN: dsn } });
+    try {
+      return await this.register(c, key, { name, kind, prefix: this.prefixFor(c, key, kind) }, storage);
+    } catch (e) {
+      this.o.secrets.remove(secretName(name));
+      throw e;
+    }
   }
 
   private async register(c: StorageConfig, key: string, entry: StorageConfigEntry, storage: Storage): Promise<StorageView> {

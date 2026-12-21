@@ -68,12 +68,13 @@ import {
 } from './geometry.ts';
 import { all, buildModel, byIdNumber, byKey, canvasRecord, chainMatrix, childrenIndex, defaultPivot, gridOf, keyOf, pieceOfBox, type Model, type PartNode } from './model.ts';
 import { atText, boxText, count, DETAIL_LIMIT, MAP_SIZE, partLabel, partLine, readScope, shapesAt } from './read.ts';
+import { markLines, marksProblem, type Mark } from './marks.ts';
 import { SAMPLES, sampleById, type Sample } from './samples.ts';
 import { svgText } from './svg.ts';
 import { VIEWS, viewTarget, type ViewTarget } from './view.ts';
 
 export const PACKAGE_ID = 'aic.svg';
-export const VERSION = '0.2.1';
+export const VERSION = '0.3.0';
 export const SELECTION_FORMAT = 'aic.svg/selection-1';
 export const OUTPUT_MEDIA_TYPE = 'image/svg+xml; charset=utf-8';
 
@@ -698,11 +699,14 @@ function project(s: S, scope: Scope | null, mine: PendingChange[]): ProjectResul
  * - parts: 사람이 하나씩 더해 함께 고른 부품 여럿. parts 는 고른 차례대로의 부품 id 다(도형과 묶음이 섞여도 된다).
  * labels 는 그때의 부품 이름이나 모양 글이다. 지워진 부품이 무엇이었는지 적는 데 쓴다.
  * shareSelection 의 records 에는 part 와 groups, 또는 걸친 부품 id, 또는 함께 고른 부품 id(200개까지)를 넣는다.
+ * Any kind can carry marks, the marks the person drew with the mark pen (marks.ts). kind 'marks' is marks alone, with
+ * nothing else selected; then records holds the parts and nodes under the marks.
  */
 export interface SvgSelection {
   format: typeof SELECTION_FORMAT;
   rev: string;
-  kind: 'part' | 'area' | 'point' | 'parts';
+  kind: 'part' | 'area' | 'point' | 'parts' | 'marks';
+  marks?: Mark[];
   part?: string;
   groups?: string[];
   area?: { x: number; y: number; w: number; h: number };
@@ -720,6 +724,11 @@ export function selectionProblem(v: unknown): string | null {
   if (typeof x.rev !== 'string') return 'The selection has no revision (rev) it was drawn from';
   if (!idList(x.groups) || !idList(x.parts)) return 'groups and parts in a selection must be lists of part ids';
   if (x.labels !== undefined && (typeof x.labels !== 'object' || x.labels === null || Array.isArray(x.labels))) return 'labels in a selection must be an object from id to text';
+  if (x.marks !== undefined) {
+    const bad = marksProblem(x.marks);
+    if (bad) return bad;
+  }
+  if (x.kind === 'marks') return x.marks === undefined ? 'A marks selection needs marks' : null;
   if (x.kind === 'part') return typeof x.part === 'string' && x.part !== '' ? null : 'A part selection needs part';
   if (x.kind === 'area') {
     const a = x.area;
@@ -727,7 +736,7 @@ export function selectionProblem(v: unknown): string | null {
   }
   if (x.kind === 'point') return x.point && finiteNum(x.point.x) && finiteNum(x.point.y) ? null : 'A point selection needs point { x, y }';
   if (x.kind === 'parts') return Array.isArray(x.parts) && x.parts.length > 0 && x.parts.every((id) => id !== '') ? null : 'A selection of several parts needs parts (a list of part ids)';
-  return 'The kind of a selection is one of part, area, point and parts';
+  return 'The kind of a selection is one of part, area, point, parts and marks';
 }
 
 const MAX_SELECTION_LINES = 60;
@@ -741,6 +750,15 @@ function describeSelection(s: S, input: { selection: unknown; redrawn?: unknown;
   const sel = input.selection as SvgSelection;
   const m = buildModel(s);
   if (!m.canvas) return { error: 'INVALID_STATE', summary: 'There is no picture, so the parts pointed at cannot be described' };
+  // the marks the person drew come after what was selected. Marks alone have nothing else to describe
+  const marked = sel.marks ? markLines(m, sel.marks) : null;
+  if (sel.kind === 'marks') {
+    const now = typeof input.current === 'string' && input.current !== sel.rev ? ` It has changed since then (now ${input.current}).` : '';
+    const head = `Selected at revision ${sel.rev}.${now} The person selected nothing in the picture and only drew marks (picture ${fmt(m.canvas.c.width)}×${fmt(m.canvas.c.height)}).`;
+    return { text: [head, ...marked!.lines].join('\n'), targets: marked!.targets, gone: marked!.gone };
+  }
+  const done = (r: { text: string; targets: string[]; gone: string[] }) =>
+    marked ? { text: [r.text, ...marked.lines].join('\n'), targets: [...new Set([...r.targets, ...marked.targets])], gone: [...new Set([...r.gone, ...marked.gone])] } : r;
   const gone = new Set<string>();
   const was = (id: string) => sel.labels?.[id] ?? 'name unknown';
   const name = (id: string) => {
@@ -831,7 +849,7 @@ function describeSelection(s: S, input: { selection: unknown; redrawn?: unknown;
     return !!pr && (overlaps(pr, focus) || (focus.w === 0 && focus.x >= pr.x && focus.x <= pr.x + pr.w && focus.y >= pr.y && focus.y <= pr.y + pr.h));
   });
   if (nodes.length) lines.push(`Overlapping nodes: ${nodes.map((x) => `(${x.id}) "${x.c.name}" ${atText(x.c)}`).join(', ')}`);
-  return { text: lines.join('\n'), targets, gone: [...gone] };
+  return done({ text: lines.join('\n'), targets, gone: [...gone] });
 }
 
 // --- 출력(11.8절) ---
@@ -919,6 +937,7 @@ function exportPicks(s: S, m: Model, scope: ExportRequest['scope']): string[] | 
     if (p.kind === 'part') ids = [p.part!];
     else if (p.kind === 'parts') ids = p.parts!;
     else if (p.kind === 'area') ids = p.parts?.length ? p.parts : m.order.filter((n) => n.c.kind === 'shape' && n.box && overlaps(n.box, p.area!)).map((n) => n.id);
+    else if (p.kind === 'marks') ids = sel.records ?? [];
     else ids = p.parts?.length ? [p.parts[0]] : shapesAt(m, p.point!.x, p.point!.y).slice(0, 1).map((n) => n.id);
   } else ids = (sel ? sel.records : scope.records) ?? [];
   const picked: string[] = [];
@@ -1005,6 +1024,7 @@ const AI_GUIDE = [
   'When changing the overall shape, first decide what shape it should have at the level where that shape fits in one piece. If the change needs several rounds of editing and reading again, keep that shape as a node with node.add and use: goal (a target shape). The person sees it on the screen, and you compare against it each time you edit. If the change takes only one or two operations, you do not need to keep it. What you edit is always parts. Pieces are computed from parts, so when you edit parts, the text you read for pieces changes to match. After editing parts, read the same piece again to see if the overall shape is what you meant, go down to lower pieces to fix details, then read the upper piece again. Go up and down like this until it fits. When you are done, remove the target shape node with node.remove.',
   'To move, scale or rotate a whole group, do not edit the parts inside one by one. Send part.place to the group. The values of part.place set the placement. They are not added to it. If you do not give an anchor point (pivot), the center of the part\'s area is set as the anchor point the first time you rotate or scale it.',
   'Read what the person pointed at on the screen with read_selection. What the person only selected and did not send comes with it too, as "화면에서 지금 고른 것(보내지 않음)" (picked on screen now, not sent). So when the person says "this" or "the selected one" in the conversation, call read_selection first. That description is the picture the person sees now, so it includes what the person just moved or made. If the person says "only this", edit only the part pointed at. If the person pointed at several parts together, all of them are the target.',
+  'Marks: the person can draw marks over the screen with the mark pen (a color, a freehand line or straight lines, open or closed) and send them with a selection or alone. read_selection shows them as Mark 1, Mark 2 and so on, with their color, points, bounding rectangle and the parts and nodes under them. A mark is the person\'s explanation, not part of the picture. It is not in the work, not in read_image and not in the saved SVG or PNG, and no operation makes or removes it. Mark positions are picture units (the viewBox), like every other position here. When the person says "mark 1" or "the red line", find that mark and do what they ask with the existing operations on the parts under it, using its points when a new shape should follow it.',
   'Use only #rgb, #rrggbb, #rrggbbaa and none for colors. The d of a path uses only M L H V C S Q T Z and their lowercase forms. Write arcs (A) with C or Q. Positions are in picture units, y grows downward, and rotation is in degrees clockwise.',
   'Moving data to other screens: export_data gives a list of the parts in drawing order (a group before the parts inside it) with the fields of the records: kind, name, parent, shape, the shape values, fill, stroke, strokeWidth, opacity and place, and the picture size in canvas. Give part ids in scope, or a selection, to export only those parts, each with everything inside it. A part whose group is not exported gets that group\'s placement and opacity written in, so it looks the same. The Animation screen (aic.animation) takes this list with import_data as it is, so to animate this picture, export it and import it there instead of reading it and drawing it again. This screen does not import data.',
 ].join(' ');

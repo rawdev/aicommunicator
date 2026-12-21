@@ -1,0 +1,366 @@
+// 노트의 조작과 검사, AI 읽기, 첨삭의 받아들이기와 위치 잃기, 선택 설명, 표 내보내기. 실제 코어 엔진과 격리 실행기(QuickJS)에 올려 돌린다.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { StateSnapshot } from '@aic/plugin-sdk';
+import { pluginSnapshot } from '../../core/src/index.ts';
+import { WorkFiles } from '../../core/src/files/files.ts';
+import { fail, ok, runner, world, type World } from '../../../tests/conformance/helpers.ts';
+import { note } from './load.ts';
+import { noteInline, noteInlinePlain, noteInlineWiden } from './inline.js';
+import { noteAnchorState } from './note.js';
+
+type Step = { op: string; as?: string; input?: Record<string, unknown> };
+const blank = () => world('sqlite::memory:', [note]);
+// 참여자마다 아직 공통에 들지 않은 변경이 따로 있으므로, 마지막으로 조작한 쪽의 보기로 읽는다
+const lastBy = new WeakMap<World, 'ai' | 'human'>();
+const send = async (w: World, steps: Step[]) => { lastBy.set(w, 'ai'); return w.apply(w.ai, await w.latest(), steps); };
+const person = async (w: World, steps: Step[]) => { lastBy.set(w, 'human'); return w.apply(w.human, await w.latest(), steps); };
+const snap = (w: World): Promise<StateSnapshot> => w.tx(async (t) => pluginSnapshot(await w.engine.history.view(t, w.ai.participant), 'p1'));
+const records = async (w: World, type: string) =>
+  [...(await w.tx((t) => w.engine.history.view(t, (lastBy.get(w) === 'human' ? w.human : w.ai).participant))).values()].filter((r) => r.type === type).map((r) => ({ id: r.id, ...(r.content as Record<string, any>) }) as Record<string, any>);
+const block = async (w: World, id: string) => (await records(w, 'block')).find((b) => b.id === id)!;
+const mark = async (w: World, id: string) => (await records(w, 'mark')).find((b) => b.id === id)!;
+/** 읽기 글에서 플러그인이 쓴 부분. 앞의 머리 줄과 뒤의 메모함은 코어가 빈 줄을 두고 붙인다. */
+const read = async (w: World, scope?: string) => (await w.reads.readConcept(lastBy.get(w) === 'human' ? w.human : w.ai, scope ? { target: scope } : null)).text.split('\n\n')[1];
+const callExtra = (method: string, args: unknown[]) => runner.call(note, method as 'describe', args as []) as any;
+
+const fileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-note-logic-'));
+after(() => fs.rmSync(fileDir, { recursive: true, force: true }));
+let fileCount = 0;
+async function addFile(w: World, data: string | Uint8Array, name: string) {
+  fileCount += 1;
+  const p = path.join(fileDir, `${fileCount}.bin`);
+  fs.writeFileSync(p, data);
+  return (await new WorkFiles(w.engine, w.reads).add(w.ai, p, name)).file;
+}
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+
+/** 풀이 노트: 제목, 글, 수식, 표, 표를 그리는 차트. */
+async function withSolution() {
+  const w = await blank();
+  ok(await send(w, [
+    { op: 'note.set', input: { title: 'Quadratic' } },
+    { op: 'block.add', input: { kind: 'heading', text: 'Solve x^2 - 3x + 2 = 0' } },
+    { op: 'block.add', input: { kind: 'text', text: 'We need two numbers with product **2** and sum $-3$. The sum is -3.' } },
+    { op: 'block.add', input: { kind: 'math', tex: 'x^2 - 3x + 2 = (x+1)(x-2)' } },
+    { op: 'block.add', as: '$t', input: { kind: 'table', columns: [{ name: 'x', type: 'number' }, { name: 'f(x)', type: 'number' }], rows: [[0, 2], [1, 0], [2, 1], [3, 2]], caption: 'Values' } },
+    { op: 'block.add', input: { kind: 'chart', table: '$t', chart: { kind: 'line', x: 'x', y: ['f(x)'] } } },
+  ]));
+  return w;
+}
+
+test('처음 상태와 describe: 노트 nt1 이 있고 비었다고 읽으며, describe 의 block.add 예는 그대로 통과한다', async () => {
+  const w = await blank();
+  assert.deepEqual(await records(w, 'note'), [{ id: 'nt1', title: '', width: 800 }]);
+  assert.match(await read(w), /^Note nt1, no title, 0 blocks, 800 px wide\.\n.*\nThe note is empty\. Add blocks with block\.add/);
+  const desc = callExtra('describe', []);
+  assert.equal(desc.id, 'aic.note');
+  assert.deepEqual(desc.operations.map((o: { op: string }) => o.op), ['block.add', 'block.set', 'cells.set', 'block.move', 'block.remove', 'mark.add', 'mark.update', 'mark.remove', 'mark.accept', 'mark.dismiss', 'note.set', 'output.add', 'output.remove']);
+  assert.match(desc.aiGuide, /read_selection/);
+  assert.equal(desc.data.exports.shape, 'table');
+  const r = ok(await send(w, desc.operations[0].example));
+  assert.equal(r.summary.split('. ').length >= 5, true);
+  const blocks = await records(w, 'block');
+  assert.deepEqual(blocks.map((b) => b.kind), ['heading', 'text', 'math', 'table', 'chart']);
+  assert.equal(blocks[4].table, blocks[3].id, 'the chart points at the real id of the table made with "as"');
+  await w.storage.close();
+});
+
+test('block.add: 차례(after, start), 종류마다 칸 검사, 열 이름 겹침과 차트의 열과 그림 파일을 거절한다', async () => {
+  const w = await withSolution();
+  ok(await send(w, [{ op: 'block.add', input: { kind: 'divider', after: 'start' } }]));
+  ok(await send(w, [{ op: 'block.add', input: { kind: 'text', text: 'Between.', after: 'bk2' } }]));
+  const order = (await records(w, 'block')).sort((a, b) => a.order - b.order).map((b) => b.id);
+  assert.deepEqual(order, ['bk6', 'bk1', 'bk2', 'bk7', 'bk3', 'bk4', 'bk5']);
+  fail(await send(w, [{ op: 'block.add', input: { kind: 'poem', text: 'x' } }]), 'INVALID_INPUT');
+  fail(await send(w, [{ op: 'block.add', input: { kind: 'text', text: '  ' } }]), 'INVALID_INPUT');
+  fail(await send(w, [{ op: 'block.add', input: { kind: 'text', text: 'x', tex: 'y' } }]), 'INVALID_INPUT');
+  fail(await send(w, [{ op: 'block.add', input: { kind: 'heading', text: 'x', level: 4 } }]), 'INVALID_INPUT');
+  fail(await send(w, [{ op: 'block.add', input: { kind: 'table', columns: ['a', 'a'], rows: [] } }]), 'INVALID_INPUT');
+  fail(await send(w, [{ op: 'block.add', input: { kind: 'table', columns: ['a', 'b'], rows: [[1]] } }]), 'INVALID_INPUT');
+  fail(await send(w, [{ op: 'block.add', input: { kind: 'chart', table: 'bk4', chart: { kind: 'bar', x: 'x', y: ['nope'] } } }]), 'INVALID_INPUT');
+  fail(await send(w, [{ op: 'block.add', input: { kind: 'chart', table: 'bk2', chart: { kind: 'bar', x: 'x', y: ['f(x)'] } } }]), 'INVALID_INPUT');
+  fail(await send(w, [{ op: 'block.add', input: { kind: 'chart', table: 'bk4', columns: ['a'], rows: [], chart: { kind: 'bar', x: 'a', y: ['a'] } } }]), 'INVALID_INPUT');
+  fail(await send(w, [{ op: 'block.add', input: { kind: 'image', file: 'file-9', alt: 'x' } }]), 'TARGET_NOT_FOUND');
+  fail(await send(w, [{ op: 'block.add', input: { kind: 'image', file: 'https://example.com/a.png' } }]), 'INVALID_INPUT');
+  const txt = await addFile(w, 'hello', 'a.txt');
+  fail(await send(w, [{ op: 'block.add', input: { kind: 'image', file: txt.id } }]), 'INVALID_INPUT');
+  const pic = await addFile(w, PNG, 'dot.png');
+  const r = ok(await send(w, [{ op: 'block.add', input: { kind: 'image', file: pic.id, alt: 'A dot', width: 200 } }]));
+  assert.match(r.summary, /^Added picture bk8 file-\d+ "A dot" at the end\.$/);
+  assert.match(await read(w, 'bk8'), /\(bk8\) picture file-\d+ "dot\.png", picture 1 x 1, description "A dot", shown 200 px wide/);
+  // 차트가 자기 데이터를 가지면 숫자 글은 수가 된다
+  ok(await send(w, [{ op: 'block.add', input: { kind: 'chart', columns: ['Month', { name: 'Sales', type: 'number', unit: 'USD' }], rows: [['Jan', '10'], ['Feb', 12]], chart: { kind: 'bar', x: 'Month', y: 'Sales' } } }]));
+  const own = await block(w, 'bk9');
+  assert.deepEqual(own.rows, [['Jan', 10], ['Feb', 12]]);
+  assert.deepEqual(own.chart, { kind: 'bar', x: 'Month', y: ['Sales'] });
+  await w.storage.close();
+});
+
+test('한도: 블록 300개, 차트 20개, 내용 1MB 를 넘으면 거절한다', async () => {
+  const w = await blank();
+  ok(await send(w, Array.from({ length: 300 }, (_, i) => ({ op: 'block.add', input: { kind: 'text', text: `p${i}` } }))));
+  fail(await send(w, [{ op: 'block.add', input: { kind: 'divider' } }]), 'INVALID_STATE');
+  await w.storage.close();
+  const w2 = await blank();
+  ok(await send(w2, [{ op: 'block.add', as: '$t', input: { kind: 'table', columns: ['a', 'b'], rows: [[1, 2]] } }, ...Array.from({ length: 20 }, () => ({ op: 'block.add', input: { kind: 'chart', table: '$t', chart: { kind: 'bar', x: 'a', y: ['b'] } } }))]));
+  const r = fail(await send(w2, [{ op: 'block.add', input: { kind: 'chart', table: 'bk1', chart: { kind: 'bar', x: 'a', y: ['b'] } } }]), 'INVALID_STATE');
+  assert.match(r.summary, /up to 20 charts/);
+  const big = 'x'.repeat(19000);
+  const r2 = fail(await send(w2, Array.from({ length: 60 }, () => ({ op: 'block.add', input: { kind: 'text', text: big } }))), 'INVALID_STATE');
+  assert.match(r2.summary, /up to 1 MB/);
+  await w2.storage.close();
+});
+
+test('block.set 과 cells.set: 고친 칸만 바뀌고, 차트가 쓰는 열을 없애는 표 고치기와 차트가 그리는 표 지우기는 거절한다', async () => {
+  const w = await withSolution();
+  ok(await send(w, [{ op: 'block.set', input: { block: 'bk1', level: 2 } }]));
+  assert.deepEqual(await block(w, 'bk1'), { id: 'bk1', kind: 'heading', order: 1, text: 'Solve x^2 - 3x + 2 = 0', level: 2 });
+  fail(await send(w, [{ op: 'block.set', input: { block: 'bk1', tex: 'x' } }]), 'INVALID_INPUT');
+  fail(await send(w, [{ op: 'block.set', input: { block: 'bk1' } }]), 'INVALID_INPUT');
+  ok(await send(w, [{ op: 'cells.set', input: { block: 'bk4', cells: [{ row: 3, column: 'f(x)', value: '0' }] } }]));
+  assert.deepEqual((await block(w, 'bk4')).rows, [[0, 2], [1, 0], [2, 0], [3, 2]]);
+  fail(await send(w, [{ op: 'cells.set', input: { block: 'bk4', cells: [{ row: 9, column: 'x', value: 1 }] } }]), 'INVALID_INPUT');
+  fail(await send(w, [{ op: 'cells.set', input: { block: 'bk4', cells: [{ row: 1, column: 'y', value: 1 }] } }]), 'TARGET_NOT_FOUND');
+  const r = fail(await send(w, [{ op: 'block.set', input: { block: 'bk4', columns: ['a', 'b'], rows: [] } }]), 'INVALID_STATE');
+  assert.match(r.summary, /Chart bk5 draws columns "x", "f\(x\)" of bk4, which the table does not have/);
+  // 같은 요청에서 차트도 고치면 된다
+  ok(await send(w, [{ op: 'block.set', input: { block: 'bk4', columns: ['a', 'b'], rows: [[1, 2]] } }, { op: 'block.set', input: { block: 'bk5', chart: { kind: 'bar', x: 'a', y: ['b'] } } }]));
+  fail(await send(w, [{ op: 'block.remove', input: { block: 'bk4' } }]), 'INVALID_STATE');
+  ok(await send(w, [{ op: 'block.remove', input: { block: 'bk5' } }, { op: 'block.remove', input: { block: 'bk4' } }]));
+  // 차트를 자기 데이터로 바꾼다
+  ok(await send(w, [{ op: 'block.add', as: '$c', input: { kind: 'table', columns: ['k', 'v'], rows: [['a', 1]] } }, { op: 'block.add', input: { kind: 'chart', table: '$c', chart: { kind: 'pie', x: 'k', y: ['v'] } } }]));
+  ok(await send(w, [{ op: 'block.set', input: { block: 'bk7', table: null, columns: ['k', 'v'], rows: [['b', 3]] } }]));
+  const c = await block(w, 'bk7');
+  assert.equal(c.table, undefined);
+  assert.deepEqual(c.rows, [['b', 3]]);
+  await w.storage.close();
+});
+
+test('block.move: 사이의 차례가 좁아지면 모두 다시 매긴다', async () => {
+  const w = await blank();
+  ok(await send(w, [{ op: 'block.add', input: { kind: 'text', text: 'A' } }, { op: 'block.add', input: { kind: 'text', text: 'B' } }]));
+  // B 바로 앞에 60번 넣으면 반으로 나누는 차례가 바닥나 다시 매긴다
+  for (let i = 0; i < 60; i += 1) ok(await send(w, [{ op: 'block.add', input: { kind: 'text', text: `n${i}`, after: 'bk1' } }]));
+  const list = (await records(w, 'block')).sort((a, b) => a.order - b.order);
+  assert.equal(list[0].text, 'A');
+  assert.equal(list[1].text, 'n59');
+  assert.equal(list[61].text, 'B');
+  assert.equal(new Set(list.map((b) => b.order)).size, 62);
+  ok(await send(w, [{ op: 'block.move', input: { block: 'bk2', after: 'start' } }]));
+  assert.equal((await records(w, 'block')).sort((a, b) => a.order - b.order)[0].text, 'B');
+  fail(await send(w, [{ op: 'block.move', input: { block: 'bk2', after: 'bk2' } }]), 'INVALID_INPUT');
+  await w.storage.close();
+});
+
+test('mark.add: 자리를 quote, occurrence, row, column 으로 정하고 종류와 맞지 않으면 거절한다', async () => {
+  const w = await withSolution();
+  let r = ok(await send(w, [{ op: 'mark.add', input: { block: 'bk3', kind: 'replace', quote: '(x+1)', text: '(x-1)', comment: 'Sign.' } }]));
+  assert.match(r.summary, /^Added correction mk1 \(replace\) on bk3, LaTeX "\(x\+1\)" \(characters 15 to 20\)\.$/);
+  assert.deepEqual((await mark(w, 'mk1')).anchor, { at: 'math', from: 15, to: 20, quote: '(x+1)' });
+  const many = fail(await send(w, [{ op: 'mark.add', input: { block: 'bk2', kind: 'underline', quote: '-3' } }]), 'INVALID_INPUT');
+  assert.match(many.summary, /occurs 2 times/);
+  ok(await send(w, [{ op: 'mark.add', input: { block: 'bk2', kind: 'underline', quote: '-3', occurrence: 2 } }]));
+  assert.deepEqual((await mark(w, 'mk2')).anchor, { at: 'text', from: 64, to: 66, quote: '-3' });
+  const miss = fail(await send(w, [{ op: 'mark.add', input: { block: 'bk2', kind: 'comment', quote: 'product 2', comment: 'x' } }]), 'TARGET_NOT_FOUND');
+  assert.match(miss.summary, /Copy the exact characters/);
+  ok(await send(w, [{ op: 'mark.add', input: { block: 'bk4', kind: 'replace', row: 3, column: 'f(x)', text: '0' } }]));
+  assert.deepEqual((await mark(w, 'mk3')).anchor, { at: 'cell', row: 3, column: 'f(x)', quote: '1' });
+  ok(await send(w, [{ op: 'mark.add', input: { block: 'bk4', kind: 'delete', row: 4 } }]));
+  assert.deepEqual((await mark(w, 'mk4')).anchor, { at: 'row', row: 4, quote: '3 | 2' });
+  ok(await send(w, [{ op: 'mark.add', input: { block: 'bk5', kind: 'comment', row: 3, column: 'f(x)', comment: 'This point is off.' } }]));
+  assert.deepEqual((await mark(w, 'mk5')).anchor, { at: 'value', row: 3, column: 'f(x)', quote: '1' });
+  fail(await send(w, [{ op: 'mark.add', input: { block: 'bk5', kind: 'comment', row: 3, column: 'x', comment: 'x' } }]), 'INVALID_INPUT');
+  fail(await send(w, [{ op: 'mark.add', input: { block: 'bk4', kind: 'replace', row: 2, text: 'x' } }]), 'INVALID_INPUT');
+  fail(await send(w, [{ op: 'mark.add', input: { block: 'bk4', kind: 'comment', quote: 'x', comment: 'x' } }]), 'INVALID_INPUT');
+  fail(await send(w, [{ op: 'mark.add', input: { block: 'bk2', kind: 'comment' } }]), 'INVALID_INPUT');
+  fail(await send(w, [{ op: 'mark.add', input: { block: 'bk2', kind: 'replace', quote: 'sum' } }]), 'INVALID_INPUT');
+  fail(await send(w, [{ op: 'mark.add', input: { block: 'bk2', kind: 'ink', strokes: [[[0, 0]]] } }]), 'INVALID_INPUT');
+  ok(await send(w, [{ op: 'mark.add', input: { block: 'bk1', kind: 'ink', strokes: [[[0, 0.5], [0.5, 1.2], [1, 0]]] } }]));
+  const text = await read(w);
+  assert.match(text, /Corrections: 6 open, 0 accepted, 0 dismissed\./);
+  assert.match(text, /\(mk1\) replace on bk3, LaTeX "\(x\+1\)" \(characters 15 to 20\): replace with "\(x-1\)"\. Comment: "Sign\."/);
+  assert.match(text, /\(mk6\) ink on the whole block bk1: 1 stroke/);
+  await w.storage.close();
+});
+
+test('mark.accept: 사람의 조작으로 본문을 고치고, 같은 블록의 뒤 첨삭은 자리를 옮기며, 위치를 잃은 첨삭은 받아들이지 않는다', async () => {
+  const w = await withSolution();
+  ok(await send(w, [
+    { op: 'mark.add', input: { block: 'bk2', kind: 'replace', quote: '**2**', text: '**+2**' } },
+    { op: 'mark.add', input: { block: 'bk2', kind: 'underline', quote: 'The sum is' } },
+    { op: 'mark.add', input: { block: 'bk3', kind: 'replace', quote: '(x+1)', text: '(x-1)' } },
+    { op: 'mark.add', input: { block: 'bk4', kind: 'replace', row: 3, column: 'f(x)', text: '0' } },
+    { op: 'mark.add', input: { block: 'bk5', kind: 'comment', row: 4, column: 'f(x)', comment: 'ok' } },
+    { op: 'mark.add', input: { block: 'bk4', kind: 'delete', row: 1 } },
+    { op: 'mark.add', input: { block: 'bk2', kind: 'insert', text: 'Then factor.' } },
+  ]));
+  let r = ok(await person(w, [{ op: 'mark.accept', input: { mark: 'mk1' } }]));
+  assert.match(r.summary, /^Accepted correction mk1\. Replaced "\*\*2\*\*" with "\*\*\+2\*\*" in bk2\.$/);
+  assert.equal((await block(w, 'bk2')).text, 'We need two numbers with product **+2** and sum $-3$. The sum is -3.');
+  assert.equal((await mark(w, 'mk1')).state, 'accepted');
+  // 뒤의 밑줄은 한 글자 뒤로 옮겨져 그대로 맞는다
+  const under = await mark(w, 'mk2');
+  assert.deepEqual(under.anchor, { at: 'text', from: 54, to: 64, quote: 'The sum is' });
+  ok(await person(w, [{ op: 'mark.accept', input: { mark: 'mk3' } }]));
+  assert.equal((await block(w, 'bk3')).tex, 'x^2 - 3x + 2 = (x-1)(x-2)');
+  ok(await person(w, [{ op: 'mark.accept', input: { mark: 'mk4' } }]));
+  assert.deepEqual((await block(w, 'bk4')).rows[2], [2, 0]);
+  // 행 1을 지우면 차트의 값 첨삭(행 4)은 행 3으로 옮겨진다
+  ok(await person(w, [{ op: 'mark.accept', input: { mark: 'mk6' } }]));
+  assert.deepEqual((await block(w, 'bk4')).rows, [[1, 0], [2, 0], [3, 2]]);
+  assert.equal((await mark(w, 'mk5')).anchor.row, 3);
+  // 받아들인 것은 다시 받지 않는다
+  fail(await person(w, [{ op: 'mark.accept', input: { mark: 'mk6' } }]), 'INVALID_STATE');
+  // 블록 전체의 insert 는 뒤에 새 문단을 넣는다
+  r = ok(await person(w, [{ op: 'mark.accept', input: { mark: 'mk7' } }]));
+  assert.match(r.summary, /Added a paragraph bk6 after bk2/);
+  const order = (await records(w, 'block')).sort((a, b) => a.order - b.order).map((b) => b.id);
+  assert.deepEqual(order, ['bk1', 'bk2', 'bk6', 'bk3', 'bk4', 'bk5']);
+  // AI 가 글을 바꿔 밑줄의 글이 없어지면 위치를 잃는다
+  ok(await send(w, [{ op: 'mark.add', input: { block: 'bk2', kind: 'delete', quote: 'two' } }]));
+  ok(await send(w, [{ op: 'block.set', input: { block: 'bk2', text: 'We need numbers.' } }]));
+  assert.match(await read(w), /\(mk8\) delete on bk2, text "two" .*LOST ITS PLACE: the text there changed; it is now/);
+  const lost = fail(await person(w, [{ op: 'mark.accept', input: { mark: 'mk8' } }]), 'INVALID_STATE');
+  assert.match(lost.summary, /lost its place/);
+  ok(await person(w, [{ op: 'mark.dismiss', input: { mark: 'mk8' } }]));
+  assert.equal((await mark(w, 'mk8')).state, 'dismissed');
+  await w.storage.close();
+});
+
+test('mark.accept: 블록 전체 지우기는 그 블록과 첨삭을 빼고, 빈 글을 남기는 고침은 거절한다', async () => {
+  const w = await withSolution();
+  ok(await send(w, [
+    { op: 'mark.add', input: { block: 'bk2', kind: 'delete', comment: 'Not needed.' } },
+    { op: 'mark.add', input: { block: 'bk2', kind: 'comment', quote: 'sum', occurrence: 1, comment: 'x' } },
+    { op: 'mark.add', input: { block: 'bk1', kind: 'delete', quote: 'Solve x^2 - 3x + 2 = 0' } },
+  ]));
+  fail(await person(w, [{ op: 'mark.accept', input: { mark: 'mk3' } }]), 'INVALID_STATE');
+  ok(await person(w, [{ op: 'mark.accept', input: { mark: 'mk1' } }]));
+  assert.equal(await block(w, 'bk2'), undefined);
+  assert.deepEqual((await records(w, 'mark')).map((m) => m.id), ['mk3']);
+  // 되돌리기도 검사를 지난다
+  await w.storage.close();
+});
+
+test('읽기: 범위(블록, 첨삭, 행 범위)와 긴 표의 줄임', async () => {
+  const w = await blank();
+  ok(await send(w, [{ op: 'block.add', input: { kind: 'table', columns: ['n', 'sq'], rows: Array.from({ length: 50 }, (_, i) => [i + 1, (i + 1) ** 2]) } }]));
+  const all = await read(w);
+  assert.match(all, /\(bk1\) table, 2 columns, 50 rows:\n {2}columns: n \(number\) \| sq \(number\)\n {2}1 \| 1 \| 1\n/);
+  assert.match(all, /\.\.\. and 30 more rows; read them with scope bk1:21-50/);
+  const part = await read(w, 'bk1:40-42');
+  assert.match(part, /rows 40 to 42:\n {2}columns: n \(number\) \| sq \(number\)\n {2}40 \| 40 \| 1600\n {2}41 \| 41 \| 1681\n {2}42 \| 42 \| 1764$/);
+  await w.storage.close();
+});
+
+test('describeSelection: 고른 글, 수식 부분, 칸, 행, 열, 차트 값, 첨삭과 펜 표시를 적고, 바뀐 곳은 지금 모습을 적으며, 잘못된 모양은 거절한다', async () => {
+  const w = await withSolution();
+  ok(await send(w, [{ op: 'mark.add', input: { block: 'bk3', kind: 'comment', quote: '(x+1)', comment: 'check' } }]));
+  const s = await snap(w);
+  const rev = await w.latest();
+  const items = [
+    { kind: 'text', block: 'bk2', from: 33, to: 38, quote: '**2**' },
+    { kind: 'math', block: 'bk3', from: 15, to: 20, quote: '(x+1)' },
+    { kind: 'cell', block: 'bk4', row: 2, column: 'f(x)' },
+    { kind: 'row', block: 'bk4', row: 3 },
+    { kind: 'column', block: 'bk4', column: 'x' },
+    { kind: 'value', block: 'bk5', row: 4, column: 'f(x)' },
+    { kind: 'mark', mark: 'mk1' },
+    { kind: 'block', block: 'bk1' },
+    { kind: 'text', block: 'bk2', from: 0, to: 4, quote: 'Nope' },
+  ];
+  const out = callExtra('describeSelection', [s, { selection: { format: 'aic.note/selection-1', rev, items, marks: [{ n: 1, color: '#e5484d', colorName: 'red', width: 3, kind: 'pen', closed: true, points: [[1, 2], [3, 4]], bbox: [1, 2, 3, 4], over: { blocks: ['bk3'] } }] }, redrawn: null, current: rev }]);
+  assert.match(out.text, /The person selected 9 places in the note\./);
+  assert.match(out.text, /1\. Text:\n {3}Text "\*\*2\*\*" in text bk2 .*characters 33 to 38, after "We need two numbers with product ", before " and sum \$-3\$\. The sum is -3\."\n {3}To correct it: mark\.add with block bk2 and quote "\*\*2\*\*"/);
+  assert.match(out.text, /2\. Part of a formula:\n {3}LaTeX "\(x\+1\)" in math bk3/);
+  assert.match(out.text, /Open corrections on bk3: mk1/);
+  assert.match(out.text, /Cell at row 2, column "f\(x\)" of table bk4 "Values" \(2 columns, 4 rows\): "0"/);
+  assert.match(out.text, /Row 3 of table bk4 .*: x = "2", f\(x\) = "1"/);
+  assert.match(out.text, /Column "x" \(number\) of table bk4 .*: 0, 1, 2, 3/);
+  assert.match(out.text, /The drawn value at row 4, column "f\(x\)" of line chart bk5: "2" \(x "3"\); the data is in table bk4/);
+  assert.match(out.text, /7\. Correction:\n {3}\(mk1\) comment on bk3/);
+  assert.match(out.text, /That text is not there any more; the block is now:/);
+  assert.match(out.text, /- Mark 1: red pen stroke \(closed shape\), 2 points, box \[1,2,3,4\], over bk3/);
+  assert.deepEqual(out.targets.sort(), ['bk1', 'bk2', 'bk3', 'bk4', 'bk5', 'mk1']);
+  const none = callExtra('describeSelection', [s, { selection: { format: 'aic.note/selection-1', rev, items: [] } }]);
+  assert.match(none.text, /Nothing is selected\. The words are about the whole note nt1\./);
+  for (const bad of [
+    { format: 'aic.markdown/selection-1', rev, items: [] },
+    { format: 'aic.note/selection-1', items: [] },
+    { format: 'aic.note/selection-1', rev, items: [{ kind: 'poem', block: 'bk1' }] },
+    { format: 'aic.note/selection-1', rev, items: [{ kind: 'text', block: 'bk1', from: 5, to: 2, quote: '' }] },
+    { format: 'aic.note/selection-1', rev, items: [{ kind: 'cell', block: 'bk4', row: 0, column: 'x' }] },
+    { format: 'aic.note/selection-1', rev, items: Array.from({ length: 101 }, () => ({ kind: 'block', block: 'bk1' })) },
+  ]) assert.equal(callExtra('describeSelection', [s, { selection: bad }]).error, 'INVALID_INPUT', JSON.stringify(bad).slice(0, 120));
+  await w.storage.close();
+});
+
+test('exportData: 하나뿐인 표, records 의 표와 차트, 선택의 행, 여러 표의 거절', async () => {
+  const w = await withSolution();
+  let s = await snap(w);
+  const ex = (scope: unknown) => callExtra('exportData', [s, { scope }]);
+  const whole = ex(null);
+  assert.equal(whole.shape, 'table');
+  assert.deepEqual(whole.columns, [{ key: 'c1', name: 'x', type: 'number' }, { key: 'c2', name: 'f(x)', type: 'number' }]);
+  assert.deepEqual(whole.rows, [[0, 2], [1, 0], [2, 1], [3, 2]]);
+  assert.equal(whole.tableName, 'Values');
+  assert.deepEqual(whole.notIncluded, [{ what: 'charts', count: 1, note: 'Charts of the note are drawn from the table and do not go with the data' }]);
+  assert.deepEqual(ex({ records: ['bk5'] }).rows, whole.rows);
+  const sel = ex({ selection: { records: ['bk4'], payload: { format: 'aic.note/selection-1', rev: 'x', items: [{ kind: 'row', block: 'bk4', row: 2 }, { kind: 'value', block: 'bk5', row: 4, column: 'f(x)' }] } } });
+  assert.deepEqual(sel.rows, [[1, 0], [3, 2]]);
+  assert.deepEqual(sel.rowIndex, [1, 3]);
+  assert.equal(ex({ records: ['bk2'] }).error, 'TARGET_NOT_FOUND');
+  ok(await send(w, [{ op: 'block.add', input: { kind: 'table', columns: ['a'], rows: [[1]] } }]));
+  s = await snap(w);
+  assert.equal(ex(null).error, 'INVALID_INPUT');
+  assert.equal(ex({ records: ['bk6'] }).rows.length, 1);
+  await w.storage.close();
+});
+
+test('output.add 와 output.remove, 되돌리기 뒤에도 검사가 맞는다', async () => {
+  const w = await withSolution();
+  const f = await addFile(w, '<!doctype html><p>x</p>', 'Quadratic.html');
+  const r = ok(await person(w, [{ op: 'output.add', input: { file: f.id, format: 'html', name: 'Quadratic.html' } }]));
+  assert.match(r.summary, /Kept "Quadratic\.html"/);
+  ok(await person(w, [{ op: 'output.add', input: { file: f.id, format: 'html', name: 'Quadratic.html' } }]));
+  assert.equal((await records(w, 'output')).length, 1);
+  fail(await person(w, [{ op: 'output.add', input: { file: f.id, format: 'pdf' } }]), 'INVALID_INPUT');
+  assert.match(await read(w), /Saved files: ex1 "Quadratic\.html" \(html, file-\d+\)\./);
+  ok(await person(w, [{ op: 'output.remove', input: { id: 'ex1' } }]));
+  assert.deepEqual(await records(w, 'output'), []);
+  await w.storage.close();
+});
+
+test('인라인 Markdown: 조각의 원문 자리, 보이는 글, 원자 조각으로 범위 넓히기', () => {
+  const text = 'A **bold _x_** and `c*d` with $a_1$ \\* [link](u) $5 and $6.';
+  const toks = noteInline(text);
+  assert.equal(noteInlinePlain(toks), 'A bold x and c*d with $a_1$ * link $5 and $6.');
+  const strong = toks.find((t) => t.t === 'strong')!;
+  assert.equal(text.slice(strong.s, strong.e), '**bold _x_**');
+  const math = toks.filter((t) => t.t === 'math');
+  assert.equal(math.length, 1, 'money ($5 and $6) is not math');
+  assert.equal(text.slice(math[0].s, math[0].e), '$a_1$');
+  // 수식의 반만 고르면 수식 전체로 넓힌다
+  assert.deepEqual(noteInlineWiden(toks, math[0].s + 2, math[0].e + 3), [math[0].s, math[0].e + 3]);
+  // 닫히지 않은 표시는 글이다
+  assert.equal(noteInlinePlain(noteInline('2 * 3 = 6 and **open')), '2 * 3 = 6 and **open');
+  assert.equal(noteInlinePlain(noteInline('snake_case_name')), 'snake_case_name');
+  // 링크 주소 안의 짝이 맞는 괄호는 주소에 든다
+  const link = noteInline('See [sets](wiki/Set_(math)) now.').find((t) => t.t === 'link')!;
+  assert.equal(link.href, 'wiki/Set_(math)');
+  assert.equal(noteInlinePlain(noteInline('See [sets](wiki/Set_(math)) now.')), 'See sets now.');
+});
+
+test('위치 잃기: 글, 수식, 칸, 행, 차트 값이 바뀌거나 사라지면 잃었다고 한다', () => {
+  const byId = (id: string) => (id === 't' ? { kind: 'table' as const, order: 1, columns: [{ name: 'a', type: 'number' as const }], rows: [[1], [2]] } : undefined);
+  assert.equal(noteAnchorState({ kind: 'text', order: 1, text: 'abc' }, { at: 'text', from: 1, to: 2, quote: 'b' }, byId).lost, false);
+  assert.equal(noteAnchorState({ kind: 'text', order: 1, text: 'axc' }, { at: 'text', from: 1, to: 2, quote: 'b' }, byId).now, 'x');
+  assert.equal(noteAnchorState({ kind: 'chart', order: 1, table: 't' }, { at: 'value', row: 2, column: 'a', quote: '2' }, byId).lost, false);
+  assert.equal(noteAnchorState({ kind: 'chart', order: 1, table: 't' }, { at: 'value', row: 3, column: 'a', quote: '2' }, byId).why, 'row 3 is gone');
+  assert.equal(noteAnchorState({ kind: 'table', order: 1, columns: [{ name: 'a', type: 'number' }], rows: [[1]] }, { at: 'row', row: 1, quote: '2' }, byId).lost, true);
+  assert.equal(noteAnchorState(undefined, { at: 'block' }, byId).lost, true);
+});

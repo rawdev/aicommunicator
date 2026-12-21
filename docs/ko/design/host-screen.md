@@ -16,7 +16,8 @@
 위에서 아래로 이렇다.
 
 1. **위쪽 줄**(2절).
-2. **알림 줄들.** 필요할 때만 나온다. 저장소 알림(`#storageNote`), 새 버전 알림(`#updateLine`), 옮기기 제안이나 "AI 작업 중" 의 띠(`#band`), 쓰지 않게 된 큰 파일을 지울지 묻는 띠(`#fileBand`), 기다림 상자(`#waitBox`, 4절), 팁 줄(`#tipLine`, 5절), AI 가 보인 곳의 띠(`#aiShowBand`, 5절 7번), 이 사람이 커서를 쥐고 있다는 줄(`#cursorNote`, 5절 6번), AI 연결 칸(`#guidePanel`, 7절).
+2. **알림 줄들.** 필요할 때만 나온다. 저장소 알림(`#storageNote`), 새 버전 알림(`#updateLine`), 옮기기 제안이나 "AI 작업 중" 의 띠(`#band`), 쓰지 않게 된 큰 파일을 지울지 묻는 띠(`#fileBand`), 작업 폴더 띠(`#folderBand`) 아래에서 주 화면과 연결된 파일 이름과 [맞추기] 를 보이는 띠(`#syncBand`, 아래 설명), 기다림 상자(`#waitBox`, 4절), 팁 줄(`#tipLine`, 5절), AI 가 보인 곳의 띠(`#aiShowBand`, 5절 7번), 이 사람이 커서를 쥐고 있다는 줄(`#cursorNote`, 5절 6번), AI 연결 칸(`#guidePanel`, 7절).
+   - **연결된 파일의 띠(rawdev 2026-12-18).** 주 화면이 작업 폴더의 파일과 연결되어 있을 때만 보인다. 파일 이름과 [맞추기](영어 화면은 [Sync])가 있고, 누르면 바뀐 쪽을 다른 쪽에 맞춘다. 코어는 파일을 지켜보지 않으므로, 화면은 작업을 열 때, 창으로 돌아올 때, revision 이 올 때 다시 읽어 파일이 AIC 밖에서 바뀌었거나 없어졌으면 띠에 알린다. 파일과 화면이 둘 다 바뀌었으면 [파일 것 남기기] 와 [화면 것 남기기](영어 화면은 [Keep the file], [Keep the screen])로 사람이 고르고, 버리는 쪽을 한 번 더 알린다. 파일이 없어졌으면 [화면으로 다시 만들기] 가 있다. 연결하기와 끊기는 작업 폴더 창에 있다. 작업 설정 창은 따로 없다([draft_file_sync.md](../history/draft_file_sync.md) 6절).
 3. **본문.** 왼쪽의 화면 목록(`#switchMenuWrap`), 가운데의 주 화면, 오른쪽 칸(`#side`, 3절).
    - 주 화면은 작업을 열지 않았으면 처음 화면(`#home`, 새 작업과 작업 열기, 2.2절), 개념 플러그인이면 플러그인 iframe, 외부 연결이면 호스트가 그린 기본 화면(`#linkView`), 등록 사이트가 막은 플러그인이면 막은 화면(`#blockedView`)이다.
 4. 화면 이름 "개념 화면" 은 읽어 주는 프로그램에만 남긴다(`h1.sr-only`).
@@ -27,7 +28,7 @@
 
 | 요소 | id | 하는 일 |
 | --- | --- | --- |
-| 화면 목록 버튼 | `instanceToggle` | 왼쪽 화면 목록을 보이거나 숨긴다. AI 가 고쳤고 사람이 아직 보지 않은 화면이 있으면 점을 찍는다([instances-and-switching.md](instances-and-switching.md) 7절 6번) |
+| 화면 목록 버튼 | `instanceToggle` | 왼쪽 화면 목록을 보이거나 숨긴다. AI 가 고쳤고 사람이 아직 보지 않은 화면이 있으면 점을 찍는다([instances-and-switching.md](instances-and-switching.md) 7절 7번) |
 | 작업 이름 | `workOpen`, `workTitle` | 지금 작업의 이름. 누르면 작업 열기 목록이 열린다(2.2절) |
 | 지금 편집 인스턴스 | `editing` | "지금: 이름(id)". 읽어 주는 프로그램에만 있다(눈에는 왼쪽 목록의 "지금 고치는 중" 으로 보인다) |
 | 상태 글 | `status` | 남는 폭을 쓰고 넘치면 줄인다. 전체 글은 `title` 에 있다 |
@@ -59,6 +60,7 @@
 9. **휴지통 칸.** 작업 목록 아래에 접힌 칸 "휴지통 (n)" 이 있고, 펼치면 휴지통의 작업이 최근에 옮긴 것부터 나온다. 이 칸도 고른 저장소 탭과 이름으로 찾기를 따른다. 보관 작업은 작업 목록과 같이 원래 작업의 저장소 탭을 따른다. 줄마다 [되살리기] 와 [영구 삭제] 가 있다. 휴지통이 비면 칸이 없다. 휴지통의 작업은 열리지 않는다. 코어가 그 작업의 요청을 `in_trash` 로 거절하기 때문이다.
 10. **되살리기.** 휴지통으로 옮긴 때를 지워 작업이 작업 목록으로 돌아온다. 원래 작업을 되살리면 함께 옮긴 보관 작업(원래 작업과 같은 때 옮긴 것)도 함께 되살아난다. 원래 작업이 휴지통에 있는 동안 보관 작업만 되살리면 그 보관 작업은 작업 목록에 보통의 작업 줄로 나온다.
 11. **영구 삭제.** 확인을 한 번 더 받는다. 확인 창은 "되돌릴 수 없습니다" 와 "작업 폴더의 파일은 지우지 않습니다" 를 보이고, 함께 지울 휴지통의 보관 작업이 있으면 그 이름도 보인다. 휴지통 밖에 그 작업의 보관 작업이 있으면 코어가 `archive_live` 로 거절한다. 자동으로 비우는 기한은 없으므로 휴지통의 작업은 사람이 영구 삭제할 때까지 남는다. 영구 삭제한 작업은 작업 목록에도 휴지통 칸에도 나오지 않는다. 영구 삭제한 것이 보관 작업이면, 원래 작업의 왼쪽 화면 목록 아래 "보관 작업으로 옮긴 화면" 칸의 줄은 [열기] 대신 "영구 삭제됨" 을 보인다([instances-and-switching.md](instances-and-switching.md) 7절 4번, 10절 9번). 무엇을 지우고 무엇을 남기는지는 [storage.md](storage.md) 4절 10번에 있다.
+12. **작업 내보내기와 이어 하기 묶음 가져오기(rawdev 2026-12-21).** 작업 줄의 내보내기 버튼은 먼저 "어떻게 내보낼까요?" 창을 연다. 선택지는 [다른 사람에게 사본 건네기](기본, 작업 파일, 결과물 파일, 고른 원본과 작업 폴더의 기록된 파일을 담고 받는 사람에게는 새 작업이 된다)와 [다른 컴퓨터에서 이어 하기](작업 폴더 전체와 저장소 정보를 담고 비밀 파일과 비밀번호는 넣지 않는다)이고 [계속] 으로 넘어간다. 이어 하기를 고르면 저장할 곳을 묻고, 다 만들면 넣은 파일 수와 크기, 넣지 않은 것, 묶음에 든 데이터베이스의 호스트와 사용자 이름을 알린다. 가져오기 버튼이나 작업 시작의 선택창에 이 묶음을 넣으면 확인 화면이 열린다. 묶음의 작업 이름과 내보낸 날, 저장소(SQLite 면 새 사본으로 넣는다는 줄, 서버 DB 면 `사용자@호스트:포트/데이터베이스` 와 이 컴퓨터에 등록된 저장소 이름), 등록되어 있지 않으면 비밀번호 칸과 "비밀번호는 AI 에게 알리지 않습니다", 풀 폴더 칸(이 컴퓨터의 작업 폴더가 기본값), 새 파일, 같은 파일, 내용이 다른 파일의 수, 그리고 [다시 확인], [가져오기], [그만두기] 가 있다. 비밀번호나 폴더를 바꾸면 [다시 확인] 으로 다시 본다. 규칙은 [storage.md](storage.md) 9절 7번에서 9번에 있다.
 
 ## 3. 오른쪽 칸(숨긴 옆 칸)
 
@@ -102,7 +104,7 @@
    - 사람이 AI 를 기다리는 동안(기다림 상자가 열리는 때와 같다) 앞에서 닫았어도 다시 열고 AI 팁과 내장 팁 전부를 돈다. 기다림이 끝나면 그 때문에 연 줄은 닫는다.
    - 새 AI 팁이 오면 줄이 열려 있거나 기다리는 중일 때 바로 보인다.
 3. **차례와 바꾸기.** AI 팁(최근 것 먼저) 다음 내장 팁이다. 12초마다 다음 것으로 바뀌고, 마우스가 줄 위에 있거나 포커스가 줄 안에 있으면 바꾸지 않는다. 닫기는 저장하지 않는다.
-4. **내장 팁.** 지금 코드에는 여덟 개가 있다. 앞의 셋이 대표 팁이다: 지금 작업에 더 쓸 만한 플러그인을 AI 에게 묻기, "마인드맵을 더해 줘" 처럼 말해 플러그인 더하기, 화면에서 고르면 AI 에게 말할 칸이 나타남. 나머지는 Claude Code 와 Codex 가 아닌 대화창에서는 보낸 것을 AI 에게 말로 알리기, 등록 사이트에서 찾아 달라고 하기, AI 가 작업하는 동안에도 메모 쓰기, [가져오기], 녹화와 [움직이는 SVG 저장] 이다.
+4. **내장 팁.** 지금 코드에는 여덟 개가 있다. 앞의 셋이 대표 팁이다: 지금 작업에 더 쓸 만한 플러그인을 AI 에게 묻기, "마인드맵을 더해 줘" 처럼 말해 플러그인 더하기(사람이 화면 목록 제목 줄의 [화면 추가] 아이콘으로 직접 더할 수도 있다, [instances-and-switching.md](instances-and-switching.md) 3절 2번), 화면에서 고르면 AI 에게 말할 칸이 나타남. 나머지는 Claude Code 와 Codex 가 아닌 대화창에서는 보낸 것을 AI 에게 말로 알리기, 등록 사이트에서 찾아 달라고 하기, AI 가 작업하는 동안에도 메모 쓰기, [가져오기], 녹화와 [움직이는 SVG 저장] 이다.
 5. **AI 의 팁.** 모든 MCP 도구에 선택 칸 `tip` 이 있다(`buildMcpServer` 의 `registerTool` 이 모든 도구에 붙인다). 코어는 AI 참여자의 것만 받고, 공백을 정리해 120자에서 자르며, 코어 하나에 최근 20개를 메모리에만 둔다. 같은 글이 다시 오면 시각만 새로 해 앞으로 옮긴다. 바뀌면 작업에 매이지 않는 알림에 `event: tips` 를 보내고, 화면은 `GET /api/tips`(`{ ok, tips: [{ text, at }] }`)로 읽는다. `aic watch` 는 이 알림에 깨지 않는다. GUIDE 는 작업을 바꾸는 턴마다 첫 변경 요청과 `start_work` 에 팁 한 줄을 넣으라고 적는다([ai-tools.md](ai-tools.md)).
 6. **커서를 쥐고 있다는 줄(2026-12-07).** 이 사람이 지금 연 작업의 커서를 쥐고 있는 동안 팁 줄 바로 아래에 한 줄(`#cursorNote`)을 보인다. 팁 줄이 닫혀 있으면 같은 곳에 나온다. 글은 "지금 이 작업의 커서를 쥐고 있습니다. 쥐고 있는 동안 AI 는 고칠 수 없고, 커서는 저절로 AI 에게 넘어가지 않습니다. 다 고쳤으면 [완료] 를 누르세요." 이고, [완료] 에는 위쪽 줄 버튼의 실제 이름을 넣는다. 닫기 버튼은 없고, 커서를 돌려주거나 넘기거나 빼앗기면 사라진다. 요청 띠(`#band`)가 함께 나와도 둘 다 둔다. 처음 화면과 커서를 끈 코어에서는 보이지 않는다. 옮기기를 고르면 사람이 커서를 쥐고 사람의 커서는 시간이 지나도 돌아가지 않는데([cursor.md](cursor.md) 6절 2번), 위쪽 줄의 [완료] 만으로는 알아채기 어려워 rawdev 가 08:50 부터 09:20 까지 쥔 줄 모르고 있었다. 그 뒤 Codex 의 쓰기가 요청 띠를 띄웠다. rawdev 의 말은 "현재 팁보여주는 화면 바로 밑에 현재 편집권를 쥐고 있고 자동으로 ai에게 넘어가지 않는다고 말해주는게 좋을 것 같아" 다. 줄은 강조색 왼쪽 선과 옅은 강조색 바탕이다.
 7. **AI 가 보인 곳의 띠(2026-12-07).** AI 가 `show_on_screen` 으로 이 작업의 record 를 보이면([ai-tools.md](ai-tools.md) 2.8절) 팁 줄 바로 아래, 커서를 쥐고 있다는 줄 위에 한 줄(`#aiShowBand`)을 보인다. 팁 줄이 닫혀 있으면 같은 곳에 나온다. 글은 "<AI 이름>: <AI 가 한 말>" 이고 `textContent` 로만 넣는다. 끝에 닫기 버튼(×)이 있다. 줄은 AI 강조색(`--ai-show`, 밝은 화면은 `#c2255c`, 어두운 화면은 `#f06595`) 왼쪽 선과 옅은 같은 색 바탕이고, 글이 길면 줄을 바꾼다.
@@ -163,14 +165,14 @@
 ## 11. 코드 위치
 
 - `packages/host-ui/src/index.html`: 화면의 틀, 위쪽 줄의 버튼, 스타일.
-- `packages/host-ui/src/host.js`: 띠(`renderBand`), 기다림 상자(`renderWaitBox`), 팁 줄(`BUILTIN_TIPS`, `TIP_TURN_MS`), watch 아이콘(`watchStateNow`, `renderWatchState`), 커서를 쥐고 있다는 줄(`renderCursorNote`), AI 가 보인 곳의 띠(`receiveShow`, `closeAiShow`, `renderAiShowBand`, `refreshShowings`), AI 연결 칸(`refreshGuide`), 옆 칸과 화면 목록의 숨기기, 언어(`t`, `tIn`), 작업 목록의 휴지통(`trashWork`, `restoreWork`, `purgeWork`, `trashView`), 링크 칸(`showRecordLinks`, `refreshRecordLinks`, `recordLinkGroup`, `goToLinkEnd`, `RECORD_LINKS_MAX`).
+- `packages/host-ui/src/host.js`: 띠(`renderBand`), 기다림 상자(`renderWaitBox`), 팁 줄(`BUILTIN_TIPS`, `TIP_TURN_MS`), watch 아이콘(`watchStateNow`, `renderWatchState`), 커서를 쥐고 있다는 줄(`renderCursorNote`), AI 가 보인 곳의 띠(`receiveShow`, `closeAiShow`, `renderAiShowBand`, `refreshShowings`), AI 연결 칸(`refreshGuide`), 옆 칸과 화면 목록의 숨기기, 언어(`t`, `tIn`), 작업 목록의 휴지통(`trashWork`, `restoreWork`, `purgeWork`, `trashView`), 링크 칸(`showRecordLinks`, `refreshRecordLinks`, `recordLinkGroup`, `goToLinkEnd`, `RECORD_LINKS_MAX`), 연결된 파일의 띠(`refreshSyncBand`, `renderSyncBand`, `runSync`, `chooseSyncSide`, 작업 폴더 창의 `syncLinkSection`), 내보내기의 종류 고르기와 이어 하기 묶음(`chooseExportKind`, `exportHandoffWork`, `isHandoffFile`, `startHandoff`, `recheckHandoff`, `runHandoff`, `handoffView`).
 - `packages/host-ui/src/lang-en.js`: 영어 사전.
 - `packages/core/src/trash/trash.ts`: 휴지통으로 옮기기, 되살리기, 영구 삭제(`WorkTrash`). `packages/core/src/trash/marks.ts`: 메모리에 둔 휴지통 표시(`TrashMarks`).
 - `packages/core/src/activity/activity.ts`: AI 의 활동(`DOING_MAX`), `packages/core/src/activity/tips.ts`: AI 의 팁(`TIP_MAX`, `TIPS_KEPT`).
 - `packages/core/src/settings/language.ts`: 언어 설정.
 - `packages/core/src/host/start-guide.ts`: AI 연결 칸의 내용(`START_LINE`).
 - `packages/cli/plugin-guide.md` 4.4절과 9절: 보내는 칸의 권유 사항.
-- 시험: `tests/e2e/tips.test.ts`, `tests/e2e/host-lang.test.ts`, `tests/e2e/start-guide.test.ts`, `tests/e2e/host-show.test.ts`, `tests/browser/show.check.mjs`, `tests/browser/tips.check.mjs`, `tests/browser/start-guide.check.mjs`, `tests/browser/watch-state.check.mjs`, 휴지통은 `tests/e2e/trash.test.ts`, `tests/e2e/host-trash.test.ts`, `tests/storage/trash.test.ts`, `tests/browser/work-start.check.mjs`, 링크 칸이 읽는 API 는 `tests/e2e/record-links.test.ts`.
+- 시험: `tests/e2e/tips.test.ts`, `tests/e2e/host-lang.test.ts`, `tests/e2e/start-guide.test.ts`, `tests/e2e/host-show.test.ts`, `tests/browser/show.check.mjs`, `tests/browser/tips.check.mjs`, `tests/browser/start-guide.check.mjs`, `tests/browser/watch-state.check.mjs`, 휴지통은 `tests/e2e/trash.test.ts`, `tests/e2e/host-trash.test.ts`, `tests/storage/trash.test.ts`, `tests/browser/work-start.check.mjs`, 링크 칸이 읽는 API 는 `tests/e2e/record-links.test.ts`, 이어 하기 묶음의 창은 `tests/browser/handoff.check.mjs`.
 
 ## 결정 기록
 
@@ -184,4 +186,5 @@
 - [032 36절 화면의 언어](../history/032_common_protocol_detail_design.md)
 - [032 40절 팁](../history/032_common_protocol_detail_design.md)
 - [AI 가 보인 곳 초안 5절과 11절](../history/draft_ai_show_on_screen.md)
+- [다른 컴퓨터에서 이어 하기 묶음 초안](../history/draft_work_handoff.md) (2.2절 12번)
 - [999 4절 화면과 입력](../history/999_decisions.md)

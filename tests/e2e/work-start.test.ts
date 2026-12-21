@@ -3,6 +3,7 @@
 // POST /api/stop 을 본다. 화면을 여는 일과 Codex 를 깨우는 명령은 가짜로 바꿔 넣는다. 플러그인의 대표 아이콘은 036 16절의 시험이 본다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { TOOL_GUIDE } from '../../packages/core/src/mcp/tool-guide.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -222,7 +223,9 @@ test('start_work 의 open_on_screen: 사람이 화면에서 연 작업을 마지
     const b = (await c.post('/api/documents', { title: '둘째 작업', plugin: story.manifest.id })).documentId as string;
     const ai = await c.connect(c.aiKey);
     const tool = (await ai.listTools()).tools.find((t) => t.name === 'start_work');
-    assert.match(tool?.description ?? '', /open_on_screen lists them \(id and title, most recently opened first\)/);
+    assert.ok(tool);
+    // 도구 설명은 짧고 온전한 규칙은 read_tool_guide 의 도구 절에 있다(rawdev 2026-12-19)
+    assert.match(TOOL_GUIDE.start_work, /open_on_screen lists them \(id and title, most recently opened first\)/);
 
     // 연 작업이 없으면 칸이 없다
     assert.equal('open_on_screen' in (await startWork(ai, { client: 'claude-code' })), false);
@@ -340,7 +343,8 @@ test('start_work 의 core_log: 기록 파일을 준 코어(aic 가 뒤에서 켠
     const ai = await logged.connect(logged.aiKey);
     const tool = (await ai.listTools()).tools.find((t) => t.name === 'start_work');
     // 무엇을 할지는 core_log 의 note 에 있고, 설명에는 그 칸이 있을 때만 온다는 것만 있다(2026-12-10)
-    assert.match(tool?.description ?? '', /core_log, data_folder_warning, plugin_notes and ai_servers appear only when they apply, each with a note on what to do/);
+    assert.match(tool?.description ?? '', /Follow the notes in the answer\./);
+    assert.match(TOOL_GUIDE.start_work, /core_log, data_folder_warning, plugin_notes and ai_servers appear only when they apply, each with a note on what to do/);
     const r = (await startWork(ai, { client: 'codex' })) as unknown as { core_log?: { path: string; read_command: string; note: string } };
     assert.deepEqual(r.core_log, coreLogFor(file));
     assert.deepEqual(Object.keys(r.core_log!).sort(), ['note', 'path', 'read_command'], '칸은 셋뿐이다');

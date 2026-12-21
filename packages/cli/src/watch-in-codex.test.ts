@@ -234,7 +234,7 @@ test('POST /api/codex-watch: codex_thread 없이 붙은 Codex 대화가 꼭 하�
   const core = await fakeCore((thread) => {
     if (thread === T) {
       const first = watcher === null;
-      watcher ??= runCodexWatch({ url: core.url, key: core.ai, data, thread, signal: stop.signal, log: (l) => { logs.push(l); }, send: async (w) => { sent.push(w); } });
+      watcher ??= runCodexWatch({ url: core.url, key: core.ai, data, thread, signal: stop.signal, log: (l) => { logs.push(l); }, send: async (w, delivery) => { delivery.markPending(); sent.push(w); } });
       return first ? { started: true, ready: true } : { started: false, already: true, ready: true };
     }
     return { started: true, ready: true };

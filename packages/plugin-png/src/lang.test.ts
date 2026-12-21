@@ -137,13 +137,16 @@ const inText = (tokens: Token[], pos: number) => tokens.some((tk) => tk.start <=
 function scanScript(src: string) {
   const tokens = lex(src);
   const block = [src.indexOf(BEGIN), src.indexOf(END)];
+  // the mark pen (packages/mark-pen) has its own Korean text (MP_KO). Its own test checks it
+  const pen = [src.indexOf('// mark-pen:begin'), src.indexOf('// mark-pen:end')];
+  const inPen = (pos: number) => pen[0] < pos && pos < pen[1];
   const keys = new Map<string, number>();
   const nonLiteral: string[] = [];
   const bare: string[] = [];
   for (const m of src.matchAll(/(?<![\w$.])t\(/g)) {
     if (/function\s+$/.test(src.slice(Math.max(0, m.index - 12), m.index))) continue;
     if (inText(tokens, m.index)) continue;
-    if (block[0] < m.index && m.index < block[1]) continue;
+    if ((block[0] < m.index && m.index < block[1]) || inPen(m.index)) continue;
     // 첫 인자는 문자열 하나뿐이어야 KO 와 맞춰 볼 수 있다(뒤에 , 나 ) 가 바로 온다)
     const lit = /^\s*('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")\s*[,)]/.exec(src.slice(m.index + m[0].length));
     if (!lit) { nonLiteral.push(src.slice(m.index, m.index + 50)); continue; }
@@ -152,7 +155,7 @@ function scanScript(src: string) {
   }
   for (const tk of tokens) {
     if (tk.kind !== 'string' && tk.kind !== 'template') continue;
-    if (block[0] < tk.start && tk.start < block[1]) continue;
+    if ((block[0] < tk.start && tk.start < block[1]) || inPen(tk.start)) continue;
     if (!HANGUL.test(ownText(src, tk))) continue;
     const raw = src.slice(tk.start, tk.end);
     if (!ALLOWED.has(raw)) bare.push(raw);

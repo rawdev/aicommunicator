@@ -1,0 +1,126 @@
+// ---- 화면의 언어 ----
+// 화면 글은 영어가 원문이다. 호스트가 capabilities 의 language 로 'ko' 를 주면 아래 KO 사전의 한국어를 보인다(plugin-guide 4.4절).
+// 언어는 처음 그리기 전에 한 번 정하고(setLang), 사람이 언어를 바꾸면 호스트가 화면을 다시 연다. AI 에게 보내는 것(선택 내용)과 논리나
+// 호스트가 준 글(summary, 오류), 노트의 내용과 저장한 파일의 글은 바꾸지 않는다. 화면은 다른 파일을 읽지 못해 사전을 여기 둔다.
+// t() 의 첫 인자는 늘 글자 그대로의 문자열이다. src/lang.test.ts 가 쓰인 열쇠와 사전이 맞는지 본다.
+let lang = 'en';
+const KO = {
+  // 위의 줄
+  'Note tools': '노트 도구',
+  'Show corrections': '첨삭 보이기',
+  'Hide corrections': '첨삭 숨기기',
+  'Save as an HTML page or a PNG picture': 'HTML 페이지나 PNG 그림으로 저장',
+  'Save': '저장',
+  'How to use this screen': '이 화면 쓰는 법',
+  'Help': '도움말',
+  '1 block': '블록 1개',
+  '{n} blocks': '블록 {n}개',
+  '1 open correction': '열린 첨삭 1개',
+  '{n} open corrections': '열린 첨삭 {n}개',
+  'Corrections in the margin': '여백의 첨삭',
+  // 빈 노트
+  'The note is empty.': '노트가 비었습니다.',
+  'The note is empty. Ask the AI to write it: text, headings, math, tables, charts and pictures.': '노트가 비었습니다. AI 에게 써 달라고 하세요. 글, 제목, 수식, 표, 차트, 그림을 넣을 수 있습니다.',
+  // 첨삭
+  'Replace': '바꾸기',
+  'Insert': '넣기',
+  'Delete': '지우기',
+  'Comment': '의견',
+  'Underline': '밑줄',
+  'Drawing': '그림 표시',
+  'Accepted': '받아들임',
+  'Dismissed': '버림',
+  'Row {row}, {column}': '{row}행, {column}',
+  'Row {row}': '{row}행',
+  'Chart value: row {row}, {column}': '차트 값: {row}행, {column}',
+  'Lost its place: the note changed there.': '가리키던 곳을 찾지 못합니다. 그 부분의 노트가 바뀌었습니다.',
+  'Accept this correction': '이 첨삭을 받아들입니다',
+  'Dismiss this correction': '이 첨삭을 버립니다',
+  'Accept': '받아들이기',
+  'Dismiss': '버리기',
+  'Accepted correction {n}': '첨삭 {n}을 받아들였습니다',
+  'Dismissed correction {n}': '첨삭 {n}을 버렸습니다',
+  // 고르기와 보내기
+  'Tell the AI about what you selected': '고른 것을 AI 에게 알리기',
+  'What should change here?': '여기서 무엇을 바꿀까요?',
+  'Your words to the AI': 'AI 에게 하는 말',
+  'Send': '보내기',
+  'Clear the selection (Esc)': '고른 것 풀기 (Esc)',
+  'Clear the selection': '고른 것 풀기',
+  '{n} selected': '{n}개 고름',
+  'Block': '블록',
+  'Heading': '제목',
+  'Paragraph': '문단',
+  'Formula': '수식',
+  'Table': '표',
+  'Chart': '차트',
+  'Picture': '그림',
+  'Divider': '나눔 줄',
+  'Text "{text}"': '글 "{text}"',
+  'Formula part "{text}"': '수식 부분 "{text}"',
+  'Cell: row {row}, {column}': '칸: {row}행, {column}',
+  'Column {column}': '{column} 열',
+  'Correction {n}': '첨삭 {n}',
+  'Write what you want the AI to do': 'AI 가 할 일을 적으세요',
+  'Sent to the AI ({id})': 'AI 에게 보냈습니다 ({id})',
+  'Could not send the selection': '고른 것을 보내지 못했습니다',
+  'LaTeX of the formula. Drag over part of it to select that part.': '수식의 LaTeX 원문입니다. 일부를 끌어 고르면 그 부분을 고릅니다.',
+  '{n} places did not fit and were left out. The AI is told.': '{n}곳은 들어가지 않아 뺐습니다. AI 에게 알렸습니다.',
+  // 저장
+  'This version of AIC cannot save files made by a screen. Update AIC': '이 AIC 버전은 화면이 만든 파일을 저장하지 못합니다. AIC 를 업데이트하세요',
+  'Files can be saved while this screen is open for your work': '이 화면이 작업 화면으로 열려 있을 때 저장할 수 있습니다',
+  'Wait until the file being made is done': '만들고 있는 파일이 끝날 때까지 기다리세요',
+  'HTML page (.html), opens on its own': 'HTML 페이지 (.html), 혼자 열립니다',
+  'PNG picture (.png)': 'PNG 그림 (.png)',
+  'Include corrections': '첨삭 넣기',
+  'Saved before ({n})': '앞서 저장한 파일 ({n})',
+  'Save {name} to the work folder again': '{name} 을 작업 폴더에 다시 저장',
+  'Making the HTML page': 'HTML 페이지를 만드는 중',
+  'Making the picture': '그림을 만드는 중',
+  'Saving the file': '파일을 저장하는 중',
+  'Could not add the file to the work': '파일을 작업에 넣지 못했습니다',
+  'Could not save the file': '파일을 저장하지 못했습니다',
+  'Saved {name} to the work folder: {path}': '{name} 을 작업 폴더에 저장했습니다: {path}',
+  'Downloaded {name}': '{name} 을 내려받았습니다',
+  'The note is too long for one picture. Save it as an HTML page.': '노트가 길어서 그림 하나에 담지 못합니다. HTML 페이지로 저장하세요.',
+  'Could not make the picture': '그림을 만들지 못했습니다',
+  'The change was not saved': '변경이 저장되지 않았습니다',
+  'Link to {href}. Links do not open on this screen.': '{href} 로 가는 링크입니다. 이 화면에서는 링크를 열지 않습니다.',
+  // 도움말
+  'Read, select, then tell the AI': '읽고, 고르고, AI 에게 말하기',
+  'The AI writes this note and corrects it. You do not edit it yourself: you accept or dismiss each correction, and you tell the AI what to change.': 'AI 가 이 노트를 쓰고 첨삭합니다. 직접 고치지는 않습니다. 첨삭마다 받아들이거나 버리고, 바꿀 것을 AI 에게 말합니다.',
+  'Click a paragraph, heading, formula, table, chart or picture to select it.': '문단, 제목, 수식, 표, 차트, 그림을 누르면 고릅니다.',
+  'Drag over a few words to select just those words.': '몇 낱말을 끌면 그 낱말만 고릅니다.',
+  'Click a formula, then drag over part of its LaTeX shown under it to select that part.': '수식을 누른 뒤 아래에 보이는 LaTeX 원문의 일부를 끌면 그 부분을 고릅니다.',
+  'Click a table cell; click it again for its row. Click a row number or a column name for the whole row or column.': '표의 칸을 누릅니다. 한 번 더 누르면 그 행을 고릅니다. 행 번호나 열 이름을 누르면 행이나 열 전체를 고릅니다.',
+  'Click a bar, point or slice of a chart to select that value.': '차트의 막대, 점, 조각을 누르면 그 값을 고릅니다.',
+  'Ctrl-click (Cmd-click on a Mac) adds or removes, and Shift-click selects the blocks in between.': 'Ctrl(맥은 Cmd)을 누른 채 누르면 더하거나 빼고, Shift 를 누른 채 누르면 사이의 블록을 고릅니다.',
+  'Use the pen to draw on the note and show the AI what you mean.': '펜으로 노트 위에 그려서 AI 에게 뜻을 보일 수 있습니다.',
+  'Write what should change in the box next to the selection and press Enter or Send. Esc clears the selection.': '고른 곳 옆 칸에 바꿀 것을 적고 Enter 나 보내기를 누릅니다. Esc 는 고른 것을 풉니다.',
+  'Corrections': '첨삭',
+  'The AI marks corrections in color on the note and as numbered cards in the margin. Accept applies a replace, insert or delete to the note; Dismiss closes it. A correction that lost its place can only be dismissed.': 'AI 의 첨삭은 노트 위에 색으로, 여백에 번호가 붙은 카드로 보입니다. 받아들이면 바꾸기, 넣기, 지우기가 노트에 들어가고, 버리면 닫힙니다. 가리키던 곳을 찾지 못하는 첨삭은 버리기만 할 수 있습니다.',
+  'Save the note as an HTML page that opens on its own (it also fits in another page) or as a PNG picture, with or without the corrections.': '노트를 혼자 열리는 HTML 페이지(다른 페이지 안에도 넣을 수 있습니다)나 PNG 그림으로, 첨삭을 넣거나 빼고 저장합니다.',
+};
+
+/** 화면 글. 영어 원문을 열쇠로 한국어 사전에서 찾고, {이름} 을 vars 로 채운다. 사전에 없는 글은 원문을 쓰고 한 번만 알린다. */
+const warned = new Set();
+function t(text, vars) {
+  let out = text;
+  if (lang === 'ko') {
+    if (Object.prototype.hasOwnProperty.call(KO, text)) out = KO[text];
+    else if (!warned.has(text)) {
+      warned.add(text);
+      console.warn(`No Korean text for: ${text}`);
+    }
+  }
+  return vars ? out.replace(/\{(\w+)\}/g, (m, k) => (Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : m)) : out;
+}
+// ---- 화면의 언어 끝 ----
+
+/** 화면의 언어를 정한다. 'ko' 가 아니면 영어다. */
+function setLang(value) {
+  lang = value === 'ko' ? 'ko' : 'en';
+}
+const getLang = () => lang;
+
+export { KO, t, setLang, getLang };

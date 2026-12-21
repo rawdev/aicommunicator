@@ -10,6 +10,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { artifactSections, type ArtifactListItem, type ArtifactSectionsRead, type Cause, type RevisionId } from '@aic/protocol';
 import { AI_ID, Auth, Engine, Generations, HUMAN_ID, openStorage, Reads, Switches, type InstanceContent, type Storage } from '../../packages/core/src/index.ts';
 import { GUIDE } from '../../packages/core/src/mcp/mcp.ts';
+import { TOOL_GUIDE } from '../../packages/core/src/mcp/tool-guide.ts';
 import { startCoreServer, type CoreServer } from '../../packages/core/src/host/server.ts';
 import { fixture } from '../fixtures/fixture-plugin.ts';
 import { runner, story } from '../conformance/helpers.ts';
@@ -107,11 +108,14 @@ test('MCP: apply_operation 의 artifact 칸과 설명(안내문의 결과물 단
     const apply = (await client.listTools()).tools.find((x) => x.name === 'apply_operation')!;
     const artifactSchema = (apply.inputSchema.properties as Record<string, { description?: string; properties?: Record<string, { description?: string }>; additionalProperties?: unknown }>).artifact;
     assert.ok(artifactSchema, 'artifact 칸이 있다');
-    assert.match(artifactSchema.properties!.keys.description!, /keys are the section keys produced by prepareGeneration of the plugin that made the output \(scene ids, for a story\)/);
+    // 칸의 설명은 짧고, 온전한 규칙은 read_tool_guide 의 apply_operation 절에 있다(rawdev 2026-12-19)
+    assert.match(TOOL_GUIDE.apply_operation, /keys are the section keys produced by prepareGeneration of the plugin that made the output \(scene ids, for a story\)/);
     assert.match(artifactSchema.description!, /usesArtifact/);
     assert.equal(artifactSchema.additionalProperties, false, '모르는 칸은 받지 않는다');
-    // 안내문의 결과물 단락은 칸의 설명으로 옮겼다(draft_guide_split.md 2.3절 Outputs 4번). 그 칸을 쓸 때만 필요하기 때문이다
-    assert.match(artifactSchema.description!, /when you and the person decided to use it as the basis for further writing; an output is not decided until it is brought in/);
+    // 안내문의 결과물 단락은 칸의 설명으로 옮겼다(draft_guide_split.md 2.3절 Outputs 4번). 그 칸을 쓸 때만 필요하기 때문이다. 칸에는 사람과 정했을 때만이라는
+    // 말이 남고, 온전한 글은 도구의 절에 있다
+    assert.match(artifactSchema.description!, /only when decided with the person/);
+    assert.match(TOOL_GUIDE.apply_operation, /when you and the person decided to use it as the basis for further writing; an output is not decided until it is brought in/);
     assert.ok(!GUIDE.includes('bring it in by attaching artifact') && !client.getInstructions()?.includes('bring it in by attaching artifact'));
 
     const described = await call(client, 'describe_document', { document: t.doc });

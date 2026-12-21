@@ -15,6 +15,7 @@ import { fileName } from '../src/rig.js';
 import { call } from './host.js';
 import { byId, el, toast } from './dom.js';
 import { makeMovie } from './movie.js';
+import { linkedFiles } from './linked-glb.js';
 import { motionOf } from './time.js';
 
 /** PNG 의 긴 변(픽셀). */
@@ -22,7 +23,9 @@ const PNG_SIZE = 1920;
 const watched = (state) => (state.watch?.shot ? state.ix.shots.get(state.watch.shot) : null) ?? null;
 const nameOf = (ix, id) => (ix.characters.get(id) ?? ix.props.get(id) ?? ix.clips.get(id))?.name || id;
 const noCuts = (state) => (state.shots.length ? '' : 'There are no cuts yet');
-const noMovie = (state) => (!state.config ? 'This browser cannot make H.264 video. Open the screen in Chrome or Edge' : noCuts(state));
+const missingGlb = ({ ix }) => linkedFiles(ix.props.values()).find((file) => !ix.linkedGlb?.has(file));
+const linkedIssue = (state) => { const file = missingGlb(state); return file ? `Could not read the linked GLB ${file}. Restore it before exporting.` : ''; };
+const noMovie = (state) => (!state.config ? 'This browser cannot make H.264 video. Open the screen in Chrome or Edge' : noCuts(state) || linkedIssue(state));
 const noPicture = (state) => (state.onlyWords ? 'This cut has only words so far' : '');
 /** 점을 읽지 못한 모양은 화면에 상자로 그린다. 그 상자가 파일에 들어가면 안 된다. */
 const rough = ({ ix }) => (ix.rough.size ? `Some shapes could not be read yet: ${[...ix.rough].map((id) => ix.models.get(id).name || id).join(', ')}. Reload the screen and try again` : '');
@@ -46,9 +49,10 @@ export const EXPORTS = [
     make: (state, report) => { const s = watched(state); return movie(state, report, [s], `Cut ${state.numberOf(s.id)} ${s.name}`, { shots: [s.id] }); },
   },
   {
-    id: 'html', label: () => 'HTML page, all cuts to play and turn', why: (state) => rough(state) || noCuts(state),
+    id: 'html', label: () => 'HTML page, all cuts to play and turn', why: (state) => rough(state) || noCuts(state) || linkedIssue(state),
     make: (state) => {
-      const { html, boxes } = storyHtml({ body: state.body, ix: state.ix }, state.base, Math.min(LARGEST_PAGE, state.maxBytes));
+      const glb = Object.fromEntries([...(state.ix.linkedGlb ?? [])].map(([file, asset]) => [file, asset.data]));
+      const { html, boxes } = storyHtml({ body: state.body, ix: state.ix }, state.base, Math.min(LARGEST_PAGE, state.maxBytes), {}, glb);
       return { bytes: new Blob([html], { type: 'text/html' }), name: fileName('Storyboard', 'html'), format: 'html', notes: boxes.length ? [`Some shapes are plain boxes in this file, because it would be too large: ${boxes.map((m) => m.name || m.id).join(', ')}`] : [] };
     },
   },

@@ -97,9 +97,10 @@
   /* 옮기기(032 10.1절). 지금 편집 인스턴스(#editing)는 읽어 주는 프로그램에만 남기고 눈으로는 왼쪽 화면 목록에서 본다 */
   /* 쓰이지 않게 된 큰 파일의 띠(#fileBand)도 같은 모양이다. 원본을 지울지 남길지 묻는다. 작업 폴더의 띠(#folderBand)는 폴더의 파일이 기록과 어긋났거나 폴더가 정해지지 않았을 때 보인다 */
   /* 띠는 알림이라 노란색을 그대로 둔다. 메모는 녹색이 되어(rawdev 2026-12-08) 띠의 색은 --band 로 따로 둔다 */
-  #band, #fileBand, #folderBand { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 16px; background: var(--band); color: var(--band-text); border-bottom: 1px solid var(--band-line); }
-  #band .text, #fileBand .text, #folderBand .text { flex: 1; min-width: 200px; overflow-wrap: anywhere; }
-  #fileBand .btn, #folderBand .btn { border-color: var(--band-line); }
+  /* 주 화면과 연결된 파일의 띠(#syncBand, draft_file_sync.md 6절 3번)도 같은 모양이다. 연결된 화면에서만 보인다 */
+  #band, #fileBand, #folderBand, #syncBand { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 16px; background: var(--band); color: var(--band-text); border-bottom: 1px solid var(--band-line); }
+  #band .text, #fileBand .text, #folderBand .text, #syncBand .text { flex: 1; min-width: 200px; overflow-wrap: anywhere; }
+  #fileBand .btn, #folderBand .btn, #syncBand .btn { border-color: var(--band-line); }
   #folderBand { border-left: 4px solid var(--warn); }
   #dialog .folder-form input.folder-input { width: 100%; box-sizing: border-box; margin: 4px 0 8px; font: inherit; padding: 4px 6px; }
   /* 경로 입력 칸과 [찾아보기](work-folder.md 12절 30번). 버튼이 없는 코어에서는 입력 칸이 줄을 다 쓴다 */
@@ -346,8 +347,8 @@
 
   /* 왼쪽의 이 작업의 화면 목록(032 27절). 줄마다 이름(누르면 옮기기 제안), [보기](032 21절), [이름](24절). 숨길 수 있다 */
   #switchMenuWrap { width: var(--switch-w, 240px); max-width: min(480px, 50vw); flex: none; overflow: auto; background: var(--panel); border-right: 1px solid var(--line); padding: 8px 8px 10px; display: flex; flex-direction: column; gap: 6px; }
-  #switchMenuWrap .ip-head { display: flex; align-items: center; gap: 6px; }
-  #switchMenuWrap h2 { flex: 1; margin: 0; font-size: 13px; color: var(--muted); font-weight: 600; }
+  #switchMenuWrap .ip-head { display: flex; align-items: center; gap: 2px; }
+  #switchMenuWrap h2 { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0; font-size: 13px; color: var(--muted); font-weight: 600; }
   #switchMenuWrap .ip-note { margin: 4px 2px 0; font-size: 12px; color: var(--muted); }
   /* 숨기면 칸을 모두 비운다. 위쪽 줄의 버튼으로 다시 보인다(rawdev 2026-11-24) */
   #switchMenuWrap.collapsed, #side.closed { display: none; }
@@ -384,6 +385,8 @@
   /* 지운 화면(032 41.5절). 목록 아래의 접힌 칸이고, 지운 화면이 없으면 칸이 없다. 줄마다 아이콘, 이름, 플러그인 종류, [보기], [되살리기] */
   #removedScreens { border-top: 1px solid var(--line); padding-top: 6px; }
   #removedScreens summary { cursor: pointer; color: var(--muted); font-size: 13px; font-weight: 600; padding: 2px 4px; }
+  /* 머리의 [모두 빼기] 와 줄의 [목록에서 빼기](instances-and-switching.md 9절). 목록에서만 빼고 되살리지 않는다 */
+  #removedHead .view-btn { background: transparent; color: inherit; border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; font-size: 12px; font-weight: 400; cursor: pointer; margin-left: 6px; }
   #removedList { margin-top: 4px; }
   .removed-row { padding: 4px 6px; }
   .removed-row .text { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
@@ -423,6 +426,17 @@
   #pickBar .view-btn { width: auto; flex: none; background: transparent; color: inherit; border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; font-size: 12px; cursor: pointer; }
   #pickBar .view-btn:disabled { opacity: .45; cursor: default; }
   #pickBar .group-menu { margin-left: 0; }
+  /* [화면 추가](rawdev 2026-12-19). 설치한 플러그인의 목록이 버튼 아래에 열리고, 고르면 빈 화면을 더해 그 화면으로 옮긴다 */
+  #screenAddWrap { position: relative; }
+  #screenAddMenu { position: absolute; left: 0; right: 0; top: 0; z-index: 5; max-height: 320px; overflow: auto; display: flex; flex-direction: column; gap: 2px; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 14px rgba(0, 0, 0, .16); }
+  #screenAddMenu[hidden] { display: none; }
+  #screenAddMenu button { display: flex; align-items: flex-start; gap: 6px; width: 100%; background: transparent; border: 0; border-radius: 4px; padding: 4px 6px; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  #screenAddMenu button:hover, #screenAddMenu button:focus-visible { background: var(--bg); }
+  #screenAddMenu .kind-icon { width: 20px; height: 20px; border-radius: 5px; flex: none; }
+  #screenAddMenu .kind-icon.letter { font-size: 10px; border-radius: 50%; }
+  #screenAddMenu .text { display: flex; flex-direction: column; min-width: 0; }
+  #screenAddMenu .about { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  #screenAddMenu .note { margin: 2px 4px; color: var(--muted); font-size: 12px; }
   /* 보관 작업으로 옮긴 화면(032 43.1절). 목록 아래의 접힌 칸이고 줄마다 보관 작업과 그 작업에서의 id 가 보인다 */
   #movedScreens { border-top: 1px solid var(--line); padding-top: 6px; }
   #movedScreens summary { cursor: pointer; color: var(--muted); font-size: 13px; font-weight: 600; padding: 2px 4px; }
@@ -720,6 +734,7 @@
 <div id="band" role="region" aria-label="옮기기 제안" hidden></div>
 <div id="fileBand" role="region" aria-label="쓰지 않게 된 파일" hidden></div>
 <div id="folderBand" role="region" aria-label="작업 폴더" hidden></div>
+<div id="syncBand" role="region" aria-label="연결된 파일" hidden></div>
 <div id="waitBox" role="region" aria-label="AI 를 기다리는 동안" data-wait-box hidden></div>
 <div id="tipLine" role="note" aria-label="팁" hidden>
   <span class="tip-mark" aria-hidden="true">팁</span>
@@ -738,6 +753,9 @@
   <aside id="switchMenuWrap" aria-label="이 작업의 화면" hidden>
     <div class="ip-head">
       <h2 id="instanceHeading">이 작업의 화면</h2>
+      <button type="button" class="icon-btn" id="screenAdd" aria-haspopup="menu" aria-expanded="false" aria-label="화면 추가" title="설치한 플러그인의 빈 화면을 이 작업에 더합니다">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12v9H2z"/><path d="M8 5.5v4M6 7.5h4"/></svg>
+      </button>
       <button type="button" class="icon-btn" id="groupAdd" aria-label="새 그룹" title="새 그룹">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h4l1.5 1.5H14v7H2z"/><path d="M8 7.5v3.5M6.25 9.25h3.5"/></svg>
       </button>
@@ -748,6 +766,7 @@
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg>
       </button>
     </div>
+    <div id="screenAddWrap"><div id="screenAddMenu" role="menu" aria-label="더할 화면의 플러그인" hidden></div></div>
     <div id="switchMenu" class="instance-list" role="menu" aria-labelledby="instanceHeading"></div>
     <div id="pickBar" role="toolbar" aria-label="고른 화면" hidden></div>
     <details id="removedScreens" hidden><summary id="removedHead"></summary><div id="removedList" class="instance-list"></div></details>

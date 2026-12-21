@@ -356,6 +356,9 @@ try {
     // 창을 연 뒤 목록을 다시 읽어 다시 그리는 사이에 누르면 누름이 사라진다. 다 그린 뒤에 누른다
     await sleep(500);
     await hostClick(`#homeDialog [data-work-export="${doc1}"]`);
+    // 내보낼 종류를 묻는 창(draft_work_handoff.md 3절). 기본인 [다른 사람에게 사본 건네기] 로 계속한다
+    await waitFor(() => visible('#dialogOk'), '내보낼 종류를 묻는 창');
+    await hostClick('#dialogOk');
     await waitFor(() => hostEval('window.__pick.length === 1'), '저장할 곳을 묻는 창');
     const asked = await hostEval('window.__pick[0]');
     assert.match(asked.suggestedName, new RegExp(`^aic-${name1}-\\d{8}\\.zip$`));
@@ -372,6 +375,8 @@ try {
     // 앞 단계와 같다. 창을 연 뒤 목록을 다시 그리는 사이에 누르면 누름이 사라진다(컴퓨터가 바쁠 때 드물게). 다 그린 뒤에 누른다
     await sleep(500);
     await hostClick(`#homeDialog [data-work-export="${doc1}"]`);
+    await waitFor(() => visible('#dialogOk'), '내보낼 종류를 묻는 창');
+    await hostClick('#dialogOk');
     exported = await waitFor(() => {
       const f = fs.readdirSync(downloads).find((x) => x.endsWith('.zip'));
       return f ? path.join(downloads, f) : null;

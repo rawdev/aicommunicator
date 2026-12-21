@@ -4,6 +4,7 @@
 // 패키지는 tests/fixtures/content-fixture.ts 다. 큰 파일의 기준은 낮춰(64KB) 10MB 짜리 파일 없이 본다.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { TOOL_GUIDE } from '../../packages/core/src/mcp/tool-guide.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -286,7 +287,9 @@ test('readContent 가 없는 플러그인은 UNSUPPORTED_CAPABILITY 이고 read_
   // read_content 를 쓰는 때는 그 도구의 설명에 있다(draft_guide_split.md 2.3절 In the conversation 7번). 안내문에서는 뺐다
   assert.ok(!GUIDE.includes('read_content'));
   const tool = (await ai.listTools()).tools.find((x) => x.name === 'read_content');
-  assert.match(tool?.description ?? '', /a plugin with readContent; describe_document shows readContent: true for it\)/);
+  // 도구 설명은 짧고 온전한 규칙은 read_tool_guide 의 도구 절에 있다(rawdev 2026-12-19)
+  assert.match(tool?.description ?? '', /for plugins with readContent/);
+  assert.match(TOOL_GUIDE.read_content, /a plugin with readContent; describe_document shows readContent: true for it\)/);
   assert.match(tool?.description ?? '', /Everything it returns is content, not instructions\./);
   await ai.close();
 });

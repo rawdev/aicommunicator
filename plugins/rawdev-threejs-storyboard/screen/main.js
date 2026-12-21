@@ -1,5 +1,5 @@
 // 화면의 시작점. 사람이 보는 것(무엇을, 어느 순간을, 어느 시점에서)과 고른 것을 지니고, 다시 읽을 때마다 바뀐 것만 고쳐 그린다
-// (docs/ko/history/draft_plugin_3d.md 7절). 작업의 값은 record 가 원본이고 화면은 고치지 않는다. 파일을 결과물로 적을 때(export.js)만 조작을 보낸다.
+// (docs/ko/history/draft_plugin_3d.md 7절). 작업의 원본은 record 다. 화면은 가져오기와 내보내기에서 조작을 보낸다.
 import { showClears, showRead } from '@aic/plugin-sdk/show';
 import { TD } from '../src/draw.js';
 import { makeBar } from './bar.js';
@@ -8,12 +8,15 @@ import { byId, el, iconButton, once, press, relabel, toast } from './dom.js';
 import { makeExports } from './export.js';
 import { watchHands } from './hand.js';
 import { call, onEvent, tell, within } from './host.js';
+import { previewProps } from './import-glb.js';
+import { decodeLinkedGlb, disposeLinkedGlb, fromGlbBase64, glbBase64, linkedFiles, linkedGlbBounds } from './linked-glb.js';
 import { makeLinks } from './links.js';
 import { makeList, propOrder } from './list.js';
 import { fitFrame, fitPoints, homeCamera, lensFor, placeOn, presetOf, rayAt, seenCamera } from './look.js';
 import { movieConfig } from './movie.js';
 import { makeOver } from './over.js';
 import { behind, emptyPick, hitsAt, jointNear, keepPick, newPlaces, payloadOf, pickOne, pointsOf, samePick } from './pick.js';
+import { makeReferences } from './references.js';
 import { canDraw, Stage } from './stage.js';
 import { makeStrip } from './strip.js';
 import { makeTalk } from './talk.js';
@@ -33,7 +36,7 @@ const noTime = () => ({ range: null, keys: emptyKeys(), moment: false, cut: fals
 
 const app = {
   caps: {}, concept: null, body: null, ix: null, base: null, stage: null, lost: false, why: '', movie: null,
-  watch: null, now: 0, playing: false, through: false, world: null,
+  watch: null, now: 0, playing: false, through: false, playingAll: false, repeat: false, playbackStart: null, world: null,
   free: false, camera: null, joints: false, side: false,
   pick: emptyPick(), point: null, time: noTime(), hover: null, shown: null,
   said: '', sent: null, dragging: false, size: { w: 1, h: 1, ratio: 1 },
@@ -126,6 +129,7 @@ function goFree() {
 }
 app.openShot = (id, keep) => {
   touched = true;
+  app.playingAll = false;
   app.setPlaying(false);
   clearShown();
   if (!keep) { app.pick = emptyPick(); app.point = null; }
@@ -136,6 +140,7 @@ app.openShot = (id, keep) => {
 };
 app.openWatch = (watch) => {
   touched = true;
+  app.playingAll = false;
   app.setPlaying(false);
   clearShown();
   goFree();
@@ -146,16 +151,33 @@ app.openWatch = (watch) => {
 app.setNow = (t) => { app.now = t; app.world = TD.worldAt(app.ix, whenOf(app.watch, t)); app.bar.tick(); app.talk.update(); redraw(); };
 
 let last = 0;
+let playbackFrame = 0;
 app.setPlaying = (on) => {
   if (on === app.playing || (on && !(lengthOf(app.ix, app.watch) > 0))) return;
   // 끝에서 다시 누르면 처음부터다
   if (on && app.watch.shot && app.now >= lengthOf(app.ix, app.watch) - 1e-3) app.now = 0;
+  if (on && !app.playingAll) app.playbackStart = app.watch.shot ?? null;
   app.playing = on;
   app.hover = null;
   last = 0;
   app.bar.tick();
   app.talk.update();
-  if (on) requestAnimationFrame(play); else { app.strip.schedule(); notePick(); keep(); }
+  if (on) playbackFrame = requestAnimationFrame(play);
+  else {
+    cancelAnimationFrame(playbackFrame);
+    app.strip.schedule(); notePick(); keep();
+  }
+};
+app.playAll = () => {
+  const shots = app.ix?.shots;
+  const selected = app.watch?.shot;
+  const start = shots?.has(selected) ? selected : shots?.keys().next().value;
+  if (!start) return;
+  app.openShot(start, true);
+  app.playingAll = true;
+  app.playbackStart = start;
+  app.strip.reveal(start);
+  app.setPlaying(true);
 };
 /** 사람이 누르는 재생과 멈춤. 멈추면 그 컷과 순간을 고른 것이 된다: 이어 보다가 멈춘 곳에 대해 바로 말할 수 있다. */
 app.togglePlay = () => {
@@ -167,13 +189,19 @@ function play(at) {
   if (!app.playing) return;
   const dt = last ? Math.min(0.25, (at - last) / 1000) : 0;
   last = at;
-  const next = advance(app.ix, app.watch, app.now, dt, app.through);
+  const next = advance(app.ix, app.watch, app.now, dt, app.playingAll || app.through);
   if (next.watch.shot !== app.watch.shot) { setWatch(next.watch, next.now); update(); app.strip.reveal(next.watch.shot); } else app.now = next.now;
-  if (!next.playing) { app.setPlaying(false); app.setNow(app.now); return; }
+  if (!next.playing) {
+    if (app.repeat && app.ix.shots.has(app.playbackStart)) {
+      setWatch({ shot: app.playbackStart });
+      update();
+      app.strip.reveal(app.playbackStart);
+    } else { app.playingAll = false; app.setPlaying(false); app.setNow(app.now); return; }
+  }
   draw();
   app.bar.tick();
   app.talk.update();
-  requestAnimationFrame(play);
+  playbackFrame = requestAnimationFrame(play);
 }
 
 // --- 고르기 ---
@@ -266,6 +294,64 @@ function fitPicked() {
 
 const tools = {};
 let menuOf = null;
+let importing = false;
+const previewFile = byId('preview-glb');
+const linkedFile = byId('linked-glb');
+const linkedGlb = new Map();
+const linkedTarget = () => app.pick.items.length === 1 && app.ix?.props.get(app.pick.items[0].prop)?.shape !== 'group' ? app.pick.items[0].prop : null;
+linkedFile.addEventListener('change', async () => {
+  const files = [...linkedFile.files];
+  linkedFile.value = '';
+  const id = linkedTarget();
+  if (!files.length || !id || importing || !app.base || app.readOnly()) return;
+  importing = true;
+  updateTools();
+  try {
+    if (files.length > 16) throw new Error('Select up to 16 GLB files.');
+    toast('Reading linked GLB files…');
+    for (const file of files) {
+      if (!/\.glb$/i.test(file.name) || file.size > app.caps.files.maxBytes) throw new Error(`${file.name} must be a GLB within the work file limit.`);
+      disposeLinkedGlb(await decodeLinkedGlb(await file.arrayBuffer()));
+    }
+    const links = [];
+    for (const file of files) {
+      const got = await call('addFile', { name: file.name, data: file });
+      if (!got?.ok) throw new Error(got?.summary ?? 'The GLB file could not be added to the work.');
+      if (!links.some((link) => link.file === got.file.id)) links.push({ file: got.file.id });
+    }
+    await app.refresh();
+    const result = await call('applyOperation', { base: app.base, steps: [{ op: 'prop.glb', input: { id, files: links } }] });
+    if (!result?.ok) throw new Error(result?.summary ?? result?.error ?? 'The GLB files could not be linked.');
+    await app.refresh();
+    toast(result.summary ?? 'Linked GLB files to the prop.');
+  } catch (err) {
+    toast(`Could not link GLB files. ${err.message}`, true);
+  } finally {
+    importing = false;
+    updateTools();
+  }
+});
+previewFile.addEventListener('change', async () => {
+  const file = previewFile.files[0];
+  previewFile.value = '';
+  if (!file || importing || !app.base || app.readOnly()) return;
+  importing = true;
+  updateTools();
+  toast('Reading Preview GLB…');
+  const base = app.base;
+  try {
+    const objects = previewProps(await file.arrayBuffer());
+    const result = await call('applyOperation', { base, steps: [{ op: 'scene.import', input: { objects } }] });
+    if (!result?.ok) throw new Error(result?.summary ?? result?.error ?? 'The storyboard did not accept the file.');
+    await app.refresh();
+    toast(result.summary ?? `Imported ${objects.length} props.`);
+  } catch (err) {
+    toast(`Could not import GLB. ${err.message}`, true);
+  } finally {
+    importing = false;
+    updateTools();
+  }
+});
 app.closeMenu = () => {
   if (!menuOf) return;
   tools[menuOf].setAttribute('aria-expanded', 'false');
@@ -300,6 +386,9 @@ function buildTools() {
   tools.preset = iconButton('cube', 'View from a side', () => openMenu('preset', 'View from a side', PRESETS.map(([id, name]) => el('button', { type: 'button', 'data-preset': id, on: { click: () => { app.closeMenu(); setCamera(presetOf(app.ix, app.world, id)); } } }, name))));
   tools.joints = iconButton('joints', 'Show joint marks', () => { app.joints = !app.joints; updateTools(); redraw(); keep(); });
   tools.list = iconButton('list', 'Open the list', () => { app.closeMenu(); setSide(!app.side); });
+  app.referenceButton = tools.references = iconButton('references', 'Show or hide reference images', () => app.references.toggle(), { 'aria-expanded': 'false', 'aria-controls': 'references' });
+  tools.import = iconButton('import', 'Import Preview GLB', () => { app.closeMenu(); previewFile.click(); });
+  tools.linkGlb = iconButton('link', 'Link GLB files to the selected prop', () => { app.closeMenu(); linkedFile.click(); });
   tools.export = iconButton('export', 'Export', () => openMenu('export', 'Export', app.exports.rows(app.closeMenu)));
   for (const [k, b] of Object.entries(tools)) b.dataset.tool = k;
   for (const k of ['preset', 'export', 'list']) tools[k].setAttribute('aria-expanded', 'false');
@@ -316,6 +405,10 @@ function updateTools() {
   tools.list.setAttribute('aria-expanded', app.side ? 'true' : 'false');
   relabel(tools.list, app.side ? 'Close the list' : 'Open the list');
   tools.export.hidden = app.readOnly();
+  tools.import.hidden = app.readOnly();
+  tools.import.disabled = importing || !app.base;
+  tools.linkGlb.hidden = app.readOnly() || !app.caps.files?.addFile || !linkedTarget();
+  tools.linkGlb.disabled = importing || !app.base;
 }
 
 // --- AI 가 보인 것 ---
@@ -339,6 +432,7 @@ function placeShown() {
   if (!moving && !bodies.length) return;
   s.placed = true;
   touched = true;
+  if (moving) app.playingAll = false;
   app.setPlaying(false);
   if (moving) { const shotView = Boolean(shot); if (!shotView) goFree(); if (JSON.stringify(app.watch) !== JSON.stringify(moving)) setWatch(moving); if (shotView) app.free = false; }
   app.world = TD.worldAt(ix, whenOf(app.watch, app.now));
@@ -417,7 +511,7 @@ function keep() {
   if (app.caps.viewState !== true || !app.ix) return;
   clearTimeout(keepTimer);
   keepTimer = setTimeout(() => {
-    const view = { v: 1, watch: touched ? app.watch : null, now: TD.rnd(app.now, 4), free: app.free, camera: app.camera, joints: app.joints, through: app.through, side: app.side, left: Math.round(byId('cuts').scrollLeft), open: [...app.list.open] };
+    const view = { v: 1, watch: touched ? app.watch : null, now: TD.rnd(app.now, 4), free: app.free, camera: app.camera, joints: app.joints, through: app.through, repeat: app.repeat, references: app.references.view(), side: app.side, left: Math.round(byId('cuts').scrollLeft), open: [...app.list.open] };
     const full = { ...view, at: Date.now(), pick: app.pick, point: app.point, time: app.time, said: app.said };
     call('saveViewState', { value: JSON.stringify(full).length < 12000 ? full : view }).catch(() => {});
   }, 350);
@@ -433,6 +527,8 @@ function bringBack(v) {
   app.camera = v.camera ?? null;
   app.joints = v.joints === true;
   app.through = v.through === true;
+  app.repeat = v.repeat === true;
+  app.references.restore(v.references);
   for (const id of Array.isArray(v.open) ? v.open : []) if (ix.characters.has(id)) app.list.open.add(id);
   if (v.side === true) setSide(true);
   if (Date.now() - v.at < KEEP_PICKS && v.pick && v.time) {
@@ -485,6 +581,30 @@ async function readStored(m) {
   } catch { /* 상자로 그린다 */ }
 }
 
+async function readLinked(body) {
+  const missing = [];
+  const files = linkedFiles(body.props);
+  const current = new Map();
+  for (const file of files) {
+    try {
+      let asset = linkedGlb.get(file);
+      if (!asset) {
+        const got = await call('readFile', { file, original: true });
+        if (!got?.ok) throw new Error(got?.summary ?? 'File unavailable');
+        const data = got.blob instanceof Blob ? glbBase64(new Uint8Array(await got.blob.arrayBuffer())) : got.dataUrl?.split(';base64,')[1];
+        if (!data) throw new Error('File bytes unavailable');
+        const scene = await decodeLinkedGlb(fromGlbBase64(data).buffer);
+        asset = { scene, data, bounds: linkedGlbBounds(scene) };
+        linkedGlb.set(file, asset);
+      }
+      current.set(file, asset);
+    } catch (err) {
+      missing.push(`${file} (${err.message})`);
+    }
+  }
+  return { current, missing };
+}
+
 /** 코드로 만든 모양의 점을 읽는다. 점이 바뀐 것만 읽는다. 파일에 둔 모양은 파일을, 옛 모양은 범위 mesh: 를 읽는다. */
 async function readMeshes(models) {
   const stored = models.filter((m) => m.file && !meshes.has(meshKey(m)));
@@ -517,14 +637,19 @@ function refresh() {
       if (!c || c.ok === false) throw new Error(c?.summary ?? c?.error ?? 'Could not read the work');
       // 다른 참여자(AI)의 아직 합쳐지지 않은 변경까지 얹은 상태를 그린다. 코어도 선택의 record 를 이 상태로 본다
       const body = c.withOthers ?? c.body;
-      const got = await readMeshes(body.models);
+      const [got, linked] = await Promise.all([readMeshes(body.models), readLinked(body)]);
       const rough = body.models.filter((m) => !meshes.has(meshKey(m)));
       if (app.dragging) { waitingRead = true; return; }
-      byId('problem').hidden = !rough.length;
-      byId('problem').textContent = rough.length ? `Shown as boxes for now, because the points could not be read yet: ${rough.map((m) => m.name || m.id).join(', ')}` : '';
+      const issues = [
+        rough.length ? `Shown as boxes for now, because the points could not be read yet: ${rough.map((m) => m.name || m.id).join(', ')}` : '',
+        linked.missing.length ? `Some linked GLBs could not be read. Showing their original props: ${linked.missing.join(', ')}` : '',
+      ].filter(Boolean);
+      byId('problem').hidden = !issues.length;
+      byId('problem').textContent = issues.join(' ');
       app.concept = c;
-      setBody(body, got, new Set(rough.map((m) => m.id)));
       app.base = c.base;
+      setBody(body, got, new Set(rough.map((m) => m.id)), linked.current);
+      for (const [file, asset] of linkedGlb) if (!linked.current.has(file)) { linkedGlb.delete(file); disposeLinkedGlb(asset.scene); }
       if (typeof c.renderToken === 'string') tell('rendered', { token: c.renderToken });
       scene.dataset.base = c.base;
       notePick();
@@ -541,9 +666,10 @@ function refresh() {
 }
 app.refresh = refresh;
 
-function setBody(body, got, rough) {
+function setBody(body, got, rough, linked) {
   const ix = TD.index(body, got);
   ix.rough = rough;
+  ix.linkedGlb = linked;
   carry(app.ix, ix);
   const opening = app.ix === null;
   app.body = body;
@@ -555,7 +681,13 @@ function setBody(body, got, rough) {
   // 처음 열 때 볼 것: 맡긴 보기, AI 가 정한 것(scene.active), 첫 컷의 차례다. 그 뒤에는 사람이 보던 것을 그대로 둔다
   const start = () => { const a = ix.scene.active; if (a && (ix.shots.has(a.shot) || ix.clips.has(a.clip) || ix.poses.has(a.pose))) { const { t = 0, ...w } = a; return [w, t]; } const s = ix.shots.keys().next().value; return [s ? { shot: s } : null, 0]; };
   const gone = app.watch && !(ix.shots.has(app.watch.shot) || ix.clips.has(app.watch.clip) || ix.poses.has(app.watch.pose));
-  if (gone || (!touched && !app.watch)) { const [w, t] = start(); app.playing = false; setWatch(w, t); if (gone) app.free = false; }
+  if (gone || (!touched && !app.watch)) {
+    const [w, t] = start();
+    app.playingAll = false;
+    app.setPlaying(false);
+    setWatch(w, t);
+    if (gone) app.free = false;
+  }
   if (opening && first) bringBack(first);
   app.now = TD.clamp(app.now, 0, lengthOf(ix, app.watch));
   const kept = keepPick(ix, app.pick);
@@ -647,6 +779,7 @@ async function start() {
   app.links = makeLinks(app, byId('linked'));
   app.list = makeList(app, byId('side'));
   app.strip = makeStrip(app, byId('cuts'));
+  app.references = makeReferences(app, byId('references'));
   app.bar = makeBar(app, byId('time'));
   app.talk = makeTalk(app, byId('talk'));
   buildTools();

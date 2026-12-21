@@ -157,7 +157,7 @@ test('manifest, describe, 계약의 나머지 함수', async () => {
   assert.equal(manifest.id, 'aic.png');
   assert.equal(d.id, manifest.id);
   assert.equal(d.version, manifest.version);
-  assert.equal(manifest.version, '0.3.3');
+  assert.equal(manifest.version, '0.4.0');
   assert.equal(manifest.dataVersion, 1);
   assert.equal(manifest.protocol, '0.1');
   assert.equal(manifest.title, 'PNG Image');
@@ -703,7 +703,7 @@ test('화면 데이터: 6.3절의 칸 그대로, 고른 모양의 data 는 빼�
   ]));
   const body = await screen(w);
   assert.deepEqual(Object.keys(body), ['version', 'canvas', 'images', 'pieces', 'regions', 'samples', 'limits']);
-  assert.equal(body.version, '0.3.3');
+  assert.equal(body.version, '0.4.0');
   assert.deepEqual(body.canvas, { id: 'cv1', width: 40, height: 40, source: null });
   assert.deepEqual(body.images, [{ id: 'im1', name: 'halves.png', width: 40, height: 40, bytes: HALVES_BYTES, mime: 'image/png', file: 'file-1' }], '작업의 파일 그림에는 old 가 없다');
   assert.deepEqual(Object.keys(body.pieces[0]), ['id', 'name', 'image', 'hidden', 'place', 'matrix', 'clip', 'holes', 'adjust', 'from', 'inner', 'box']);
@@ -790,6 +790,45 @@ test('describeSelection: 조각, 곳(저장한 영역, 모양, 저장되지 않�
   assert.equal(ask({ format: F, kind: 'area', box: [0, 0, 1, 1], how: 'brush' }).error, 'INVALID_INPUT');
   assert.equal(ask({ format: F, kind: 'blob' }).error, 'INVALID_INPUT');
   assert.equal(callExtra('describeSelection', [{ records: {} }, { selection: { format: F, kind: 'point', x: 1, y: 1 }, redrawn: null }]).error, 'INVALID_STATE');
+});
+test('describeSelection: marks drawn with the mark pen, alone or with a selection, with the pieces and regions under them', async () => {
+  const { w } = await started();
+  ok(await send(w, [
+    { op: 'piece.lift', input: { where: { rect: [0, 0, 20, 20] }, cut: false, name: '빨강 위' } },
+    { op: 'region.add', input: { where: { rect: [2, 2, 10, 10] }, name: '안쪽' } },
+  ]));
+  const s = await snap(w);
+  const before = JSON.stringify(callExtra('renderOutput', [s, { format: 'svg' }]));
+  const ask = (selection: unknown) => callExtra('describeSelection', [s, { selection, redrawn: null }]);
+  const F = 'aic.png/selection-1';
+  const ring = { n: 1, color: '#e03131', colorName: 'red', width: 2, kind: 'pen', closed: true, points: [[2, 2], [14, 2], [14, 14], [2, 14]], bbox: [2, 2, 12, 12], over: { pieces: ['pc2', 'pc9'], regions: ['rg1'] } };
+  const line = { n: 2, color: '#1971c2', colorName: 'blue', width: 1.5, kind: 'polyline', closed: false, points: [[30, 30], [38, 30]], bbox: [30, 30, 8, 0] };
+  const alone = ask({ format: F, rev: 'h3', kind: 'marks', marks: [ring, line] });
+  assert.match(alone.text, /^Selected at h3\. The person selected nothing in the picture and only drew marks \(canvas 40×40\)\./);
+  assert.match(alone.text, /The person drew 2 marks on the screen to show what they mean, numbered as on the screen\. A mark is the person's explanation, not part of the picture: it is not in the work, not in read_image and not in the saved PNG/);
+  assert.match(alone.text, /- Mark 1: red \(#e03131\), a freehand line closed into a shape, width 2, bounding rectangle x 2~14 y 2~14\(12×12\), points \[\[2,2\],\[14,2\],\[14,14\],\[2,14\]\]/);
+  assert.match(alone.text, /Under mark 1: pieces seen under it on the screen \(top first\): \(pc2\) "빨강 위", \(pc9\) \(now removed\); regions it touches: \(rg1\) "안쪽"\./);
+  assert.match(alone.text, /- Mark 2: blue \(#1971c2\), straight lines, width 1\.5/);
+  assert.match(alone.text, /Under mark 2: visible pieces whose covered area overlaps it \(estimate, top first\): \(pc1\) "halves"\./);
+  assert.match(alone.text, /give where as \{ "rect": \[x, y, w, h\] \} from the bounding rectangle, or as \{ "polygon": points \} from a closed mark/);
+  assert.deepEqual([alone.targets, alone.gone], [['pc2', 'rg1', 'pc1'], ['pc9']]);
+  // with a selection: the selection first, then the marks
+  const both = ask({ format: F, kind: 'pieces', pieces: ['pc1'], labels: ['halves'], marks: [{ ...line, n: 1 }] });
+  assert.match(both.text, /The person clicked 1 piece[\s\S]*The person drew 1 mark on the screen[\s\S]*- Mark 1: blue/);
+  assert.deepEqual(both.targets, ['pc1']);
+  // a long mark is shown by 60 evenly spaced points, first and last kept
+  const long = { ...line, kind: 'pen', points: Array.from({ length: 200 }, (_, i) => [i / 5, 20]), bbox: [0, 20, 39.8, 0] };
+  const many = ask({ format: F, kind: 'marks', marks: [long] });
+  assert.match(many.text, /60 of its 200 points, evenly spaced: \[\[0,20\],/);
+  assert.match(many.text, /\[39\.8,20\]\]/);
+  // wrong marks are refused
+  for (const bad of [[], [{ ...line, color: 'red' }], [{ ...line, points: [] }], [{ ...line, kind: 'spray' }], [{ ...line, over: { pieces: 'pc1' } }], Array.from({ length: 21 }, () => line)]) {
+    assert.equal(ask({ format: F, kind: 'marks', marks: bad }).error, 'INVALID_INPUT', JSON.stringify(bad).slice(0, 80));
+  }
+  assert.equal(ask({ format: F, kind: 'marks' }).error, 'INVALID_INPUT');
+  assert.equal(ask({ format: F, kind: 'point', x: 1, y: 1, marks: [{ ...line, width: 0 }] }).error, 'INVALID_INPUT');
+  // marks are only words for the AI: the picture is the same
+  assert.equal(JSON.stringify(callExtra('renderOutput', [s, { format: 'svg' }])), before);
 });
 
 // --- 출력과 그린 결과의 픽셀(6절) ---

@@ -1,6 +1,6 @@
 // 코어 프로그램의 HTTP 입구. MCP 와 호스트 화면이 같은 auth 와 engine 경로를 지난다(017 5.2절).
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import type { Socket } from 'node:net';
@@ -37,12 +37,13 @@ import { LOCAL_ONLY, LOCAL_ONLY_TEXT, onThisComputer, ParticipantError, Particip
 import { listedParticipant } from '../auth/work-access.ts';
 import { ConceptScreens } from '../concept/concept.ts';
 import { appName } from '../cursor/cursor.ts';
-import { AicError, Engine, type RequestContext } from '../engine/engine.ts';
+import { AicError, Engine, PERSON_ADDS_SCREEN, type RequestContext } from '../engine/engine.ts';
 import { Generations } from '../generation/generation.ts';
 import { ExternalConnections, type ExternalConnectRequest, type ExternalDisconnectRequest } from '../link/external.ts';
 import { Links } from '../link/links.ts';
 import { Relays } from '../link/relay.ts';
 import { WorkFiles } from '../files/files.ts';
+import { FileSync } from '../files/sync.ts';
 import { verifiedStream } from '../files/folder.ts';
 import { dataMediaType } from '../files/merge.ts';
 import { exportSample, Manuals } from '../manual/manual.ts';
@@ -60,6 +61,9 @@ import { FolderListError, listFolders } from '../store/folders.ts';
 import type { PickFolder } from './pick-folder.ts';
 import { CODEX_THREAD, CODEX_THREAD_HEADER, codexThreadOf, newAiConnection, startGuideView, type AiConnection, type SessionHooks } from './start-guide.ts';
 import { StorageUnavailableError } from '../store/routing.ts';
+import { checkHandoff, exportHandoffWork, importHandoff, type HandoffDeps } from './handoff.ts';
+import { BUNDLE_MAX_BYTES } from '../store/bundle.ts';
+import { needSpace, type HandoffStorage } from '../store/handoff.ts';
 import { StorageRequestError, type LoginInput, type StorageCatalog } from '../store/storages.ts';
 import { StoreBusyError, type ParticipantRow } from '../store/store.ts';
 import {
@@ -141,6 +145,11 @@ const CALLBACK_TEXT: Record<Language, { done: string; failed: string }> = {
  */
 export const PERSON_KEY_MCP =
   "This is a person's connection ID. AIC's MCP server is for AI chat apps, which connect with the AI's connection ID through aic bridge. Register the chat app with aic setup <app> (claude-code, claude-desktop, codex or gemini-cli). Do not use the person's connection ID from keys.json or the screen address.";
+
+/** 이어 하기 묶음에 든 저장소 정보 가운데 사람에게 알리는 것(draft_work_handoff.md 5절, 8절 C). 비밀번호와 접속 주소는 처음부터 없다. */
+function handoffStorageView(s: HandoffStorage): { kind: HandoffStorage['kind']; name: string; host?: string; port?: number; database?: string; user?: string } {
+  return s.kind === 'sqlite' ? { kind: s.kind, name: s.name } : { kind: s.kind, name: s.name, host: s.host, port: s.port, database: s.database, user: s.user };
+}
 
 /** 내려받는 파일 이름에 넣을 작업 이름. 파일 이름에 쓰지 못하는 글자를 바꾸고 길이를 줄인다. */
 function fileNamePart(title: string): string {
@@ -286,6 +295,8 @@ export function startCoreServer(opts: {
   const trash = new WorkTrash(engine, reads, log);
   const concepts = new ConceptScreens(engine, reads);
   const workFiles = new WorkFiles(engine, reads);
+  // 화면과 작업 폴더의 파일 맞추기(draft_file_sync.md). 화면의 [맞추기] 와 작업 폴더 창의 연결 칸이 부른다
+  const fileSync = new FileSync(engine, reads);
   // 폴더 고르는 창이 열려 있는가(POST .../folder/pick). 한 번에 하나만 띄운다
   let picking = false;
   const links = opts.links ?? new Links(engine);
@@ -991,6 +1002,145 @@ export function startCoreServer(opts: {
     }
   };
 
+  /** 이어 하기 묶음을 다루는 데 필요한 코어의 것(host/handoff.ts). 작업 폴더가 없는 코어는 묶음을 다루지 않는다. */
+  const handoffDeps = (): HandoffDeps => {
+    const folders = engine.workFolders;
+    if (!folders) throw new AicError('INVALID_STATE', 'This core does not use work folders, so it does not handle bundles for continuing on another computer', 'handoff_no_folders');
+    return {
+      places: starts.places,
+      folders,
+      ...(opts.storages ? { catalog: opts.storages } : {}),
+      afterImport: async (slot, result) => {
+        // 새 참여자는 모든 저장소에 넣고, 이 컴퓨터에 없는 플러그인은 받는다(전체 가져오기와 같다)
+        if (result.participants.added.length) await starts.places.ensureParticipants(result.participants.added as ParticipantRow[]);
+        if (opts.storages) void opts.storages.onOpened(slot).then(() => broadcast('storages', ''), () => undefined);
+      },
+    };
+  };
+  /** 화면이 올린 묶음을 두는 곳(data 폴더 안). 이름은 코어가 정한 표다. */
+  const HANDOFF_UPLOAD = /^[0-9a-f]{32}$/;
+  const uploadDir = () => path.join(handoffDeps().folders.data, 'handoff-uploads');
+  /** 올린 지 6시간이 지난 묶음은 지운다(사람이 확인 단계에서 창을 닫은 것). */
+  const sweepUploads = () => {
+    const dir = uploadDir();
+    for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+      const file = path.join(dir, name);
+      try {
+        if (Date.now() - fs.statSync(file).mtimeMs > 6 * 60 * 60 * 1000) fs.rmSync(file, { force: true });
+      } catch {
+        // 다음에 다시 본다
+      }
+    }
+  };
+  /** 요청이 가리키는 묶음 파일. 화면은 올린 표(token)를, aic import 는 이 컴퓨터의 경로(file)를 준다. */
+  const handoffFile = (b: { token?: unknown; file?: unknown }): string => {
+    if (typeof b.token === 'string') {
+      if (!HANDOFF_UPLOAD.test(b.token)) throw new AicError('INVALID_INPUT', 'The upload token has the wrong shape');
+      const file = path.join(uploadDir(), `${b.token}.zip`);
+      if (!fs.existsSync(file)) throw new AicError('INVALID_STATE', 'The uploaded bundle is gone. Choose the file again', 'handoff_upload_gone');
+      return file;
+    }
+    if (typeof b.file !== 'string' || !path.isAbsolute(b.file)) throw new AicError('INVALID_INPUT', 'Give the bundle as token or as the absolute path of a file on this computer');
+    if (!fs.existsSync(b.file) || !fs.statSync(b.file).isFile()) throw new AicError('INVALID_INPUT', `The file to import does not exist: ${b.file}`, 'file_missing');
+    return b.file;
+  };
+
+  /**
+   * 다른 컴퓨터에서 이어 하기 묶음(draft_work_handoff.md). 사람 키와 이 컴퓨터의 연결로만 받는다(AI 키는 403). 비밀번호는 이 요청에만 쓰고 등록할 때 비밀
+   * 파일에 둔다. 어느 응답에도 비밀번호와 접속 주소를 싣지 않는다.
+   * - POST /api/handoff/upload: 화면이 묶음을 올린다(몸은 파일 그대로). data 폴더 안에 흘려 쓰고 표를 돌려준다. 빈 공간을 먼저 본다.
+   * - POST /api/handoff/check {token|file, folder?, password?}: 확인 단계. 아무것도 바꾸지 않는다.
+   * - POST /api/handoff/import {token|file, folder, password?}: 가져온다. 성공하면 올린 묶음을 지운다(실패하면 다시 할 수 있게 둔다).
+   * - POST /api/handoff/cancel {token}: 올린 묶음을 지운다.
+   */
+  const handleHandoff = async (req: http.IncomingMessage, res: http.ServerResponse, url: URL, participant: ParticipantId) => {
+    if (!localCaller(req, participant)) return localOnly(res);
+    if (await isAi(participant)) return json(res, 403, { error: 'The person continues a work from another computer on the screen or with aic import' });
+    if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+    const deps = handoffDeps();
+    if (url.pathname === '/api/handoff/upload') {
+      sweepUploads();
+      const dir = uploadDir();
+      fs.mkdirSync(dir, { recursive: true });
+      const length = Number(req.headers['content-length'] ?? 0);
+      if (length > BUNDLE_MAX_BYTES) throw new AicError('RESOURCE_LIMIT', 'The bundle is over the limit of one bundle (256GB)', 'upload_too_large', undefined, { limitMb: BUNDLE_MAX_BYTES / 1024 / 1024 });
+      if (length > 0) await needSpace(dir, length, 'Receiving the bundle').catch(rethrowTransfer);
+      const token = randomBytes(16).toString('hex');
+      const file = path.join(dir, `${token}.zip`);
+      try {
+        await saveBody(req, file, BUNDLE_MAX_BYTES, 'The bundle');
+      } catch (e) {
+        fs.rmSync(file, { force: true });
+        throw e;
+      }
+      return json(res, 200, { ok: true, token, bytes: fs.statSync(file).size });
+    }
+    const b = (await body(req)) as { token?: unknown; file?: unknown; folder?: unknown; password?: unknown };
+    const text = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+    if (url.pathname === '/api/handoff/cancel') {
+      if (typeof b.token === 'string' && HANDOFF_UPLOAD.test(b.token)) fs.rmSync(path.join(uploadDir(), `${b.token}.zip`), { force: true });
+      return json(res, 200, { ok: true });
+    }
+    const file = handoffFile(b);
+    const folder = text(b.folder);
+    const password = text(b.password);
+    if (url.pathname === '/api/handoff/check') {
+      return json(res, 200, { ok: true, plan: await checkHandoff(deps, file, { ...(folder ? { folder } : {}), ...(password ? { password } : {}) }).catch(rethrowTransfer) });
+    }
+    if (url.pathname === '/api/handoff/import') {
+      const result = await importHandoff(deps, file, { folder: folder ?? '', ...(password ? { password } : {}) }).catch(rethrowTransfer);
+      if (typeof b.token === 'string') fs.rmSync(file, { force: true });
+      broadcast('storages', '');
+      return json(res, 200, { ok: true, result });
+    }
+    return json(res, 404, { error: 'not found' });
+  };
+
+  /**
+   * 작업을 이어 하기 묶음으로 내보낸다(draft_work_handoff.md 3절). 사람 키와 이 컴퓨터의 연결로만 받는다. out 을 주면(aic export --handoff) 코어가 그 파일에
+   * 바로 쓰고 결과를 JSON 으로 돌려주고, 빼면(화면) data 폴더 안의 임시 파일에 쓴 뒤 그 파일을 보내고 지운다. 넣은 파일 수와 뺀 수, 묶음에 든 DB 의
+   * 호스트와 사용자 이름을 알린다(5절, 8절 C).
+   */
+  const handleHandoffExport = async (req: http.IncomingMessage, res: http.ServerResponse, documentId: string, participant: ParticipantId, out: string | null) => {
+    if (!localCaller(req, participant)) return localOnly(res);
+    if (await isAi(participant)) return json(res, 403, { error: 'The person exports a work on the screen or with aic export' });
+    const deps = handoffDeps();
+    if (out !== null) {
+      if (!path.isAbsolute(out)) throw new AicError('INVALID_INPUT', 'Give the file to write as an absolute path');
+      const r = await exportHandoffWork(deps, documentId, out).catch(rethrowTransfer);
+      return json(res, 200, { ok: true, result: { ...r, storage: handoffStorageView(r.storage) } });
+    }
+    fs.mkdirSync(path.join(deps.folders.data, 'handoff-tmp'), { recursive: true });
+    const dir = fs.mkdtempSync(path.join(deps.folders.data, 'handoff-tmp', 'out-'));
+    const file = path.join(dir, 'handoff.zip');
+    try {
+      const r = await exportHandoffWork(deps, documentId, file).catch(rethrowTransfer);
+      const day = new Date().toISOString().slice(0, 10).replaceAll('-', '');
+      const view = handoffStorageView(r.storage);
+      res.writeHead(200, {
+        'content-type': 'application/zip',
+        'content-length': String(fs.statSync(file).size),
+        'content-disposition': attachmentHeader(`aic-${fileNamePart(r.title)}-handoff-${day}.zip`),
+        'x-aic-title': encodeURIComponent(r.title),
+        'x-aic-handoff-files': String(r.files),
+        'x-aic-handoff-bytes': String(r.fileBytes),
+        'x-aic-handoff-secret': String(r.skipped.secret),
+        'x-aic-handoff-links': String(r.skipped.links),
+        'x-aic-handoff-hidden-folders': String(r.skipped.hiddenFolders),
+        'x-aic-handoff-names': String(r.skipped.names),
+        'x-aic-handoff-folder': r.folder ? '1' : '0',
+        'x-aic-handoff-storage': encodeURIComponent(JSON.stringify(view)),
+        'x-content-type-options': 'nosniff',
+        'cache-control': 'no-store',
+        'content-security-policy': DOWNLOAD_CSP,
+      });
+      await pipeline(fs.createReadStream(file), res);
+      return undefined;
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
   /**
    * 전체 설정의 저장소 화면과 선택창(032 2.4절 6번, 7번). 목록 읽기는 키가 있으면 되고, 더하기와 빼기와 폴더 목록, 데이터베이스 목록은 사람
    * 키로만 받는다. 이 컴퓨터의 폴더와 데이터베이스를 고르는 일이기 때문이다. 접속 주소와 비밀번호는 받기만 하고 어느 응답에도 싣지 않는다.
@@ -1546,6 +1696,14 @@ export function startCoreServer(opts: {
       });
     }
     if (url.pathname === '/api/storages' || url.pathname.startsWith('/api/storages/') || url.pathname === '/api/folders') return handleStorages(req, res, url, participant);
+    if (url.pathname.startsWith('/api/handoff/')) return handleHandoff(req, res, url, participant);
+    // aic export <작업 id> --handoff --out <파일>. 코어가 그 파일에 바로 쓴다
+    const ho = /^\/api\/documents\/([^/]+)\/handoff$/.exec(url.pathname);
+    if (ho) {
+      if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+      const hb = (await body(req)) as { out?: unknown };
+      return handleHandoffExport(req, res, decodeURIComponent(ho[1]), participant, typeof hb.out === 'string' ? hb.out : '');
+    }
     if (url.pathname === '/api/starts' || url.pathname.startsWith('/api/starts/')) return handleStarts(req, res, url, participant);
     if (url.pathname === '/api/events' && req.method === 'GET') return handleGlobalEvents(req, res, participant);
     if (url.pathname === '/api/home' && req.method === 'GET') return json(res, 200, await readHome(participant, localCaller(req, participant)));
@@ -1732,6 +1890,8 @@ export function startCoreServer(opts: {
     if (we) {
       if (req.method !== 'GET') return json(res, 405, { error: 'GET' });
       if (await isAi(participant)) return json(res, 403, { error: 'The person exports a work on the screen or with aic export' });
+      // 다른 컴퓨터에서 이어 하기 묶음(draft_work_handoff.md 3절, 화면의 작업 내보내기 창에서 고름)
+      if (url.searchParams.get('handoff') === '1') return handleHandoffExport(req, res, decodeURIComponent(we[1]), participant, null);
       return handleWorkExport(
         res,
         decodeURIComponent(we[1]),
@@ -1842,6 +2002,33 @@ export function startCoreServer(opts: {
       if (b.kind === 'copy' && b.action === 'leave') return json(res, 200, { ok: true, ...(await concepts.leaveCopy(fctx, id)) });
       throw new AicError('INVALID_INPUT', 'kind is file, output or copy, and action is accept or restore for a file, accept or remake for an output, rewrite or leave for a copy');
     }
+    // 화면과 연결된 파일 맞추기(draft_file_sync.md 2절 3번). 이 컴퓨터의 파일이라 이 컴퓨터의 사람만 다룬다. AI 는 sync_file 을 쓴다
+    // - GET .../sync: 이 작업의 연결과 파일 쪽 상태(same, changed, missing, unknown), 파일과 맞출 수 있는 화면(screens). 작업을 열 때와 창으로 돌아올 때
+    //   화면이 읽는다(6절 2번)
+    // - POST .../sync { instance?, path?, prefer?, unlink? }: 연결을 만들거나 끊고, 맞춘다. 사람이 버튼으로 고른 쪽이 prefer 다
+    const sy = /^\/api\/documents\/([^/]+)\/sync$/.exec(url.pathname);
+    if (sy) {
+      if (!localCaller(req, participant)) return localOnly(res);
+      if (await isAi(participant)) return json(res, 403, { error: 'The AI syncs a screen with its file with the sync_file tool' });
+      const sctx: RequestContext = { documentId: decodeURIComponent(sy[1]), participant, tool: { name: 'host' } };
+      if (req.method === 'GET') return json(res, 200, { ok: true, uses: Boolean(engine.workFolders), links: await fileSync.links(sctx), screens: await fileSync.screens(sctx) });
+      if (req.method !== 'POST') return json(res, 405, { error: 'GET, POST' });
+      const b = (await body(req)) as { instance?: unknown; path?: unknown; prefer?: unknown; unlink?: unknown };
+      for (const [k, v] of [['instance', b.instance], ['path', b.path]] as const) {
+        if (v !== undefined && v !== null && typeof v !== 'string') throw new AicError('INVALID_INPUT', `${k} is text`);
+      }
+      if (b.prefer !== undefined && b.prefer !== null && b.prefer !== 'file' && b.prefer !== 'screen') throw new AicError('INVALID_INPUT', 'prefer is "file" or "screen"');
+      return json(
+        res,
+        200,
+        await fileSync.sync(sctx, {
+          ...(typeof b.instance === 'string' && b.instance ? { instance: b.instance } : {}),
+          ...(typeof b.path === 'string' ? { path: b.path } : {}),
+          ...(b.prefer === 'file' || b.prefer === 'screen' ? { prefer: b.prefer } : {}),
+          ...(b.unlink === true ? { unlink: true } : {}),
+        }),
+      );
+    }
     // 작업의 파일(rawdev 2026-11-25). 사람 키로만 받는다. AI 는 파일을 직접 읽지 않고 플러그인을 거친다
     const wf = /^\/api\/documents\/([^/]+)\/files(?:\/([^/]+)(?:\/(card|remove|keep|download))?)?$/.exec(url.pathname);
     if (wf) return handleFiles(req, res, url, participant, decodeURIComponent(wf[1]), wf[2] ? decodeURIComponent(wf[2]) : null, (wf[3] as 'card' | 'remove' | 'keep' | 'download' | undefined) ?? null);
@@ -1905,7 +2092,7 @@ export function startCoreServer(opts: {
       if (g[2] === 'selections' && req.method === 'DELETE' && g[3] === 'current') return json(res, 200, await generations.clearSelection(gctx));
       return json(res, 404, { error: 'not found' });
     }
-    const m = /^\/api\/documents\/([^/]+)\/(screen|concept|memos|record-links|screen-links|changes|operations|restore|undo|redo|undo-state|history|events|instances|instance-title|instance-active|groups|archive|link-option|external|relay|relays|relay-log|link-lights|switch|cursor|waiting|watch-waiting|activity|show)$/.exec(url.pathname);
+    const m = /^\/api\/documents\/([^/]+)\/(screen|concept|memos|record-links|screen-links|changes|operations|restore|undo|redo|undo-state|history|events|instances|instance-add|instance-title|instance-active|instance-unlist|groups|archive|link-option|external|relay|relays|relay-log|link-lights|switch|cursor|waiting|watch-waiting|activity|show)$/.exec(url.pathname);
     if (!m) return json(res, 404, { error: 'not found' });
     // 원격 참여자의 요청이면 local 을 false 로 둔다. 읽기의 답에 이 컴퓨터의 경로를 싣지 않는다(read_changes 의 작업 폴더 알림, draft_participant_cursor.md 2.3절)
     const ctx: RequestContext = { documentId: decodeURIComponent(m[1]), participant, tool: { name: 'host' }, ...(localCaller(req, participant) ? {} : { local: false }) };
@@ -1936,6 +2123,19 @@ export function startCoreServer(opts: {
       }
       case 'instances':
         return json(res, 200, { ok: true, ...(await reads.readInstances(ctx)) });
+      case 'instance-add': {
+        // 사람의 화면 더하기(rawdev 2026-12-19). GET 은 화면 목록의 [화면 추가] 가 보일 플러그인, POST { requestId, base, package, title?, group? } 는
+        // 그 플러그인의 빈 화면을 더한다. 화면은 title 에 플러그인 이름을 싣는다. AI 의 add_instance 와 같은 엔진 길이고 사람의 변경으로 적힌다. 사람 키만 받고 AI 키는 403 이다
+        if (await isAi(participant)) return json(res, 403, { error: PERSON_ADDS_SCREEN });
+        if (req.method === 'GET') return json(res, 200, { ok: true, plugins: engine.addablePlugins() });
+        if (req.method !== 'POST') return json(res, 405, { error: 'GET or POST' });
+        const b = (await body(req)) as { requestId?: string; base?: string; package?: unknown; title?: unknown; group?: unknown };
+        const requestId = typeof b.requestId === 'string' && b.requestId !== '' ? b.requestId : randomUUID();
+        // 모양 검사(package, title, group, 기준)는 엔진이 한다. group 은 있는 그룹의 id 이고 빼거나 null 이면 그룹 밖이다
+        const title = b.title === undefined || b.title === null ? {} : { title: b.title as string };
+        const group = b.group === undefined || b.group === null ? {} : { group: b.group as string };
+        return json(res, 200, await engine.addInstance(ctx, { requestId, base: b.base as string, package: b.package as string, ...title, ...group }, { byPerson: true }));
+      }
       case 'instance-title': {
         // 인스턴스 이름 바꾸기(032 24절). { instance, title, base } 이고 base 는 화면이 마지막으로 다시 읽고 그린 revision 이다.
         if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
@@ -1958,6 +2158,15 @@ export function startCoreServer(opts: {
           return json(res, 200, await engine.deactivateInstances(ctx, { requestId, base: b.base as string, instances: b.instances as string[], ...close }));
         }
         return json(res, 200, await engine.setInstanceActive(ctx, { requestId, base: b.base as string, instance: b.instance as string, active: b.active as boolean, ...close }));
+      }
+      case 'instance-unlist': {
+        // 지운 화면을 목록에서 빼기(instances-and-switching.md 9절, rawdev 2026-12-19). { requestId, base, instances } 이고 revision 하나다. 하나라도 걸리면
+        // 아무것도 빼지 않는다. 사람 키만 받고 AI 키는 403 이다. AI 의 도구는 없다. 엔진도 참여자가 사람인지 다시 본다
+        if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+        if (await isAi(participant)) return json(res, 403, { error: 'The person takes removed screens out of the list on the screen. The AI cannot do it' });
+        const b = (await body(req)) as { requestId?: string; base?: string; instances?: unknown };
+        const requestId = typeof b.requestId === 'string' && b.requestId !== '' ? b.requestId : randomUUID();
+        return json(res, 200, await engine.unlistInstances(ctx, { requestId, base: b.base as string, instances: b.instances as string[] }));
       }
       case 'groups': {
         // 화면 그룹 바꾸기(032 43.2절 2번). { requestId, base, action, ... } 이고 사람 키만 받는다. AI 는 add_instance 의 group 으로 제안만 한다.

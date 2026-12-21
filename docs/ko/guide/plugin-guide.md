@@ -1007,6 +1007,38 @@ data: {
 
 **한도.** `exportData` 와 `importData` 는 `plan` 과 같은 실행기에서 돕니다(10초, 256MB, 돌려주는 값 8MB, 요청 하나에 30초). 한 부분이 넘으면 AI 가 `part_too_large` 를 받고 `select` 로 나눕니다. 내보내기의 설명은 이미 1,000 항목이나 2MB 쯤의 부분을 권합니다. `exportData` 가 돌려주는 값이 8MB 를 넘으면 AI 가 `export_too_large` 를 받고 더 좁은 `scope` 로 내보냅니다. 데이터 전체의 한도는 없고, 작업의 파일은 크기와 상관없이 id 로 갑니다. 그러니 큰 데이터는 되도록 작업의 파일로 돌려줍니다(표의 `rowsFile`, 파일 항목의 `file`). 3.2절의 "큰 데이터를 다루는 방법" 이 이것과 저장한 결과물을 견주어 보여 줍니다.
 
+### 3.13 작업 폴더의 파일과 맞추기(`sync`, `syncText`, `syncFrom`)
+
+화면 하나를 작업 폴더의 파일 하나와 연결해 두면, AI 는 그 파일을 자기 편집 도구로 바뀐 부분만 고친 뒤 `sync_file` 을 부릅니다. 코어가 파일을 읽어 화면에 들이므로 AI 가 파일의 글 전체를 조작으로 보내지 않아도 됩니다. 반대로 화면에서 바뀐 것은 코어가 파일에 씁니다. 연결, 견주기, 거절, 파일 읽기와 쓰기는 코어가 하고, 파일의 글과 화면 내용 사이의 변환만 플러그인이 맡습니다. 맞추기를 지원하려는 플러그인만 아래를 냅니다. 처음 지원한 플러그인은 `aic.markdown` 입니다(rawdev 2026-12-18 "일단 코어에 기능은 두고 점차 지원 플러그인 확대해 가는 방향으로 가자").
+
+**선언.** `describe()` 에 `sync` 를 더합니다. 없으면 그 화면은 맞추기를 지원하지 않습니다.
+
+```ts
+sync?: {
+  extensions: string[]; // 받는 확장자 1개에서 20개. 소문자, 점 포함(예: '.md')
+  maxBytes: number;     // 파일 글의 한도(UTF-8 바이트). 코어의 한도 10MB 보다 크면 10MB 를 씁니다
+  write: boolean;       // 화면에서 파일로 쓸 수 있는가. 변환에서 잃는 것이 있으면 false 로 두고 가져오기만 합니다
+  summary: string;      // 사람과 AI 가 읽을 한 문장(300자까지). 무엇이 파일로 가고 무엇이 화면에만 남는지
+}
+```
+
+**함수 둘.** `sync` 를 선언하면 둘 다 내야 합니다. 하나라도 없거나 선언이 틀리면 코어가 플러그인을 불러올 때 `PLUGIN_FAILURE` 로 거절합니다.
+
+```ts
+syncText?(state: StateSnapshot): { text: string } | ProjectFail;
+syncFrom?(state: StateSnapshot, input: { text: string }, ctx: CallContext): PlanResult;
+```
+
+- `syncText` 는 화면 내용을 파일의 글로 옮깁니다. 줄바꿈은 `\n` 입니다. 코어는 파일에 쓸 때와 화면 쪽 해시를 구할 때 씁니다.
+- `syncFrom` 은 파일의 글을 이 화면의 변경으로 바꿉니다. `plan` 처럼 `{ changes, summary }` 를 돌려주고, 바뀐 것이 없으면 빈 `changes` 를 돌려줍니다. `text` 는 코어가 BOM 을 빼고 줄바꿈을 `\n` 으로 맞춘 글입니다. 작업 파일은 만들 수 없습니다.
+- 두 함수는 다른 logic 함수처럼 결정적이어야 하고 파일 시스템을 모릅니다. 파일을 읽고 쓰는 것은 코어입니다.
+- `syncFrom` 뒤에 `syncText` 를 부르면 같은 글이 나오는 것이 좋습니다. 다르면 코어가 가져오며 바뀐 곳이 있다고 알립니다. 들일 때 글 모양을 고치는 플러그인(마크다운은 끝의 빈 줄을 줄입니다)도 있으므로, 코어는 마지막 맞추기 때의 해시를 파일 쪽(`fileBase`)과 화면 쪽(`screenBase`)으로 따로 둡니다. 그래서 모양을 고쳐도 다음 맞추기가 파일이 바뀌었다고 잘못 보고 가져오기를 되풀이하지 않습니다(rawdev 2026-12-21).
+- 이 칸을 쓰는 플러그인은 manifest 의 `requires.aic` 에 이 기능이 든 AIC 버전을 적습니다. 옛 코어는 이 칸을 모르고 버립니다.
+
+**코어가 하는 일.** 파일만 바뀌었으면 `syncFrom` 으로 가져오고, 화면만 바뀌었으면 `syncText` 의 글을 파일에 쓰고(`write: true` 일 때), 둘 다 바뀌었으면 아무것도 하지 않고 사람이 남길 쪽을 고를 때까지 거절합니다. 파일에 쓸 때는 원래 파일의 줄바꿈과 BOM 을 살립니다. 작업 폴더 밖의 파일, 코어가 쓰는 `aic-` 폴더 안의 파일, 비밀 파일, 다른 화면에 이미 연결된 파일은 받지 않습니다. 자세한 규칙은 설계 초안 [draft_file_sync.md](../history/draft_file_sync.md) 에 있습니다.
+
+**`importData` 와 다른 점.** `importData` 는 AI 의 지시대로 화면 사이에 데이터를 옮깁니다(3.12절). 맞추기는 파일 하나와 화면 하나 사이의 정해진 변환이라 AI 의 지시가 없습니다.
+
 ## 4. 화면 계약
 
 ### 4.1 iframe 의 제한
@@ -1471,6 +1503,36 @@ record 를 되살리는 되돌리기는 객체가 없는 record 를 만듭니다
 | 7. 통로 | `tool/editor.mjs` 와 `relay/relay.mjs` |
 | 8. 표시 | `plugin/ui/index.html`(`write`) |
 
+### 4.11 AI 에게 보이는 표시(공용 모듈)
+
+사람은 "여기를 이렇게" 를 말보다 그려서 더 빨리 보일 때가 있습니다. 공용 모듈 `mark-pen.js` 는 어느 플러그인 화면에나 그 펜을 줍니다. 사람은 30가지 색과 굵기를 고르고, 화면 위에 자유롭게 또는 연속 직선으로 그리며, 그 표시는 고른 것과 함께 AI 에게 갑니다. **표시는 작업 내용이 아닙니다.** 조작이 아니므로(조작은 사람이 작업에 한 일에만 씁니다, 4.6절) 작업에도, 그 기록에도, 어떤 출력에도 들어가지 않습니다. 모듈은 화면 위의 자기 층에 표시를 그리고, 사람이 지울 때까지 화면의 메모리에만 둡니다.
+
+**파일이 있는 곳.** AIC 소스에서는 `packages/mark-pen/src/mark-pen.js` 이고, 타입은 `mark-pen.d.ts`, 자세한 쓰는 법은 그 `README.md` 에 있습니다(<https://github.com/rawdev/aicommunicator/tree/main/packages/mark-pen>). 소스 밖의 플러그인은 파일을 자기 폴더에 복사합니다. 브라우저 쪽 코드뿐이고 `import` 가 없습니다. 화면의 `<script>` 안에 `// mark-pen:begin` 줄과 `// mark-pen:end` 줄을 넣고, `sequence.js` 처럼(3.10절) 빌드 스크립트가 그 사이에 글을 복사하게 합니다. 화면에서는 `mp`, `MP_`, `createMarkPen` 으로 시작하는 최상위 이름이 생깁니다.
+
+**쓰는 법.** 시작할 때 펜 하나를 만듭니다.
+
+```js
+const pen = createMarkPen({
+  host: stage,                                        // 내용을 담은 요소
+  toContent: (clientX, clientY) => [x, y],            // 포인터 아래의 내용 위치. 없으면 null
+  toScreen: ([x, y]) => [px, py],                     // 그 위치의 host 안 픽셀
+  describeAt: (points, mark) => ({ items: ['it3'] }), // 넣지 않아도 됩니다: 표시 아래에 있는 것
+  lang: caps.language === 'ko' ? 'ko' : 'en',
+  notify: (text) => showNotice(text),
+});
+pen.onChange(() => { redrawMessageBox(); reportPick(); });
+toolbar.append(pen.button());
+```
+
+표시는 내용의 위치로 지니므로, 화면을 확대하거나 옮긴 뒤에는 `pen.redraw()` 를 부릅니다. 그리고 다음을 합니다.
+
+- 이미 `setPick` 과 `shareSelection` 에 주는 내용에 `pen.marks()` 를 넣고(예: `payload.marks`), 표시 아래에 있는 id 를 `records` 에 넣습니다. 고른 것이 없으면 표시만 보냅니다. 보낸 뒤에도 표시는 화면에 둡니다.
+- 말 칸에 `pen.summary()`(예: `2 marks: 1 red, 2 blue`)를 보이고, `pen.isOn()` 인 동안은 그 칸을 숨기며, 펜 버튼은 보낼 수 있는 화면(`capabilities().conceptSelection`)에서만 보입니다.
+- `describeSelection` 에서 표시마다 AI 가 읽을 글(번호, 색, 내용 위치의 점, 아래에 있는 것)을 쓰고, `aiGuide` 에 표시는 사람의 설명이지 내용이 아니며 AI 는 기존 조작으로 일한다고 적습니다.
+- 펜의 색, 굵기, 방식은 보기 상태(4.4절)에 둡니다. `capabilities().viewState` 가 참이면 `pen.setStorage(mpViewStateStorage(call, 'markPen'))` 입니다.
+
+표시 하나는 `{ n, color, colorName, width, kind, closed, points, bbox, over? }` 로 오고, `kind` 는 `"pen"` 이나 `"polyline"` 입니다. 펜으로 그린 선은 Ramer-Douglas-Peucker 로 점을 줄이고, 표시는 20개, 표시 하나의 점은 200개, 모두 합쳐 1,500개까지라 선택 내용이 코어의 64 KB 한도를 넉넉히 밑돕니다. PNG 그림(`aic.png`)과 SVG 그림(`aic.svg`) 화면이 이 모듈을 쓰는 온전한 예입니다.
+
 ## 5. 버전
 
 | 무엇 | 바꾸는 때 | 바꾸면 일어나는 일 |
@@ -1659,6 +1721,9 @@ aic plugin publish yourname-checklist
 
 - 패키지는 `aic plugin pack` 이 만듭니다. 손으로 만든 패키지에 링크, 폴더 밖을 가리키는 경로, 똑같은 경로 두 개가 있으면 거절합니다.
 - 다른 사람은 `aic plugin install yourname.checklist` 나 `aic plugin install yourname.checklist@0.1.0` 으로 받습니다. 의존 플러그인도 함께 받습니다.
+### 8.4 스킬 나누기
+
+플러그인을 AI 가 어떻게 쓰면 좋은지 길게 알려 주고 싶으면, 설명서와 별도로 스킬을 사이트에 올릴 수 있습니다. 스킬은 AI 앱이 읽는 마크다운 파일 하나(`SKILL.md` 모양, 머리말에 `name`, `description`, 버전)입니다. id 는 `<계정>.<이름>` 이고, 플러그인과 같은 계정 키(`PUT /api/skills/<id>/<version>`)나 내 계정 화면으로 올립니다. 받는 사람은 `/skills/<id>` 의 안내대로 파일을 자기 AI 앱이 읽는 곳에 둡니다. `aic` 명령은 스킬을 올리거나 설치하지 않습니다. 플러그인 화면이 하는 일은 manifest 의 `aiGuide` 와 설명서에 두고, 스킬에는 여러 플러그인을 함께 쓰는 순서처럼 플러그인 하나에 담기 어려운 것을 씁니다.
 
 ## 9. 게시하기 전 확인 목록
 

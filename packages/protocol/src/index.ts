@@ -104,6 +104,11 @@ export interface InstanceInfo {
   active: boolean;
   /** 지운 화면이다(032 41절). active 가 false 인 것과 같고, AI 가 "비활성" 의 뜻을 따로 알지 않아도 되게 함께 싣는다. 지우지 않았으면 없다. */
   removed?: true;
+  /**
+   * 사람이 목록에서 뺀 지운 화면이다(instances-and-switching.md 9절, rawdev 2026-12-19). removed 와 함께 있다. 화면의 지운 화면 칸과 describe_document 의
+   * 목록에 나오지 않고 되살리지 않는다. 이력 읽기와 id 로 찾기는 그대로다. 빼지 않았으면 없다.
+   */
+  unlisted?: true;
   /** 그 화면이 든 그룹의 id(032 43.2절). 그룹 밖이면 null 이다. */
   group: string | null;
   /**
@@ -485,6 +490,21 @@ export interface Cause {
    * id(파일은 열쇠)에서 그것을 담은 record id 로의 표이고, 같은 원본 화면에서 같은 화면으로 다시 들일 때 플러그인의 ctx.imported 가 된다(6절, 13절 16번).
    */
   importData?: ImportDataCause;
+  /** 화면과 연결된 파일 맞추기(draft_file_sync.md 4.4절). 파일의 내용은 남기지 않는다. 경로는 작업 폴더 안의 상대 경로다. */
+  syncFile?: SyncFileCause;
+}
+
+/**
+ * cause.syncFile. action 은 link(연결을 만들기만 함), import(파일에서 가져옴), write(파일에 씀), unlink(연결을 끊음)다. commit 은 작업 폴더가 git
+ * 저장소일 때 그때의 커밋 id 이고, prefer 는 사람이 고른 쪽이다(4.2절).
+ */
+export interface SyncFileCause {
+  link: RecordId;
+  instance: RecordId;
+  path: string;
+  action: 'link' | 'import' | 'write' | 'unlink';
+  commit?: string;
+  prefer?: 'file' | 'screen';
 }
 
 /**
@@ -693,6 +713,17 @@ export interface SetInstanceActiveRequest {
   instance: string;
   active: boolean;
   closeGenerations?: boolean;
+}
+
+/**
+ * 지운 화면을 목록에서 빼기(instances-and-switching.md 9절, rawdev 2026-12-19). 인스턴스 record 에 unlisted 를 다는 revision 하나이고 화면의 record 와
+ * history 는 그대로 둔다. 지운 화면만 뺄 수 있고 뺀 화면은 되살리지 않는다. 하나라도 걸리면 아무것도 바꾸지 않고 details.refused 로 돌려준다.
+ * 사람만 호스트 API 로 한다. AI 의 도구는 없다.
+ */
+export interface UnlistInstancesRequest {
+  requestId: string;
+  base: RevisionId;
+  instances: string[];
 }
 
 /**

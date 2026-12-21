@@ -10,6 +10,7 @@
 </style>
 </head>
 <body>
+<div id="workspace">
 <main id="scene" tabindex="-1" aria-label="Scene">
   <canvas id="gl"></canvas>
   <canvas id="over"></canvas>
@@ -18,6 +19,8 @@
   <div id="tag" hidden></div>
   <div id="talk" role="group" aria-label="Tell the AI about what you picked" hidden></div>
   <div id="tools" role="toolbar" aria-label="View"></div>
+  <input id="preview-glb" type="file" accept=".glb,model/gltf-binary" hidden>
+  <input id="linked-glb" type="file" accept=".glb,model/gltf-binary" multiple hidden>
   <div id="menu" role="group" hidden></div>
   <aside id="side" aria-label="What is in the scene" hidden></aside>
   <div id="linked" role="group" aria-label="Linked records" hidden></div>
@@ -26,6 +29,8 @@
   <div id="toast" role="status" hidden></div>
   <p id="problem" role="alert" hidden></p>
 </main>
+<aside id="references" aria-label="Reference images" hidden></aside>
+</div>
 <nav id="cuts" aria-label="Cuts"></nav>
 <section id="time" aria-label="Time"></section>
 <script>

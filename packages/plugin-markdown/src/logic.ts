@@ -7,7 +7,7 @@ import type { Change, ContentRef, RecordValue, Scope } from '@aic/protocol';
 import { MD_FILE_ID, MD_MAX_BYTES, mdFindHeadings, mdFileIds, mdLines, mdModel as readModel, mdNormalize, mdParser, mdUtf8Bytes, type MdModel, type MdProblem } from './md.js';
 
 const PACKAGE_ID = 'aic.markdown';
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 export const SELECTION_FORMAT = 'aic.markdown/selection-1';
 
 /** 제목의 글자 수. */
@@ -742,6 +742,13 @@ const DESCRIPTION: Description = {
   title: 'Markdown',
   aiGuide: AI_GUIDE,
   markGuide: 'The document is Markdown text, kept as written. Marks are not read.',
+  // 작업 폴더의 .md 파일 하나와 맞추기(draft_file_sync.md 7절). 원본이 글 하나라 잃는 것이 없으므로 파일에도 쓴다
+  sync: {
+    extensions: ['.md', '.markdown'],
+    maxBytes: MD_MAX_BYTES,
+    write: true,
+    summary: 'The whole document goes to the file as Markdown. The title stays on the screen only.',
+  },
   operations: [
     {
       op: 'doc.set',
@@ -837,6 +844,17 @@ const logic: MarkdownLogic = {
     return r ? { found: true, label: resolveLabel(state, r.id) } : { found: false };
   },
   describeSelection,
+  // 연결된 파일의 글은 문서의 원문 그대로다(draft_file_sync.md 7절)
+  syncText: (state) => ({ text: docRecord(state) ? (docRecord(state)!.content as DocContent).text : '' }),
+  // 파일의 글로 doc.set 과 같은 변경을 낸다. 제목은 바꾸지 않고, 그림(files)은 글 안의 파일 id 로 다시 구한다. 같은 글이면 바꾸지 않는다
+  syncFrom(state, input, ctx): PlanResult {
+    const id = (k: number) => `$~${ctx.stepIndex}.${k}`;
+    return run(() => {
+      const d = docOf(state, id);
+      const out = commit(state, d, input.text, d.content.title, `Brought the file into the document ${d.id}`, null);
+      return { ...out, summary: /[.?!]$/.test(out.summary) ? out.summary : `${out.summary}.` };
+    });
+  },
 };
 
 (globalThis as unknown as { __aicPlugin: PluginLogic }).__aicPlugin = logic;

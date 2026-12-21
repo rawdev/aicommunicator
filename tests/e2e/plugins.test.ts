@@ -2,6 +2,7 @@
 // 작업 만들기, read_concept, begin_generation 을 부른다. 플러그인은 스토리, 소개가 없는 쪽지, 소개와 예 셋과 바깥 도구가 있는 쪽지다.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { TOOL_GUIDE } from '../../packages/core/src/mcp/tool-guide.ts';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { AI_ID, Auth, currentOs, Engine, firstSentence, HUMAN_ID, makePlugin, openStorage, OS_NOTE, type LoadedPlugin, type Manifest, type Storage } from '../../packages/core/src/index.ts';
@@ -96,13 +97,15 @@ test('안내문: GUIDE 의 권하기 규칙 뒤에는 list_plugins 로 읽으라
   assert.doesNotMatch(GUIDE, /availablePlugins|"쓸 수 있는 플러그인" 목록|"available plugins" list/);
 
   const tools = (await ai.listTools()).tools;
-  const said = (tool: string) => tools.find((t) => t.name === tool)!.description ?? '';
+  // 도구 설명은 짧고 온전한 규칙은 read_tool_guide 의 도구 절에 있다(rawdev 2026-12-19)
+  const said = (tool: string) => (tools.some((t) => t.name === tool) ? TOOL_GUIDE[tool] : '');
+  assert.match(tools.find((t) => t.name === 'create_document')!.description!, /First suggest a fitting plugin from list_plugins and let the person choose\./);
   // 같은 말을 하는 도구 설명(draft_guide_split.md 2.3절 Recommending other plugins, Work order)
   assert.match(said('create_document'), /Before calling it, read list_plugins, say in one or two sentences which plugin fits what the person wants to do \(and which combination works well with it\), and let the person choose; do not recommend a plugin that is not in list_plugins\./);
   assert.match(said('read_plugin_manual'), /When the person asks how to use a plugin, read it with this, answer with a summary, and tell them to open \[Manual\] in the plugin window on the screen for details\./);
   assert.match(said('list_plugins'), /When you suggest a plugin, say which operating system and outside tools it needs \(and whether installation or sign-up is needed\); do not suggest one whose tool the person said they do not use\./);
   assert.match(said('read_changes'), /Do not repeat changes left by an earlier session as new requests\./);
-  const prop = (tool: string, name: string) => (tools.find((t) => t.name === tool)!.inputSchema.properties as Record<string, { description?: string }>)[name];
+  const prop = (tool: string, name: string) => ({ description: said(tool).split('\n').find((l) => l.startsWith(`- ${name}: `)) });
   assert.match(prop('add_instance', 'package').description!, /Choose it from list_plugins/);
   assert.match(prop('create_document', 'plugin').description!, /Choose it from list_plugins/);
   assert.match(prop('create_document', 'plugin').description!, /With two or more, the request is rejected with INVALID_INPUT/);

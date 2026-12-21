@@ -39,12 +39,13 @@ async function harbourSteps(cuts: number) {
   } finally { proto.apply = real; }
 }
 
-export async function openCore(name: string, opts: { cuts?: number; empty?: boolean; prepare?: (home: string) => void } = {}) {
+export async function openCore(name: string, opts: { cuts?: number; empty?: boolean; prepare?: (home: string) => void; copy?: { sqlite: Uint8Array; title: string; instance: string } } = {}) {
   const work = fs.mkdtempSync(path.join(out, `${name}-`));
   const data = path.join(work, 'data');
   const home = path.join(data, 'plugins', 'plugin-rawdev-threejs-storyboard');
   fs.mkdirSync(home, { recursive: true });
   for (const f of ['manifest.json', 'dist', 'ui']) fs.cpSync(path.join(pluginDir, f), path.join(home, f), { recursive: true });
+  if (opts.copy) fs.writeFileSync(path.join(data, 'aic.sqlite'), opts.copy.sqlite);
   opts.prepare?.(home);
   const lines: string[] = [];
   const core = await startCore({ port: 0, data, language: 'en', pluginDirs: [path.join(repo, 'packages'), path.join(data, 'plugins')], log: (l: string) => lines.push(l), error: (l: string) => { lines.push(l); console.error('core:', l); } });
@@ -54,10 +55,12 @@ export async function openCore(name: string, opts: { cuts?: number; empty?: bool
   await client.connect(new StreamableHTTPClientTransport(new URL(`${url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${core.keys.ai}` } } }));
   const raw = async (tool: string, args: Any = {}) => (await client.callTool({ name: tool, arguments: args })) as Any;
   const tool = async (tool_: string, args: Any = {}): Promise<Any> => { const r = await raw(tool_, args); if (r.structuredContent) return r.structuredContent; const t = r.content?.find((c: Any) => c.type === 'text')?.text ?? '{}'; try { return JSON.parse(t); } catch { return { text: t }; } };
-  const made = await choose(url, core.keys.human, await tool('create_document', { plugin: PLUGIN, title: 'Harbour' }));
-  assert.equal(made.ok, true, JSON.stringify(made));
-  const doc = made.documentId;
-  let base = made.revision;
+  const made = opts.copy ? null : await choose(url, core.keys.human, await tool('create_document', { plugin: PLUGIN, title: 'Harbour' }));
+  if (made) assert.equal(made.ok, true, JSON.stringify(made));
+  const doc = made?.documentId ?? (await tool('list_documents')).documents.find((d: Any) => d.title === opts.copy!.title)?.id;
+  assert.ok(doc, 'The copied work is present in the isolated AIC');
+  const instance = opts.copy?.instance ?? made!.instance as string;
+  let base = made?.revision ?? '';
   let no = 0;
   /** AI 의 조작. */
   const apply = async (steps: Any[], more: Any = {}) => {
@@ -74,7 +77,15 @@ export async function openCore(name: string, opts: { cuts?: number; empty?: bool
   const letGo = async () => { const r = await person('cursor', { action: 'done' }); assert.equal(r.ok, true, JSON.stringify(r).slice(0, 400)); await latest(); };
   const latest = async () => { const r = await tool('read_changes', { document: doc }); if (r.latest ?? r.revision ?? r.base) base = r.latest ?? r.revision ?? r.base; return base; };
   let ids: Record<string, string> = {};
-  if (!opts.empty) {
+  if (opts.copy) {
+    const c = await person(`concept?instance=${instance}`);
+    base = c.base;
+    if (c.editing?.id !== instance) {
+      const switched = await person('switch', { to: instance, base });
+      assert.ok(switched.ok || switched.summary === `Already editing ${instance}`, JSON.stringify(switched).slice(0, 400));
+    }
+    await latest();
+  } else if (!opts.empty) {
     const h = await harbourSteps(opts.cuts ?? 12);
     ids = h.ids;
     const got: Record<string, string> = {};
@@ -82,7 +93,7 @@ export async function openCore(name: string, opts: { cuts?: number; empty?: bool
     assert.deepEqual(got, ids, '실제 코어에서 같은 id 가 나온다');
   }
   const close = async () => { await client.close().catch(() => undefined); await core.close().catch(() => undefined); };
-  return { work, url, doc, instance: made.instance as string, ids, tool, raw, apply, latest, person, settle, letGo, lines, human: core.keys.human as string, engine: core, close, setBase: (b: string) => { base = b; } };
+  return { work, url, doc, instance, ids, tool, raw, apply, latest, person, settle, letGo, lines, human: core.keys.human as string, engine: core, close, setBase: (b: string) => { base = b; } };
 }
 export type Core = Awaited<ReturnType<typeof openCore>>;
 

@@ -386,6 +386,20 @@ export interface Description {
   views?: ViewDescription[];
   /** 화면 사이에 넘기는 데이터(draft_plugin_exchange.md 8.1절). 내보내지도 받지도 않으면 뺀다. */
   data?: DataDeclaration;
+  /** 작업 폴더의 파일 하나와 맞추기(draft_file_sync.md 5.1절). 없으면 이 화면은 맞추기를 지원하지 않는다. syncText 와 syncFrom 을 함께 낸다. */
+  sync?: SyncDeclaration;
+}
+
+/** describe() 의 sync(draft_file_sync.md 5.1절). */
+export interface SyncDeclaration {
+  /** 받는 확장자. 소문자, 점 포함(예: .md). */
+  extensions: string[];
+  /** 파일 글의 한도(UTF-8 바이트). 코어의 한도(SYNC_MAX_BYTES)보다 크면 코어의 한도를 쓴다. */
+  maxBytes: number;
+  /** 화면에서 파일로 쓸 수 있는가. 변환에서 잃는 것이 있으면 false 로 두고 가져오기만 한다. */
+  write: boolean;
+  /** 사람과 AI 가 읽을 한 문장. 무엇이 파일로 가고 무엇이 화면에만 남는지. */
+  summary: string;
 }
 
 export interface ProjectResult {
@@ -473,6 +487,16 @@ export interface PluginLogic {
    * 거절한다.
    */
   importData?(state: StateSnapshot, input: { data: ExchangeData; instructions: Pick<ImportInstructions, 'select' | 'place' | 'options'> }, ctx: ImportContext): ImportOk | ProjectFail;
+  /**
+   * 화면 내용을 연결된 파일의 글로 옮긴다(draft_file_sync.md 5.2절). 줄바꿈은 \n 이다. 코어는 파일에 쓸 때와 화면 쪽 해시를 구할 때 쓴다. 파일
+   * 시스템을 모르고 결정적이어야 한다. describe().sync 를 밝힌 플러그인만 낸다.
+   */
+  syncText?(state: StateSnapshot): { text: string } | ProjectFail;
+  /**
+   * 파일의 글을 이 화면의 변경으로 바꾼다(5.2절). plan 처럼 changes 와 summary 를 돌려준다. text 는 코어가 BOM 을 빼고 줄바꿈을 \n 으로 맞춘 글이다.
+   * 바뀐 것이 없으면 빈 changes 를 돌려준다. 이 뒤에 syncText 를 부르면 같은 글이 나오는 것이 좋다. 다르면 코어가 가져오며 바뀐 곳이 있다고 알린다.
+   */
+  syncFrom?(state: StateSnapshot, input: { text: string }, ctx: CallContext): PlanResult;
 }
 
 /** 데이터 모양의 이름인가. */

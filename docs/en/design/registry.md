@@ -2,7 +2,7 @@
 
 > English translation of [the Korean original](../../ko/design/registry.md). The Korean file is the source.
 
-The plugin registry site is where AIC plugins are published and downloaded, much like npm. Its address is `https://aic.aiakiv.net`, and it is the default address for the `aic` command and the core. A plugin maker publishes with one command (`aic plugin publish`), and a user downloads with one command (`aic plugin install <id>`) or with [Install] on the host screen. The AI reads the site's list and can recommend plugins to the person even if they are not installed yet. The administrator (rawdev) reviews reports and suspends or removes plugins, and that fact is reported to the cores of computers that already installed them. The site's code is not in this repository but in a separate repository, `aic-registry`. This repository holds the check package shared with the site and the core-side handling. This document describes the site's rules and the promises between the site and the core.
+The plugin registry site is where AIC plugins are published and downloaded, much like npm. Its address is `https://aic.aiakiv.net`, and it is the default address for the `aic` command and the core. A plugin maker publishes with one command (`aic plugin publish`), and a user downloads with one command (`aic plugin install <id>`) or with [Install] on the host screen. The AI reads the site's list and can recommend plugins to the person even if they are not installed yet. The administrator (rawdev) reviews reports and suspends or removes plugins, and that fact is reported to the cores of computers that already installed them. The site's code is not in this repository but in a separate repository, `aic-registry`. This repository holds the check package shared with the site and the core-side handling. The same site also takes and serves skill files that AI apps read (section 13). This document describes the site's rules and the promises between the site and the core.
 
 ## 1. The shape of the site
 
@@ -189,12 +189,24 @@ Removals are reported to computers that installed the plugin through a notice li
 
 Publishing terms of use and removal criteria, bundle signing, team accounts and splitting publish rights, keeping state ids on accounts, download counts and popularity order, translation of introductions, `migrate` for moving works to a version with a different `dataVersion`, and showing manuals and examples on the site's detail page (Fable's opinion) ([036 section 13](../history/036_plugin_registry_design.md), [038 section 6](../history/038_plugin_developer_flow.md)).
 
+## 13. Skills
+
+rawdev added skill registration to the site on 2026-12-21. A plugin is a screen that runs inside AIC. A skill is one markdown file that an AI app reads. The aim is to share text that tells the AI how to use AIC, for example how to keep an md file in step with the `aic.markdown` screen through `sync_file` and link items on other screens to it with `core.link.add`.
+
+- **File shape.** The same as the Agent Skills `SKILL.md`. The front matter holds `name`, `description` and a version (`metadata.version` or a top-level `version`, semver), followed by the body. Up to 100KB, UTF-8. The site stores and serves the received bytes unchanged.
+- **id and publishing.** The id is `<account>.<name>`, as for plugins, and only the admin publishes `aic.`. The file's `name` must equal the last part of the id. Publish with the same account key as plugins through `PUT /api/skills/<id>/<version>`, or from the My account screen. A published version cannot be changed or deleted, and versions only go up. The `aic` command has no way to publish a skill.
+- **Download and install.** The list is `/skills`, the detail page is `/skills/<id>`, and the file downloads as `<name>.md`. The detail page says where to put it for each AI app (for Claude Code, `~/.claude/skills/<name>/SKILL.md` or the project's `.claude/skills/<name>/SKILL.md`). The AIC core and the `aic` command do not install skills and did not change. The person puts the file where their AI app reads it.
+- **Reports and removal.** Anyone can report, and the admin suspends or removes. Since no computer installs a skill, skills do not appear in the advisory list (section 8).
+- **How text is shown.** A skill's text is written by someone else, so the site does not render the markdown and shows it as plain text.
+- The full rules and API are in section 15 of `API.md` in `aic-registry`.
+
 ## Decision records
 
 - [999 section 3.3](../history/999_decisions.md): site address, downloading missing plugins when opening a storage
 - [999 section 4.2](../history/999_decisions.md): works like npm, GitHub sign-in, id rules, site setup, check package, running in English, removal procedure, no duplicate names, maker information, allowing ads, security check
 - [036](../history/036_plugin_registry_design.md): section 2 (skeleton), section 3 (bundles), section 4 (manifest), section 5 (site), section 6 (commands), section 7 (core rules), section 8 (AI recommendation), section 9 (fingerprints), section 10 (safety), section 12 (further decisions), section 14 (state ids), section 15 (marking text), section 16 (icons), section 17 (English), section 18 (removal), section 19 (names), section 20 (core handling of notices), sections 21 and 22 (maker information), section 23 (isolation and ads), section 24 (pre-install check)
 - [038](../history/038_plugin_developer_flow.md): the steps a developer follows, preview versions
+- [999 section 4.2](../history/999_decisions.md) (2026-12-21): skill registration
 - AiAkiv evt_5fe2998086c84ceb8dae33353f2a677b (2026-11-18): why a subdomain was chosen
 - AiAkiv evt_2b7bd099058c4676aedf3324c2616b34, evt_de29fb7f7ce8480586f803289b11046c, evt_06b51327039a46faa3c8d51cbc1411dd (2026-11-25): `/install.md`, `/about`, `/create.md`
 - AiAkiv evt_2162145437c241f3879896e9b8560946 (2026-11-25): pre-install checks in `/install.md`

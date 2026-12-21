@@ -1,0 +1,35 @@
+#mapRoom{position:absolute;inset:0;z-index:12;display:flex;flex-direction:column;pointer-events:none}
+#mapTools,#mapRail,#mapZoom,#mapCanvas,#mapReadout{pointer-events:auto}
+#mapTools{display:flex;gap:9px;align-items:center;padding:9px 14px;background:#12232f;border-bottom:1px solid var(--edge);flex-wrap:wrap}
+#mapRoom button{font-size:12px;padding:6px 11px}
+#mapRoom button[aria-pressed=true]{background:#20534f;color:#afffe4;border-color:#598c83}
+#mapTools strong{margin-right:10px;white-space:nowrap}
+#mapLayers{margin-left:auto}
+.mapSwitch{display:flex;gap:2px;background:#0b1822;border-radius:8px;padding:3px}
+.mapSwitch button:not([aria-pressed=true]){background:transparent;border-color:transparent}
+#mapBody{flex:1;position:relative;min-height:0}
+#mapCanvas{position:absolute;inset:0;touch-action:none;background:#101e29}
+#mapRail,#mapReadout,#mapZoom,#mapGuide{position:absolute;border:1px solid #385363;border-radius:12px;background:#11232ff5;box-shadow:0 5px 18px #040d1545}
+#mapRail{left:14px;top:14px;width:190px;max-height:calc(100% - 90px);padding:12px;overflow:auto}
+.mapHeading{color:#a9bdca;font-weight:600;font-size:12px;margin-bottom:6px}
+#mapIndexTitle{margin-top:12px;border-top:1px solid var(--edge);padding-top:10px}
+#mapIndex{display:grid;gap:4px;color:#96acbe;font-size:12px}
+#mapIndex button{text-align:left;overflow:hidden;text-overflow:ellipsis}
+#layerList label{display:flex;gap:7px;align-items:center;cursor:pointer;min-height:31px}
+#mapRoom input{accent-color:var(--mint);width:15px;height:15px;margin:0}
+#mapRoom i{display:inline-block;width:9px;height:9px;border-radius:3px}
+#mapRoom small{margin-left:auto;color:#99b8c7;font-variant-numeric:tabular-nums}
+#mapZoom{right:14px;top:14px;display:grid;padding:3px;gap:3px}
+#mapZoom button{background:transparent;border:none;font-size:17px;padding:5px 9px}
+#mapZoom button:last-child{font-size:12px}
+#mapZoom button:hover{background:#254452}
+#mapReadout{bottom:13px;left:14px;padding:9px 13px;display:grid;max-width:calc(100% - 28px);font-variant-numeric:tabular-nums}
+#mapName{color:var(--mint);text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+#mapDetails,#mapGuide{font-size:12px;color:#bdd2df}
+#mapGuide{right:14px;bottom:14px;padding:9px 13px}
+main.mapping>nav,main.mapping>#help,main.mapping>#empty{display:none!important}
+@media(max-width:850px){#mapGuide{display:none}#mapTools{gap:4px;padding:6px}#mapRoom button{padding:6px 9px}#mapTools strong{display:none}#mapRail{left:7px;top:7px}}
+@media(max-width:580px){#mapModes{order:3;flex-basis:100%;justify-content:center}#mapModes button{flex:1}#mapZoom{top:7px;right:7px}#mapReadout{left:7px;bottom:7px;max-width:calc(100% - 14px)}#mapRail{max-height:calc(100% - 74px)}}
+#mapGuide{max-width:40%;word-break:keep-all;pointer-events:none}
+#mapReadout{max-width:54%}
+@media(max-width:850px){#mapReadout{max-width:calc(100% - 28px)}}

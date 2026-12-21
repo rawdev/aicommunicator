@@ -377,7 +377,7 @@ const TD = (() => {
    * 부분 하나의 점과 삼각형을 글로. pos 는 1mm 정수, idx 는 점 번호, weights 는 점마다 [부분의 관절 목록에서 a, b, a 의 무게 %] 다.
    * 점의 차례를 삼각형이 처음 쓰는 차례로 바꾸고, 점은 앞 점과의 차이로, 번호는 지금까지 나온 점의 수와의 차이로 적는다. 그래서 이어진 면은 대부분 한 글자다.
    */
-  const packPart = (pos, idx, weights) => {
+  const packPart = (pos, idx, weights, normals) => {
     const order = [];
     const to = new Map();
     const codes = [];
@@ -390,6 +390,11 @@ const TD = (() => {
     for (const o of order) for (let i = 0; i < 3; i += 1) { const x = pos[o * 3 + i]; const d = x - last[i]; last[i] = x; v.push(d < 0 ? -d * 2 - 1 : d * 2); }
     const out = { v: packInts(v), i: packInts(codes) };
     if (weights) { const w = []; for (const o of order) w.push(weights[o][0], weights[o][1], weights[o][2]); out.w = packInts(w); }
+    if (normals) {
+      const n = [];
+      for (const o of order) for (let k = 0; k < 3; k += 1) n.push(round(clamp(normals[o * 3 + k], -1, 1) * 127) + 127);
+      out.n = packInts(n);
+    }
     return out;
   };
   /** packPart 의 반대: { pos(m), idx, a, b, w(0~1) }. 모양이 틀리면 null. a 와 b 의 범위는 부르는 쪽이 본다. 큰 모양도 빨리 풀도록 읽은 목록을 그 안에서 바꾼다. */
@@ -408,7 +413,11 @@ const TD = (() => {
     for (let n = 0, end = idx.length; n < end; n += 1) { const d = idx[n]; if (d === 0) { idx[n] = top; top += 1; } else if (d > top) return null; else idx[n] = top - d; }
     const count = pos.length / 3;
     if (top !== count) return null;
-    if (m.w === undefined) return { pos, idx, a: null, b: null, w: null };
+    if (m.w === undefined) {
+      const normals = m.n === undefined ? null : unpackInts(m.n);
+      if (m.n !== undefined && (!normals || normals.length !== pos.length || normals.some((v) => v > 254))) return null;
+      return { pos, idx, a: null, b: null, w: null, ...(normals ? { normals: normals.map((v) => (v - 127) / 127) } : {}) };
+    }
     const t = typeof m.w === 'string' ? unpackInts(m.w) : null;
     if (!t || t.length !== count * 3) return null;
     const a = []; const b = []; const w = [];
@@ -447,6 +456,10 @@ const TD = (() => {
       corners += 1;
     }
     if (k !== 1 || corners % 3 || top !== count) return null;
+    if (m.n !== undefined) {
+      const normals = typeof m.n === 'string' ? unpackInts(m.n) : null;
+      if (!normals || normals.length !== count * 3 || normals.some((x) => x > 254)) return null;
+    }
     if (m.w !== undefined) {
       let points = 0;
       text = m.w;
@@ -464,7 +477,7 @@ const TD = (() => {
   };
   /** mesh 의 지문(16자리). 화면이 점을 다시 받아야 하는지 볼 때 쓴다. 속임을 막는 것이 아니다. */
   const meshDigest = (mesh) => {
-    const text = mesh.map((m) => `${m.v} ${m.i} ${m.w ?? ''}`).join('|');
+    const text = mesh.map((m) => `${m.v} ${m.i} ${m.w ?? ''}${m.n === undefined ? '' : ' ' + m.n}`).join('|');
     let a = 0x811c9dc5; let b = 0x1234567;
     for (let i = 0; i < text.length; i += 1) { const c = text.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193); b = Math.imul(b ^ (c + i), 0x5bd1e995); b ^= b >>> 15; }
     return [a, b].map((v) => (v >>> 0).toString(16).padStart(8, '0')).join('');
@@ -472,7 +485,7 @@ const TD = (() => {
   /** 모양 파일의 형식(docs/ko/history/draft_3d_shape_files.md 3.2절). 논리가 plan 에서 파일을 만들고, 화면과 HTML 의 보기와 AI 의 그림이 읽는다. */
   const MESH_FORMAT = 'rawdev.threejs-storyboard/mesh-1';
   /** 모양 파일의 글. 부분의 차례와 이름은 record 의 parts 와 같고, v, i, w 는 mesh 의 글 그대로다. */
-  const meshFile = (mesh, parts, digest) => JSON.stringify({ format: MESH_FORMAT, digest, parts: mesh.map((m, n) => (m.w === undefined ? { name: parts[n].name, v: m.v, i: m.i } : { name: parts[n].name, v: m.v, i: m.i, w: m.w })) });
+  const meshFile = (mesh, parts, digest) => JSON.stringify({ format: MESH_FORMAT, digest, parts: mesh.map((m, n) => ({ name: parts[n].name, ...m })) });
   /**
    * 모양 파일(글, 또는 HTML 에 넣어 이미 풀린 값)에서 그 모양의 mesh 를 꺼낸다. 형식, 파일에 적힌 지문, 부분의 수와 이름이 record(model)와 맞아야 한다.
    * whole 이면 점의 지문도 다시 잰다(화면과 HTML 의 보기. 받은 작업의 파일은 검사를 거치지 않고 들어온다, 5.2절 4번). 맞지 않으면 null 이고 그리는 쪽이 상자로 그린다.
@@ -486,7 +499,8 @@ const TD = (() => {
     for (let n = 0; n < f.parts.length; n += 1) {
       const p = f.parts[n];
       if (!p || typeof p !== 'object' || p.name !== model.parts[n].name || typeof p.v !== 'string' || typeof p.i !== 'string' || (p.w !== undefined && typeof p.w !== 'string')) return null;
-      mesh.push(p.w === undefined ? { v: p.v, i: p.i } : { v: p.v, i: p.i, w: p.w });
+      if (p.n !== undefined && typeof p.n !== 'string') return null;
+      mesh.push({ v: p.v, i: p.i, ...(p.w === undefined ? {} : { w: p.w }), ...(p.n === undefined ? {} : { n: p.n }) });
     }
     return whole && meshDigest(mesh) !== model.digest ? null : mesh;
   };
@@ -532,7 +546,7 @@ const TD = (() => {
       const lost = (list) => list !== null && list.some((x) => joints[x] === undefined);
       const got = unpackPart(mesh[i]);
       const u = got && !lost(got.a) && !lost(got.b) ? got : { pos: [], idx: [], a: null, b: null, w: null };
-      return { name: p.name, color: p.color, joints, pos: u.pos, idx: u.idx, a: u.a ? u.a.map((x) => joints[x]) : null, b: u.b ? u.b.map((x) => joints[x]) : null, w: u.w };
+      return { name: p.name, color: p.color, joints, pos: u.pos, idx: u.idx, a: u.a ? u.a.map((x) => joints[x]) : null, b: u.b ? u.b.map((x) => joints[x]) : null, w: u.w, normals: u.normals, surface: p.surface };
     });
   });
   // 코드로 만든 모양을 덜 곱게: 1 부터 4 는 모양의 가장 긴 쪽을 이만큼의 칸으로 나누어 한 칸의 점을 하나로 모으고, 5 는 부분마다 상자 하나다
@@ -642,7 +656,13 @@ const TD = (() => {
       for (const tr of clip.tracks) {
         if (!tr.keys.length) continue;
         const v = trackAt(tr, min(clip.length, t));
-        if (tr.target.prop !== undefined) { if (tr.channel === 'rotation') propOf(tr.target.prop).q = v; else propOf(tr.target.prop).position = v; } else if (tr.channel === 'rotation') charOf(tr.target.character).joints.set(tr.target.joint, v); else charOf(tr.target.character).root = v;
+        if (tr.target.prop !== undefined) {
+          const prop = propOf(tr.target.prop);
+          if (tr.channel === 'rotation') prop.q = v;
+          else if (tr.channel === 'scale') prop.scale = v;
+          else if (tr.channel === 'opacity') prop.opacity = v[0];
+          else prop.position = v;
+        } else if (tr.channel === 'rotation') charOf(tr.target.character).joints.set(tr.target.joint, v); else charOf(tr.target.character).root = v;
       }
     };
     if (!when) return pose;
@@ -658,7 +678,7 @@ const TD = (() => {
   const localProp = (ix, id, pose) => {
     const p = ix.props.get(id);
     const v = pose.props.get(id);
-    return { parent: p.parent, attach: p.attach, position: v?.position ?? p.position, q: v?.q ?? qFrom(p.rotation), scale: p.scale };
+    return { parent: p.parent, attach: p.attach, position: v?.position ?? p.position, q: v?.q ?? qFrom(p.rotation), scale: v?.scale ?? p.scale };
   };
   /** 소품 하나의 어느 순간의 로컬 변환 { parent, attach, position, q, scale }. 부모 소품이나 붙은 관절에서 잰 값이다. 파일로 내보낼 때 시간마다 부른다. */
   const propAt = (ix, when, id) => localProp(ix, id, poseAt(ix, when));
@@ -693,6 +713,7 @@ const TD = (() => {
     const characters = new Map();
     for (const c of ix.characters.values()) { characters.set(c.id, rest && !pose.characters.has(c.id) ? rest.characters.get(c.id) : characterWorld(ix, c.id, pose)); if (c.hidden) hidden.add(c.id); }
     const props = new Map();
+    const opacity = new Map();
     const visit = (id, depth) => {
       const had = props.get(id);
       if (had) return had;
@@ -710,11 +731,14 @@ const TD = (() => {
       let m;
       if (still) m = rest.props.get(id); else { const l = localProp(ix, id, pose); m = mFrom(l.position, l.q, l.scale); if (up) m = mMul(up, m); }
       if (off) hidden.add(id);
+      const alpha = (pose.props.get(id)?.opacity ?? 1) * (opacity.get(parent) ?? 1);
+      if (alpha < 1) opacity.set(id, alpha);
+      if (alpha === 0) hidden.add(id);
       props.set(id, m);
       return m;
     };
     for (const id of ix.props.keys()) visit(id, 0);
-    return { when: when ?? null, pose, characters, props, hidden, camera: shot?.camera.length ? cameraAt(shot.camera, when.t ?? 0) : { roll: 0, ...ix.camera } };
+    return { when: when ?? null, pose, characters, props, ...(opacity.size ? { opacity } : {}), hidden, camera: cameraForShot(ix, shot, when?.t ?? 0) };
   };
   /** 쉬는 때의 장면. 한 번만 만든다. */
   const restOf = (ix) => memo(ix, 'rest', () => worldAt(ix, null));
@@ -789,12 +813,27 @@ const TD = (() => {
   /** 눈의 위치와 보는 곳에서 yaw, pitch, distance. */
   const orbitOf = (eye, target) => { const d = sub(eye, target); const l = len(d); return { yaw: atan2(d[0], d[2]) / RAD, pitch: asin(clamp(d[1] / (l || 1), -1, 1)) / RAD, distance: l }; };
   /** 컷의 카메라 키에서 t 의 카메라. yaw 는 가까운 쪽으로 돈다. */
-  const cameraAt = (keys, t) => {
+  const cameraAt = (keys, t, logarithmic = false) => {
     const [i, j, f] = spanAt(keys.length, t, (n) => keys[n].t, (n) => keys[n].ease);
     const a = keys[i];
     const b = keys[j];
+    return blendCamera(a, b, f, logarithmic && i !== j);
+  };
+  const blendCamera = (a, b, f, logarithmic) => {
     const m = (x, y) => x + (y - x) * f;
-    return { target: mix3(a.target, b.target, f), yaw: wrap(a.yaw + wrap(b.yaw - a.yaw) * f), pitch: m(a.pitch, b.pitch), distance: m(a.distance, b.distance), fov: m(a.fov, b.fov), roll: m(a.roll, b.roll), projection: 'perspective' };
+    const distance = logarithmic ? Math.exp(m(Math.log(a.distance), Math.log(b.distance))) : m(a.distance, b.distance);
+    return { target: mix3(a.target, b.target, f), yaw: wrap(a.yaw + wrap(b.yaw - a.yaw) * f), pitch: m(a.pitch, b.pitch), distance, fov: m(a.fov, b.fov), roll: m(a.roll, b.roll), projection: 'perspective' };
+  };
+  const cameraForShot = (ix, shot, t) => {
+    const local = (s, at) => s?.camera.length ? cameraAt(s.camera, at, s.zoom === 'log') : { roll: 0, ...ix.camera };
+    const to = local(shot, t);
+    if (!shot?.transition || t >= shot.transition) return to;
+    const order = [...ix.shots.keys()];
+    const previous = ix.shots.get(order[order.indexOf(shot.id) - 1]);
+    if (!previous) return to;
+    const from = local(previous, previous.length);
+    if (t <= 0) return from;
+    return blendCamera(from, to, easeAt('ease', t / shot.transition), true);
   };
   /**
    * 카메라의 방향: eye, right, up, forward 와 q(Three.js 와 glTF 의 카메라처럼 -z 를 보고 +y 가 위인 물체의 돌림). 옆 방향을 yaw 로 정하므로 pitch 가 90 이어도 흔들리지 않는다.
@@ -808,8 +847,7 @@ const TD = (() => {
   };
   /** 컷의 어느 순간의 카메라 { eye, target, q, fov(세로, 도), roll }. 파일로 내보낼 때 시간마다 부른다. */
   const shotCamera = (ix, shotId, t) => {
-    const keys = ix.shots.get(shotId).camera;
-    const c = keys.length ? cameraAt(keys, t) : { roll: 0, ...ix.camera };
+    const c = cameraForShot(ix, ix.shots.get(shotId), t);
     const f = cameraFrame(c);
     return { eye: f.eye, target: c.target, q: f.q, fov: c.fov, roll: c.roll };
   };
@@ -824,7 +862,7 @@ const TD = (() => {
   /** 실제 공간의 점이 그림의 어디인지 [x, y, 앞으로의 거리]. 카메라 뒤이면 null. */
   const project = (lens, p) => { const v = mPoint(lens.m, p); return !lens.ortho && v[2] < NEAR ? null : [...toScreen(lens, v), v[2]]; };
   /** 물체가 그림에 조금이라도 들어오는지(inFrame 이 null 이 아닌지)만 본다. lens 는 lensOf 의 것이다. 알게 되면 바로 멈추므로 컷과 물체가 많을 때 쓴다. */
-  const shows = (ix, world, lens, id) => {
+  const shows = (ix, world, lens, id, localBoxes) => {
     const hit = (points) => {
       let a = false; let b = false; let c = false; let d = false; let all = true;
       for (const p of points) {
@@ -835,6 +873,7 @@ const TD = (() => {
       }
       return all ? -1 : 0;
     };
+    if (localBoxes) return localBoxes.some((box) => hit(corners(box).map((p) => mPoint(world.props.get(id), p))) >= 0);
     const box = boundsOf(ix, world, id);
     // 감싸는 상자가 온전히 앞에 있고 그림 밖이면 안의 점도 모두 밖이다
     return box !== null && hit(corners(box)) >= 0 && hit(hullPoints(ix, world, id)) === 1;
@@ -1430,7 +1469,7 @@ const TD = (() => {
     qMul, qInv, qAxis, qRot, qFrom, qEuler, qAngle, slerp, wrap, angles, anglesOf, mMul, mFrom, mPoint, mInv, mPos, mSplit,
     standardOf, fromWords, toWords, outOfRange, proportionsOf, mannequinJoints, mannequinParts, shapeMesh, shapeBox, unionBox, pointsBox,
     packPart, unpackPart, measurePart, meshDigest, MESH_FORMAT, meshFile, fileMesh,
-    index, jointTree, jointIndex, bodyParts, modelOf, trianglesIn, trackAt, poseAt, jointsAt, propAt, characterWorld, worldAt, jointPos, placePoints, trianglesAt, jointOfTriangle, hullPoints, boundsOf,
+    index, jointTree, jointIndex, bodyParts, modelOf, modelParts, trianglesIn, trackAt, poseAt, jointsAt, propAt, characterWorld, worldAt, jointPos, placePoints, trianglesAt, jointOfTriangle, hullPoints, boundsOf,
     fovOfLens, lensOfFov, eyeOf, orbitOf, cameraAt, cameraFrame, shotCamera, lensOf, project, shows, inFrame, presetCamera,
     reach, overlaps, lowest, nearestOn, mixHex, xml, paint,
   });

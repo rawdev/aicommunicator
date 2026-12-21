@@ -2,6 +2,7 @@
 // 동의한 뒤 보내고 관찰한다. 코어의 link 모듈은 메모리 안 연결로 시험용 서버에 붙는다.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { TOOL_GUIDE } from '../../packages/core/src/mcp/tool-guide.ts';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { AI_ID, Auth, Engine, fixedConnections, HUMAN_ID, Links, openStorage, outsideMark, type Storage } from '../../packages/core/src/index.ts';
@@ -56,7 +57,9 @@ test('AI 가 결과물을 만들고 외부 연결 인스턴스를 더한 뒤, �
   // 재료 글은 기본으로 보내지 않는다(032 31.2절 6번)
   for (const n of ['send_artifact', 'update_representation']) {
     const material = (tools.find((t) => t.name === n)!.inputSchema.properties as Record<string, { description?: string }>).include_material;
-    assert.match(material.description ?? '', /If left out, it is not included/, n);
+    assert.match(material.description ?? '', /only when decided with the person/, n);
+    // 도구 설명은 짧고 온전한 규칙은 read_tool_guide 의 도구 절에 있다(rawdev 2026-12-19)
+    assert.match(TOOL_GUIDE[n], /- include_material: .*If left out, it is not included/, n);
   }
 
   const made = await choose(server.url, humanKey, await call(ai, 'create_document', { title: '외부 연결' }));

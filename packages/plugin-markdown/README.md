@@ -17,6 +17,7 @@ The core program loads the built package by itself. In a freshly cloned reposito
 - The § button next to a heading selects its whole section. Drag over words to select a few words. Drag over the line numbers of code to select code lines.
 - In a flowchart, click a box or an arrow, and in a sequence diagram a participant or a message. Click it again to select the whole diagram.
 - The two icons on the left of the bar open the outline and the source with line numbers. Drag over line numbers of the source to select lines, or click a heading of the outline to select its section.
+- To keep the document and a `.md` file in the work folder the same, link them in the work folder dialog or ask the AI. Then [Sync] above the screen brings in edits made in another editor, or writes the document to the file. See the [manual](docs/manual.md).
 - [Save] saves the document as a `.md` file or as one HTML page that opens on its own, without scripts. The file is kept with the document as a saved file.
 
 The screen sends nothing to the internet: links do not open on the screen, and pictures from web addresses are not loaded. Pictures come from the work's files, written as `![description](file-3)`.

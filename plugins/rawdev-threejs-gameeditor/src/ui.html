@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>three.js game editor</title>
+<style>
+*{box-sizing:border-box}body{--mint:#90ebcd;--edge:#314352;--ink:#ecf5fb;margin:0;display:flex;flex-direction:column;height:100dvh;background:#111d28;color:var(--ink);font:13px/1.5 system-ui,"Malgun Gothic",sans-serif;overflow:hidden}button,input,select,textarea{font:inherit;color:inherit;border:1px solid var(--edge);background:#203141;border-radius:7px;padding:7px 11px;min-width:0}
+button,select,summary{cursor:pointer;white-space:nowrap}button:hover,select:hover{background:#304658}button:disabled{opacity:.45;cursor:default}button:focus-visible,summary:focus-visible{outline:2px solid var(--mint)}[hidden]{display:none!important}
+header{padding:12px 14px;background:#132430;border-bottom:1px solid var(--edge)}
+#compose{display:flex;align-items:center;gap:10px;border:1px solid #547080;padding:7px 8px 7px 12px;border-radius:12px;background:#0e1c27}#compose:focus-within{border-color:var(--mint);box-shadow:0 0 0 2px #89efd51a}
+#scope{display:flex;align-items:center;color:var(--mint);font-weight:700;background:#163c3c;border-radius:6px;padding:6px 9px;max-width:28%;gap:7px;flex-shrink:0}
+#target{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#clear{background:none;border:0;padding:0;font-size:17px;line-height:1}
+textarea{outline:none;border:0;resize:none;background:transparent;flex:1;padding:6px 0;font-size:15px;line-height:23px;min-height:35px;max-height:105px}
+::placeholder{color:#a3b9c8}#share{background:var(--mint);color:#123b36;border:0;font-size:14px;font-weight:750;padding:9px 16px}#share:hover{background:#bcffe8}
+main{position:relative;flex:1;min-height:0}article,canvas{width:100%;height:100%;display:block;touch-action:none}canvas{cursor:crosshair}canvas:active{cursor:grabbing}
+nav,footer,#help{display:flex;align-items:center;gap:6px}nav{position:absolute;top:12px;left:14px;right:14px;pointer-events:none;flex-wrap:wrap}nav>*{pointer-events:auto}nav button,nav select,summary{background:#142433f5;box-shadow:0 2px 6px #05151930;font-size:12px}details{position:relative;margin-left:auto}summary{border:1px solid var(--edge);border-radius:7px;padding:7px 11px}#menu,aside,#empty{background:#122433f7;box-shadow:0 8px 28px #06131e50;border:1px solid #405569;border-radius:12px;position:absolute}
+#menu{right:0;top:40px;display:grid;width:min(265px,92vw);gap:6px;padding:12px;max-height:55vh;overflow:auto}#menu button{text-align:left}#zip{color:var(--mint);font-weight:700}#saved{display:grid;gap:4px}
+aside{top:58px;left:14px;max-height:calc(100% - 110px);width:min(265px,90%);padding:10px;display:flex;flex-direction:column}#list{overflow:auto;min-height:60px;margin-top:7px}#list button{display:flex;width:100%;align-items:center;gap:8px;border:0;background:none}#list button:hover{background:#273d50}#list .sel{background:#22504c;color:var(--mint)}#list span{flex:1;overflow:hidden;text-overflow:ellipsis;text-align:left}#list i{width:9px;height:9px;border-radius:3px}small,footer{color:#afc4d2}
+#empty{top:48%;left:50%;transform:translate(-50%,-50%);padding:22px;width:min(400px,90vw);text-align:center}h2{margin:0 0 8px;font-size:19px}p{margin:9px 0 16px}
+#help{position:absolute;left:14px;bottom:10px;right:14px;pointer-events:none;justify-content:center}#hint{font-size:12px;background:#0d1d29ce;padding:6px 12px;border-radius:20px}
+footer{border-top:1px solid var(--edge);padding:7px 14px;font-size:12px;gap:10px}#msg{margin-right:auto;overflow-wrap:anywhere}#msg.bad{color:#ffb18e}#level{color:var(--mint)}
+@media(max-width:660px){header{padding:7px}#compose{flex-wrap:wrap;gap:5px;padding:6px 9px}#scope{max-width:100%;margin-right:auto;order:1}#said{order:3;flex:1 0 100%;font-size:14px}#share{order:2;padding:7px 10px}nav{left:7px;right:7px;top:7px;gap:3px}nav button,nav select,summary{padding:6px}#grid,#help,#level{display:none}aside{left:7px;top:75px}#menu{top:34px}footer{padding:5px 8px}}
+#library{left:auto;right:14px;width:min(350px,94%);padding:14px;gap:10px;max-height:calc(100% - 76px);overflow:auto;z-index:3}
+#library strong{font-size:15px}#library .line{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+#library button{font-size:12px}#library .accent{background:#93ecd1;color:#103836;font-weight:700}
+#cards{display:grid;gap:6px;overflow-y:auto;min-height:0}
+#library{max-height:calc(100% - 72px)}#library>*:not(#cards){flex-shrink:0}#review{overflow:auto;max-height:38vh}#cards button{display:grid;white-space:normal;text-align:left;overflow-wrap:anywhere;gap:2px}#cards button{grid-template-columns:39px 1fr;column-gap:9px;align-items:center;padding:9px}
+#cards .type{grid-row:span 2;display:grid;place-items:center;letter-spacing:.04em;height:37px;border-radius:6px;color:#b9e9d6;background:#214743;font-size:11px}
+#cards .texture,#cards .pattern{color:#ffe1a7;background:#564532}#cards .material{color:#d9cfff;background:#393451}
+#cards button.sel{border-color:var(--mint);background:#184241}
+#cards span{font-size:13px;font-weight:600}#review{border-top:1px solid var(--edge);padding-top:8px}#details{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;margin-bottom:9px}
+#library small{line-height:1.55}#library h3{margin:0}#openLibrary{color:var(--mint)}#previewImage{width:100%;height:92px;object-fit:contain;background:#10202e;border-radius:6px;margin-bottom:6px}
+@media(max-width:660px){#library{top:84px;right:7px;max-height:calc(100% - 92px)}}
+#branch{width:100%;margin-bottom:8px}#uvPanel{top:58px;right:14px;left:auto;width:min(286px,91vw);overflow:auto;gap:6px;padding:12px;max-height:calc(100% - 70px)}
+#uvPanel canvas{align-self:center;max-width:100%;width:clamp(130px,calc(100dvh - 401px),260px);height:auto;aspect-ratio:1;flex:none;cursor:crosshair;border:1px solid var(--edge);border-radius:6px}
+#uvPanel label{display:flex;gap:8px;align-items:center}#uvPanel select{flex:1}
+#uvPanel strong{color:var(--mint)}#uvPanel button{padding:4px 10px}#uvPanel .line{display:flex;align-items:center;justify-content:space-between}
+button[aria-pressed="true"]{background:#285448;color:var(--mint);border-color:var(--mint)}
+#beforeLabel{position:absolute;z-index:1;left:50%;transform:translateX(-50%);bottom:46px;background:#744324;padding:6px 16px;border-radius:7px;font-weight:700;pointer-events:none}
+@media(max-width:760px){#uvPanel,#library,#drawer{top:96px;max-height:calc(100% - 104px)}#top{display:none}}
+/*MAP_CSS*/
+/*MODEL_CSS*/
+#editorHelp{display:flex;align-items:center;gap:5px;background:#183544;color:#b8eedd;border-color:#3e665f;font-size:12px;padding:7px 9px}
+#editorHelp b{font:700 13px/17px system-ui;border:1px solid currentColor;border-radius:50%;width:19px}
+#editorHelp:hover,#editorHelp[aria-expanded=true]{background:#235a56;color:white}
+#editorTip,#editorGuide{position:fixed;z-index:150;background:#102431;border:1px solid #527a82;color:#f0f7fa;box-shadow:0 10px 28px #030c1466;border-radius:10px;line-height:1.6;word-break:keep-all;overflow-wrap:anywhere}
+#editorTip{width:max-content;max-width:min(275px,calc(100vw - 14px));font-size:13px;padding:9px 13px;pointer-events:none;background:#e0f6ee;color:#123630;border-color:#b4ebd9;font-weight:550}
+#editorGuide{right:12px;width:min(360px,calc(100vw - 24px));padding:16px 18px;max-height:62dvh;overflow:auto}
+#editorGuide>div{display:flex;align-items:center;justify-content:space-between}
+#guideTitle{font-size:16px;color:var(--mint)}
+#guideClose{padding:1px 8px;font-size:17px}
+#editorGuide ol{padding-left:20px;margin:10px 0}
+#editorGuide li+li{margin-top:5px}
+#guideSample{background:#193c40;color:#c1ffea;border-radius:7px;padding:9px 11px;margin:10px 0}
+#editorGuide>#guideCan{display:block}#guideCan ul{padding-left:18px;margin:6px 0 12px}#guideCan li+li{margin-top:4px}#guideCan strong{color:var(--mint)}
+#editorGuide small{color:#b1c8d6;font-size:12px}
+button,#mapRail label,summary{-webkit-touch-callout:none;user-select:none}
+@media(max-width:660px){#editorHelp{order:2;padding:6px 8px}#editorHelp span{display:none}}
+@media(max-width:360px){#scope{max-width:39%}#share{padding:7px 5px}}
+
+</style>
+<header><div id="compose"><div id="scope"><span id="target">장면 전체</span><button id="clear" aria-label="선택 해제" hidden>×</button></div>
+<textarea rows="1" id="said" aria-label="AI에게 요청" maxlength="1600" placeholder="장면에서 대상을 클릭하고 AI에게 원하는 변경을 말하세요"></textarea>
+<button id="editorHelp" aria-expanded="false" aria-label="사용법" aria-controls="editorGuide"><b aria-hidden="true">?</b><span>사용법</span></button>
+<button id="share" disabled>AI에게 보내기 ↑</button></div></header>
+<main><article id="view"><canvas id="canvas"></canvas></article>
+<div id="help"><span id="hint">클릭으로 선택　·　Shift + 클릭으로 추가 선택　·　드래그로 시점 회전　·　휠로 확대</span></div>
+<div id="empty" hidden><h2>어떤 장면을 만들까요?</h2><p>위 대화창에 원하는 장면을 설명하거나, 에셋에서 GLB를 가져오세요.</p></div>
+<aside hidden id="drawer"><input id="search" placeholder="이름 또는 ID로 찾기" aria-label="객체 찾기"><div id="list"></div></aside>
+<aside hidden id="library">
+<div class="line"><strong>에셋 라이브러리</strong><button id="closeLibrary" aria-label="닫기">×</button></div>
+<div class="line"><button class="accent" id="importAsset">파일 가져오기</button><button id="reimport">새 버전 가져오기</button></div>
+<small>GLB · PNG · JPEG · WebP · 에셋 ZIP</small>
+<div id="review" hidden><select hidden id="branch" aria-label="가져올 모델 선택"></select><canvas id="previewImage" hidden></canvas><div id="details"></div><div class="line"><button id="commitAsset" class="accent">등록</button><button id="cancelAsset">취소</button></div></div>
+<small id="instructions">객체와 에셋을 선택하고 상단에서 AI에게 요청하세요.</small>
+<button id="inspectAsset" hidden>모델 에디터에서 보기</button><div id="cards"></div>
+<button id="assetZip">라이브러리 전체 ZIP 저장</button>
+</aside>
+<aside id="uvPanel" hidden>
+<div class="line"><strong>표면 선택</strong><button id="closeUv" aria-label="닫기">×</button></div>
+<label>재질 <select id="uvSlot" aria-label="재질 슬롯"></select></label>
+<label>채널 <select id="uvChannel" aria-label="채널"><option value="baseColor">기본색</option><option value="normal">법선</option><option value="roughness">거칠기</option><option value="metalness">금속성</option><option value="ao">AO</option><option value="height">높이</option></select></label>
+<canvas id="uvMap" width="384" height="384" aria-label="UV 영역 선택"></canvas>
+<small id="uvCoords"></small><small>범위를 드래그한 뒤 상단에서 요청하세요. UV가 겹친 면은 함께 바뀝니다.</small></aside>
+<div id="beforeLabel" role="status" hidden>변경 전 · 보기 전용</div>
+<nav><button id="openMap">맵 에디터</button><button id="openModel">모델 에디터</button><button id="openAnimation">애니메이션</button><button id="browse">객체 목록</button><button id="openLibrary">에셋</button><button id="uv" disabled>UV 영역</button><button id="compare" disabled aria-pressed="false">변경 전</button><button id="collision" disabled aria-pressed="false">충돌 모양</button><button id="fit">맞춤 F</button><button id="top">위에서</button><button id="grid">격자</button><select id="lod" aria-label="LOD"><option value="-1">LOD 자동</option><option value="0">LOD 0</option><option value="1">LOD 1</option><option value="2">LOD 2</option></select>
+<details id="files"><summary>파일</summary><div id="menu"><button id="load">GLB 가져오기</button><button id="glb">미리보기 GLB</button><button id="lodGlb" data-en="GLB with all LODs">전체 LOD GLB</button><button id="json">배치 JSON</button><button id="zip">장면 패키지 ZIP</button><small>장면 패키지 ZIP에는 scene.json과 참조한 GLB와 텍스처 원본이 들어갑니다.</small><div id="saved"></div></div></details></nav><!--MAP_ROOM--><!--MODEL_ROOM--></main>
+<div id="conflict"></div><footer><span id="msg" role="status">AIC 연결 중…</span><span id="level"></span><span id="count"></span></footer>
+<div id="editorTip" role="tooltip" hidden></div>
+<section id="editorGuide" hidden aria-labelledby="guideTitle">
+ <div><strong id="guideTitle"></strong><button id="guideClose" aria-label="사용법 닫기">×</button></div>
+ <ol><li id="guideFirst"></li><li id="guideNext"></li></ol>
+ <p id="guideSample"></p><div id="guideCan" hidden><strong>AI에게 시킬 수 있는 것</strong><ul id="guideCanList"></ul></div><small>버튼 위에 마우스를 올리거나 Tab으로 이동하세요. 터치 화면에서는 버튼을 길게 눌러 설명을 볼 수 있어요.</small>
+</section>
+<script>/*APP*/</script></html>

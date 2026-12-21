@@ -252,12 +252,13 @@ await step('시작 화면: 그림이 없으면 샘플 둘과 빈 그림을 보�
 });
 
 await step('간단한 화면: 위쪽 줄은 아이콘 한 줄이고, 오른쪽 칸과 도구 설명과 보내는 칸은 숨긴 채 시작하며, 조각 격자와 저장은 메뉴에 있다', async () => {
-  const look = () => plugin(`(() => { const r = (id) => { const e = document.getElementById(id); const b = e.getBoundingClientRect(); return { hidden: e.hidden, w: Math.round(b.width), h: Math.round(b.height), top: b.top, bottom: b.bottom, left: b.left, right: b.right }; }; return { bar: r('bar'), stage: r('stage'), paper: r('paper'), side: r('side'), note: r('stageNote'), talk: r('talkBar'), vw: document.documentElement.clientWidth, vh: document.documentElement.clientHeight, menus: [...document.querySelectorAll('.menu')].map((m) => m.hidden), barText: document.getElementById('bar').innerText, noteText: document.getElementById('stageNote').innerText, pressed: Object.fromEntries([...document.querySelectorAll('#bar [aria-pressed]')].map((b) => [b.getAttribute('aria-label'), b.getAttribute('aria-pressed')])) }; })()`);
+  const look = () => plugin(`(() => { const r = (id) => { const e = document.getElementById(id); const b = e.getBoundingClientRect(); return { hidden: e.hidden, w: Math.round(b.width), h: Math.round(b.height), top: b.top, bottom: b.bottom, left: b.left, right: b.right }; }; return { bar: r('bar'), stage: r('stage'), paper: r('paper'), side: r('side'), note: r('stageNote'), talk: r('talkBar'), vw: document.documentElement.clientWidth, vh: document.documentElement.clientHeight, menus: [...document.querySelectorAll('.menu')].map((m) => m.hidden), barText: document.getElementById('bar').innerText, noteText: document.getElementById('stageNote').innerText, pressed: Object.fromEntries([...document.querySelectorAll('#bar [aria-pressed]')].filter((b) => !b.closest('[data-mark-pen="panel"]')).map((b) => [b.getAttribute('aria-label'), b.getAttribute('aria-pressed')])) }; })()`);
   const v = await look();
   assert.ok(v.bar.h <= 40, `위쪽 줄이 얇은 한 줄이다(높이 ${v.bar.h})`);
   assert.match(v.barText.replace(/\s+/g, ' ').trim(), /^Fill Stroke − \d+% \+ 64×64$/, '위쪽 줄에 늘 보이는 글은 색 칸의 이름, 확대 비율, 그림 크기뿐이다');
   assert.deepEqual([v.side.hidden, v.note.hidden, v.talk.hidden, v.menus], [true, true, true, [true, true]]);
-  assert.deepEqual(v.pressed, { Select: 'true', Point: 'false', 'Move parts': 'false', Pan: 'false', 'Tool help': 'false', 'Parts and info': 'false' });
+  // the mark pen's own window (colors and modes) is left out; the pen button starts off
+  assert.deepEqual(v.pressed, { Select: 'true', Point: 'false', 'Move parts': 'false', Pan: 'false', 'Mark pen': 'false', 'Tool help': 'false', 'Parts and info': 'false' });
   assert.ok(v.stage.w >= v.vw - 20 && v.stage.bottom >= v.vh - 12, `그림 칸이 화면을 다 쓴다(칸 ${v.stage.w}×${v.stage.h}, 창 ${v.vw}×${v.vh})`);
   await shot('simple-start.png');
   // 고른다고 오른쪽 칸이 열리지 않고 그림 칸의 크기도 그대로다. 보내는 칸은 그림 칸 위에 뜨고 화면에 맞춘 그림을 가리지 않는다
@@ -288,7 +289,7 @@ await step('간단한 화면: 위쪽 줄은 아이콘 한 줄이고, 오른쪽 �
   await clickButton('Tool help');
   w = await look();
   assert.equal(w.note.hidden, false);
-  assert.match(w.noteText, /^Select: Click a part to select its outermost group first[\s\S]*Selecting alone does not tell AI\. Send it from that box\.$/);
+  assert.match(w.noteText, /^Select: Click a part to select its outermost group first[\s\S]*Selecting alone does not tell AI\. Send it from that box\.[\s\S]*mark pen[\s\S]*not part of the picture\.$/);
   await tool('Point');
   assert.match((await look()).noteText, /^Point: Click a spot/);
   await tool('Select');
@@ -672,6 +673,79 @@ await step('저장: 코어가 svg 출력을 밝히지 않으면 끄고 이유를
   assert.match(text, /^<svg xmlns="http:\/\/www.w3.org\/2000\/svg" width="64" height="64"/);
   assert.doesNotMatch(text, /ov-|data-piece|<script/);
   capsNow = { ...capsNow, output: ['html'] };
+});
+
+await step('mark pen: real drags and clicks draw marks on their own layer, the marks go with setPick and shareSelection, stay on the picture place when zooming, and are not in the saved SVG', async () => {
+  capsNow = { ...capsNow, output: ['html', 'svg'], conceptPick: true };
+  const r0 = rendered();
+  await send('Page.reload');
+  await waitFor(() => rendered() > r0, '다시 연 화면', 15000);
+  await sleep(200);
+  const keyPress = async (key, code, vk) => { for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: vk }); await sleep(120); };
+  const layerMarks = () => plugin(`document.querySelectorAll('[data-mark-pen="layer"] [data-mark]').length`);
+  const ops0 = callCount('applyOperation');
+  const picks0 = callCount('setPick');
+  await clickButton('Mark pen');
+  await waitFor(() => plugin(`document.querySelector('[data-mark-pen="layer"]').getAttribute('data-on') === 'true' && !document.querySelector('[data-mark-pen="panel"]').hidden`), 'the pen is on and its window is open');
+  await clickButton('magenta');
+  await shot('svg-mark-pen-window.png');
+  // a closed ring drawn around the middle of the rocket
+  const ring = [[22, 30], [42, 30], [42, 46], [22, 46], [22, 30.4]];
+  const pts = [];
+  for (const p of ring) pts.push(await toPage(p[0], p[1]));
+  await mouse('mouseMoved', pts[0], { buttons: 0 });
+  await mouse('mousePressed', pts[0]);
+  for (let s = 1; s < pts.length; s += 1) for (let i = 1; i <= 8; i += 1) await mouse('mouseMoved', { x: pts[s - 1].x + ((pts[s].x - pts[s - 1].x) * i) / 8, y: pts[s - 1].y + ((pts[s].y - pts[s - 1].y) * i) / 8 });
+  await mouse('mouseReleased', pts[pts.length - 1]);
+  await sleep(150);
+  const pick = (await waitFor(() => callCount('setPick') > picks0 && lastCall('setPick'), 'setPick with the mark')).params;
+  const m = pick.payload.marks[0];
+  assert.deepEqual([pick.payload.kind, m.kind, m.color, m.colorName, m.closed], ['marks', 'pen', '#ae3ec9', 'magenta', true]);
+  assert.ok(m.points.length >= 4 && m.points.length <= 8, JSON.stringify(m.points));
+  assert.ok(m.over?.parts?.length > 0, 'the shapes under the ring go with it');
+  await shot('svg-mark-pen-stroke.png');
+  // a line of three clicks and Enter, after opening the folded window again
+  await clickButton('Mark pen');
+  await clickButton('Lines');
+  await clickDrawing(8, 8);
+  await clickDrawing(20, 8);
+  await clickDrawing(20, 16);
+  await keyPress('Enter', 'Enter', 13);
+  await waitFor(async () => (await layerMarks()) === 2, 'the second mark');
+  // the mark sits on the same picture place before and after zooming
+  const drawnBox = () => plugin(`(() => { const r = document.querySelector('[data-mark="2"] [data-mark-line]').getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
+  const same = async (what) => {
+    const g = await drawnBox();
+    const p = await paperNow();
+    const w = { x: p.left + 8 * p.zoom, y: p.top + 8 * p.zoom, w: 12 * p.zoom, h: 8 * p.zoom };
+    for (const k of ['x', 'y', 'w', 'h']) close(g[k], w[k], 2, `${what} ${k}`);
+  };
+  await same('before zooming');
+  await clickButton('Zoom in');
+  await clickButton('Zoom in');
+  await sleep(200);
+  await same('after zooming');
+  await shot('svg-mark-pen-zoomed.png');
+  // Esc turns the pen off; the send box shows the marks and sends them with the words
+  await keyPress('Escape', 'Escape', 27);
+  await waitFor(async () => /2 marks: 1 magenta, 2 magenta/.test(await plugin(`document.getElementById('talkBar').innerText`)), 'the send box with the marks');
+  const sent = await share('mark 1 is the part to make wider');
+  assert.deepEqual([sent.payload.kind, sent.payload.marks.length, sent.said], ['marks', 2, 'mark 1 is the part to make wider']);
+  // the saved SVG has no marks in it
+  await clickButton('Save');
+  await clickButton('Save as SVG file');
+  const save = await waitFor(() => lastCall('saveOutput'), 'saveOutput');
+  assert.deepEqual(save.params, { base: await cur.latest(), format: 'svg' });
+  await waitFor(() => savedFile && fs.existsSync(savedFile), 'the saved file');
+  assert.doesNotMatch(fs.readFileSync(savedFile, 'utf8'), /#ae3ec9|data-mark|mp-layer/);
+  assert.equal(callCount('applyOperation'), ops0, 'drawing and sending marks sent no operation');
+  await clickButton('Clear marks', `document.getElementById('talkBar')`);
+  await waitFor(async () => (await layerMarks()) === 0, 'marks cleared');
+  const { conceptPick, ...rest } = capsNow;
+  capsNow = { ...rest, output: ['html'] };
+  const r1 = rendered();
+  await send('Page.reload');
+  await waitFor(() => rendered() > r1, '다시 연 화면', 15000);
 });
 
 await step('편집 권한이 없으면 조작 버튼을 끈다', async () => {

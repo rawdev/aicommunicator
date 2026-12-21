@@ -59,10 +59,17 @@ A mannequin has these joints: `hips`, `spine`, `chest`, `neck`, `head`, and on e
   5. [Open the list].
   6. [Export]. It is not shown while the AI is working.
 - **Cuts**: a row of small pictures under the scene, with the number, name and length. Click one to see it.
-- **Time bar**: at the bottom. It has a play button, the time, a button to play on through the next cuts, a Camera row and a Motion row. The small diamonds are keys. When something is picked, the second row shows its name and only its keys.
+- **Time bar**: at the bottom. Press **Play all** to play from the beginning of the selected cut through the last cut. Select the first cut to play the entire storyboard. Use the play button to pause and resume. The continuous playback toggle lets you continue from the current time. The repeat button loops the current playback. The Camera and Motion rows show keys as small diamonds. When something is picked, the second row shows its name and only its keys.
+- **Reference images**: open the panel with the picture icon. It follows the 3D playhead. **Add image at playhead** places a local image in the current cut. **Replace current image** keeps its start time. You can reuse a work file ID or set a blank interval with **Clear image at playhead**. Use **Image starts in this cut** to move or remove a start and **Open original** to inspect the full image. Pin an image to keep it while navigating other cuts. Filled spans in the References lane show where an image is assigned.
 - **Sentence box**: at the top of the scene when something is picked. It names what you picked and the moment. You write what should change and press [Send]. It goes away while a cut plays, so that you see the whole picture. Press Space at the moment you want to talk about, and it comes back with that cut and moment.
 - **List**: Characters, Props, Poses, Clips, and Shapes made by code. Open a character to see its joints. Click a pose or a clip to look at it by itself.
 - **Link mark**: a small chain on a cut or on a row of the list. It means the AI connected this thing to something on another screen of the same work, such as a paragraph of the script. Click it to read the text there.
+
+### Bring in reference images from a linked 2D storyboard
+
+From the development workspace, run `node --import tsx plugins/rawdev-threejs-storyboard/tools/link-reference-images.mts --data <local-aic-data> --document <work-id> --from <2d-screen-id> --to <3d-screen-id>` to preview the import. Add `--apply` to save the anchors. Both screens must be in the same work. The command follows the existing links from 2D shots to 3D cuts, including shared image frames. It keeps each source image's offset within the linked group of cuts, reuses the image files, and preserves cuts that already have reference starts. Use `--overrides <local-json-file>` to provide exact initial image starts by 3D cut ID. Each value is a list of `{ "t": 0, "file": "file-1" }` entries in cut-local seconds. Overlaps and missing images are reported so you can fix them before applying. Generated videos are outside this import.
+
+Images follow their cut when its order changes. Shortening a cut preserves starts beyond its end and marks them in the panel. Splitting a cut keeps its image at the split and repositions the later starts. For a moving camera, split at a key or within a linear or stepped segment after the incoming transition. Removing a cut removes its image starts. Use the work's undo to restore the cut and its starts.
 
 ### Mouse, touch and keyboard
 
@@ -94,6 +101,9 @@ On the screen you look, play, pick, find angles and export. The AI makes and cha
 | Plan the cuts | Say the story and how long it should be | `shot.add` |
 | Change a cut, its words, length, or what it plays or hides | Pick the cut and say it | `shot.set` |
 | Change the order, or drop a cut | Say it | `shot.order`, `shot.remove` |
+| Attach, move, or clear reference images in a cut | Use the reference panel or say it | `shot.references` |
+| Attach reference images across several cuts in one revision | Run the local import or say it | `scene.references` |
+| Split a cut and its reference timeline at a local time | Say it | `shot.split` |
 | Put someone in, or change the size or color | Say who and where | `character.add`, `character.set`, `character.remove` |
 | Put a thing in, move it, or let someone hold it | Say it, or pick the thing | `prop.add`, `prop.set`, `prop.remove` |
 | Change a pose | Pick the joint and say it | `pose.add`, `pose.set`, `pose.remove` |
@@ -104,6 +114,8 @@ On the screen you look, play, pick, find angles and export. The AI makes and cha
 | Make a work from an older version of this plugin lighter | Say "store the forms in files" | `model.store` |
 | Change the camera of a cut | Turn the view and send it, or say it | `shot.set` |
 | Change the scene camera, light, background or floor | Say it | `camera.set`, `light.set`, `scene.set` |
+| Bring in a game editor scene | Press [Import Preview GLB] | The screen uses `scene.import` to add one prop per object |
+| Use original GLB files on an existing prop | Pick a prop and press [Link GLB files to the selected prop] | `prop.glb` |
 | Get an MP4, GLB or BVH file | Press [Export] | The AI cannot make these |
 | Get an HTML page or a picture | Press [Export], or ask | `save_output` |
 | Keep a list of exported files with the work | Nothing. The screen does it | `output.add`, `output.remove` |
@@ -246,7 +258,7 @@ For the AI: large forms are slow to draw and make the HTML page larger. A ball o
 | Keys | 2,000 on one joint or prop in one clip, 60,000 in the whole work |
 | Length of a cut or clip | 3,600 seconds |
 | Distance from the middle | 10,000 m |
-| Forms made by code | 50 |
+| Models | 100 |
 | One form | 20,000 characters of code, 50,000 triangles, 1,000,000 characters of stored points, 100 parts, 100 joints |
 | All forms together | 5,000,000 characters of stored points. A detailed monster takes about 60,000 |
 | Exported files in the list | 100 |
@@ -260,7 +272,17 @@ These things are not here:
 - physics. Nothing falls or bumps by itself.
 - shadows, see-through materials and pictures on surfaces. There is one light, and a lamp is only a thing with a bright color.
 - sound and titles
-- bringing in files made elsewhere, such as glTF, VRM or BVH
+- bringing in VRM or BVH files
+
+### Importing a game editor scene
+
+In three.js game editor, save **GLB with all LODs** from the Files menu. Open the storyboard for editing, press **Import Preview GLB** and select the file. Each object becomes a separate prop with its position, rotation and scale. Groups with children named LOD0, LOD1 and LOD2 switch by projected size in playback and MP4. Preview GLB still imports the one level it contains. Each level can have up to 100,000 triangles and 1,000,000 characters of stored mesh data.
+
+Pick an existing prop and choose **Link GLB files to the selected prop** to render static GLBs with their embedded image textures, UVs, alpha and LODs. The work stores the original GLB files and the links. The prop keeps its placement and animation keys. To position several files together, give each link a local `offset` and `scale`. Pass `files: null` to unlink them. The editor's HTML export embeds the files for offline playback.
+
+Imported surfaces retain vertex normals, base color, metallic, roughness, emission and clearcoat. The storyboard lights them with its sun and a procedural environment. Set bloom in the light settings to add glow around emissive surfaces. Textures, source animation and game map or physics data stay in the original game asset.
+
+Set a cut's `zoom` to `log` to interpolate long camera moves by ratio. Set `transition` to the number of seconds over which the camera joins the preceding cut. Existing cuts keep their current camera behavior. Prop keys take `scale` and `opacity`. Playback and MP4 include opacity. GLB export includes scale animation and uses LOD0 geometry.
 
 ## Credits
 

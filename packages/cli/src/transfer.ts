@@ -146,3 +146,127 @@ export function importLines(r: ImportResult, storage: string): string[] {
   }
   return lines;
 }
+
+// ---- 다른 컴퓨터에서 이어 하기 묶음(draft_work_handoff.md) ----
+
+/** 코어의 JSON 답. 거절이면 summary 로 던진다. */
+async function answer<T>(res: Response, what: string, pick: (body: Record<string, unknown>) => T | undefined): Promise<T> {
+  const body = (await res.clone().json().catch(() => ({}))) as Record<string, unknown>;
+  const value = body.ok === true ? pick(body) : undefined;
+  if (res.status === 404) throw new Error(`${what}: the running core does not know bundles for continuing on another computer. Restart the core and try again (aic stop, aic start)`);
+  if (!res.ok || value === undefined) {
+    const e = await failure(res, what);
+    // 화면처럼 까닭(reason)을 지녀 명령이 다음 할 일을 고른다(비밀번호 묻기)
+    throw Object.assign(e, { reason: typeof body.reason === 'string' ? body.reason : undefined });
+  }
+  return value;
+}
+
+/** 이어 하기 묶음으로 내보낸 결과(core 의 HandoffExportResult 에서 사람에게 알리는 것). */
+export interface HandoffExportView {
+  file: string;
+  title: string;
+  bytes: number;
+  files: number;
+  fileBytes: number;
+  skipped: { secret: number; hiddenFolders: number; links: number; names: number };
+  sqlite: boolean;
+  folder: boolean;
+  storage: { kind: string; name: string; host?: string; port?: number; database?: string; user?: string };
+}
+
+/** 작업 하나를 이어 하기 묶음 out 으로 만든다(aic export <작업 id> --handoff --out <파일>). 코어가 그 파일에 바로 쓴다. 파일이 있으면 덮어쓰지 않는다. */
+export async function exportHandoffViaCore(url: string, key: string, document: string, out: string): Promise<HandoffExportView> {
+  if (fs.existsSync(out)) throw new Error(`${out} already exists. It is not overwritten. Give another name`);
+  const res = await fetch(`${url}/api/documents/${encodeURIComponent(document)}/handoff`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ out }),
+  });
+  return answer(res, 'Could not export', (b) => b.result as HandoffExportView | undefined);
+}
+
+/** 내보낸 결과를 사람이 읽는 줄로(5절). 묶음에 든 DB 의 호스트와 사용자 이름을 알린다(8절 C). */
+export function handoffExportLines(r: HandoffExportView): string[] {
+  const mb = (bytes: number) => (bytes / 1024 / 1024).toFixed(1);
+  const lines = [`Exported: work "${r.title}" to ${r.file} (${mb(r.bytes)}MB) to continue on another computer.`];
+  lines.push(r.folder ? `Put ${r.files} file(s) of the work folder (${mb(r.fileBytes)}MB) in folder/.` : 'No work folder is set for this work on this computer, so no files of a work folder are in the bundle.');
+  const left = [
+    r.skipped.secret ? `${r.skipped.secret} file(s) that may hold keys or passwords` : '',
+    r.skipped.hiddenFolders ? `${r.skipped.hiddenFolders} folder(s) whose name starts with a dot (such as .git)` : '',
+    r.skipped.links ? `${r.skipped.links} link(s) or junction(s)` : '',
+    r.skipped.names ? `${r.skipped.names} file(s) whose names cannot be used on other computers` : '',
+  ].filter(Boolean);
+  if (left.length) lines.push(`Left out: ${left.join(', ')}.`);
+  if (r.sqlite) lines.push('The work is in a SQLite storage, so a copy of the work (work.sqlite) is in the bundle. The other computer imports it as a new copy.');
+  else lines.push(`Note: the bundle has the host and user name of the database (${r.storage.user}@${r.storage.host}:${r.storage.port}/${r.storage.database}), but no password. Anyone you give it to can see them.`);
+  lines.push('On the other computer, import it with aic import <file> or the import button on the screen.');
+  return lines;
+}
+
+/** 확인 단계의 답(core 의 HandoffPlan). */
+export interface HandoffPlanView {
+  work: { id: string; title: string; local: string | null };
+  exportedOn: string;
+  storage: { kind: string; name: string; host?: string; port?: number; database?: string; user?: string; registered: string | null; needsPassword: boolean; passwordChecked: boolean; newCopy: boolean };
+  files: number;
+  bytes: number;
+  folder: { path: string; current: boolean; exists: boolean; empty: boolean; counts: { new: number; same: number; different: number }; bytes: number; problem: { reason: string; summary: string } | null };
+  ready: boolean;
+}
+
+/** 가져온 결과(core 의 HandoffImportResult). */
+export interface HandoffImportView {
+  work: { id: string; title: string };
+  storage: { name: string; registered: boolean; newCopy: boolean };
+  folder: { path: string; counts: { new: number; same: number; different: number }; placed: number; replaced: number; replacedTo: string | null };
+}
+
+/** 이어 하기 묶음의 확인 단계(aic import). 코어는 이 컴퓨터의 파일 file 을 그 자리에서 읽는다(올리지 않는다). */
+export async function checkHandoffViaCore(url: string, key: string, file: string, opts: { folder?: string; password?: string } = {}): Promise<HandoffPlanView> {
+  const res = await fetch(`${url}/api/handoff/check`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ file, ...opts }),
+  });
+  return answer(res, 'This bundle cannot be imported', (b) => b.plan as HandoffPlanView | undefined);
+}
+
+/** 이어 하기 묶음을 가져온다(aic import). */
+export async function importHandoffViaCore(url: string, key: string, file: string, opts: { folder: string; password?: string }): Promise<HandoffImportView> {
+  const res = await fetch(`${url}/api/handoff/import`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ file, ...opts }),
+  });
+  return answer(res, 'Could not import. Nothing in the folder was changed unless it says so', (b) => b.result as HandoffImportView | undefined);
+}
+
+/** 확인 단계를 사람이 읽는 줄로. */
+export function handoffPlanLines(p: HandoffPlanView): string[] {
+  const s = p.storage;
+  const lines = [`Bundle to continue work "${p.work.title}" (${p.work.id}), exported on ${p.exportedOn}.`];
+  if (s.newCopy) lines.push('The work was in a SQLite storage. It will be added to the default storage of this computer as a new copy.');
+  else {
+    lines.push(`Database: ${s.user}@${s.host}:${s.port}/${s.database}.`);
+    lines.push(s.registered ? `It is registered on this computer as storage "${s.registered}". The same work (${p.work.local}) will be opened.` : 'It is not registered on this computer. Its password is needed to register it.');
+  }
+  const c = p.folder.counts;
+  lines.push(`Folder: ${p.folder.path}${p.folder.current ? ' (the work folder of this work on this computer)' : ''}.`);
+  if (p.folder.problem) lines.push(`This folder cannot be used: ${p.folder.problem.summary}. Choose another folder with --folder <folder>.`);
+  else {
+    lines.push(`${c.new} new file(s), ${c.same} file(s) already the same, ${c.different} file(s) that differ.`);
+    if (c.different) lines.push('Files that differ will be replaced by the ones in the bundle. The old ones are moved to aic-replaced/ in the folder.');
+    lines.push('Files that are only in this folder are kept.');
+  }
+  return lines;
+}
+
+/** 가져온 결과를 사람이 읽는 줄로. */
+export function handoffImportLines(r: HandoffImportView): string[] {
+  const lines = [`Imported: work "${r.work.title}" (${r.work.id}) uses ${r.folder.path} as its work folder on this computer.`];
+  if (r.storage.registered) lines.push(`Registered the database as storage "${r.storage.name}". The connection address is kept in the secrets file of this computer.`);
+  if (r.storage.newCopy) lines.push(`Added the work to storage "${r.storage.name}" as a new copy.`);
+  lines.push(`Put ${r.folder.placed} file(s) in the folder.${r.folder.replaced ? ` Moved ${r.folder.replaced} old file(s) to ${r.folder.replacedTo}.` : ''}`);
+  return lines;
+}

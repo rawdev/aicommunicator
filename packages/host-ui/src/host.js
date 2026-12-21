@@ -144,6 +144,10 @@ const movedList = document.getElementById('movedList');
 const pickBar = document.getElementById('pickBar');
 const pickToggle = document.getElementById('pickToggle');
 const groupAddBtn = document.getElementById('groupAdd');
+// 화면 목록 머리의 [화면 추가] 아이콘과 그 아래에 열리는 플러그인 목록(rawdev 2026-12-19)
+const screenAddWrap = document.getElementById('screenAddWrap');
+const screenAddBtn = document.getElementById('screenAdd');
+const screenAddMenu = document.getElementById('screenAddMenu');
 const band = document.getElementById('band');
 const waitBox = document.getElementById('waitBox');
 // 이 사람이 커서를 쥐고 있다는 한 줄. 팁 줄 바로 아래다(rawdev 2026-12-07)
@@ -718,8 +722,9 @@ let fileBusy = false;
 async function refreshFileBand() {
   const mine = ++fileSeq;
   const doc = documentId;
-  // 작업 폴더의 띠도 같은 때에 다시 읽는다(파일 알림, 작업 열기)
+  // 작업 폴더의 띠와 연결된 파일의 띠도 같은 때에 다시 읽는다(파일 알림, 작업 열기)
   refreshFolderBand();
+  refreshSyncBand();
   if (!doc) {
     fileAsk = [];
     renderFileBand();
@@ -949,6 +954,167 @@ async function resolveFolder(m, action) {
   if (m.kind === 'copy') await refreshOutputs();
 }
 
+// ---- 화면과 연결된 파일 맞추기(draft_file_sync.md 6절, rawdev 2026-12-18) ----
+// 주 화면이 작업 폴더의 파일과 연결되어 있으면 위쪽 띠(syncBand)에 파일 이름과 [맞추기] 를 보인다. 코어는 파일을 지켜보지 않으므로 작업을 열 때,
+// 창으로 돌아올 때, revision 이 올 때 다시 읽어 파일이 바뀌었으면 알린다. 가져오기와 쓰기는 사람이 [맞추기] 를 누를 때만 한다. 둘 다 바뀌었으면 어느
+// 쪽을 남길지 사람이 고른다. 연결과 끊기는 작업 폴더 창에서 한다. 모두 사람의 키로만 되는 일이고 그 revision 은 사람의 것이다.
+const syncBand = document.getElementById('syncBand');
+let syncState = null; // { doc, view } GET .../sync 의 답
+let syncConflict = null; // { doc, instance, path } 둘 다 바뀌어 [맞추기] 가 거절된 연결. 다음 맞추기나 연결이 바뀌면 지운다
+let syncSeq = 0;
+let syncBusy = false;
+
+/** 연결과 파일 쪽 상태를 다시 읽어 띠를 그린다. 폴더 기능이 없는 코어와 원격 화면은 읽지 않는다. */
+async function refreshSyncBand() {
+  const mine = ++syncSeq;
+  const doc = documentId;
+  if (!doc || homeData?.features?.workFolder === false) {
+    syncState = null;
+    renderSyncBand();
+    return;
+  }
+  // 뒤에서 되풀이하는 읽기라 다른 작업을 기다리는 표시에서 뺀다
+  const out = await api(`/api/documents/${encodeURIComponent(doc)}/sync`, { waitNote: false }).catch(() => null);
+  if (mine !== syncSeq || doc !== documentId) return;
+  syncState = out?.ok ? { doc, view: out } : null;
+  renderSyncBand();
+}
+
+/** 주 화면의 연결. 없으면 null 이다. */
+function shownSyncLink() {
+  if (!syncState || syncState.doc !== documentId || !shownInstance) return null;
+  return syncState.view.links?.find((l) => l.instance === shownInstance) ?? null;
+}
+
+function renderSyncBand() {
+  const l = shownSyncLink();
+  if (!l) {
+    syncBand.hidden = true;
+    syncBand.replaceChildren();
+    return;
+  }
+  syncBand.hidden = false;
+  const conflict = syncConflict?.doc === documentId && syncConflict.instance === l.instance ? syncConflict : null;
+  const text = conflict
+    ? t('{path} 와 이 화면이 지난 맞추기 뒤에 둘 다 바뀌었습니다. 어느 쪽을 남길지 고르세요.', { path: l.path })
+    : {
+        changed: t('연결된 파일 {path} 가 AIC 밖에서 바뀌었습니다. [맞추기] 를 누르면 이 화면으로 가져옵니다.', { path: l.path }),
+        missing: t('연결된 파일 {path} 가 작업 폴더에 없습니다. 이 화면의 내용으로 다시 만들 수 있습니다.', { path: l.path }),
+        unknown: t('연결된 파일 {path} 를 읽지 못했습니다. 작업 폴더를 확인하세요.', { path: l.path }),
+      }[l.file] ?? t('이 화면은 작업 폴더의 {path} 와 연결되어 있습니다. [맞추기] 를 누르면 바뀐 쪽을 다른 쪽에 맞춥니다.', { path: l.path });
+  const buttons = conflict
+    ? [
+        button(t('파일 것 남기기'), () => chooseSyncSide(l, 'file'), 'btn', { 'data-sync-prefer': 'file' }),
+        button(t('화면 것 남기기'), () => chooseSyncSide(l, 'screen'), 'btn', { 'data-sync-prefer': 'screen' }),
+      ]
+    : l.file === 'missing'
+      ? [button(t('화면으로 다시 만들기'), () => chooseSyncSide(l, 'screen'), 'btn', { 'data-sync-prefer': 'screen' })]
+      : [button(t('맞추기'), () => runSync(documentId, { instance: l.instance }), 'btn', { 'data-sync-run': l.instance })];
+  syncBand.replaceChildren(h('span', { class: 'text', 'data-sync-band': l.instance, 'data-sync-file': conflict ? 'conflict' : l.file }, text), ...buttons, button(t('다시 보기'), () => refreshSyncBand(), 'btn', { 'data-sync-recheck': '' }));
+}
+
+// 사람이 탐색기나 편집기에서 파일을 고치고 이 창으로 돌아오면 다시 본다. 코어는 파일을 지켜보지 않는다(draft_file_sync.md 6절 1번)
+window.addEventListener('focus', () => {
+  if (syncState?.view?.uses) refreshSyncBand();
+});
+
+/** 맞추기의 결과 글. */
+function syncDoneText(sync) {
+  const path = sync?.path ?? '';
+  return (
+    {
+      imported: t('{path} 를 이 화면으로 가져왔습니다', { path }),
+      wrote: t('이 화면을 {path} 에 썼습니다', { path }),
+      linked: t('이 화면을 {path} 와 연결했습니다. 둘의 내용이 같습니다', { path }),
+      unlinked: t('{path} 와의 연결을 끊었습니다. 파일과 화면은 그대로입니다', { path }),
+    }[sync?.action] ?? t('{path} 와 이 화면이 이미 같습니다', { path })
+  );
+}
+
+/**
+ * 맞추기를 코어에 보낸다(POST .../sync). 답을 돌려준다. 둘 다 바뀌어 거절되면 그 연결을 고르기 상태로 두고, 거절은 상태 줄에 알린다. 읽지 못하면 null 이다.
+ */
+async function runSync(doc, body) {
+  if (syncBusy || !doc) return null;
+  syncBusy = true;
+  let out = null;
+  try {
+    out = await api(`/api/documents/${encodeURIComponent(doc)}/sync`, { method: 'POST', body: JSON.stringify(body) });
+    if (out?.ok === false) {
+      syncConflict = out.reason === 'sync_conflict' && body.instance ? { doc, instance: body.instance, path: out.details?.path ?? body.path ?? '' } : null;
+      setStatus(out.reason === 'sync_conflict' ? t('{path} 와 이 화면이 둘 다 바뀌었습니다. 어느 쪽을 남길지 고르세요', { path: out.details?.path ?? body.path ?? '' }) : refusalText(out), true);
+    } else {
+      syncConflict = null;
+      setStatus(syncDoneText(out?.sync));
+    }
+  } catch (err) {
+    setStatus(err.message, true);
+  } finally {
+    syncBusy = false;
+  }
+  if (doc === documentId) await refreshSyncBand();
+  return out;
+}
+
+/** 둘 다 바뀌었거나 파일이 없을 때 사람이 남길 쪽을 고른다. 버리는 쪽을 한 번 더 알린다. */
+async function chooseSyncSide(l, prefer) {
+  const doc = documentId;
+  const ask =
+    prefer === 'file'
+      ? [t('{path} 의 내용으로 이 화면을 바꿉니다. 화면에서 바꾼 내용은 작업 기록에 남아 되돌릴 수 있습니다.', { path: l.path }), t('파일 것 남기기'), false]
+      : l.file === 'missing'
+        ? [t('이 화면의 내용으로 작업 폴더에 {path} 를 다시 만듭니다.', { path: l.path }), t('다시 만들기'), false]
+        : [t('이 화면의 내용으로 {path} 를 덮어씁니다. 파일에서 고친 내용은 사라집니다.', { path: l.path }), t('화면 것 남기기'), true];
+  const yes = await confirmDialog(ask[0], [], { ok: ask[1], danger: ask[2] });
+  if (!yes || doc !== documentId) return;
+  await runSync(doc, { instance: l.instance, prefer });
+}
+
+/**
+ * 작업 폴더 창의 연결 칸(draft_file_sync.md 6절 3번). 주 화면이 파일과 맞출 수 있으면 연결된 파일과 [연결 끊기], 연결이 없으면 경로 칸과 [연결하기] 를
+ * 보인다. 처음 연결에 두 쪽 모두 내용이 있고 다르면 남길 쪽을 고르게 한다. 창이 열려 있는 동안 칸만 다시 그린다.
+ */
+async function syncLinkSection(doc) {
+  const out = await api(`/api/documents/${encodeURIComponent(doc)}/sync`, { waitNote: false }).catch(() => null);
+  const instance = shownInstance;
+  const screen = out?.ok ? out.screens?.find((s) => s.instance === instance) : null;
+  if (!screen) return null;
+  const box = h('div', { class: 'sync-link', 'data-sync-link': instance });
+  let links = out.links ?? [];
+  const draw = (note = null, conflictPath = null) => {
+    const link = links.find((l) => l.instance === instance);
+    const title = screen.title ? `${screen.title} (${instance})` : instance;
+    if (link) {
+      box.replaceChildren(
+        h('p', { class: 'meta' }, t('이 화면({screen})은 작업 폴더의 {path} 와 연결되어 있습니다. 끊어도 파일과 화면은 그대로입니다.', { screen: title, path: link.path }), ' ', button(t('연결 끊기'), () => act({ instance, unlink: true }), 'btn', { 'data-sync-unlink': instance })),
+      );
+      return;
+    }
+    const field = h('input', { type: 'text', class: 'folder-input', 'data-sync-path': '', value: conflictPath ?? '', placeholder: `notes${screen.extensions[0]}`, 'aria-label': t('연결할 파일의 경로'), spellcheck: 'false' });
+    // 처음 연결에 두 쪽 모두 내용이 있고 다르다(draft_file_sync.md 4.2절). 사람이 남길 쪽을 고른다
+    const choose = conflictPath
+      ? [
+          button(t('파일 것 남기기'), () => act({ instance, path: conflictPath, prefer: 'file' }), 'btn', { 'data-sync-prefer': 'file' }),
+          button(t('화면 것 남기기'), () => act({ instance, path: conflictPath, prefer: 'screen' }), 'btn', { 'data-sync-prefer': 'screen' }),
+        ]
+      : [];
+    box.replaceChildren(
+      h('p', { class: 'meta' }, t('이 화면({screen})을 작업 폴더의 파일과 연결할 수 있습니다. 작업 폴더 안의 경로를 입력하세요({extensions}). 다른 편집기에서 고친 파일을 [맞추기] 로 가져옵니다.', { screen: title, extensions: screen.extensions.join(', ') })),
+      h('div', { class: 'folder-row' }, field, button(t('연결하기'), () => (field.value.trim() ? act({ instance, path: field.value.trim() }) : field.focus?.()), 'btn', { 'data-sync-link-run': '' })),
+      note ? h('p', { class: 'meta', 'data-sync-link-note': '' }, note) : null,
+      ...(choose.length ? [h('div', { class: 'folder-row' }, ...choose)] : []),
+    );
+  };
+  const act = async (body) => {
+    const done = await runSync(doc, body);
+    if (done?.ok) links = syncState?.doc === doc ? (syncState.view.links ?? []) : links;
+    const conflict = done?.ok === false && done.reason === 'sync_conflict' && body.path ? body.path : null;
+    draw(done?.ok === false ? (conflict ? t('{path} 와 이 화면에 모두 내용이 있고 서로 다릅니다. 어느 쪽을 남길지 고르세요.', { path: body.path }) : refusalText(done)) : null, conflict);
+  };
+  draw();
+  return box;
+}
+
 /**
  * 작업 폴더를 정하는 창(work-folder.md 6절 2번). 경로를 입력하거나, 코어가 이 컴퓨터의 폴더 고르는 창을 띄울 수 있으면(features.pickFolder)
  * [찾아보기] 로 고른다(12절 30번). 고른 경로는 입력 칸에 들어가고 [정하기] 를 눌러야 정해진다. 파일은 옮기지 않고, 코어가 기록된 파일을 견준 수를
@@ -1007,6 +1173,8 @@ async function chooseWorkFolder(doc, opts = {}) {
         ? t('이 컴퓨터의 폴더 경로를 입력하거나 [찾아보기] 로 고릅니다. 파일은 옮기지 않습니다. AIC 는 그 폴더의 aic-files, aic-outputs, aic-screens 폴더에만 씁니다.')
         : t('이 컴퓨터의 폴더 경로를 입력합니다. 파일은 옮기지 않습니다. AIC 는 그 폴더의 aic-files, aic-outputs, aic-screens 폴더에만 씁니다.'),
     ),
+    // 주 화면과 작업 폴더의 파일 연결(draft_file_sync.md 6절 3번). 폴더가 정해졌고 주 화면이 파일과 맞출 수 있을 때만 보인다
+    cur.folder && doc === documentId ? await syncLinkSection(doc) : null,
   );
   const yes = await confirmDialog(t('작업 폴더'), [], { ok: t('정하기'), danger: false, extra, focus: input, wide: true, ...(opts.required ? { cancel: t('기본 폴더로 정하기') } : {}) });
   if (!yes) return 'cancelled';
@@ -2492,6 +2660,8 @@ async function listen(doc) {
             // 기본 화면도 새 revision 에서 다시 읽는다. 지워진 장면 표시와 그린 기준이 그 revision 에 맞는다
             if (screenKind === 'link') loadLinkScreen();
             if (viewInstance?.kind === 'link') loadViewLink();
+            // 연결을 만들거나 끊은 것도 revision 이다. 파일과 맞출 수 있는 화면이 있는 작업만 다시 읽는다(draft_file_sync.md 6절 3번)
+            if (syncState?.view?.screens?.length) refreshSyncBand();
           }
         }
       }
@@ -2607,6 +2777,8 @@ async function showScreen() {
   const screen = await api(`/api/documents/${encodeURIComponent(doc)}/screen`);
   if (doc !== documentId || screen.ok === false) return;
   shownInstance = screen.instance;
+  // 연결된 파일의 띠는 주 화면의 것이다. 새로 더한 화면일 수 있어 다시 읽는다
+  refreshSyncBand();
   // 외부 연결 표시의 설명은 누르면 열 화면이 이미 주 화면인지에 따라 다르다
   renderLinkLights();
   // AI 가 보인 곳의 띠에 [보기] 를 붙일지는 그것이 주 화면의 것인지에 따라 다르다
@@ -2893,10 +3065,14 @@ function screenRow(s, i, plugin, removable, groups, aiEdited = false) {
   );
 }
 
-/** 지운 화면 칸(032 41.5절). 지운 화면이 없으면 칸이 없다. [되살리기] 는 묻지 않는다. 되돌릴 수 있는 일이기 때문이다. 옮긴 화면은 따로 둔다. */
+/**
+ * 지운 화면 칸(032 41.5절). 지운 화면이 없으면 칸이 없다. [되살리기] 는 묻지 않는다. 되돌릴 수 있는 일이기 때문이다. 옮긴 화면은 따로 둔다.
+ * 줄마다 [목록에서 빼기] 가, 칸 머리에 [모두 빼기] 가 있다. 뺀 화면(unlisted)은 어디에도 보이지 않는다(instances-and-switching.md 9절, rawdev 2026-12-19).
+ */
 function renderRemovedScreens(instances, plugins) {
+  const listed = instances.filter((i) => !i.active && !i.movedTo && !i.unlisted);
   const rows = instances.flatMap((i, n) =>
-    i.active || i.movedTo
+    i.active || i.movedTo || i.unlisted
       ? []
       : [h('div', { class: 'menu-row removed-row', 'data-removed': i.id },
           kindIcon(plugins[n]),
@@ -2905,11 +3081,46 @@ function renderRemovedScreens(instances, plugins) {
             h('span', { class: 'kind', 'data-plugin': i.package }, instanceKindText(i, plugins[n], false))),
           // 지운 화면도 오른쪽 칸에서 읽기만 하며 본다(032 41.3절 4번)
           h('button', { type: 'button', class: 'view-btn', 'data-removed-view': i.id, 'aria-label': t('{title}({id}) 읽기만 하며 보기', { title: i.title, id: i.id }), on: { click: () => openView(i.id) } }, t('보기')),
-          h('button', { type: 'button', class: 'view-btn', 'data-restore-screen': i.id, 'aria-label': t('{title}({id}) 되살리기', { title: i.title, id: i.id }), on: { click: () => sendInstanceActive(i, true) } }, t('되살리기')))],
+          h('button', { type: 'button', class: 'view-btn', 'data-restore-screen': i.id, 'aria-label': t('{title}({id}) 되살리기', { title: i.title, id: i.id }), on: { click: () => sendInstanceActive(i, true) } }, t('되살리기')),
+          iconButton('eyeOff', t('{title}({id}) 목록에서 빼기. 내용과 작업 기록은 남지만 되살리기는 할 수 없게 됩니다', { title: i.title, id: i.id }), () => unlistScreens([i]), { class: 'icon-btn', 'data-unlist-screen': i.id }))],
   );
   removedScreens.hidden = rows.length === 0;
-  removedHead.textContent = t('지운 화면 ({count})', { count: rows.length });
+  // 머리의 [모두 빼기] 를 눌러도 칸이 접히거나 펴지지 않게 한다(summary 안의 버튼)
+  const all = h('button', { type: 'button', class: 'view-btn', 'data-unlist-all': '', title: t('지운 화면을 모두 목록에서 뺍니다. 내용과 작업 기록은 남지만 되살리기는 할 수 없게 됩니다'), on: { click: (e) => { e.preventDefault(); e.stopPropagation(); unlistScreens(listed); } } }, t('모두 빼기'));
+  removedHead.replaceChildren(h('span', { class: 'removed-count' }, t('지운 화면 ({count})', { count: rows.length })), all);
   removedList.replaceChildren(...rows);
+}
+
+/**
+ * 지운 화면을 목록에서 빼기(instances-and-switching.md 9절, rawdev 2026-12-19). 묻고 보낸다. 빼면 되살릴 수 없으므로 하나여도 묻는다. 하나라도 걸리면
+ * 코어는 아무것도 빼지 않고 걸린 화면과 까닭을 모두 돌려주며, 그 까닭은 상태 줄에 보인다.
+ */
+async function unlistScreens(list) {
+  if (screenActiveBusy || !documentId || !list.length) return;
+  const doc = documentId;
+  const yes = await confirmDialog(t('목록에서만 빠집니다. 화면의 내용과 작업 기록은 남지만, 되살리기는 할 수 없게 됩니다'), list.map((i) => `${i.title}(${i.id})`), { ok: t('목록에서 빼기') });
+  if (!yes || doc !== documentId) return;
+  const base = latestRev ?? currentBase();
+  if (!base) return setStatus(t('화면을 다 그린 뒤 다시 누르세요'), true);
+  screenActiveBusy = true;
+  let res = null;
+  try {
+    res = await api(`/api/documents/${encodeURIComponent(doc)}/instance-unlist`, { method: 'POST', body: JSON.stringify({ requestId: newRequestId(), base, instances: list.map((i) => i.id) }) });
+  } catch (err) {
+    setStatus(err.message, true);
+  } finally {
+    screenActiveBusy = false;
+  }
+  if (doc !== documentId) return;
+  if (res?.ok) setStatus(t('지운 화면 {count}개를 목록에서 뺐습니다', { count: list.length }));
+  else if (res) {
+    const refused = res.reason === 'instances_refused' ? (res.details?.refused ?? []) : [];
+    const title = (id) => instancesState?.instances?.find((i) => i.id === id)?.title ?? id;
+    const why = (reason) => (reason === 'unlisted' ? t('이미 목록에서 뺀 화면입니다') : reason === 'moved' ? t('보관 작업으로 옮긴 화면입니다') : refusalText({ reason }));
+    setStatus(refused.length ? t('목록에서 빼지 않았습니다. {list}', { list: refused.map((r) => `${title(r.instance)}(${r.instance}): ${why(r.reason)}`).join('. ') }) : refusalText(res), true, true);
+  }
+  menuKey = null;
+  await refreshInstances();
 }
 
 /**
@@ -3256,6 +3467,111 @@ function setPickMode(on) {
 pickToggle.addEventListener('click', () => setPickMode(!pickMode));
 groupAddBtn.addEventListener('click', () => newGroup());
 
+// ---- 화면 추가(rawdev 2026-12-19). 목록 아래의 [+ 화면 추가] 가 이 컴퓨터에 설치한 플러그인의 목록을 열고, 고르면 그 플러그인의 빈 화면을
+// 더한다(POST instance-add). 이름은 플러그인 이름이고, 지금 고치는 화면이 그룹에 있으면 같은 그룹에 넣은 뒤 새 화면으로 옮긴다. 외부 연결 화면은
+// 목록에 없다. AI 나 다른 사람이 커서를 쥔 동안, 앞의 요청을 보내는 중, 작업이 열리지 않았을 때는 누르지 못한다 ----
+let screenAddBusy = false;
+let screenAddOpen = false;
+
+/** [화면 추가] 를 누르지 못하는 까닭. 누를 수 있으면 null 이다. 코어도 커서를 쥔 쪽이 있으면 거절한다. */
+function screenAddBlock() {
+  if (!documentId || !instancesState) return t('작업이 열려 있지 않습니다');
+  if (aiHoldsCursor()) return t('AI 가 작업하는 동안에는 화면을 더하지 않습니다');
+  if (othersHoldCursor()) return t('{name} 님이 고치는 동안에는 화면을 더하지 않습니다', { name: cursorPersonName(instancesState.cursor) });
+  if (screenAddBusy || switchBusy || groupsBusy || renameBusy) return t('앞의 요청이 끝나기를 기다립니다');
+  return null;
+}
+
+/** 버튼의 상태를 맞춘다. 누르지 못하게 되면 열린 목록을 닫는다. 목록과 띠를 그릴 때마다 부른다. */
+function renderScreenAdd() {
+  const block = screenAddBlock();
+  screenAddBtn.disabled = block !== null;
+  screenAddBtn.title = block ?? t('설치한 플러그인의 빈 화면을 이 작업에 더합니다');
+  if (block && screenAddOpen) closeScreenAdd(false);
+}
+
+function closeScreenAdd(focus = true) {
+  if (!screenAddOpen) return;
+  screenAddOpen = false;
+  screenAddMenu.hidden = true;
+  screenAddMenu.replaceChildren();
+  screenAddBtn.setAttribute('aria-expanded', 'false');
+  if (focus) screenAddBtn.focus();
+}
+
+/** 목록의 줄 하나. 아이콘, 플러그인 이름, 소개의 첫 문장이다. */
+function screenAddRow(p) {
+  return h('button', { type: 'button', role: 'menuitem', 'data-screen-add': p.package, on: { click: () => addScreen(p) } },
+    kindIcon(p),
+    h('span', { class: 'text' }, h('span', { class: 'name' }, p.title), p.about ? h('span', { class: 'about' }, aboutLine(p.about)) : null));
+}
+
+/** [화면 추가] 를 누르면 고를 수 있는 플러그인을 코어에서 읽어 목록을 연다. 열려 있으면 닫는다. */
+async function toggleScreenAdd() {
+  if (screenAddOpen) return closeScreenAdd();
+  if (screenAddBlock()) return;
+  const doc = documentId;
+  let res;
+  try {
+    res = await api(`/api/documents/${encodeURIComponent(doc)}/instance-add`);
+  } catch (err) {
+    setStatus(err.message, true);
+    return;
+  }
+  if (doc !== documentId || screenAddBlock()) return;
+  if (!res?.ok) return setStatus(refusalText(res), true);
+  const list = Array.isArray(res.plugins) ? res.plugins : [];
+  screenAddMenu.replaceChildren(...(list.length ? list.map(screenAddRow) : [h('p', { class: 'note' }, t('더할 수 있는 플러그인이 없습니다'))]));
+  screenAddOpen = true;
+  screenAddMenu.hidden = false;
+  screenAddBtn.setAttribute('aria-expanded', 'true');
+  screenAddMenu.querySelector('button')?.focus();
+}
+
+/** 고른 플러그인의 빈 화면을 더한다. 지금 고치는 화면의 그룹에 넣고, 되면 새 화면으로 옮긴다. 거절은 그 까닭을 보인다. */
+async function addScreen(p) {
+  closeScreenAdd(false);
+  if (screenAddBlock() || !documentId) return;
+  const doc = documentId;
+  const base = latestRev ?? currentBase();
+  if (!base) return setStatus(t('화면을 다 그린 뒤 다시 누르세요'), true);
+  const s = instancesState;
+  const group = s.instances.find((i) => i.id === s.editing.id)?.group ?? null;
+  const inGroup = group && (s.groups ?? []).some((g) => g.id === group) ? { group } : {};
+  const title = [...String(p.title ?? p.package).trim()].slice(0, INSTANCE_TITLE_MAX).join('') || p.package;
+  screenAddBusy = true;
+  renderScreenAdd();
+  let res = null;
+  try {
+    res = await api(`/api/documents/${encodeURIComponent(doc)}/instance-add`, { method: 'POST', body: JSON.stringify({ requestId: newRequestId(), base, package: p.package, title, ...inGroup }) });
+  } catch (err) {
+    setStatus(err.message, true);
+  } finally {
+    screenAddBusy = false;
+  }
+  if (doc !== documentId) return;
+  if (res && !res.ok) setStatus(refusalText(res), true);
+  await refreshInstances();
+  renderScreenAdd();
+  if (!res?.ok) return;
+  setStatus(t('화면을 더했습니다: {id} \'{title}\'', { id: res.instance, title }));
+  // 새 화면으로 옮긴다. 옮기기가 거절되면 sendSwitch 가 그 까닭을 보이고 새 화면은 목록에 남는다
+  await sendSwitch({ to: res.instance });
+}
+
+screenAddBtn.addEventListener('click', () => toggleScreenAdd());
+screenAddMenu.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    e.stopPropagation();
+    closeScreenAdd();
+  }
+});
+// 목록 밖을 누르면 닫는다
+document.addEventListener('pointerdown', (e) => {
+  if (screenAddOpen && !screenAddWrap.contains(e.target) && !screenAddBtn.contains(e.target)) closeScreenAdd(false);
+});
+
 function togglePick(id, on) {
   if (on) picked.add(id);
   else picked.delete(id);
@@ -3488,6 +3804,9 @@ function refusalText(res) {
     cursor_request_unknown: () => t('그 요청이 이미 없습니다. 화면을 다시 읽습니다'),
     linked_from: () => linkedFromText(d.links),
     instance_inactive: () => t('지운 화면입니다. 되살린 뒤에 고칠 수 있습니다'),
+    // 지운 화면을 목록에서 빼기(instances-and-switching.md 9절, rawdev 2026-12-19)
+    unlisted: () => t('목록에서 뺀 화면이라 되살릴 수 없습니다. 작업 기록은 읽을 수 있습니다'),
+    instance_active: () => t('지우지 않은 화면은 목록에서 빼지 않습니다. 먼저 지웁니다'),
     // 원격 참여자에게 막은 일(draft_participant_cursor.md 2.3절). 화면은 그 버튼을 숨기지만 주소를 직접 부르면 코어가 거절한다
     local_only: () => t('코어를 켠 컴퓨터의 사람과 AI 만 할 수 있습니다. 그 컴퓨터의 경로, 폴더, 저장소, 설치한 코드에 닿는 일이기 때문입니다'),
     // 작업마다 들어올 수 있는 원격 참여자(cursor.md 13절 10번). 코어를 켠 컴퓨터의 사람이 그 작업 위의 [참여자] 에서 켠다
@@ -3647,6 +3966,23 @@ const TRANSFER_REFUSALS = (d) => ({
   import_check_failed: () => t('넣은 뒤 다시 읽은 것이 파일과 달라 넣은 것을 모두 버렸습니다'),
   export_check_failed: () => t('내보낸 뒤 다시 읽은 것이 저장소와 달라 파일을 만들지 않았습니다'),
   upload_too_large: () => t('파일이 한도({limitMb}MB)를 넘습니다', { limitMb: d.limitMb }),
+  // 다른 컴퓨터에서 이어 하기 묶음(draft_work_handoff.md)
+  handoff_bundle: () => t('다른 컴퓨터에서 이어 하기 묶음입니다. 작업 목록 위의 가져오기 버튼으로 넣으면 작업 폴더의 파일도 함께 풉니다'),
+  handoff_damaged: () => t('묶음이 손상되었거나 꾸며진 것이라 받지 않았습니다: {why}', { why: d.why ?? '' }),
+  handoff_newer: () => t('더 새 aic 로 만든 묶음입니다(형식 {version}). 이 컴퓨터의 aic 를 올린 뒤 가져오세요', { version: d.version }),
+  not_handoff: () => t('다른 컴퓨터에서 이어 하기 묶음이 아닙니다'),
+  handoff_password_needed: () => t('이 작업의 데이터베이스가 이 컴퓨터에 등록되어 있지 않습니다. 비밀번호를 넣으세요'),
+  handoff_work_missing: () => t('작업 "{title}" 이 그 데이터베이스에 없어 가져오지 않았습니다', { title: d.title ?? '' }),
+  handoff_work_trashed: () => t('작업 "{title}" 이 그 데이터베이스의 휴지통에 있습니다. 먼저 되살린 뒤 다시 가져오세요', { title: d.title ?? '' }),
+  handoff_work_purged: () => t('작업 "{title}" 은 영구 삭제되어 이어 할 수 없습니다', { title: d.title ?? '' }),
+  handoff_trashed: () => t('휴지통에 있는 작업이라 내보내지 않았습니다'),
+  handoff_archive: () => t('보관 작업은 원래 작업 {original} 의 작업 폴더를 씁니다. 원래 작업을 내보내세요', { original: d.original ?? '' }),
+  handoff_storage_unknown: () => t('저장소 {name} 의 접속 정보를 이 컴퓨터에서 찾지 못해 묶음을 만들지 않았습니다', { name: storageLabelOf(d.name) }),
+  handoff_no_catalog: () => t('이 코어는 저장소를 더하지 않아 데이터베이스 서버의 작업을 이어 하지 못합니다'),
+  handoff_no_folders: () => t('이 코어는 작업 폴더를 쓰지 않아 이 묶음을 다루지 못합니다'),
+  handoff_upload_gone: () => t('올린 묶음이 없습니다. 파일을 다시 고르세요'),
+  handoff_path_conflict: () => t('폴더의 {path} 가 묶음과 모양이 달라(파일과 폴더) 풀지 않았습니다', { path: d.path ?? '' }),
+  no_space: () => t('디스크의 빈 공간이 모자랍니다. 필요한 크기 {needed}, 남은 크기 {free}', { needed: sizeText(d.needed ?? 0), free: sizeText(d.free ?? 0) }),
 });
 
 /** fetch 로 받은 거절(JSON 이면 out)의 글. 까닭을 알면 화면의 언어이고, 글이 없으면 응답 코드를 적는다. */
@@ -3774,6 +4110,8 @@ async function sendRename(inst, value) {
 
 function renderBand() {
   renderCursorTop();
+  // [화면 추가] 는 커서를 쥔 쪽에 따라 누르지 못한다. 띠를 다시 그릴 때마다 맞춘다
+  renderScreenAdd();
   const p = instancesState?.proposal;
   const aiCursor = aiHoldsCursor();
   const cursor = instancesState?.cursor ?? null;
@@ -4291,6 +4629,8 @@ function revisionText(c) {
       const closed = a.closedGenerations > 0 ? t('. 끝나지 않은 결과물 만들기 {count}개를 닫음', { count: a.closedGenerations }) : '';
       return t('화면 {count}개 지움: {list}', { count: (a.instances ?? []).length, list }) + closed;
     }
+    case 'unlistInstances':
+      return t('지운 화면 {count}개를 목록에서 뺌: {list}', { count: (a.instances ?? []).length, list: (a.instances ?? []).map((x) => `${x.instance} '${x.title ?? x.instance}'`).join(', ') });
     case 'addGroup':
       return (a.instances ?? []).length
         ? t('그룹 만듦: {group} \'{name}\'. 넣은 화면: {list}', { group: a.group, name: a.path ?? a.name, list: a.instances.join(', ') })
@@ -9760,7 +10100,181 @@ async function exportAll(s, row, rerender) {
 }
 
 function newImportState(storage = null) {
-  return { storage, file: null, plan: null, result: null, busy: '', error: '' };
+  return { storage, file: null, plan: null, result: null, busy: '', error: '', handoff: null };
+}
+
+// ---- 다른 컴퓨터에서 이어 하기 묶음(draft_work_handoff.md 6절) ----
+
+/** 고른 파일이 다른 컴퓨터에서 이어 하기 묶음인가. zip 의 머리와 끝만 읽는다(목록 handoff.json 이 중앙 디렉터리의 마지막 항목이다). 큰 파일을 메모리에 올리지 않는다. */
+async function isHandoffFile(file) {
+  if (!file || file.size < 22) return false;
+  const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+  if (head[0] !== 0x50 || head[1] !== 0x4b || head[2] !== 0x03 || head[3] !== 0x04) return false;
+  const tail = new Uint8Array(await file.slice(Math.max(0, file.size - 70_000)).arrayBuffer());
+  const name = new TextEncoder().encode('handoff.json');
+  for (let i = tail.length - name.length; i >= 0; i -= 1) {
+    let same = true;
+    for (let j = 0; j < name.length && same; j += 1) same = tail[i + j] === name[j];
+    if (same) return true;
+  }
+  return false;
+}
+
+/** 이어 하기 묶음의 요청. 거절이면 까닭의 글로 던진다(까닭은 e.reason 에 둔다). */
+async function handoffCall(path, body) {
+  const res = await fetch(path, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const out = await res.json().catch(() => null);
+  if (!res.ok || !out || out.ok === false) throw Object.assign(new Error(coreFailText(out, res)), { reason: out?.reason });
+  return out;
+}
+
+/**
+ * 묶음을 코어에 올린 뒤 확인 단계를 받는다. 파일은 브라우저가 디스크에서 흘려 보내고, 코어는 data 폴더 안에 흘려 쓴다. 목록이 이 묶음이 아니라고 하면
+ * (not_handoff) 보통의 가져오기로 돌아간다.
+ */
+async function startHandoff(state, rerender) {
+  state.handoff = { token: null, plan: null, folder: '', password: '', result: null };
+  state.busy = t('묶음을 코어에 올리는 중입니다. 파일이 크면 시간이 걸립니다.');
+  state.error = '';
+  rerender();
+  try {
+    const res = await fetch('/api/handoff/upload', { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/octet-stream' }, body: state.file });
+    const out = await res.json().catch(() => null);
+    if (!res.ok || !out || out.ok === false) throw new Error(coreFailText(out, res));
+    state.handoff.token = out.token;
+    state.busy = t('묶음을 살펴보는 중입니다.');
+    rerender();
+    const checked = await handoffCall('/api/handoff/check', { token: out.token });
+    state.handoff.plan = checked.plan;
+    state.handoff.folder = checked.plan.folder.path;
+  } catch (e) {
+    const token = state.handoff?.token;
+    state.handoff = null;
+    if (e.reason === 'not_handoff') {
+      if (token) handoffCall('/api/handoff/cancel', { token }).catch(() => undefined);
+      state.busy = '';
+      return runImport(state, true, rerender);
+    }
+    if (token) handoffCall('/api/handoff/cancel', { token }).catch(() => undefined);
+    state.error = t('이 묶음은 가져올 수 없습니다: {message}', { message: e.message });
+  } finally {
+    state.busy = '';
+    rerender();
+  }
+}
+
+/** 고른 폴더나 넣은 비밀번호로 확인 단계를 다시 받는다. 아무것도 바꾸지 않는다. */
+async function recheckHandoff(state, rerender) {
+  const ho = state.handoff;
+  state.busy = ho.password ? t('비밀번호로 데이터베이스를 열어 보는 중입니다.') : t('묶음을 살펴보는 중입니다.');
+  state.error = '';
+  rerender();
+  try {
+    const checked = await handoffCall('/api/handoff/check', { token: ho.token, folder: ho.folder, ...(ho.password ? { password: ho.password } : {}) });
+    ho.plan = checked.plan;
+  } catch (e) {
+    state.error = e.message;
+  } finally {
+    state.busy = '';
+    rerender();
+  }
+}
+
+/** 가져온다. 성공하면 그 작업을 연다(done). 실패하면 올린 묶음을 두어 다시 할 수 있다. */
+async function runHandoff(state, rerender, done) {
+  const ho = state.handoff;
+  state.busy = t('가져오는 중입니다. 파일이 많으면 시간이 걸립니다.');
+  state.error = '';
+  rerender();
+  try {
+    const out = await handoffCall('/api/handoff/import', { token: ho.token, folder: ho.folder, ...(ho.password ? { password: ho.password } : {}) });
+    const r = out.result;
+    ho.result = r;
+    ho.plan = null;
+    ho.password = '';
+    // 작업을 연다. 처음 화면의 가져오기와 같은 모양으로 넘긴다
+    await done?.({ works: [{ id: r.work.id, title: r.work.title }], folder: { files: r.folder.placed, folders: [{ work: r.work.id, path: r.folder.path }] }, handoff: r });
+  } catch (e) {
+    state.error = t('가져오지 못했습니다: {message}', { message: e.message });
+  } finally {
+    state.busy = '';
+    rerender();
+  }
+}
+
+/** 확인 단계와 결과의 칸(6절). 저장소, 비밀번호(등록되지 않았을 때), 풀 폴더, 새 파일과 같은 파일과 다른 파일의 수를 보인다. */
+function handoffView(state, storageName, rerender) {
+  const ho = state.handoff;
+  if (ho.result) {
+    const r = ho.result;
+    return h(
+      'div',
+      { class: 'st-box', 'data-handoff-result': '', role: 'status' },
+      h('p', null, t('가져왔습니다. 작업 "{title}" 이 이 컴퓨터에서 {folder} 를 작업 폴더로 씁니다.', { title: r.work.title, folder: r.folder.path })),
+      r.storage.registered ? h('p', null, t('데이터베이스를 저장소 "{name}" 로 등록했습니다. 접속 주소는 이 컴퓨터의 비밀 파일에 둡니다.', { name: r.storage.name })) : null,
+      r.storage.newCopy ? h('p', null, t('작업을 저장소 "{name}" 에 새 사본으로 넣었습니다.', { name: storageLabelOf(r.storage.name) })) : null,
+      h('p', null, t('파일 {placed}개를 폴더에 두었습니다.', { placed: r.folder.placed }) + (r.folder.replaced ? t(' 원래 파일 {replaced}개는 {to} 로 옮겼습니다.', { replaced: r.folder.replaced, to: r.folder.replacedTo }) : '')),
+    );
+  }
+  const p = ho.plan;
+  if (!p) return null;
+  const s = p.storage;
+  const c = p.folder.counts;
+  const cancel = () => {
+    if (ho.token) handoffCall('/api/handoff/cancel', { token: ho.token }).catch(() => undefined);
+    Object.assign(state, newImportState(storageName));
+    rerender();
+  };
+  return h(
+    'div',
+    { class: 'st-warn', 'data-handoff-plan': '' },
+    h('p', null, t('다른 컴퓨터에서 이어 할 작업 "{title}" 의 묶음입니다({date} 에 내보냄).', { title: p.work.title, date: p.exportedOn })),
+    s.newCopy
+      ? h('p', null, t('SQLite 저장소의 작업이라 이 컴퓨터의 기본 저장소에 새 사본으로 넣습니다.'))
+      : h('p', null, t('데이터베이스: {user}@{host}:{port}/{database}', { user: s.user, host: s.host, port: s.port, database: s.database })),
+    !s.newCopy && s.registered ? h('p', null, t('이 컴퓨터에 저장소 "{name}" 로 등록되어 있어 같은 작업을 엽니다.', { name: storageLabelOf(s.registered) })) : null,
+    s.needsPassword
+      ? h(
+          'div',
+          null,
+          h('p', null, t('이 데이터베이스는 이 컴퓨터에 등록되어 있지 않습니다. 비밀번호를 넣으면 열어 본 뒤에만 등록합니다. 비밀번호는 AI 에게 알리지 않습니다.')),
+          h(
+            'label',
+            { class: 'st-label' },
+            t('비밀번호 '),
+            h('input', { type: 'password', class: 'st-input', value: ho.password, autocomplete: 'off', spellcheck: 'false', 'data-handoff-password': '', on: { input: (ev) => (ho.password = ev.target.value) } }),
+          ),
+          s.passwordChecked ? h('p', { class: 'meta', 'data-handoff-password-ok': '' }, t('이 비밀번호로 열어 보았습니다.')) : null,
+        )
+      : null,
+    h(
+      'label',
+      { class: 'st-label' },
+      t('풀 폴더 '),
+      h('input', { type: 'text', class: 'st-input', value: ho.folder, spellcheck: 'false', 'data-handoff-folder': '', on: { input: (ev) => (ho.folder = ev.target.value) } }),
+    ),
+    p.folder.current ? h('p', { class: 'meta' }, t('이 컴퓨터에서 이 작업의 작업 폴더입니다.')) : null,
+    p.folder.problem
+      ? h('p', { class: 'warn-text', role: 'alert', 'data-handoff-folder-problem': p.folder.problem.reason }, t('이 폴더는 쓸 수 없습니다: {message}', { message: refusalText(p.folder.problem) ?? p.folder.problem.summary }))
+      : h(
+          'div',
+          { 'data-handoff-counts': '' },
+          h('p', null, t('새 파일 {new}개, 같은 파일 {same}개, 내용이 다른 파일 {different}개', { new: c.new, same: c.same, different: c.different })),
+          c.different ? h('p', null, t('내용이 다른 파일은 묶음의 것으로 바꾸고, 원래 파일은 폴더의 aic-replaced/ 로 옮깁니다.')) : null,
+          h('p', { class: 'meta' }, t('이 폴더에만 있는 파일은 그대로 둡니다.')),
+        ),
+    h(
+      'div',
+      { class: 'actions' },
+      button(t('다시 확인'), () => recheckHandoff(state, rerender), 'btn', { 'data-handoff-recheck': '' }),
+      button(t('가져오기'), () => runHandoff(state, rerender, state.handoffDone), 'btn primary', {
+        'data-handoff-go': '',
+        // 폴더나 비밀번호를 바꾸면 [다시 확인] 뒤에 누른다. 코어는 가져올 때도 같은 검사를 한다
+        disabled: Boolean(p.folder.problem),
+      }),
+      button(t('그만두기'), cancel, 'btn'),
+    ),
+  );
 }
 
 /** 고른 파일을 코어에 올린다. check 면 아무것도 넣지 않고 무엇을 할지만 받는다. */
@@ -9813,6 +10327,7 @@ function importBoxView(state, storageName, rerender, done) {
   const parts = [
     h('p', null, t('작업 내보내기로 받은 파일(.zip)이나 [전체 내보내기] 로 받은 파일(.sqlite)의 작업물을 모두 이 저장소({storage})에 더합니다. 이 저장소에 있던 작업물은 그대로 둡니다.', { storage: storageLabelOf(storageName) })),
     h('p', { class: 'meta' }, t('이름이 같은 작업물이 있으면 가져온 작업물 이름 뒤에 (imported) 를 붙이고, 작업물 id 가 겹치면 새 id 를 줍니다. 접속 구분자는 가져오지 않습니다. 넣기 전에 무엇을 할지 먼저 보여 드립니다.')),
+    h('p', { class: 'meta' }, t('다른 컴퓨터에서 이어 하기로 내보낸 묶음을 고르면 같은 작업을 이어 하도록 작업 폴더의 파일을 고른 폴더에 풉니다.')),
     h(
       'label',
       { class: 'st-label' },
@@ -9823,12 +10338,16 @@ function importBoxView(state, storageName, rerender, done) {
         'data-import-file': '',
         disabled: Boolean(state.busy),
         on: {
-          change: (ev) => {
+          change: async (ev) => {
+            if (state.handoff?.token) handoffCall('/api/handoff/cancel', { token: state.handoff.token }).catch(() => undefined);
             state.file = ev.target.files?.[0] ?? null;
             state.plan = null;
             state.result = null;
+            state.handoff = null;
             state.error = '';
-            if (state.file) runImport(state, true, rerender);
+            // 다른 컴퓨터에서 이어 하기 묶음은 따로 다룬다(draft_work_handoff.md 6절)
+            if (state.file && (await isHandoffFile(state.file).catch(() => false))) startHandoff(state, rerender);
+            else if (state.file) runImport(state, true, rerender);
             else rerender();
           },
         },
@@ -9838,6 +10357,11 @@ function importBoxView(state, storageName, rerender, done) {
   if (state.file) parts.push(h('div', { class: 'meta' }, t('고른 파일: {name} ({v2}KB)', { name: state.file.name, v2: Math.max(1, Math.round(state.file.size / 1024)).toLocaleString(dateLocale()) })));
   if (state.busy) parts.push(h('div', { class: 'meta', role: 'status' }, state.busy));
   if (state.error) parts.push(h('div', { class: 'warn-text', role: 'alert' }, state.error));
+  if (state.handoff) {
+    state.handoffDone = done;
+    if (!state.busy) parts.push(handoffView(state, storageName, rerender));
+    return h('div', { class: 'st-box', 'data-import-box': storageName }, ...parts);
+  }
   const p = state.plan;
   if (p && !state.busy) {
     const added = p.participants.added.map((x) => x.name || x.id);
@@ -11107,6 +11631,10 @@ async function exportWork(w) {
   const day = new Date().toISOString().slice(0, 10).replaceAll('-', '');
   // 코어가 붙이는 파일 이름과 같은 모양이다(server.ts 의 fileNamePart)
   const part = w.title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 60) || t('작업');
+  // 남에게 사본을 건네는 작업 묶음과 같은 사람이 다른 컴퓨터에서 이어 하는 묶음 가운데 고른다(draft_work_handoff.md 3절). 묶음의 저장할 곳은 고른 뒤에 묻는다
+  const kind = await chooseExportKind();
+  if (kind === null) return;
+  if (kind === 'handoff') return exportHandoffWork(w, part, day);
   const target = await pickSaveFile(`aic-${part}-${day}.zip`, t('AIC 작업 파일'), { 'application/zip': ['.zip'] });
   if (target === 'cancel') return;
   // 보관 작업이 있으면 함께 담을지 묻는다(032 43.3절 4번). 담으면 묶음 안에 작업이 둘 들어간다
@@ -11199,6 +11727,89 @@ async function exportWork(w) {
   }
 }
 
+/** 작업 내보내기의 종류를 고르는 창. 'bundle'(남에게 건네는 사본), 'handoff'(다른 컴퓨터에서 이어 하기), 취소면 null 이다. */
+async function chooseExportKind() {
+  let kind = 'bundle';
+  const option = (value, label, note) =>
+    h(
+      'label',
+      { class: 'st-label' },
+      h('input', { type: 'radio', name: 'export-kind', value, checked: value === kind, 'data-export-kind': value, on: { change: () => (kind = value) } }),
+      ` ${label}`,
+      h('div', { class: 'meta' }, note),
+    );
+  const ok = await confirmDialog(
+    t('어떻게 내보낼까요?'),
+    [],
+    {
+      ok: t('계속'),
+      danger: false,
+      extra: h(
+        'div',
+        null,
+        option('bundle', t('다른 사람에게 사본 건네기'), t('작업 파일, 결과물 파일, 고른 원본과 작업 폴더의 기록된 파일을 담습니다. 받는 사람에게는 새 작업이 됩니다.')),
+        option('handoff', t('다른 컴퓨터에서 이어 하기'), t('같은 사람이 다른 컴퓨터에서 같은 작업을 이어 하도록 작업 폴더 전체와 저장소 정보를 담습니다. 비밀 파일과 비밀번호는 넣지 않습니다. 데이터베이스 서버의 작업이면 호스트와 사용자 이름이 묶음에 들어갑니다.')),
+      ),
+    },
+  );
+  return ok ? kind : null;
+}
+
+/**
+ * 다른 컴퓨터에서 이어 하기 묶음으로 저장한다(draft_work_handoff.md 3절, 5절). 묶음은 동영상 때문에 클 수 있어 메모리에 모으지 않고 고른 파일에 흘려 쓴다.
+ * 저장할 곳을 고르는 창이 없는 브라우저는 명령을 알린다. 넣은 파일 수와 뺀 수, 묶음에 든 데이터베이스의 호스트와 사용자 이름을 알린다.
+ */
+async function exportHandoffWork(w, part, day) {
+  const target = await pickSaveFile(`aic-${part}-handoff-${day}.zip`, t('다른 컴퓨터에서 이어 하기 묶음'), { 'application/zip': ['.zip'] });
+  if (target === 'cancel') return;
+  if (!target) {
+    setStatus(t('이 브라우저는 저장할 곳을 고르는 창이 없어 큰 묶음을 저장하지 못합니다. 명령으로 만드세요: aic export {id} --handoff --out <파일>', { id: w.id }), true);
+    return;
+  }
+  homeState.exporting = w.id;
+  renderHome();
+  setStatus(t('다른 컴퓨터에서 이어 할 묶음을 만드는 중입니다: {title}. 작업 폴더가 크면 시간이 걸립니다.', { title: w.title }));
+  try {
+    const res = await fetch(`/api/documents/${encodeURIComponent(w.id)}/export?handoff=1`, { headers: { authorization: `Bearer ${key}` } });
+    if (!res.ok || !(res.headers.get('content-type') ?? '').includes('zip') || !res.body) {
+      const out = await res.json().catch(() => null);
+      throw new Error(coreFailText(out, res));
+    }
+    const count = (name) => Number(res.headers.get(name) ?? '0') || 0;
+    let storage = null;
+    try {
+      storage = JSON.parse(decodeURIComponent(res.headers.get('x-aic-handoff-storage') ?? ''));
+    } catch {
+      // 옛 코어
+    }
+    const out = await target.createWritable();
+    // pipeTo 는 다 쓰면 파일을 닫는다
+    await res.body.pipeTo(out);
+    const left = [
+      count('x-aic-handoff-secret') ? t('키나 비밀번호가 들 수 있는 파일 {count}개', { count: count('x-aic-handoff-secret') }) : '',
+      count('x-aic-handoff-hidden-folders') ? t('점으로 시작하는 폴더(.git 같은 것) {count}개', { count: count('x-aic-handoff-hidden-folders') }) : '',
+      count('x-aic-handoff-links') ? t('링크나 정션 {count}개', { count: count('x-aic-handoff-links') }) : '',
+      count('x-aic-handoff-names') ? t('다른 컴퓨터에서 쓸 수 없는 이름의 파일 {count}개', { count: count('x-aic-handoff-names') }) : '',
+    ].filter(Boolean);
+    const text =
+      t('다른 컴퓨터에서 이어 할 묶음을 저장했습니다: {title}.', { title: w.title }) +
+      (res.headers.get('x-aic-handoff-folder') === '1'
+        ? t(' 작업 폴더의 파일 {count}개({size})를 담았습니다.', { count: count('x-aic-handoff-files'), size: sizeText(count('x-aic-handoff-bytes')) })
+        : t(' 이 컴퓨터에 작업 폴더가 정해지지 않아 폴더의 파일은 담지 않았습니다.')) +
+      (left.length ? t(' 넣지 않은 것: {list}.', { list: left.join(', ') }) : '') +
+      (storage && storage.kind !== 'sqlite'
+        ? t(' 묶음에 데이터베이스의 호스트와 사용자 이름({user}@{host})이 들어 있고 비밀번호는 없습니다. 이 값을 보면 안 되는 사람에게는 건네지 마세요.', { user: storage.user, host: storage.host })
+        : t(' SQLite 저장소의 작업이라 작업의 사본(work.sqlite)도 담았습니다.')) +
+      t(' 다른 컴퓨터에서는 작업 목록 위의 가져오기 버튼으로 넣습니다.');
+    setStatus(text);
+  } catch (e) {
+    setStatus(t('내보내지 못했습니다: {message}', { message: e.message }), true);
+  } finally {
+    homeState.exporting = null;
+    renderHome();
+  }
+}
+
 function toggleImport() {
   if (homeState.importing?.busy) return;
   homeState.importing = homeState.importing ? null : newImportState(defaultStorageName());
@@ -11225,7 +11836,7 @@ async function homeImported(r) {
   refreshStorages();
   const one = r.works.length === 1 ? r.works[0] : null;
   if (one) {
-    workDocs = [...workDocs.filter((d) => d.id !== one.id), { id: one.id, title: one.title, storage: homeState.importing?.storage ?? defaultStorageName() }];
+    workDocs = [...workDocs.filter((d) => d.id !== one.id), { id: one.id, title: one.title, storage: r.handoff?.storage?.name ?? homeState.importing?.storage ?? defaultStorageName() }];
     homeState.importing = null;
     closeHomeDialog(false);
     try {
@@ -11235,6 +11846,9 @@ async function homeImported(r) {
       noteAfterOpen(
         t('가져왔습니다: {title}', { title: one.title }) +
           (placed ? t(' 작업 폴더의 파일 {count}개를 {folder} 에 풀었습니다.', { count: r.folder.files, folder: placed.path }) : '') +
+          // 다른 컴퓨터에서 이어 하기 묶음이 바꾼 파일의 원래 것(draft_work_handoff.md 6절)
+          (r.handoff?.folder?.replaced ? t(' 원래 파일 {replaced}개는 {to} 로 옮겼습니다.', { replaced: r.handoff.folder.replaced, to: r.handoff.folder.replacedTo }) : '') +
+          (r.handoff?.storage?.registered ? t(' 데이터베이스를 저장소 "{name}" 로 등록했습니다.', { name: r.handoff.storage.name }) : '') +
           (r.folder?.error ? t(' 작업 폴더를 정하지 못했습니다: {message}', { message: r.folder.error }) : ''),
       );
     } catch (e) {

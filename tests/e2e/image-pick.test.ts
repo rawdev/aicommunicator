@@ -3,6 +3,7 @@
 import { koreanHost } from './host-lang.ts';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { TOOL_GUIDE } from '../../packages/core/src/mcp/tool-guide.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -463,7 +464,9 @@ test('지침: 사람이 결과를 만들어 달라고 하면 맞는 플러그인
   const ai = await connect();
   try {
     const tools = (await ai.listTools()).tools;
-    const said = (name: string) => tools.find((t) => t.name === name)?.description ?? '';
+    assert.ok(tools.some((t) => t.name === 'read_tool_guide'));
+    // 도구 설명은 짧고 온전한 규칙은 read_tool_guide 의 도구 절에 있다(rawdev 2026-12-19)
+    const said = (name: string) => TOOL_GUIDE[name] ?? '';
     assert.match(said('read_image'), /Use it after a drawing operation to check overlaps, proportions and empty space with your eyes/);
     assert.match(said('read_selection'), /\(picked on screen now, not sent\) also appears below the sent selection\. It is something the person only picked on the screen and did not send/);
     assert.match(said('read_selection'), /If it was picked long ago or does not seem to match the person's words, ask\./);

@@ -47,6 +47,7 @@ async function setup() {
   const frameWindow = {};
   let n = 0;
   const env = vm.createContext({
+    refreshSyncBand: () => {}, // 연결된 파일의 띠(파일 동기화)는 이 시험이 보는 것이 아니다
     ...koreanHost(),
     URLSearchParams,
     TypeError,
@@ -238,6 +239,7 @@ test('다른 작업의 늦은 알림: revision 번호가 같은 두 작업에서
     let listener!: (e: unknown) => Promise<void>;
     const sent: unknown[] = [];
     const env = vm.createContext({
+    refreshSyncBand: () => {}, // 연결된 파일의 띠(파일 동기화)는 이 시험이 보는 것이 아니다
     ...koreanHost(),
       URLSearchParams, TypeError, setTimeout: () => 0,
       documentId: a.documentId, shownInstance: 'p1', latestRev: null,
@@ -289,6 +291,7 @@ test('같은 플러그인의 화면이어도 작업이나 인스턴스가 바뀌
   const posts: unknown[] = [];
   let instance = 'p1';
   const env = vm.createContext({
+    refreshSyncBand: () => {}, // 연결된 파일의 띠(파일 동기화)는 이 시험이 보는 것이 아니다
     ...koreanHost(),
     URLSearchParams, TypeError, setTimeout: () => 0,
     documentId: 'doc-1', shownInstance: null, latestRev: null,

@@ -19,7 +19,7 @@ import { draw, lookOf, VIEWS } from './render.ts';
 import { fmt, got, group, LIMIT, many, q, Reject, some } from './values.ts';
 
 export const PACKAGE_ID = 'rawdev.threejs-storyboard';
-export const VERSION = '0.2.2';
+export const VERSION = '0.4.0';
 /** 플러그인 이름. manifest 의 title 과 같다. */
 export const TITLE = 'three.js storyboard';
 const SVG_MEDIA = 'image/svg+xml; charset=utf-8';
@@ -35,6 +35,7 @@ function refsOf(r: RecordValue): ContentRef[] {
   const ref = (to: unknown, kind: string) => { if (typeof to === 'string' && to && !out.some((x) => x.to === to && x.kind === kind)) out.push({ from: r.id, to, kind }); };
   const c = (r.content ?? {}) as Record<string, unknown>;
   if (r.type === 'character') ref((c.source as { model?: string } | undefined)?.model, 'model');
+  else if (r.type === 'model') for (const id of (c.lods as Array<string | null> | undefined) ?? []) ref(id, 'model');
   else if (r.type === 'pose') ref(c.character, 'character');
   else if (r.type === 'track') { const t = c.target as { character?: string; prop?: string } | undefined; ref(c.clip, 'clip'); ref(t?.character, 'character'); ref(t?.prop, 'prop'); }
   else if (r.type === 'prop') { ref(c.parent, 'parent'); ref((c.attach as { character?: string } | null)?.character, 'attach'); ref(c.model, 'model'); }
@@ -79,6 +80,14 @@ function validate(candidate: S, changed: string[], newFiles?: NewFiles): Violati
   const KIND: Record<string, Type | Type[]> = { model: 'model', character: 'character', attach: 'character', clip: 'clip', prop: 'prop', parent: 'prop', pose: 'pose', hide: ['character', 'prop'], shot: 'shot', active: ['shot', 'clip', 'pose'] };
   for (const r of Object.values(records)) for (const ref of refsOf(r)) if (![KIND[ref.kind]].flat().some((t) => is(ref.to, t))) err(r.id, 'dangling_ref', `${r.type} ${r.id} points to ${ref.to} as its ${ref.kind}, which ${records[ref.to] ? `is a ${records[ref.to].type}` : 'does not exist'}. Remove or change it in the same request`);
   if (out.length) return out;
+  for (const r of list('model')) {
+    const c = r.content as ModelContent;
+    for (const id of c.lods ?? []) {
+      if (!id) continue;
+      const target = records[id].content as ModelContent;
+      if (id === r.id || target.lods || target.joints.length) err(r.id, 'invalid_lod', 'A detail level must be a separate static model without its own detail levels');
+    }
+  }
 
   // 관절의 이름
   const joints = new Map(list('character').map((r) => [r.id, new Set(jointNames(r.content as CharacterContent, (id) => records[id]?.content as ModelContent | undefined))]));
@@ -176,6 +185,7 @@ function renderOutput(s: S, req: { format: string; revision: string; view?: Reco
   if (req.format === 'html') {
     if (req.view && Object.keys(req.view).length) throw new Reject('INVALID_INPUT', 'The HTML file holds every cut, and the reader picks the cut and the view in it. Leave out view. For one moment save svg or png');
     const scene = buildScene(s);
+    if (scene.body.props.some((p) => p.glb?.length)) throw new Reject('UNSUPPORTED_CAPABILITY', 'Use Export > HTML page in the storyboard screen to embed its linked GLB files');
     // 파일에 둔 모양은 페이지에 점을 넣지 않는다. 코어가 내려받을 때 데이터 칸에 그 파일의 JSON 을 넣는다(as: "json", draft_3d_shape_files.md 6.3절).
     // 코어는 이 인스턴스의 record 가 가리키는 파일만 받으므로 state.files 에 있는 것만 적는다
     const files = Object.fromEntries(scene.body.models.flatMap((x) => (x.file !== undefined && s.files?.[x.file] ? [[x.id, x.file]] : [])));
@@ -202,7 +212,9 @@ function readContent(s: S, req: { revision: string; view?: Record<string, unknow
   }
   const id = view.model;
   if (typeof id !== 'string' || !m.ix.models.has(id)) throw new Reject('TARGET_NOT_FOUND', `There is no shape ${got(id)}. Shapes: ${some(all, 30) || 'none'}`);
-  const lines = codeOf(m, id).split('\n');
+  const code = codeOf(m, id);
+  if (!code) return { parts: [{ type: 'text', text: `${label(m, id)} was imported from a Preview GLB. Read its geometry from the model's work file.` }] };
+  const lines = code.split('\n');
   let [a, b] = [1, lines.length];
   if (view.lines !== undefined) {
     const l = view.lines;
@@ -235,13 +247,17 @@ const DESCRIPTION: Description = {
     'Shapes by code (model.add): code is plain JavaScript run once, without network, files, time or random numbers. Lengths are meters, y 0 is the floor, and the front of a creature is +z. Functions: joint(name, parent or null, [x,y,z]); part(name, "#rrggbb", joints it follows); then add to that part: box(center, [x,y,z]), ball(center, radius or [rx,ry,rz], around, rows), tube(points, radius or (u) => radius, around, rings), lathe([[r,y],...], center, around), extrude([[x,y],...], depth, center), grid((u, v) => [x,y,z], stepsU, stepsV), tri(a, b, c). around, rows and rings can be left out, and smaller numbers make fewer triangles. For many thin things such as rain or grass use one tri each.',
     'Example: joint("body", null, [0,1,0]); joint("neck", "body", [0,1.5,0.3]); part("torso", "#8d969e", ["body","neck"]); ball([0,1,0], [0.4,0.5,0.6]); tube([[0,1.3,0.2],[0,1.5,0.3],[0,1.9,0.5]], (u) => 0.2 - 0.08 * u);  Give every part a clear name, because the person picks parts by name. A shape with joints becomes a character, one without joints a prop. To give a mannequin a shape of its own, name the joints of the shape like the mannequin joints, put them at about the same places, and send character.set with source: its poses, its motion and what it holds stay. To change it, read the code with read_content and send model.set with replace.',
     'The points of a shape are kept in a work file made with it (file, such as file-12), and the shape keeps the id of that file and the number of characters of its points (size). Changing the code makes a new file. Shapes made by an older version of this plugin keep their points in the work data (mesh), which makes every request of a large scene slower: move each of them to a file with model.store (one shape for each step; the code does not run again). model.set moves it too. Distances between a hand and a shape made by code, in pose.reach and in what read_concept says, are measured to the boxes of its parts.',
+    'Use the game editor Files > GLB with all LODs to send all model levels to the storyboard. The screen switches them by projected size in playback and MP4. Set shot zoom to log for large changes of distance, and transition to seconds to connect its camera to the previous cut. Set scale and opacity on prop keys. Set light bloom from 0 to 2 to add glow around emissive surfaces.',
     'Files. With save_output you save html (one page that opens alone without internet, with every cut to play and turn), and svg or png of one view. An html file that you save keeps every shape kept in a file: AIC puts in its points when the file is read. Shapes that still keep their points in the work data can take 7 MB in it, and in a larger scene the ones with the most points become plain boxes, and the file name and the page say so; model.store avoids this. When AIC says the output is too large, ask the person to press Export and HTML page on the screen, which keeps every shape as it is and can make up to 100 MB. The person makes the other files with the Export button on the screen: MP4 (one cut or all; this is the one to give to a video AI), GLB (the 3D scene for Blender, Unity and others) and BVH (the motion of one character). You cannot make these three, so ask the person to press Export.',
   ].join('\n'),
   operations: [
-    { op: 'shot.add', input: { name: 'Name of the cut', action: 'What happens, one or two sentences', length: 'Seconds. 2, or the length of its clip, when left out', play: 'A list of { pose } and { clip, from? }, or their ids', camera: `${CAMERA}, or a list of them`, hide: 'Ids of characters and props this cut does not show', after: 'Cut id to put it after, or null for the beginning. Last when left out' }, summary: 'Add a cut. Every field can be left out', example: { op: 'shot.add', input: { name: 'Harbour at dawn', action: 'The sea is calm. Workers unload boxes.', length: 3, camera: { from: [12, 3, 14], target: [0, 2, 0], lens: 28 } } } },
-    { op: 'shot.set', input: { id: 'Cut id', name: 'Name', action: 'What happens', length: 'Seconds', play: 'The whole list', camera: 'One key changes or adds only the key at its t (fields left out stay). A list replaces all keys. null uses the scene camera', hide: 'The whole list' }, summary: 'Change a cut', example: { op: 'shot.set', input: { id: 's3', camera: { lens: 50 } } } },
+    { op: 'shot.add', input: { name: 'Name of the cut', action: 'What happens, one or two sentences', length: 'Seconds. 2, or the length of its clip, when left out', play: 'A list of { pose } and { clip, from? }, or their ids', camera: `${CAMERA}, or a list of them`, zoom: 'linear or log camera distance', transition: 'Seconds to connect from the previous cut', hide: 'Ids of characters and props this cut does not show', after: 'Cut id to put it after, or null for the beginning. Last when left out' }, summary: 'Add a cut. Every field can be left out', example: { op: 'shot.add', input: { name: 'Harbour at dawn', action: 'The sea is calm. Workers unload boxes.', length: 3, camera: { from: [12, 3, 14], target: [0, 2, 0], lens: 28 } } } },
+    { op: 'shot.set', input: { id: 'Cut id', name: 'Name', action: 'What happens', length: 'Seconds', play: 'The whole list', camera: 'One key changes or adds only the key at its t (fields left out stay). A list replaces all keys. null uses the scene camera', zoom: 'linear or log camera distance', transition: 'Seconds to connect from the previous cut', hide: 'The whole list' }, summary: 'Change a cut', example: { op: 'shot.set', input: { id: 's3', camera: { lens: 50 } } } },
     { op: 'shot.order', input: { ids: 'All cuts in the new order, or only the cuts to move when after is given', after: 'Cut id, or null for the beginning' }, summary: 'Change the order of the cuts', example: { op: 'shot.order', input: { ids: ['s5'], after: 's2' } } },
-    { op: 'shot.remove', input: { id: 'Cut id', ids: 'Or several ids' }, summary: 'Remove cuts. Poses and clips stay', example: { op: 'shot.remove', input: { id: 's4' } } },
+    { op: 'shot.remove', input: { id: 'Cut id', ids: 'Or several ids' }, summary: 'Remove cuts. Poses, clips, and image files stay', example: { op: 'shot.remove', input: { id: 's4' } } },
+    { op: 'shot.references', input: { id: 'Cut ID', references: 'Full list of { t: cut-local seconds, file: work image ID or null for an empty span }' }, summary: 'Place reference images on a cut without copying the work files', example: { op: 'shot.references', input: { id: 's1', references: [{ t: 0, file: null }] } } },
+    { op: 'scene.references', input: { cuts: 'List of { id, references }, each using the same format as shot.references' }, summary: 'Set reference starts for several cuts in one revision', example: { op: 'scene.references', input: { cuts: [{ id: 's2', references: [{ t: 0, file: null }] }, { id: 's3', references: [{ t: 0, file: null }] }] } } },
+    { op: 'shot.split', input: { id: 'Cut ID', t: 'Seconds from the start of the cut' }, summary: 'Split a cut and carry reference images to the matching times', example: { op: 'shot.split', input: { id: 's1', t: 1 } } },
     { op: 'character.add', input: { source: '"mannequin" (when left out) or { model } for a shape made by code with joints', name: 'Name', position: '[x, y, z] of the feet', rotation: '[x, y, z] in degrees. [0, 90, 0] faces +x', proportions: 'Mannequin only: { height (m), shoulders, armLength, legLength, build } (the last four are times the usual person)', scale: 'Shape by code only: a number', color: '"#rrggbb"', hidden: 'true or false' }, summary: 'Add a character', example: { op: 'character.add', as: '$man', input: { name: 'Dock worker', position: [2, 0, 1], rotation: [0, -60, 0] } } },
     { op: 'character.set', input: { id: 'Character id', source: 'Values of joints the new one does not have are removed', name: 'Name', position: '[x, y, z]', rotation: '[x, y, z]', proportions: 'Only the fields to change', scale: 'A number', color: '"#rrggbb"', hidden: 'true or false' }, summary: 'Change a character', example: { op: 'character.set', input: { id: 'c1', position: [3, 0, 0] } } },
     { op: 'character.remove', input: { id: 'Character id', ids: 'Or several ids' }, summary: 'Remove characters with their poses and motion. Things they held stay where they were', example: { op: 'character.remove', input: { id: 'c2' } } },
@@ -252,7 +268,7 @@ const DESCRIPTION: Description = {
     { op: 'clip.add', input: { name: 'Name', length: 'Seconds. The last pose, or 2, when left out', fps: '30 when left out', poses: 'A list of { pose, t, ease? } to make the keys from' }, summary: 'Make a motion', example: { op: 'clip.add', as: '$wave', input: { name: 'Wave', length: 2, poses: [{ pose: 'ps1', t: 0 }, { pose: 'ps2', t: 1, ease: 'ease' }] } } },
     { op: 'clip.set', input: { id: 'Clip id', name: 'Name', length: 'Seconds. Keys after a shorter end are removed', fps: 'Frames per second' }, summary: 'Change a motion', example: { op: 'clip.set', input: { id: 'k1', length: 3 } } },
     { op: 'clip.remove', input: { id: 'Clip id', ids: 'Or several ids' }, summary: 'Remove motions', example: { op: 'clip.remove', input: { id: 'k1' } } },
-    { op: 'key.set', input: { clip: 'Clip id', t: 'Seconds in the clip', character: 'Character id', joints: `{ jointName: ${MOVE} }`, root: ROOT, props: '{ propId: { position?, rotation? } }', ease: 'From this key to the next: linear, ease or step' }, summary: 'Make or change keys at one moment. Only the joints and props given change', example: { op: 'key.set', input: { clip: 'k1', character: 'c1', t: 0.8, joints: { leftUpperArm: { side: 120 } }, ease: 'ease' } } },
+    { op: 'key.set', input: { clip: 'Clip id', t: 'Seconds in the clip', character: 'Character id', joints: `{ jointName: ${MOVE} }`, root: ROOT, props: '{ propId: { position?, rotation?, scale?, opacity? } }. Scale is positive, opacity is 0 to 1', ease: 'From this key to the next: linear, ease or step' }, summary: 'Make or change keys at one moment. Only the joints and props given change', example: { op: 'key.set', input: { clip: 'k1', character: 'c1', t: 0.8, joints: { leftUpperArm: { side: 120 } }, ease: 'ease' } } },
     { op: 'key.move', input: { clip: 'Clip id', t: 'Seconds', to: 'New seconds', character: 'Only this character', joints: 'Only these joints', props: 'Only these props' }, summary: 'Move the keys of one moment to another', example: { op: 'key.move', input: { clip: 'k1', t: 0.8, to: 1.1 } } },
     { op: 'key.remove', input: { clip: 'Clip id', t: 'Seconds', character: 'Only this character', joints: 'Only these joints', props: 'Only these props' }, summary: 'Remove the keys of one moment', example: { op: 'key.remove', input: { clip: 'k1', t: 0.8, joints: ['head'] } } },
     { op: 'prop.add', input: { shape: 'box, sphere, cylinder, cone, plane, model (a shape by code) or group (holds others)', size: 'box [x, y, z], plane [x, z]', radius: 'sphere, cylinder, cone', height: 'cylinder, cone', model: 'Shape id, for model', name: 'Name', position: '[x, y, z] of its center. On the floor when left out. Inside a parent or on a joint, from there', rotation: '[x, y, z]', scale: 'A number or [x, y, z]', color: '"#rrggbb"', parent: 'Prop id that holds it', attach: '{ character, joint } to move with a joint', hidden: 'true or false' }, summary: 'Add a thing without joints', example: { op: 'prop.add', input: { shape: 'box', name: 'Container', size: [2.4, 2.6, 6], position: [4, 1.3, -3], color: '#b5533c' } } },
@@ -263,10 +279,19 @@ const DESCRIPTION: Description = {
     { op: 'model.store', input: { id: 'Id of a shape that still keeps its points in the work data' }, summary: 'Move the points of an old shape from the work data to a work file, so that requests stay small. One shape for each step. The code does not run', example: { op: 'model.store', input: { id: 'm1' } } },
     { op: 'model.remove', input: { id: 'Shape id', ids: 'Or several ids' }, summary: 'Remove shapes that nothing uses', example: { op: 'model.remove', input: { id: 'm1' } } },
     { op: 'camera.set', input: { target: '[x, y, z]', from: '[x, y, z] of the camera', yaw: 'Or degrees around (0 looks from +z, 90 from +x)', pitch: 'Degrees up', distance: 'Meters', lens: 'mm', fov: 'Or vertical degrees', projection: 'perspective or orthographic' }, summary: 'Set the scene camera, used when no cut is shown and by cuts without a camera', example: { op: 'camera.set', input: { from: [6, 3, 8], target: [0, 1, 0] } } },
-    { op: 'light.set', input: { yaw: 'Degrees around', pitch: 'Degrees up', ambient: '0 to 1, the light everywhere' }, summary: 'Set the light', example: { op: 'light.set', input: { yaw: -60, pitch: 20, ambient: 0.35 } } },
+    { op: 'light.set', input: { yaw: 'Degrees around', pitch: 'Degrees up', ambient: '0 to 1, the light everywhere', bloom: '0 to 2, glow from emissive surfaces' }, summary: 'Set the light', example: { op: 'light.set', input: { yaw: -60, pitch: 20, ambient: 0.35 } } },
     { op: 'scene.set', input: { background: '"#rrggbb"', floor: 'true or false: draw the floor', active: 'What to show when it opens: { shot, t }, { clip, t }, { pose } or null' }, summary: 'Set the background, the floor and what opens first', example: { op: 'scene.set', input: { background: '#26313b' } } },
+    { op: 'prop.glb', input: { id: 'Existing prop id', files: '[{ file, offset?, scale? }] using GLB work file ids and prop-local transforms, or null to unlink' }, summary: 'Render linked GLBs with the existing prop transform, visibility and keys', example: { op: 'prop.glb', input: { id: 'pr2', files: [{ file: 'file-4' }] } } },
     { op: 'output.add', input: { file: 'File id such as file-3, already in this work', format: 'mp4, glb, bvh or html', name: 'Name', of: '{ shots, character, clip, ids }: what it holds. Everything when left out' }, summary: 'Keep a finished file with the storyboard. The screen does this when the person exports', example: { op: 'output.add', input: { file: 'file-3', format: 'mp4', name: 'First cut', of: { shots: ['s1', 's2'] } } } },
     { op: 'output.remove', input: { id: 'Output id', ids: 'Or several ids' }, summary: 'Take files out of the outputs. The files stay in the work', example: { op: 'output.remove', input: { id: 'ex1' } } },
+    {
+      op: 'scene.import', input: { objects: 'Static props converted from a Preview GLB by the storyboard screen' },
+      summary: 'Import the game editor Preview GLB as props. Ask the person to use Import Preview GLB on the storyboard screen',
+      example: { op: 'scene.import', input: { objects: [{
+        name: 'Triangle', position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],
+        parts: [{ name: 'Face', color: '#8d969e', ...TD.packPart([0, 0, 0, 1000, 0, 0, 0, 1000, 0], [0, 1, 2], null) }],
+      }] } },
+    },
   ],
   views: VIEWS,
 };

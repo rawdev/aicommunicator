@@ -18,6 +18,7 @@ import {
   type RenameInstanceRequest,
   type SetInstanceActiveRequest,
   type DeactivateInstancesRequest,
+  type UnlistInstancesRequest,
   type GroupInfo,
   type InstanceRefusal,
   type InboundLink,
@@ -65,6 +66,7 @@ import { collectFileIds, planFileFacts } from '../files/facts.ts';
 import { checkPlanFiles, collectNames, collectTempNames, findName, PLUGIN_FILE_MEDIA_TYPE, replaceFileNames, type CheckedPlanFile } from '../files/plugin-files.ts';
 // 작업 폴더는 엔진의 AicError 를 쓰므로 형식만 가져온다(실행할 때 두 모듈이 서로 부르는 고리가 생기지 않는다)
 import type { WorkFolders } from '../files/folder.ts';
+import { syncDeclarationProblem } from '../files/sync-text.ts';
 import type { ExchangeState } from '../exchange/exchange.ts';
 import {
   compareVersions,
@@ -178,12 +180,19 @@ export function joinSummaries(summaries: readonly string[]): string {
   return out;
 }
 
-/** 플러그인의 describe 가 코어가 예약한 조작 이름을 내면 불러올 때 거절한다(029 3.1절). */
+/**
+ * 플러그인의 describe 가 코어가 예약한 조작 이름을 내면 불러올 때 거절한다(029 3.1절). 파일 맞추기의 선언(sync)이 틀렸거나 선언했는데 syncText 와
+ * syncFrom 이 없어도 거절한다(draft_file_sync.md 5.1절).
+ */
 export function checkPluginDescription(runner: PluginRunner, plugin: LoadedPlugin): void {
-  const bad = runner.call(plugin, 'describe', []).operations.filter((o) => o.op.startsWith(CORE_OP_PREFIX));
+  const desc = runner.call(plugin, 'describe', []);
+  const bad = desc.operations.filter((o) => o.op.startsWith(CORE_OP_PREFIX));
   if (bad.length > 0) {
     throw new AicError('PLUGIN_FAILURE', `Plugin ${plugin.manifest.id} declares operation names the core reserved: ${bad.map((o) => o.op).join(', ')}`);
   }
+  if (desc.sync === undefined) return;
+  const problem = syncDeclarationProblem(desc.sync, { syncText: runner.has(plugin, 'syncText'), syncFrom: runner.has(plugin, 'syncFrom') });
+  if (problem) throw new AicError('PLUGIN_FAILURE', `Plugin ${plugin.manifest.id} declares file sync wrongly: ${problem}`);
 }
 
 /**
@@ -241,6 +250,9 @@ export function pluginMaker(plugin: Pick<LoadedPlugin, 'manifest' | 'origin'>, r
 
 /** 실행 환경의 운영체제가 지금 컴퓨터를 빼면 목록에 붙는 글(034 2.1절). */
 export const OS_NOTE = 'does not run on the operating system of this computer';
+
+/** 사람의 화면 더하기(호스트의 POST instance-add)에 AI 키가 엔진까지 왔을 때의 거절 글. 서버는 AI 키를 403 으로 막는다. */
+export const PERSON_ADDS_SCREEN = 'The person adds screens here. The AI uses the add_instance tool';
 
 /**
  * 화면을 지우지 않는 까닭과 사람에게 보이는 글(032 41.2절). 화면은 이 글을 상태 줄에 보이고, 영어 화면은 reason 으로 같은 뜻의 글을
@@ -350,8 +362,15 @@ const RUNNING_TRANSMISSIONS: ReadonlySet<string> = new Set(['requested', 'accept
  * 지운 화면에 쓰려 한 거절(032 41.3절). 조작, 생성, 외부 연결의 요청, 옮기기가 같은 글이다. 지운 화면은 읽기만 된다.
  * AI 가 거절을 지나려고 스스로 되살리지 않도록 사람이 원할 때라고 적는다(rawdev 2026-12-12).
  */
-export function inactiveInstance(instance: RecordId): AicError {
+export function inactiveInstance(instance: RecordId, unlisted = false): AicError {
+  // 목록에서 뺀 화면은 되살릴 수 없으므로 restore_instance 를 권하지 않는다
+  if (unlisted) return new AicError('INVALID_STATE', `Screen ${instance} is a removed screen that the person took out of the list, so it cannot be edited or brought back. Use another screen`, 'instance_inactive');
   return new AicError('INVALID_STATE', `Screen ${instance} is a removed screen, so it cannot be edited. Bring it back with restore_instance only if the person wants it back`, 'instance_inactive');
+}
+
+/** 사람이 목록에서 뺀 지운 화면을 되살리려 한 거절(instances-and-switching.md 9절, rawdev 2026-12-19). 그때의 이력은 그대로 읽는다. */
+export function unlistedInstance(instance: RecordId): AicError {
+  return new AicError('INVALID_STATE', `Screen ${instance} is a removed screen the person took out of the list, so it cannot be restored. Its history can still be read with read_history`, 'unlisted');
 }
 
 /**
@@ -706,6 +725,17 @@ export class Engine {
       .sort((a, b) => compareCodeUnits(a.package, b.package));
   }
 
+  /**
+   * 사람이 화면 목록의 [화면 추가] 에서 고를 수 있는 플러그인(rawdev 2026-12-19). 코어에 올린 개념 플러그인 가운데 알림으로 막지 않았고 이
+   * 컴퓨터의 운영체제에서 도는 것이다. 외부 연결은 넣지 않는다. 운영체제는 코어가 막지 않으므로(034 2.1절) 목록에서만 뺀다. 이름 차례다.
+   */
+  addablePlugins(): Array<{ package: string; title: string; about?: string; icon?: string }> {
+    return this.availablePlugins()
+      .filter((p) => p.package !== LINK_PACKAGE && !p.osNote && !this.blockedLine(p.package))
+      .map((p) => ({ package: p.package, title: p.title, ...(p.about !== undefined ? { about: p.about } : {}), ...(p.icon ? { icon: p.icon } : {}) }))
+      .sort((a, b) => a.title.localeCompare(b.title, 'ko') || compareCodeUnits(a.package, b.package));
+  }
+
   /** 지금 편집 인스턴스. 작업이 없으면 오류다. */
   async editing(tx: DocTx): Promise<RecordId> {
     const id = await editingInstance(tx);
@@ -731,7 +761,7 @@ export class Engine {
     if (plugin.manifest.dataVersion !== c.dataVersion) {
       throw new AicError('INCOMPATIBLE_VERSION', `Instance ${instance} has ${c.package} data version ${c.dataVersion} and the core has data version ${plugin.manifest.dataVersion}`);
     }
-    if (!c.active && use === 'write') throw inactiveInstance(instance);
+    if (!c.active && use === 'write') throw inactiveInstance(instance, Boolean(c.unlisted));
     // 읽기, 검사, 쓰기 모두 여기를 지난다. 알림으로 막은 플러그인의 코드는 부르지 않는다(036 18절)
     this.checkNotBlocked(plugin);
     return { record: rec, content: c, plugin, cmp: compareVersions(plugin.manifest.version, c.version) };
@@ -829,6 +859,8 @@ export class Engine {
         active: c.active,
         // 지운 화면은 removed 를 함께 싣는다(032 41.4절 2번). 보관 작업으로 옮긴 화면은 removed 대신 간 곳을 싣는다(43.4절 2번)
         ...(c.movedTo ? { movedTo: c.movedTo } : c.active ? {} : { removed: true as const }),
+        // 목록에서 뺀 지운 화면은 표시를 싣는다. id 로 찾는 곳은 그대로 찾고, 목록을 보이는 곳(화면, describe_document)이 뺀다(instances-and-switching.md 9절)
+        ...(c.unlisted && !c.active && !c.movedTo ? { unlisted: true as const } : {}),
         group: c.group ?? null,
         ...(c.connection ? { connection: c.connection } : {}),
         // 옮긴 화면은 이 작업에서 열지 않으므로 열리는지 알리지 않는다
@@ -1149,7 +1181,7 @@ export class Engine {
     // 지운 화면의 개념은 고치지 않는다(032 41.3절). 지운 화면으로는 옮길 수도 없으므로 옮기라는 안내보다 먼저 알린다. 보관 작업으로 옮긴 화면은
     // 그 작업에서 고친다(43.5절 3번)
     if (writesConcept && content?.movedTo) throw movedInstance(target, content.movedTo);
-    if (writesConcept && content && !content.active) throw inactiveInstance(target);
+    if (writesConcept && content && !content.active) throw inactiveInstance(target, Boolean(content.unlisted));
     // 외부 연결 인스턴스는 개념 record 가 없다(032 13.2절). 편집 인스턴스가 외부 연결이면 instance 로 개념 인스턴스를 준다.
     // 편집 인스턴스가 아닌 활성 개념 인스턴스는 옮기지 않고 instance 로 바로 고친다(rawdev 2026-12-11). 사람의 화면은 옮겨 가지 않는다
     if (writesConcept && content?.package === LINK_PACKAGE) {
@@ -1489,20 +1521,33 @@ export class Engine {
    * 공통 history 에 바로 넣는다(kind instance). 옮기지 않는다. 개념 인스턴스는 코어에 올린 패키지로, 외부 연결 인스턴스는
    * 이 컴퓨터의 연결 정의에 있는 이름(connection)으로 더한다.
    */
-  async addInstance(ctx: RequestContext, req: AddInstanceRequest): Promise<OperationResponse> {
+  async addInstance(ctx: RequestContext, req: AddInstanceRequest, opts: { byPerson?: boolean } = {}): Promise<OperationResponse> {
     if (typeof req?.requestId !== 'string' || req.requestId === '' || !isRevisionId(req.base)) {
       return this.failure(ctx, new AicError('INVALID_INPUT', 'requestId and base are required'));
     }
     if (req.title !== undefined && (typeof req.title !== 'string' || req.title.trim() === '')) return this.failure(ctx, new AicError('INVALID_INPUT', 'title must be non-empty text'));
     const badGroup = req.group !== undefined ? groupPathProblem(req.group) : null;
     if (badGroup) return this.failure(ctx, badGroup);
+    if (opts.byPerson) {
+      // 사람의 화면 더하기(rawdev 2026-12-19)는 설치한 플러그인의 개념 화면만 더하고, 넣을 그룹은 있는 그룹의 id 만 받는다. 그룹을 새로 만드는 것은 [새 그룹] 이다
+      if (req.connection !== undefined || req.package === LINK_PACKAGE) return this.failure(ctx, new AicError('INVALID_INPUT', 'The person adds external connection screens from the connection on the screen'));
+      if (req.group !== undefined && !/^g\d+$/.test(req.group.trim())) return this.failure(ctx, new AicError('INVALID_INPUT', 'group must be an existing group id'));
+      if (req.title !== undefined && req.title.trim().length > INSTANCE_TITLE_MAX) return this.failure(ctx, new AicError('INVALID_INPUT', `title is up to ${INSTANCE_TITLE_MAX} characters`));
+    }
     if (req.connection !== undefined) return this.addLinkInstance(ctx, req);
     if (req.package === LINK_PACKAGE) return this.failure(ctx, new AicError('INVALID_INPUT', 'An external connection instance is added with the connection name in connection'));
     if (typeof req.package !== 'string' || req.package === '') return this.failure(ctx, new AicError('INVALID_INPUT', 'package is required'));
     return this.event(ctx, req, async (tx, _plugin, merged) => {
+      if (opts.byPerson) await this.requirePerson(tx, ctx, PERSON_ADDS_SCREEN);
       const plugin = this.plugins.get(req.package!);
       if (!plugin) throw new AicError('TARGET_NOT_FOUND', `Plugin ${req.package} is not in the core`);
       this.checkNotBlocked(plugin);
+      // 사람의 화면 더하기는 다른 쪽(AI 대화나 다른 사람)이 커서를 쥐었으면 다른 사람의 쓰기처럼 거절하고 쥔 쪽에게 요청을 접수한다. 빈 커서는 쥐지
+      // 않는다. AI 의 add_instance 처럼 화면을 더하는 것은 개념을 고치는 일이 아니고, 쥐면 사람이 [Done] 을 누를 때까지 AI 가 새 화면을 채우지 못한다
+      if (opts.byPerson && this.cursorOn) {
+        const party = await this.cursorParty(tx, ctx);
+        await this.cursorGate(ctx, party, async (more = {}) => ({ editing: await this.editingInfo(tx), cursor: this.cursors.view(ctx.documentId, ctx), ...more }));
+      }
       // 그룹을 먼저 정한다. 없는 그룹 id 는 아무것도 쓰기 전에 거절한다(032 43.2절 3번)
       const group = req.group !== undefined ? await this.groupForNew(tx, req.group) : null;
       const instance = await tx.nextId('p');
@@ -1590,6 +1635,8 @@ export class Engine {
       const title = this.instanceTitle(before);
       // 보관 작업으로 옮긴 화면은 표시만 남았으므로 지우거나 되살리지 않는다(032 43.4절 2번)
       if (before.movedTo) throw movedInstance(req.instance, before.movedTo);
+      // 사람이 목록에서 뺀 지운 화면은 되살리지 않는다(instances-and-switching.md 9절, rawdev 2026-12-19)
+      if (req.active && before.unlisted && !before.active) throw unlistedInstance(req.instance);
       if (before.active === req.active) {
         throw new AicError('INVALID_INPUT', req.active ? `Screen ${req.instance} is not a removed screen` : `Screen ${req.instance} is already a removed screen`);
       }
@@ -1742,6 +1789,44 @@ export class Engine {
       const names = req.instances.map((id) => `${id} "${this.instanceTitle(instances.get(id)!.content as InstanceContent)}"`).join(', ');
       const summary = `Screens removed: ${names}${closing.length ? `. Closed ${closing.length} unfinished generations` : ''}`;
       const cause = { deactivateInstances: { instances: req.instances, ...(closing.length ? { closedGenerations: closing } : {}) } };
+      const rev = await this.history.appendCommonRevision(tx, { kind: 'instance', participant: ctx.participant, tool: ctx.tool, requestId: req.requestId, cause, summary, changes }, []);
+      const out = await this.success(ctx, tx, req.base, rev, { changes, ids: {}, created: [], summary, notices: [] }, merged);
+      return { ...out, instances: req.instances };
+    });
+  }
+
+  /**
+   * 지운 화면을 목록에서 빼기(instances-and-switching.md 9절, rawdev 2026-12-19). 인스턴스 record 에 unlisted 를 다는 revision 하나를 공통 history 에
+   * 바로 넣는다(kind instance). 화면의 record 와 history 는 지우지 않으므로 그때의 이력 읽기, 합치기 뒤의 검사, 참조 목록은 그대로다. 사람만 한다.
+   * 화면마다 지운 화면인지(instance_active), 보관 작업으로 옮겼는지(moved), 이미 뺐는지(unlisted)를 보고, 하나라도 걸리면 아무것도 바꾸지 않고
+   * 걸린 화면과 까닭을 모두 details.refused 로 돌려준다. 뺀 화면은 되살리지 않는다(setInstanceActive).
+   */
+  async unlistInstances(ctx: RequestContext, req: UnlistInstancesRequest): Promise<OperationResponse> {
+    if (typeof req?.requestId !== 'string' || req.requestId === '' || !isRevisionId(req.base)) {
+      return this.failure(ctx, new AicError('INVALID_INPUT', 'requestId and base are required'));
+    }
+    const problem = instanceListProblem(req.instances);
+    if (problem) return this.failure(ctx, new AicError('INVALID_INPUT', problem));
+    return this.event(ctx, req, async (tx, _plugin, merged) => {
+      await this.requirePerson(tx, ctx, 'The person takes removed screens out of the list on the screen. The AI cannot do it');
+      const instances = await this.instanceState(tx);
+      const refused: LeaveRefusal[] = [];
+      for (const id of req.instances) {
+        const r = instances.get(id);
+        if (!r || r.owner !== null) throw new AicError('TARGET_NOT_FOUND', `Instance ${id} is not in this work`);
+        const c = r.content as InstanceContent;
+        if (c.movedTo) refused.push({ instance: id, reason: 'moved' });
+        else if (c.active) refused.push({ instance: id, reason: 'instance_active' });
+        else if (c.unlisted) refused.push({ instance: id, reason: 'unlisted' });
+      }
+      if (refused.length) throw instancesRefused('Screens were not taken out of the list. Only removed screens that are still listed can be taken out', refused);
+      const changes: ChangeRow[] = req.instances.map((id) => {
+        const before = instances.get(id)!.content as InstanceContent;
+        return { record: id, type: 'instance', owner: null, before, after: { ...before, unlisted: true } };
+      });
+      const names = req.instances.map((id) => `${id} "${this.instanceTitle(instances.get(id)!.content as InstanceContent)}"`).join(', ');
+      const summary = `Removed screens taken out of the list: ${names}`;
+      const cause = { unlistInstances: { instances: req.instances } };
       const rev = await this.history.appendCommonRevision(tx, { kind: 'instance', participant: ctx.participant, tool: ctx.tool, requestId: req.requestId, cause, summary, changes }, []);
       const out = await this.success(ctx, tx, req.base, rev, { changes, ids: {}, created: [], summary, notices: [] }, merged);
       return { ...out, instances: req.instances };
@@ -2669,6 +2754,41 @@ export class Engine {
     const { ops: _ops, ...rest } = await this.causeOf(tx, ctx, op);
     const out = await this.commitPlanned(ctx, tx, plugin, op, { ...rest, ...importCause(planned.temp) }, merged, planned);
     return { out, changes: planned.changes };
+  }
+
+  /**
+   * 화면과 연결된 파일 맞추기의 실제 쓰기(draft_file_sync.md 4절). event 안에서 부른다. importer 가 있으면 파일에서 가져오기이고 applyImport 와 같은
+   * 길(임시 이름, owner 검사, id 정하기, validate)을 지난다. 그 뒤 link 가 가져온 뒤의 상태와 플러그인의 요약을 받아 연결 record 의 변경과 이 revision 의
+   * 요약을 낸다. 둘을 그 참여자의 revision 하나로 남기므로 restore 와 사람의 되돌리기가 함께 되돌린다. importer 가 없으면(파일에 쓰기, 연결 만들기와
+   * 끊기) 연결 record 의 변경만 남는다. 원인은 사람의 말에 syncFile 을 더한 것이다(4.4절).
+   */
+  async applySync(
+    ctx: RequestContext,
+    tx: DocTx,
+    plugin: PluginGetter,
+    merged: MergeResult,
+    req: { requestId: string; base: RevisionId; humanWords?: string },
+    instance: RecordId,
+    importer: Importer | null,
+    syncFile: NonNullable<Cause['syncFile']>,
+    link: (after: StateView, pluginSummary: string) => { change: ChangeRow | null; summary: string },
+  ): Promise<OperationOk> {
+    const op: OperationRequest = { requestId: req.requestId, base: req.base, steps: [], ...(req.humanWords ? { humanWords: req.humanWords } : {}) };
+    const view = await this.history.view(tx, ctx.participant);
+    const planned = importer
+      ? await this.planned(tx, plugin, view, op, ctx.participant, instance, undefined, importer)
+      : { changes: [] as ChangeRow[], ids: {}, created: [] as RecordId[], summary: '', notices: [] as Notice[] };
+    const after: StateView = new Map(view);
+    for (const c of planned.changes) {
+      if (c.after === null) after.delete(c.record);
+      else after.set(c.record, { id: c.record, type: c.type, owner: c.owner, content: c.after, rev: '' });
+    }
+    const { change, summary } = link(after, planned.summary);
+    const changes = change ? [...planned.changes, change] : planned.changes;
+    const created = change && change.before === null ? [...planned.created, change.record] : planned.created;
+    // 조작이 없으므로 ops 는 남기지 않는다
+    const { ops: _ops, ...rest } = await this.causeOf(tx, ctx, op);
+    return this.commitPlanned(ctx, tx, plugin, op, { ...rest, syncFile }, merged, { changes, ids: planned.ids, created, summary, notices: planned.notices });
   }
 
   /**

@@ -21,7 +21,7 @@ const listed = (names) => names.slice(0, 6).map((n) => `"${n}"`).join(', ') + (n
 
 // --- 바이트 ---
 // 쓰임마다 bufferView 하나. 규격은 정점의 값, 삼각형의 번호, 뼈의 행렬, 움직임을 한 bufferView 에 섞지 못하게 한다
-const VIEWS = [['index', { target: 34963 }], ['position', { target: 34962, byteStride: 12 }], ['joint', { target: 34962, byteStride: 4 }], ['weight', { target: 34962, byteStride: 16 }], ['bind', {}], ['motion', {}]];
+const VIEWS = [['index', { target: 34963 }], ['position', { target: 34962, byteStride: 12 }], ['normal', { target: 34962, byteStride: 12 }], ['joint', { target: 34962, byteStride: 4 }], ['weight', { target: 34962, byteStride: 16 }], ['bind', {}], ['motion', {}]];
 const TYPE_SIZE = { SCALAR: 1, VEC3: 3, VEC4: 4, MAT4: 16 };
 const COMPONENT = new Map([[Uint8Array, 5121], [Uint16Array, 5123], [Uint32Array, 5125], [Float32Array, 5126]]);
 const up4 = (n) => (n + 3) & ~3;
@@ -216,14 +216,27 @@ export function toGlb(ix, { only, shots } = {}) {
   };
 
   // 모양: 부분마다 primitive 와 material 하나. 이름이 부분의 이름이라 다른 도구에서도 부분마다 고르고 색을 바꿀 수 있다. 마네킹은 색이 하나라 하나로 모은다
-  const materialOf = (name, color) => {
+  const materialOf = (name, color, surface) => {
     const linear = [1, 3, 5].map((i) => { const v = parseInt(color.slice(i, i + 2), 16) / 255; return TD.rnd(v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4, 6); });
-    json.materials.push({ name, pbrMetallicRoughness: { baseColorFactor: [...linear, 1], metallicFactor: 0, roughnessFactor: 1 }, doubleSided: true });
+    const m = { name, pbrMetallicRoughness: { baseColorFactor: [...linear, 1], metallicFactor: surface?.metallic ?? 0, roughnessFactor: surface?.roughness ?? 1 }, doubleSided: true };
+    const use = (name, value) => {
+      (m.extensions ??= {})[name] = value;
+      const used = json.extensionsUsed ??= [];
+      if (!used.includes(name)) used.push(name);
+    };
+    if (surface) {
+      const strength = Math.max(1, ...surface.emissive);
+      if (surface.emissive.some(Boolean)) m.emissiveFactor = surface.emissive.map((v) => v / strength);
+      if (strength > 1) use('KHR_materials_emissive_strength', { emissiveStrength: strength });
+      if (surface.clearcoat > 0) use('KHR_materials_clearcoat', { clearcoatFactor: surface.clearcoat, clearcoatRoughnessFactor: surface.clearcoatRoughness });
+    }
+    json.materials.push(m);
     return json.materials.length - 1;
   };
   const primitiveOf = (parts, material, skinned) => {
     const count = parts.reduce((s, p) => s + p.pos.length / 3, 0);
     const pos = new Float32Array(count * 3);
+    const normals = parts.every((p) => p.normals) ? new Float32Array(count * 3) : null;
     // 규격은 번호의 형식이 담을 수 있는 가장 큰 수(65535)를 쓰지 못하게 한다
     const idx = new (count > 65535 ? Uint32Array : Uint16Array)(parts.reduce((s, p) => s + p.idx.length, 0));
     const joints = new Uint8Array(skinned ? count * 4 : 0); // 관절은 100개까지다(shape.js 의 SHAPE_LIMITS)
@@ -232,6 +245,10 @@ export function toGlb(ix, { only, shots } = {}) {
     let k = 0;
     for (const p of parts) {
       pos.set(p.pos, v * 3);
+      if (normals) for (let i = 0; i < p.normals.length; i += 3) {
+        const n = p.normals.slice(i, i + 3);
+        normals.set(TD.len(n) > 0 ? TD.unit(n) : [0, 1, 0], v * 3 + i);
+      }
       for (let n = 0; n < p.idx.length; n += 1) idx[k + n] = p.idx[n] + v;
       k += p.idx.length;
       for (let n = 0; skinned && n < p.pos.length / 3; n += 1) {
@@ -245,6 +262,7 @@ export function toGlb(ix, { only, shots } = {}) {
       v += p.pos.length / 3;
     }
     const attributes = { POSITION: bin.put('position', 'VEC3', pos, true) };
+    if (normals) attributes.NORMAL = bin.put('normal', 'VEC3', normals);
     if (skinned) { attributes.JOINTS_0 = bin.put('joint', 'VEC4', joints); attributes.WEIGHTS_0 = bin.put('weight', 'VEC4', weights); }
     return { attributes, indices: bin.put('index', 'SCALAR', idx), material };
   };
@@ -258,7 +276,7 @@ export function toGlb(ix, { only, shots } = {}) {
       const parts = TD.bodyParts(ix, id, 0);
       if (!parts.length || parts.some((p) => !p.idx.length)) throw new Error(`The points of "${model?.name ?? r.name}" are not loaded yet. Wait until the shape is on the screen and try again`);
       const plain = parts.filter((p) => p.color === null);
-      const primitives = [...(plain.length ? [primitiveOf(plain, materialOf(r.name, r.color), skinned)] : []), ...parts.filter((p) => p.color !== null).map((p) => primitiveOf([p], materialOf(p.name, p.color), skinned))];
+      const primitives = [...(plain.length ? [primitiveOf(plain, materialOf(r.name, r.color), skinned)] : []), ...parts.filter((p) => p.color !== null).map((p) => primitiveOf([p], materialOf(p.name, p.color, p.surface), skinned))];
       meshes.set(key, json.meshes.length);
       json.meshes.push({ name: model?.name ?? r.name, primitives });
     }
@@ -326,13 +344,15 @@ export function toGlb(ix, { only, shots } = {}) {
     const prop = (id, path) => {
       if (!need.has(id)) return;
       const p = ix.props.get(id);
-      if (path === 'position') put(nodeAt.get(id), 'translation', p.position, (pose) => pose.props.get(id)?.position ?? p.position); else { const q = TD.qFrom(p.rotation); put(nodeAt.get(id), 'rotation', q, (pose) => pose.props.get(id)?.q ?? q); }
+      if (path === 'position') put(nodeAt.get(id), 'translation', p.position, (pose) => pose.props.get(id)?.position ?? p.position);
+      else if (path === 'scale') put(nodeAt.get(id), 'scale', p.scale, (pose, shot) => shot?.hide.includes(id) ? [0, 0, 0] : pose.props.get(id)?.scale ?? p.scale);
+      else if (path === 'rotation') { const q = TD.qFrom(p.rotation); put(nodeAt.get(id), 'rotation', q, (pose) => pose.props.get(id)?.q ?? q); }
     };
     return {
       list,
       clip: (clip) => { for (const { target: t, channel: what } of clip.tracks) if (t.prop !== undefined) prop(t.prop, what); else if (what === 'rotation') joint(t.character, t.joint); else root(t.character); },
       pose: (p) => { for (const key of Object.keys(p.joints)) joint(p.character, key); root(p.character); },
-      hide: (id) => { if (!need.has(id)) return; const r = recordOf(ix, id); const rest = ix.characters.has(id) ? [r.scale, r.scale, r.scale] : r.scale; put(nodeAt.get(id), 'scale', rest, (_, shot) => (shot.hide.includes(id) ? [0, 0, 0] : rest)); },
+      hide: (id) => { if (!need.has(id)) return; const r = recordOf(ix, id); const rest = ix.characters.has(id) ? [r.scale, r.scale, r.scale] : r.scale; put(nodeAt.get(id), 'scale', rest, (pose, shot) => (shot.hide.includes(id) ? [0, 0, 0] : pose.props.get(id)?.scale ?? rest)); },
     };
   };
 
@@ -358,6 +378,7 @@ export function toGlb(ix, { only, shots } = {}) {
     if (a) json.animations.push(a); else notes.push('Nothing moves in the cuts, so there is no Storyboard animation in the file.');
   }
   const names = new Set(['Storyboard']);
+  if ([...ix.clips.values()].some((c) => c.tracks.some((t) => t.channel === 'opacity' && need.has(t.target.prop)))) notes.push('Animated opacity is available in storyboard playback and MP4. This GLB does not include opacity keys.');
   const still = [];
   for (const c of ix.clips.values()) {
     const moves = channelsOf();

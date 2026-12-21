@@ -3,6 +3,7 @@
 import * as THREE from './three.js';
 import { TD } from '../src/draw.js';
 import { canvasFov } from './look.js';
+import { linkedInstance, readyGlbLinks } from './linked-glb.js';
 import { jointGroups, keyOf } from './pick.js';
 
 // 색을 바꾸지 않고 적은 값 그대로 그린다(AI 의 그림과 같은 색)
@@ -19,8 +20,16 @@ const horizonOf = (bg) => TD.mixHex(bg, '#fffdf6', dark(bg) ? 0.12 : 0.5);
 
 const BODY_VERTEX = `
 attribute vec3 tone;
+attribute vec3 smoothNormal;
+attribute vec4 surface;
+attribute vec3 emission;
+attribute float coatRoughness;
 varying vec3 vTone;
 varying vec3 vPlace;
+varying vec3 vNormal;
+varying vec4 vSurface;
+varying vec3 vEmission;
+varying float vCoatRoughness;
 #include <skinning_pars_vertex>
 void main() {
   vec3 transformed = position;
@@ -29,6 +38,10 @@ void main() {
   vec4 p = modelViewMatrix * vec4(transformed, 1.0);
   vTone = tone;
   vPlace = p.xyz;
+  vNormal = normalMatrix * smoothNormal;
+  vSurface = surface;
+  vEmission = emission;
+  vCoatRoughness = coatRoughness;
   gl_Position = projectionMatrix * p;
 }`;
 // 면의 방향은 옆 픽셀과의 차이로 안다. 그래서 언제나 보는 사람 쪽이고, 얇은 면도 양쪽이 같게 보인다
@@ -38,13 +51,56 @@ uniform float uAmbient;
 uniform vec3 uHorizon;
 uniform vec2 uFade;
 uniform vec4 uTint;
+uniform vec3 uEnvUp;
+uniform float uOrtho;
+uniform float uOpacity;
+uniform float uEmitOnly;
 varying vec3 vTone;
 varying vec3 vPlace;
+varying vec3 vNormal;
+varying vec4 vSurface;
+varying vec3 vEmission;
+varying float vCoatRoughness;
+const float PI = 3.14159265;
+vec3 srgb(vec3 c) { return mix(1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - .055, 12.92 * c, lessThanEqual(c, vec3(.0031308))); }
+vec3 linear(vec3 c) { return mix(pow((c + .055) / 1.055, vec3(2.4)), c / 12.92, lessThanEqual(c, vec3(.04045))); }
+vec3 fresnel(vec3 f0, float cosine) { return f0 + (1.0 - f0) * pow(1.0 - cosine, 5.0); }
+float specular(float rough, float nh, float nv, float nl) {
+  float a = pow(max(.055, rough), 4.0);
+  float d = nh * nh * (a - 1.0) + 1.0;
+  float k = pow(rough + 1.0, 2.0) / 8.0;
+  return a / max(.000001, PI * d * d * 4.0 * mix(nv, 1.0, k) * mix(nl, 1.0, k));
+}
 void main() {
+  if (uEmitOnly > .5) {
+    gl_FragColor = vec4(srgb(vEmission / (1.0 + vEmission)) * uOpacity, uOpacity);
+    return;
+  }
   vec3 n = normalize(cross(dFdx(vPlace), dFdy(vPlace)));
   float light = uAmbient + 0.08 + (1.0 - uAmbient) * max(0.0, dot(n, uSun));
   vec3 c = min(mix(vTone, uTint.rgb, uTint.a) * light, vec3(1.0));
-  gl_FragColor = vec4(mix(c, uHorizon, smoothstep(uFade.x, uFade.y, length(vPlace))), 1.0);
+  if (vSurface.w > .5) {
+    if (length(vNormal) > .0001) n = normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0);
+    vec3 view = uOrtho > .5 ? vec3(0.0, 0.0, 1.0) : normalize(-vPlace);
+    vec3 h = normalize(view + uSun);
+    vec3 base = linear(vTone);
+    float metal = vSurface.x;
+    float rough = vSurface.y;
+    float nl = max(0.0, dot(n, uSun));
+    float nv = max(0.0, dot(n, view));
+    float nh = max(0.0, dot(n, h));
+    float vh = max(0.0, dot(view, h));
+    vec3 f0 = mix(vec3(.04), base, metal);
+    vec3 f = fresnel(f0, vh);
+    float sky = smoothstep(-.45, .65, dot(reflect(-view, n), uEnvUp));
+    vec3 environment = mix(vec3(.11,.13,.19), vec3(.72,.85,1.0), sky) * (.12 + uAmbient * .8);
+    vec3 lit = base * (1.0 - metal) * (uAmbient * .5 + nl)
+      + environment * fresnel(f0, nv)
+      + nl * (f * specular(rough, nh, nv, nl) + fresnel(vec3(.04), vh) * specular(vCoatRoughness, nh, nv, nl) * vSurface.z)
+      + vEmission;
+    c = mix(srgb(lit / (1.0 + lit)), uTint.rgb, uTint.a);
+  }
+  gl_FragColor = vec4(mix(c, uHorizon, smoothstep(uFade.x, uFade.y, length(vPlace))), uOpacity);
 }`;
 const SKY_VERTEX = `
 uniform vec3 uForward; uniform vec3 uRight; uniform vec3 uUp;
@@ -93,6 +149,35 @@ void main() {
 }`;
 
 const color3 = () => ({ value: new THREE.Vector3() });
+const GLOW_FRAGMENT = `
+uniform sampler2D uGlow;
+uniform vec2 uStep;
+uniform float uStrength;
+varying vec2 vUv;
+void main() {
+  vec3 c = vec3(0.0);
+  for (int y = -3; y <= 3; y++) for (int x = -3; x <= 3; x++) {
+    vec2 d = vec2(float(x), float(y));
+    c += texture2D(uGlow, vUv + uStep * d).rgb * exp(-dot(d,d) / 5.0);
+  }
+  gl_FragColor = vec4(c * (uStrength / 15.0), 1.0);
+}`;
+
+export function lodFor(model, worldMatrix, camera, previous = 1) {
+  return lodOfBounds(TD.unionBox(model.parts.map((p) => p.box)), worldMatrix, camera, previous);
+}
+
+function lodOfBounds(box, worldMatrix, camera, previous) {
+  const center = TD.mPoint(worldMatrix, box.slice(0, 3).map((v, i) => (v + box[i + 3]) * .5));
+  const maxScale = Math.max(...[0, 1, 2].map((i) => Math.hypot(worldMatrix[i], worldMatrix[i + 4], worldMatrix[i + 8])));
+  const diameter = Math.hypot(...box.slice(0, 3).map((v, i) => box[i + 3] - v)) * maxScale;
+  const frame = TD.cameraFrame(camera);
+  const depth = camera.projection === 'orthographic' ? camera.distance : TD.dot(TD.sub(center, frame.eye), frame.forward);
+  const fraction = diameter / (2 * Math.max(NEAR, depth) * Math.tan(camera.fov * RAD / 2));
+  if (fraction > .34 || (previous === 0 && fraction >= .28)) return 0;
+  if (fraction < .086 || (previous === 2 && fraction <= .112)) return 2;
+  return 1;
+}
 
 /**
  * 몸(부분들)을 메시 하나의 점으로. 부분마다 자기 삼각형이 어디부터인지(ranges)를 남긴다. 캐릭터는 점마다 관절 둘과 무게를 적고, 관절이 없는 부분은
@@ -105,12 +190,25 @@ function bodyGeometry(parts, bones) {
   const idx = new Uint32Array(count);
   const joint = bones ? new Uint16Array(points * 4) : null;
   const weight = bones ? new Float32Array(points * 4) : null;
+  const normals = new Float32Array(points * 3);
+  const surfaces = new Float32Array(points * 4);
+  const emissions = new Float32Array(points * 3);
+  const coat = new Float32Array(points);
   const ranges = [];
   let v = 0;
   let i = 0;
   for (const p of parts) {
     const n = p.pos.length / 3;
     pos.set(p.pos, v * 3);
+    if (p.normals) normals.set(p.normals, v * 3);
+    if (p.surface) {
+      const s = p.surface;
+      for (let k = v; k < v + n; k += 1) {
+        surfaces.set([s.metallic, s.roughness, s.clearcoat, 1], k * 4);
+        emissions.set(s.emissive, k * 3);
+        coat[k] = s.clearcoatRoughness;
+      }
+    }
     for (let k = 0; k < p.idx.length; k += 1) idx[i + k] = p.idx[k] + v;
     if (bones) {
       for (let k = 0; k < n; k += 1) {
@@ -128,6 +226,10 @@ function bodyGeometry(parts, bones) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setAttribute('tone', new THREE.BufferAttribute(new Uint8Array(points * 3), 3, true));
+  g.setAttribute('smoothNormal', new THREE.BufferAttribute(normals, 3));
+  g.setAttribute('surface', new THREE.BufferAttribute(surfaces, 4));
+  g.setAttribute('emission', new THREE.BufferAttribute(emissions, 3));
+  g.setAttribute('coatRoughness', new THREE.BufferAttribute(coat, 1));
   if (bones) {
     g.setAttribute('skinIndex', new THREE.BufferAttribute(joint, 4));
     g.setAttribute('skinWeight', new THREE.BufferAttribute(weight, 4));
@@ -170,7 +272,7 @@ export class Stage {
     this.bodies = new Map(); // record id -> { key, tone, geometry, ranges, mesh, bones, m }
     this.marks = { picked: [], hover: [], shown: [] };
     this.marksKey = '';
-    this.shared = { uSun: color3(), uAmbient: { value: 0.5 }, uHorizon: color3(), uFade: { value: new THREE.Vector2(100, 1000) } };
+    this.shared = { uSun: color3(), uAmbient: { value: 0.5 }, uHorizon: color3(), uFade: { value: new THREE.Vector2(100, 1000) }, uEnvUp: color3(), uOrtho: { value: 0 }, uOpacity: { value: 1 }, uEmitOnly: { value: 0 } };
     const body = (tint, more = {}) => new THREE.ShaderMaterial({ uniforms: { ...this.shared, uTint: { value: new THREE.Vector4(...tint) } }, vertexShader: BODY_VERTEX, fragmentShader: BODY_FRAGMENT, side: THREE.DoubleSide, ...more });
     this.plain = body([0, 0, 0, 0]);
     this.tinted = body(TINT, { depthFunc: THREE.LessEqualDepth, depthWrite: false });
@@ -185,6 +287,13 @@ export class Stage {
     full.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
     const still = (mesh) => { mesh.frustumCulled = false; mesh.matrixAutoUpdate = false; return mesh; };
     this.sky = still(new THREE.Mesh(full, new THREE.ShaderMaterial({ uniforms: { uForward: color3(), uRight: color3(), uUp: color3(), uTop: color3(), uHorizon: this.shared.uHorizon, uFlat: { value: 0 } }, vertexShader: SKY_VERTEX, fragmentShader: SKY_FRAGMENT, depthTest: false, depthWrite: false })));
+    this.glowScene = new THREE.Scene();
+    this.glowTarget = new THREE.WebGLRenderTarget(1, 1);
+    this.glow = new THREE.ShaderMaterial({
+      uniforms: { uGlow: { value: this.glowTarget.texture }, uStep: { value: new THREE.Vector2() }, uStrength: { value: 0 } },
+      vertexShader: FULL_VERTEX, fragmentShader: GLOW_FRAGMENT, blending: THREE.AdditiveBlending, transparent: true, depthTest: false, depthWrite: false,
+    });
+    this.glowScene.add(still(new THREE.Mesh(full, this.glow)));
     this.sky.renderOrder = -20;
     const square = new THREE.BufferGeometry();
     square.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, 1]), 3));
@@ -196,6 +305,9 @@ export class Stage {
     const scene = () => { const s = new THREE.Scene(); s.matrixWorldAutoUpdate = false; return s; };
     this.scene = scene();
     this.scene.add(this.sky, this.floor);
+    this.glbAmbient = new THREE.AmbientLight(0xffffff);
+    this.glbSun = new THREE.DirectionalLight(0xffffff, 2.6);
+    this.scene.add(this.glbAmbient, this.glbSun);
     this.maskScene = scene();
     this.edgeScene = scene();
     this.edge = new THREE.ShaderMaterial({
@@ -232,21 +344,37 @@ export class Stage {
       const person = ix.characters.has(rec.id);
       const model = TD.modelOf(ix, rec.id);
       // rough: 점을 읽지 못해 상자로 그리는 모양(main.js 의 readMeshes)
-      const key = JSON.stringify([person ? [rec.source, rec.proportions] : [rec.shape, rec.size, rec.radius, rec.height], model && [model.digest, model.joints, ix.rough.has(model.id)]]);
+      const variants = person ? [] : (model?.lods ?? []).map((id) => id && !ix.rough.has(id) ? ix.models.get(id) : null);
+      const linked = readyGlbLinks(rec, ix.linkedGlb);
+      const key = JSON.stringify([person ? [rec.source, rec.proportions] : [rec.shape, rec.size, rec.radius, rec.height], model && [model.digest, model.joints, ix.rough.has(model.id), variants.map((m) => m?.digest)], linked]);
       left.delete(rec.id);
       let body = this.bodies.get(rec.id);
       if (!body || body.key !== key) {
         this.drop(rec.id);
         const parts = TD.bodyParts(ix, rec.id);
         const joints = person ? TD.jointTree(ix, rec.id).length + 1 : 0;
-        body = { key, tone: null, m: null, bones: null, ...bodyGeometry(parts, joints) };
+        body = { key, tone: null, m: null, bones: null, detail: 1, levels: new Map(), ...bodyGeometry(parts, joints) };
         if (person) {
           body.bones = Array.from({ length: joints }, () => { const b = new THREE.Bone(); b.matrixAutoUpdate = false; return b; });
           body.skeleton = new THREE.Skeleton(body.bones, body.bones.map(() => new THREE.Matrix4()));
         }
         body.mesh = this.meshOf(body, body.geometry, this.plain);
+        body.mesh.onBeforeRender = (_r, _s, _c, _g, material) => {
+          if (material.uniforms?.uOpacity) {
+            material.uniforms.uOpacity.value = body.alpha ?? 1;
+            material.uniformsNeedUpdate = true;
+          }
+        };
         body.mesh.userData.record = rec.id;
         this.scene.add(body.mesh);
+        if (linked) {
+          body.linked = linked.map((link) => linkedInstance(ix.linkedGlb.get(link.file).scene, link));
+          body.glbRoot = new THREE.Group();
+          body.glbRoot.matrixAutoUpdate = false;
+          body.glbRoot.add(...body.linked.map((part) => part.group));
+          body.mesh.layers.disable(0);
+          this.scene.add(body.glbRoot);
+        }
         this.bodies.set(rec.id, body);
       } else {
         // 같은 점이어도 새로 읽은 부분 목록을 가리키게 한다(누른 부분과 관절을 찾을 때 견준다)
@@ -256,6 +384,9 @@ export class Stage {
       }
       const tone = JSON.stringify([rec.color, body.ranges.map((r) => r.part.color)]);
       if (body.tone !== tone) { paintTone(body, rec.color); body.tone = tone; }
+      body.model = model;
+      body.variants = variants;
+      body.color = rec.color;
     }
     for (const id of left) this.drop(id);
     const bg = ix.scene.background;
@@ -265,8 +396,12 @@ export class Stage {
     this.floor.material.uniforms.uFloor.value.set(...rgb(TD.mixHex(bg, ink, 0.045)));
     this.floor.material.uniforms.uLine.value.set(...rgb(TD.mixHex(bg, ink, 0.13)));
     this.shared.uAmbient.value = ix.light.ambient;
+    this.glow.uniforms.uStrength.value = ix.light.bloom ?? 0;
     const l = ix.light;
     this.sun = [Math.sin(l.yaw * RAD) * Math.cos(l.pitch * RAD), Math.sin(l.pitch * RAD), Math.cos(l.yaw * RAD) * Math.cos(l.pitch * RAD)];
+    this.glbAmbient.intensity = .45 + l.ambient * 2;
+    this.glbSun.position.fromArray(this.sun);
+    this.glbSun.updateMatrixWorld(true);
     this.world = null;
     this.marksKey = '';
   }
@@ -286,10 +421,56 @@ export class Stage {
     const body = this.bodies.get(id);
     if (!body) return;
     this.scene.remove(body.mesh);
+    if (body.glbRoot) {
+      this.scene.remove(body.glbRoot);
+      for (const part of body.linked) for (const material of part.materials.values()) material.dispose();
+    }
     body.geometry.dispose();
+    for (const level of body.levels.values()) level.geometry.dispose();
     body.skeleton?.dispose();
     this.bodies.delete(id);
     this.marksKey = '';
+  }
+
+  chooseLods(camera, marked, report = true) {
+    const active = {};
+    const linked = {};
+    for (const [id, body] of this.bodies) {
+      if (!body.mesh.visible || !body.m || body.alpha === 0) continue;
+      if (body.linked) {
+        linked[id] = body.linked.map((part) => {
+          const wanted = lodOfBounds(part.bounds, body.m, camera, part.detail);
+          if (report) part.detail = wanted;
+          const i = [...part.variants.keys()].sort((a, b) => Math.abs(a - wanted) - Math.abs(b - wanted) || a - b)[0];
+          for (const [level, node] of part.variants) node.visible = level === i;
+          return { file: part.file, level: i, ...part.appearance.get(i) };
+        });
+        active[id] = linked[id][0].level;
+        continue;
+      }
+      if (!body.variants.some(Boolean)) continue;
+      const wanted = lodFor(body.model, body.m, camera, body.detail);
+      if (report) body.detail = wanted;
+      const i = wanted === 2 && !body.variants[1] ? 1 : wanted === 1 && !body.variants[0] ? 0 : wanted;
+      const model = !marked.has(id) && i > 0 ? body.variants[i - 1] : null;
+      active[id] = model ? i : 0;
+      if (!model) { body.mesh.geometry = body.geometry; continue; }
+      let geometry = body.levels.get(model.id);
+      if (!geometry) {
+        geometry = bodyGeometry(TD.modelParts(this.ix, model.id), 0);
+        body.levels.set(model.id, geometry);
+      }
+      if (geometry.color !== body.color) { paintTone(geometry, body.color); geometry.color = body.color; }
+      body.mesh.geometry = geometry.geometry;
+    }
+    if (!report) return;
+    const status = this.renderer.domElement.dataset;
+    for (const [key, values] of [['lod', active], ['linkedGlb', linked]]) {
+      if (Object.keys(values).length) {
+        const state = JSON.stringify(values);
+        if (status[key] !== state) status[key] = state;
+      } else if (status[key]) delete status[key];
+    }
   }
 
   /** 어느 순간의 행렬을 넣는다. 그 순간에 움직이지 않은 것은 건너뛴다(worldAt 이 같은 행렬을 다시 준다). */
@@ -298,13 +479,33 @@ export class Stage {
     this.world = world;
     for (const [id, body] of this.bodies) {
       body.mesh.visible = !world.hidden.has(id);
+      body.alpha = world.opacity?.get(id) ?? 1;
+      if (body.glbRoot) {
+        body.glbRoot.visible = body.mesh.visible && body.alpha > 0;
+        for (const part of body.linked) for (const [original, material] of part.materials) {
+          const transparent = original.transparent || body.alpha < 1;
+          if (material.transparent !== transparent) { material.transparent = transparent; material.needsUpdate = true; }
+          material.opacity = original.opacity * body.alpha;
+          material.depthWrite = original.depthWrite && body.alpha === 1;
+        }
+      }
+      if (body.alpha < 1 && !this.fading) {
+        this.fading = this.plain.clone();
+        Object.assign(this.fading.uniforms, this.shared);
+        this.fading.transparent = true;
+        this.fading.depthWrite = false;
+      }
+      body.mesh.material = body.alpha < 1 ? this.fading : this.plain;
       const m = world.characters.get(id) ?? world.props.get(id);
       if (body.m === m) continue;
       body.m = m;
       if (body.bones) {
         m.S.forEach((x, i) => setMat(body.bones[i].matrixWorld, x));
         setMat(body.bones[body.bones.length - 1].matrixWorld, m.base);
-      } else setMat(body.mesh.matrixWorld, m);
+      } else {
+        setMat(body.mesh.matrixWorld, m);
+        if (body.glbRoot) { setMat(body.glbRoot.matrix, m); body.glbRoot.updateMatrixWorld(true); }
+      }
     }
     for (const list of Object.values(this.marks)) for (const x of list) this.placeMark(x);
   }
@@ -374,11 +575,13 @@ export class Stage {
     if (ortho) {
       const y = camera.distance * tan;
       Object.assign(eye, { left: -y * w / h, right: y * w / h, top: y, bottom: -y, near: -far, far });
-    } else Object.assign(eye, { fov: canvasFov(camera, frame, h), aspect: w / h, near: NEAR, far });
+    } else Object.assign(eye, { fov: canvasFov(camera, frame, h), aspect: w / h, near: Math.max(NEAR, camera.distance / 100000), far });
     eye.updateProjectionMatrix();
     eye.matrixWorld.set(f.right[0], f.up[0], -f.forward[0], f.eye[0], f.right[1], f.up[1], -f.forward[1], f.eye[1], f.right[2], f.up[2], -f.forward[2], f.eye[2], 0, 0, 0, 1);
     eye.matrixWorldInverse.copy(eye.matrixWorld).invert();
     this.shared.uSun.value.set(TD.dot(f.right, this.sun), TD.dot(f.up, this.sun), -TD.dot(f.forward, this.sun));
+    this.shared.uEnvUp.value.set(f.right[1], f.up[1], -f.forward[1]);
+    this.shared.uOrtho.value = ortho ? 1 : 0;
     this.shared.uFade.value.set(Math.max(45, camera.distance * 2.5), Math.max(260, camera.distance * 12));
     const sky = this.sky.material.uniforms;
     sky.uForward.value.set(...f.forward);
@@ -399,6 +602,7 @@ export class Stage {
   render(camera, frame, marks = true) {
     const { renderer } = this;
     const eye = this.eyeFor(camera, frame, this.width, this.height);
+    this.chooseLods(camera, new Set(marks ? Object.values(this.marks).flat().map((mark) => mark.id) : []));
     const any = marks && Object.values(this.marks).some((l) => l.length);
     if (any) {
       const [w, h] = [Math.round(this.width * this.ratio), Math.round(this.height * this.ratio)];
@@ -416,14 +620,42 @@ export class Stage {
       renderer.setRenderTarget(null);
     }
     renderer.clear();
-    for (const x of this.marks.picked) x.meshes[0].visible = marks && this.bodies.get(x.id)?.mesh.visible === true;
+    for (const x of this.marks.picked) {
+      const body = this.bodies.get(x.id);
+      x.meshes[0].visible = marks && !body?.linked && body?.mesh.visible === true;
+    }
     renderer.render(this.scene, eye);
+    this.renderBloom(eye, this.width * this.ratio, this.height * this.ratio, null);
     if (any) {
       this.edge.uniforms.uMask.value = this.maskTarget.texture;
       this.edge.uniforms.uPixel.value.set(1 / this.maskTarget.width, 1 / this.maskTarget.height);
       this.edge.uniforms.uWide.value = 1.6 * this.ratio;
       renderer.render(this.edgeScene, eye);
     }
+  }
+
+  renderBloom(eye, w, h, target) {
+    const material = this.glow;
+    if (!material.uniforms.uStrength.value) return;
+    const gw = Math.max(1, Math.round(w / 4)), gh = Math.max(1, Math.round(h / 4));
+    this.glowTarget.setSize(gw, gh);
+    material.uniforms.uStep.value.set(1 / gw, 1 / gh);
+    const sky = this.sky.visible, floor = this.floor.visible;
+    this.sky.visible = this.floor.visible = false;
+    const overlays = [...this.marks.picked.map((m) => m.meshes[0]), ...[...this.bodies.values()].flatMap((body) => body.glbRoot ? [body.glbRoot] : [])];
+    const tinted = overlays.map((mesh) => [mesh, mesh.visible]);
+    for (const [mesh] of tinted) mesh.visible = false;
+    this.shared.uEmitOnly.value = 1;
+    this.renderer.setRenderTarget(this.glowTarget);
+    this.renderer.setClearColor(0, 0);
+    this.renderer.clear();
+    this.renderer.render(this.scene, eye);
+    this.shared.uEmitOnly.value = 0;
+    this.sky.visible = sky;
+    this.floor.visible = floor;
+    for (const [mesh, visible] of tinted) mesh.visible = visible;
+    this.renderer.setRenderTarget(target);
+    this.renderer.render(this.glowScene, eye);
   }
 
   /** 컷 하나의 작은 그림(ImageData). 같은 renderer 로 화면 밖에 그린다. 다음에 화면을 그리기 전에 지금 순간의 행렬을 다시 넣는다. */
@@ -434,10 +666,12 @@ export class Stage {
     if (this.small.width !== w || this.small.height !== h) this.small.setSize(w, h);
     this.setWorld(world);
     const eye = this.eyeFor(camera, { x: 0, y: 0, w, h }, w, h);
+    this.chooseLods(camera, new Set(), false);
     for (const x of this.marks.picked) x.meshes[0].visible = false;
     renderer.setRenderTarget(this.small);
     renderer.clear();
     renderer.render(this.scene, eye);
+    this.renderBloom(eye, w, h, this.small);
     const px = new Uint8Array(w * h * 4);
     renderer.readRenderTargetPixels(this.small, 0, 0, w, h, px);
     renderer.setRenderTarget(null);
@@ -455,11 +689,14 @@ export class Stage {
     this.marks = { picked: [], hover: [], shown: [] };
     for (const id of [...this.bodies.keys()]) this.drop(id);
     this.maskTarget.dispose();
+    this.glowTarget.dispose();
     this.small?.dispose();
   }
 
   dispose() {
     this.empty();
+    this.fading?.dispose();
+    this.glow.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
   }

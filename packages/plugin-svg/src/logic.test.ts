@@ -525,7 +525,7 @@ test('화면 데이터(json): 범위와 상관없이 그림 전체, 부품마다
   const full = await screen(w);
   assert.deepEqual(scoped, full, '범위를 주어도 화면 데이터는 같다');
   assert.deepEqual(Object.keys(full), ['package', 'selectionFormat', 'canvas', 'svg', 'parts', 'nodes', 'samples', 'limits']);
-  assert.deepEqual(full.package, { id: 'aic.svg', version: '0.2.1' });
+  assert.deepEqual(full.package, { id: 'aic.svg', version: '0.3.0' });
   assert.equal(full.selectionFormat, 'aic.svg/selection-1');
   assert.deepEqual(full.canvas, { id: 'cv1', width: 64, height: 64, source: { sample: 'icon', version: '1', digest: SAMPLES[0].digest, title: 'Rocket icon' }, reason: '샘플을 써 보려고', depth: 3, minPieceSide: 8 });
   assert.equal(full.parts.length, 13);
@@ -600,6 +600,36 @@ test('선택 설명: 누른 부품의 지금 값과 감싼 묶음, 끈 영역에
   }
 });
 
+test('선택 설명: marks drawn with the mark pen, alone or with a selection, with the parts and nodes under them', async () => {
+  const { w } = await started('scene');
+  ok(await w.apply(w.ai, await w.latest(), [{ op: 'node.add', input: { name: '눈 근처', region: { x: 230, y: 230, w: 30, h: 30 } } }]));
+  const s = await snap(w);
+  const before = JSON.stringify(callExtra('renderOutput', [s, { format: 'svg' }]));
+  const ring = { n: 1, color: '#e03131', colorName: 'red', width: 2, kind: 'pen' as const, closed: true, points: [[230, 240], [252, 240], [252, 256], [230, 256]] as Array<[number, number]>, bbox: [230, 240, 22, 16] as [number, number, number, number], over: { parts: ['pt41', 'pt99'], nodes: ['nd1'] } };
+  const line = { n: 2, color: '#1971c2', colorName: 'blue', width: 1.5, kind: 'polyline' as const, closed: false, points: [[10, 10], [20, 10]] as Array<[number, number]>, bbox: [10, 10, 10, 0] as [number, number, number, number] };
+  const alone = callExtra('describeSelection', [s, { selection: selection({ kind: 'marks', marks: [ring, line] }), redrawn: null, current: 'h3' }]);
+  assert.match(alone.text, /^Selected at revision h2\. It has changed since then \(now h3\)\. The person selected nothing in the picture and only drew marks \(picture 512×512\)\./);
+  assert.match(alone.text, /The person drew 2 marks on the screen to show what they mean, numbered as on the screen\. A mark is the person's explanation, not part of the picture: it is not in the work, not in read_image and not in the saved SVG or PNG/);
+  assert.match(alone.text, /- Mark 1: red \(#e03131\), a freehand line closed into a shape, width 2, bounding rectangle x 230~252 y 240~256 \(22×16\), points \[\[230,240\],\[252,240\],\[252,256\],\[230,256\]\]/);
+  assert.match(alone.text, /Under mark 1: shapes drawn on top under it on the screen: \(pt41\) circle, \(pt99\) \(now removed\); nodes it touches: \(nd1\) "눈 근처" area/);
+  assert.match(alone.text, /- Mark 2: blue \(#1971c2\), straight lines, width 1\.5/);
+  assert.match(alone.text, /Under mark 2: (shapes whose area overlaps it \(estimate, top first\): |no shape overlaps it)/);
+  assert.match(alone.text, /use the existing operations on the parts under it/);
+  assert.ok(alone.targets.includes('pt41') && alone.targets.includes('nd1'));
+  assert.deepEqual(alone.gone, ['pt99']);
+  // with a selection: the selection first, then the marks
+  const both = callExtra('describeSelection', [s, { selection: selection({ part: 'pt41', groups: [], marks: [{ ...line, n: 1 }] }), redrawn: null }]);
+  assert.match(both.text, /Part pointed at: \(pt41\) circle[\s\S]*The person drew 1 mark on the screen[\s\S]*- Mark 1: blue/);
+  assert.equal(both.targets[0], 'pt41');
+  // wrong marks are refused
+  for (const bad of [[], [{ ...line, color: 'blue' }], [{ ...line, points: [[1, 'x']] }], [{ ...line, closed: 'no' }], [{ ...line, over: { parts: [3] } }], Array.from({ length: 21 }, () => line)]) {
+    assert.equal(callExtra('describeSelection', [s, { selection: selection({ kind: 'marks', marks: bad as never }), redrawn: null }]).error, 'INVALID_INPUT', JSON.stringify(bad).slice(0, 80));
+  }
+  assert.equal(callExtra('describeSelection', [s, { selection: selection({ kind: 'marks' }), redrawn: null }]).error, 'INVALID_INPUT');
+  // marks are only words for the AI: the picture is the same
+  assert.equal(JSON.stringify(callExtra('renderOutput', [s, { format: 'svg' }])), before);
+});
+
 test('출력: 지금 그림을 SVG 파일로 만든다. node 는 넣지 않고, 같은 상태면 같은 파일이다', async () => {
   const { w } = await started('icon');
   ok(await w.apply(w.ai, await w.latest(), [
@@ -612,7 +642,7 @@ test('출력: 지금 그림을 SVG 파일로 만든다. node 는 넣지 않고, 
   assert.equal(out.ok, true);
   assert.equal(out.mediaType, 'image/svg+xml; charset=utf-8');
   assert.equal(out.fileName, 'icon.svg');
-  assert.match(out.content, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="64" height="64" viewBox="0 0 64 64">\n {2}<!-- aic.svg 0.2.1; canvas cv1; sample icon@1; revision h3 -->\n/);
+  assert.match(out.content, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="64" height="64" viewBox="0 0 64 64">\n {2}<!-- aic.svg 0.3.0; canvas cv1; sample icon@1; revision h3 -->\n/);
   assert.match(out.content, /<polygon id="pt1" data-name="날개 &lt;왼쪽&gt; &amp; &quot;끝&quot;" points="22,34 12,50 22,47" fill="#e64a19"\/>/);
   assert.match(out.content, /<g id="pt3" data-name="불꽃" transform="translate\(32 50\.25\) scale\(1 1\.5\) translate\(-32 -50\.25\)">/);
   assert.match(out.content, /<line id="pt12" data-name="반짝임 세로" x1="11" y1="9" x2="11" y2="17" stroke="#fbc02d" stroke-width="1\.5"\/>/);

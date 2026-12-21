@@ -256,6 +256,7 @@ type Selection =
 - **픽셀로 고른 곳을 보낼 때**([AI 에게 보내기]) 화면은 먼저 `region.add` 로 그 모양을 자동 영역으로 저장하고, 그 변경을 다시 그린 뒤 `region` 과 `where` 에 영역 id 를 넣어 보낸다(`records` 는 그 영역 id 와 보이는 조각들). `where` 에도 넣는 것은 AI 가 조작의 `where` 에 그대로 옮겨 적게 하려는 것이다. 목록에서 저장한 영역을 골랐을 때도 `where` 는 영역 id 다. AI 는 `where: "rg3"` 으로 그 모양 그대로 떼거나 지운다. 선택 내용의 한도가 64KB 라 모양을 그 안에 넣을 수 없고, 넣어도 AI 가 조작에 다시 옮겨 적지 못하기 때문이다.
 - **픽셀로 고르기만 한 곳**(`setPick`)은 저장하지 않는다. 고를 때마다 변경이 쌓이기 때문이다. `unsaved: true` 로 알리고 `where` 와 `region` 은 null 이다. 선택 설명은 "이 모양은 아직 저장되지 않았다. 이 모양 그대로 고치려면 사람이 [AI 에게 보내기] 를 눌러야 한다. 감싸는 사각형으로 어림해 고칠 수는 있다" 고 적는다.
 - 논리의 `describeSelection` 은 고른 것을 지금 상태로 설명한다. 조각이면 이름과 차지하는 곳과 색 바꾸기를, 곳이면 감싸는 사각형과 그림판에서의 비율, 주된 색, 걸친 조각, 겹치는 이름 붙은 영역, 통째로 담는 구역(8절)을 적는다. `targets` 는 조각 id 와 영역 id 다.
+- **표시**(2026-12-19). 어느 kind 에나 사람이 표시 펜(`packages/mark-pen`)으로 그린 `marks` 가 붙을 수 있고, `{ format; kind: 'marks'; marks }` 는 표시만 보낸 것이다. 표시 하나는 그림판 픽셀의 `{ n, color, colorName, width, kind: 'pen' | 'polyline', closed, points, bbox, over?: { pieces, regions } }` 다. 표시는 사람의 설명이지 그림의 일부가 아니다. 어떤 조작도 표시를 만들지 않고 어떤 출력도 그리지 않는다. `describeSelection` 은 고른 것 뒤에 표시를 적고(`src/marks.ts`, 표시마다 고르게 뽑은 점 60개까지), AI 에게 기존 조작으로 일하라고 적는다. 예를 들어 감싸는 사각형이나 닫힌 표시의 점으로 `where` 를 만든다. `over` 의 id 는 `records` 와 `targets` 에 들어간다.
 
 ## 8. AI 가 읽는 것
 

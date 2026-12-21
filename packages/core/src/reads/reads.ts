@@ -167,6 +167,8 @@ export type RevisionAbout =
   | { kind: 'removeInstance'; instance: RecordId; title: string | null; closedGenerations: number }
   // 화면 그룹과 보관 작업(032 43절). 여러 화면 지우기, 그룹 바꾸기, 보관 작업으로 옮기기(원래 작업의 archiveOut, 보관 작업의 archiveIn)
   | { kind: 'removeInstances'; instances: Array<{ instance: RecordId; title: string | null }>; closedGenerations: number }
+  // 지운 화면을 목록에서 빼기(instances-and-switching.md 9절, rawdev 2026-12-19)
+  | { kind: 'unlistInstances'; instances: Array<{ instance: RecordId; title: string | null }> }
   // 그룹은 폴더처럼 겹친다(instances-and-switching.md 8절 6번). path 는 안쪽 그룹일 때 그때의 경로이고, moveGroup 은 그룹 옮기기다(path 는 옮긴 뒤
   // 그 그룹의 경로, within 은 같은 부모 안에서 차례만 바꾼 것)
   | { kind: 'addGroup'; group: RecordId; name: string; instances: RecordId[]; path?: string }
@@ -1194,7 +1196,7 @@ export class Reads {
           const handed = passed.get(c.revision);
           const relay = relays.get(c.revision);
           const summary = relay ? relayLine(lineSummary(c.summary, c.revision), relay) : lineSummary(c.summary, c.revision);
-          lines.push(`- ${c.revision} ${c.mine ? 'me' : changeAuthor(await this.name(tx, c.participant))}${c.inCommon ? '' : ' *'}: ${sentences(summary, handed, createdText(c.changes))}`);
+          lines.push(`- ${c.revision} ${c.mine ? 'me' : changeAuthor(await this.name(tx, c.participant))}${c.inCommon ? '' : ' *'}: ${sentences(summary, handed, createdText(c.changes), addedScreenGuide(c))}`);
         }
       } else lines.push(`${head}: none${rest}`);
       if (myEarlierPending.length) lines.push(earlierPendingListed > 0 ? 'My other changes left from before' : 'My changes left from before', ...(await this.pendingText(tx, myEarlierPending, false)));
@@ -1720,7 +1722,8 @@ export class Reads {
  */
 export function screensView(all: InstanceInfo[], groups: GroupInfo[], archived: boolean) {
   const active = all.filter((i) => i.active);
-  const removed = all.filter((i) => !i.active && !i.movedTo);
+  // 사람이 목록에서 뺀 지운 화면은 목록과 수에 넣지 않는다(instances-and-switching.md 9절, rawdev 2026-12-19). id 로 읽는 것은 그대로다
+  const removed = all.filter((i) => !i.active && !i.movedTo && !i.unlisted);
   const moved = all.filter((i) => i.movedTo);
   const what = (i: InstanceInfo) => `${i.id} ${i.title} (${i.kind === 'link' ? `external connection ${i.connection ?? ''}`.trim() : i.package})`;
   // 그룹은 경로로 적는다(폴더 나무, instances-and-switching.md 8절 6번). 맨 위 그룹은 경로가 이름이다
@@ -2210,6 +2213,10 @@ export function revisionAbout(r: Pick<RevisionRow, 'kind' | 'cause' | 'summary'>
       const instances = (d.instances as unknown[]).filter(str).map((id) => ({ instance: id as string, title: titleOf(changes.find((x) => x.record === id)?.after) }));
       return { kind: 'removeInstances', instances, closedGenerations: closed };
     }
+    if (c.unlistInstances && Array.isArray(c.unlistInstances.instances)) {
+      const instances = (c.unlistInstances.instances as unknown[]).filter(str).map((id) => ({ instance: id as string, title: titleOf(changes.find((x) => x.record === id)?.after) }));
+      return { kind: 'unlistInstances', instances };
+    }
     if (c.addGroup && str(c.addGroup.group) && str(c.addGroup.name)) {
       const a = c.addGroup;
       return { kind: 'addGroup', group: a.group, name: a.name, instances: Array.isArray(a.instances) ? a.instances.filter(str) : [], ...(str(a.path) ? { path: a.path } : {}) };
@@ -2295,6 +2302,16 @@ export function createdText(changes: PendingChange['changes']): string {
   if (!added.length) return '';
   const shown = added.slice(0, CREATED_IDS_MAX).map((c) => `${c.record}(${c.type})`);
   return `New records: ${shown.join(', ')}${added.length > shown.length ? ` and ${added.length - shown.length} more` : ''}`;
+}
+
+/**
+ * 다른 참여자(사람의 [화면 추가] 나 다른 AI 대화)가 더한 개념 화면이면 그 화면의 사용법을 읽는 방법 한 문장(rawdev 2026-12-19). 내가 더한 것은
+ * add_instance 의 답에 aiGuide 가 이미 있었고, 외부 연결 화면은 describe_document 가 늘 싣는다. 아니면 null 이다.
+ */
+export function addedScreenGuide(c: { mine: boolean; about?: RevisionAbout }): string | null {
+  const a = c.about;
+  if (c.mine || a?.kind !== 'addInstance' || a.connection !== undefined || a.package === LINK_PACKAGE) return null;
+  return `Read how to use the new screen ${a.instance} with describe_document guides: ["${a.package}"]`;
 }
 
 /** 글 조각을 ". " 로 잇는다. 플러그인 요약처럼 앞 조각이 이미 마침표로 끝나면 마침표를 겹치지 않는다. */

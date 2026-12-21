@@ -3,6 +3,7 @@
 // 않는다. aic 로 켠 코어처럼 등록 명령을 바꿔 넣으면 그 명령이 가고, 임시 데이터 폴더에 설치한 플러그인의 ai 칸이 코어까지 그대로 간다.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { TOOL_GUIDE } from '../../packages/core/src/mcp/tool-guide.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -88,7 +89,9 @@ test('MCP 도구 설명은 AI 쪽 MCP 서버를 스스로 확인하고, 없으�
     // start_work 의 규칙은 ai_servers 가 있는 답의 notes 로 옮겼다(2026-12-10). 설명에는 칸 이름만 있다
     assert.match(START_NOTES.aiServers, /if you do not have those tools, tell the person once, with the command and that they restart the chat app after running it, and do not run the command yourself\. Until then, work with the tools you have and say what you cannot do\./);
     assert.doesNotMatch(said('start_work'), /restart the chat app/);
-    for (const name of ['list_plugins', 'describe_document']) assert.match(said(name), /if you do not have those tools, tell the person once and do not run the command yourself/, name);
+    // 명령을 스스로 돌리지 말라는 것은 list_plugins 의 설명에 짧게 남고, 온전한 글은 read_tool_guide 의 절에 있다(rawdev 2026-12-19)
+    assert.match(said('list_plugins'), /Never run an ai_servers setup command yourself\./);
+    for (const name of ['list_plugins', 'describe_document']) assert.match(TOOL_GUIDE[name], /if you do not have those tools, tell the person once and do not run the command yourself/, name);
   } finally {
     await m.close();
     await w.storage.close();
@@ -103,7 +106,8 @@ test('list_plugins, describe_document, start_work: ai_servers 와 대화창마�
   const local = await mcp(w, { ip: '127.0.0.1', session: { screens: () => 1, screenWorks: () => onScreen } });
   try {
     const tools = (await local.client.listTools()).tools;
-    for (const name of ['list_plugins', 'describe_document', 'start_work']) assert.match(tools.find((t) => t.name === name)?.description ?? '', /ai_servers/, name);
+    for (const name of ['list_plugins', 'describe_document', 'start_work']) assert.match(TOOL_GUIDE[name], /ai_servers/, name);
+    assert.ok(tools.some((t) => t.name === 'list_plugins'));
 
     // start_work 전에는 대화창을 모르므로 네 대화창의 명령을 모두 싣는다. list_plugins 에는 note 가 없다(requires 에 이미 있다)
     const listed = await local.call('list_plugins', {});

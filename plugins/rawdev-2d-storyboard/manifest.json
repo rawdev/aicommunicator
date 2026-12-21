@@ -1,0 +1,14 @@
+{
+  "id": "rawdev.2d-storyboard",
+  "version": "0.1.1",
+  "dataVersion": 1,
+  "title": "2D Storyboard",
+  "license": "MIT",
+  "protocol": "0.1",
+  "logic": "dist/logic.js",
+  "ui": "ui/index.html",
+  "icon": "ui/icon.svg",
+  "manual": "docs/manual.md",
+  "about": "Plan a film in scenes and shots, review a timed image animatic, export shot inputs, and review accepted clips in the same timeline. This is a personal AIC plugin.",
+  "requires": { "os": "any", "external": [], "aic": "1.21.0" }
+}

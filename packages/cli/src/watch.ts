@@ -26,6 +26,8 @@ export type WatchWake =
   | { kind: 'switch' | 'selection' | 'cursor'; key: string; id: string; document: string }
   | { kind: 'start'; key: string; id: string; document?: string; status: StartOutcome['status'] };
 
+export const cursorWakeKey = (document: string, cursor: WaitingCursor) => JSON.stringify(['cursor', document, cursor.request, cursor.at]);
+
 type WatchObservation = { wake?: WatchWake; document?: string };
 
 export interface WatchResult {
@@ -350,7 +352,7 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
       const p = r.proposal;
       const s = waiting.selection;
       // [Allow] 로 이 대화에 넘어온 커서가 먼저다(rawdev 2026-12-09). 커서를 쥔 채 아무것도 하지 않으면 사람이 기다린다
-      if (waiting.cursor) wakes.push({ kind: 'cursor', key: JSON.stringify(['cursor', documentId, waiting.cursor.request, waiting.cursor.at]), id: waiting.cursor.request, document: documentId });
+      if (waiting.cursor) wakes.push({ kind: 'cursor', key: cursorWakeKey(documentId, waiting.cursor), id: waiting.cursor.request, document: documentId });
       if (p && needsAiAnswer(p)) {
         wakes.push({ kind: 'switch', key: JSON.stringify(['switch', documentId, p.id, p.createdAt, p.humanBase, p.aiAnswer?.base]), id: p.id, document: documentId });
       }

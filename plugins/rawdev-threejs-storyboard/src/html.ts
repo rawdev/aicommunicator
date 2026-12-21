@@ -23,7 +23,7 @@ export const LARGEST_PAGE = 100 * 1024 * 1024;
 /** 멈춘 그림은 자리가 남아도 이보다 길게 그리지 않는다. */
 const MOST_STILL = 1000000;
 /** 첫 컷의 멈춘 그림에 남겨 두는 글의 길이. 괴수와 크레인이 있는 장면을 성기게 그린 그림이 20만 자쯤이다. */
-const LEAST_STILL = 210000;
+const LEAST_STILL = 192000;
 /** 이만큼 남으면 조금 더 곱게 그린다. 그래도 AI 의 그림의 절반이다. 멈춘 그림은 스크립트가 돌기 전에만 보이고, 모양이 많으면 그리는 데 1초를 넘게 쓴다. */
 const FINE_STILL = 400000;
 
@@ -75,9 +75,10 @@ const bytesOf = (s: string) => {
 function shownBody(body: SceneBody, ix: Index): SceneBody {
   const played = new Set(body.shots.flatMap((s) => s.play.map((p) => p.clip ?? p.pose)));
   const used = new Set([...body.characters, ...body.props].map((r) => TD.modelOf(ix, r.id)?.id));
+  for (const id of used) if (id) for (const variant of ix.models.get(id)?.lods ?? []) if (variant) used.add(variant);
   // 화면의 body(read.ts 의 screenJson)에는 결과물의 목록, 컷이 시작하는 시각, 모양의 줄 수 같은 것도 있으므로 그리는 데 쓰는 칸만 고른다
-  const shots = body.shots.map((s) => { const { start, ...shot } = s as Shot & { start?: number }; return shot; });
-  return { characters: body.characters, props: body.props, shots, camera: body.camera, light: body.light, poses: body.poses.filter((p) => played.has(p.id)), clips: body.clips.filter((c) => played.has(c.id)), models: body.models.filter((x) => used.has(x.id)).map(({ id, name, joints, parts, digest }) => ({ id, name, joints, parts, digest })), scene: { ...body.scene, active: null } };
+  const shots = body.shots.map((s) => { const { start, references, ...shot } = s as Shot & { start?: number }; return shot; });
+  return { characters: body.characters, props: body.props, shots, camera: body.camera, light: body.light, poses: body.poses.filter((p) => played.has(p.id)), clips: body.clips.filter((c) => played.has(c.id)), models: body.models.filter((x) => used.has(x.id)).map(({ id, name, joints, parts, digest, lods }) => ({ id, name, joints, parts, digest, ...(lods ? { lods } : {}) })), scene: { ...body.scene, active: null } };
 }
 
 /** 글만 있는 컷(screen/thumb.js 의 isTextOnly 와 같다). 그림 대신 글을 보인다. */
@@ -94,7 +95,7 @@ export interface JsonAsset { key: string; file: string; as: 'json' }
  * 점도 파일도 없는 모양은 보기가 상자로 그리고 페이지에 적는다.
  * 첫 컷의 멈춘 그림은 AI 의 그림과 같은 방법으로 그리고, 남은 자리가 적으면 조금 성기게 그린다. 점이 없는 모양은 그 그림에서 상자다.
  */
-export function storyHtml(scene: { body: SceneBody; ix: Index }, revision: string, max: number, files: Record<string, string> = {}): { html: string; boxes: Model[]; assets: JsonAsset[] } {
+export function storyHtml(scene: { body: SceneBody; ix: Index }, revision: string, max: number, files: Record<string, string> = {}, glb: Record<string, string> = {}): { html: string; boxes: Model[]; assets: JsonAsset[] } {
   const { ix } = scene;
   const body = shownBody(scene.body, ix);
   const limit = `${Math.ceil(max / (1024 * 1024))} MB`;
@@ -104,14 +105,14 @@ export function storyHtml(scene: { body: SceneBody; ix: Index }, revision: strin
   const lost = body.models.filter((x) => !ix.meshes[x.id] && files[x.id] === undefined);
   const assets: JsonAsset[] = filed.map((x) => ({ key: `shape-${x.id}`, file: files[x.id], as: 'json' }));
   const refs: Record<string, string> = Object.fromEntries(assets.map((a, n) => [filed[n].id, `asset:${a.key}`]));
-  const page = (still: string, meshes: Record<string, MeshPart[] | string>, boxes: Model[]) => htmlPage({
+  const page = (still: string, meshes: Record<string, MeshPart[] | string>, boxes: Model[], linked: Record<string, string> = {}) => htmlPage({
     title: 'Storyboard',
     meta: `Made with three.js storyboard, a personal plugin by rawdev for AiCommunicator (AIC), from revision ${revision}`,
     fill: true,
     body: [
       `<!--\nThis file contains parts of the library below.\n\n${HTML_LICENSES}\n-->`,
       htmlPart({
-        plugin: PART, label: 'Storyboard', zoom: false, css: CSS, script: HTML_SCRIPT, hash: HTML_SCRIPT_SHA256, data: { body, meshes },
+        plugin: PART, label: 'Storyboard', zoom: false, css: CSS, script: HTML_SCRIPT, hash: HTML_SCRIPT_SHA256, data: { body, meshes, ...(Object.keys(linked).length ? { glb: linked } : {}) },
         content: [
           '<div class="page">',
           `<div class="see"><div class="still">${still}</div></div>`,
@@ -126,7 +127,9 @@ export function storyHtml(scene: { body: SceneBody; ix: Index }, revision: strin
   });
   // 점과 그림이 없는 페이지를 먼저 재어 남은 자리를 안다. 점은 ASCII 글이라 글자 수가 바이트 수다
   const sizes = body.models.filter((x) => ix.meshes[x.id]).map((x) => ({ x, size: JSON.stringify(ix.meshes[x.id]).length + x.id.length + 4 })).sort((a, b) => a.size - b.size);
-  const room = max - bytesOf(page('', refs, sizes.map((s) => s.x)));
+  const glbSize = Object.entries(glb).reduce((n, [id, data]) => n + id.length + data.length + 6, 10);
+  const room = max - bytesOf(page('', refs, sizes.map((s) => s.x))) - (Object.keys(glb).length ? glbSize : 0);
+  if (room < LEAST_STILL && Object.keys(glb).length) throw new Reject('RESOURCE_LIMIT', `The linked GLB files and storyboard do not fit in this ${limit} HTML export`);
   let points = sizes.reduce((n, s) => n + s.size, 0);
   const boxes: Model[] = [];
   while (sizes.length && points > room - LEAST_STILL) { const s = sizes.pop()!; points -= s.size; boxes.push(s.x); }
@@ -136,5 +139,5 @@ export function storyHtml(scene: { body: SceneBody; ix: Index }, revision: strin
   const svg = textOnly(first) ? '' : draw(look, { max: Math.min(left, MOST_STILL), share: left > FINE_STILL ? 0.5 : 0.3, tries: 1 }).svg;
   // 그림이 남은 자리에 들지 않을 만큼 많이 놓인 컷이면 글을 보인다
   const still = svg && svg.length <= left ? svg : `<div class="words"><b>${htmlText(first.name)}</b><p>${htmlText(first.action)}</p></div>`;
-  return { html: page(still, { ...refs, ...Object.fromEntries(sizes.map(({ x }) => [x.id, ix.meshes[x.id]])) }, boxes), boxes, assets };
+  return { html: page(still, { ...refs, ...Object.fromEntries(sizes.map(({ x }) => [x.id, ix.meshes[x.id]])) }, boxes, glb), boxes, assets };
 }

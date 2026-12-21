@@ -1005,6 +1005,38 @@ Each field and key removed in 1, 3 and 4 is listed in `dropped` for the AI, with
 
 **Limits.** `exportData` and `importData` run in the same runner as `plan` (10 seconds, 256MB, 8MB return value, and 30 seconds for one request). When a part goes over, the AI gets `part_too_large` and splits the data with `select`; the description of an export already suggests parts of about 1,000 items or 2MB. When what `exportData` returns goes over 8MB, the AI gets `export_too_large` and exports a smaller `scope`. There is no limit for the data as a whole, and a file of the work goes by its id whatever its size. So return large data as files of the work where you can (`rowsFile` of a table, `file` of a file item). "Where large data goes" in section 3.2 compares this with a saved output.
 
+### 3.13 Syncing with a file in the work folder (`sync`, `syncText`, `syncFrom`)
+
+When a screen is linked to one file in the work folder, the AI edits that file with its own editing tools, changing only what changes, and then calls `sync_file`. The core reads the file and brings it into the screen, so the AI does not have to send the whole text of the file with an operation. The other way, the core writes changes made on the screen to the file. The core does the linking, comparing, refusing, reading and writing. Your plugin only converts between the file's text and the screen's content. Only a plugin that wants to support syncing adds the parts below. The first plugin to support it is `aic.markdown`.
+
+**Declaration.** Add `sync` to `describe()`. Without it, the screen does not support syncing.
+
+```ts
+sync?: {
+  extensions: string[]; // 1 to 20 extensions it takes, lower case with the dot (such as '.md')
+  maxBytes: number;     // limit of the file's text in UTF-8 bytes. If it is over the core's limit of 10 MB, 10 MB is used
+  write: boolean;       // whether the screen can be written to the file. Set false if the conversion loses something; then it only brings files in
+  summary: string;      // one sentence (up to 300 characters) for the person and the AI: what goes to the file and what stays only on the screen
+}
+```
+
+**Two functions.** If you declare `sync`, you must have both. If one is missing or the declaration is wrong, the core refuses the plugin with `PLUGIN_FAILURE` when it loads it.
+
+```ts
+syncText?(state: StateSnapshot): { text: string } | ProjectFail;
+syncFrom?(state: StateSnapshot, input: { text: string }, ctx: CallContext): PlanResult;
+```
+
+- `syncText` turns the screen's content into the file's text. Line breaks are `\n`. The core uses it when it writes the file and when it computes the screen-side hash.
+- `syncFrom` turns the file's text into changes to this screen. Like `plan`, it returns `{ changes, summary }`; if nothing changed, it returns empty `changes`. `text` has the BOM removed and line breaks turned into `\n` by the core. It cannot make work files.
+- Both functions must be deterministic like your other logic functions, and they do not know the file system. The core reads and writes the file.
+- Calling `syncText` after `syncFrom` should give the same text. If it does not, the core says that something changed while bringing the file in. Some plugins change the shape of the text when they bring it in (Markdown trims blank lines at the end), so the core keeps two hashes from the last sync, one for the file side (`fileBase`) and one for the screen side (`screenBase`). Because of this, a changed shape does not make the next sync think the file changed and bring it in again and again.
+- A plugin that uses these fields writes, in `requires.aic` of its manifest, the AIC version that has this feature. An older core does not know the field and ignores it.
+
+**What the core does.** If only the file changed, it brings it in with `syncFrom`. If only the screen changed, it writes the text of `syncText` to the file (when `write` is true). If both changed, it changes nothing and refuses until the person chooses which side to keep. When it writes the file, it keeps the file's original line endings and BOM. It does not take files outside the work folder, files inside the `aic-` folders the core writes, secret files, or a file already linked to another screen. The full rules are in the design draft `docs/en/history/draft_file_sync.md` in the AIC repository.
+
+**How it differs from `importData`.** `importData` moves data between screens as the AI instructs (section 3.12). Syncing is a fixed conversion between one file and one screen, so there are no instructions from the AI.
+
 ## 4. Screen contract
 
 ### 4.1 iframe limits
@@ -1469,6 +1501,36 @@ The reason: AIC keeps relays on standard input and output so that no other progr
 | 7. The channel | `tool/editor.mjs` and `relay/relay.mjs` |
 | 8. The mark | `plugin/ui/index.html` (`write`) |
 
+### 4.11 Marks for the AI (shared module)
+
+Sometimes the person shows "here, like this" faster by drawing than with words. The shared module `mark-pen.js` gives any plugin screen a pen for that: the person picks one of 30 colors and a width, draws freely or with straight lines over your screen, and the marks go to the AI with the selection. **A mark is not work content.** It is never an operation (an operation is only for a change the person made to the work, section 4.6), so it is not in the work, its history or any output. The module draws marks on its own layer over your screen and keeps them in the screen's memory until the person clears them.
+
+**Where the file is.** In the AIC source it is `packages/mark-pen/src/mark-pen.js`, with types in `mark-pen.d.ts` and the details in its `README.md` (<https://github.com/rawdev/aicommunicator/tree/main/packages/mark-pen>). A plugin outside the source copies the file into its own folder. It is browser code only and has no imports. Put the lines `// mark-pen:begin` and `// mark-pen:end` inside a `<script>` of your screen and let your build script copy the text between them, as for `sequence.js` (section 3.10). On the screen this gives top-level names that start with `mp`, `MP_` or `createMarkPen`.
+
+**Using it.** Make one pen at the start:
+
+```js
+const pen = createMarkPen({
+  host: stage,                                        // the element that holds your content
+  toContent: (clientX, clientY) => [x, y],            // your content position under the pointer, or null
+  toScreen: ([x, y]) => [px, py],                     // that position in host pixels
+  describeAt: (points, mark) => ({ items: ['it3'] }), // optional: what is under a mark
+  lang: caps.language === 'ko' ? 'ko' : 'en',
+  notify: (text) => showNotice(text),
+});
+pen.onChange(() => { redrawMessageBox(); reportPick(); });
+toolbar.append(pen.button());
+```
+
+Marks are kept in your content positions, so call `pen.redraw()` after the view zooms or moves. Then:
+
+- Put `pen.marks()` into the payload you already give `setPick` and `shareSelection`, for example as `payload.marks`, and the ids under the marks into `records`. With nothing selected, send the marks alone. Keep them on the screen after sending.
+- Show `pen.summary()` (such as `2 marks: 1 red, 2 blue`) in your message box, hide that box while `pen.isOn()`, and show the pen button only where the screen can send (`capabilities().conceptSelection`).
+- In `describeSelection`, write each mark out for the AI (number, color, points in your positions, what is under it), and say in `aiGuide` that a mark is the person's explanation, not content, and that the AI acts with your existing operations.
+- Keep the pen's color, width and mode with the view state (section 4.4): `pen.setStorage(mpViewStateStorage(call, 'markPen'))` when `capabilities().viewState` is true.
+
+Each mark reaches you as `{ n, color, colorName, width, kind, closed, points, bbox, over? }`, where `kind` is `"pen"` or `"polyline"`. A pen stroke is reduced with Ramer-Douglas-Peucker, and there are at most 20 marks, 200 points in one mark and 1,500 in all, which keeps the selection well under the core's 64 KB. The PNG Image (`aic.png`) and SVG Image (`aic.svg`) screens use it and are full examples.
+
 ## 5. Versions
 
 | What | When to change it | What happens when you change it |
@@ -1657,6 +1719,9 @@ aic plugin publish yourname-checklist
 
 - `aic plugin pack` makes the package. A hand-made package is rejected if it has links, paths that point outside the folder, or two identical paths.
 - Other people get it with `aic plugin install yourname.checklist` or `aic plugin install yourname.checklist@0.1.0`. Dependencies are fetched too.
+### 8.4 Sharing a skill
+
+If you want to tell the AI at length how to use your plugin, you can publish a skill to the site, separate from the manual. A skill is one markdown file that an AI app reads (`SKILL.md` shape, with `name`, `description` and a version in the front matter). The id is `<account>.<name>`, and you publish it with the same account key as plugins (`PUT /api/skills/<id>/<version>`) or from the My account screen. People who get it put the file where their AI app reads it, as `/skills/<id>` explains. The `aic` command does not publish or install skills. Keep what your plugin screen does in the manifest's `aiGuide` and the manual, and use a skill for things one plugin cannot hold, such as the order for using several plugins together.
 
 ## 9. Checklist before publishing
 

@@ -23,6 +23,11 @@ export interface InstanceContent {
    * 뒤의 플러그인 검사, 참조 목록 다시 만들기가 이 record 의 package 로 플러그인을 찾으므로 지우지 않는다(41.1절 1번).
    */
   movedTo?: { document: string; instance: RecordId };
+  /**
+   * 사람이 목록에서 뺀 지운 화면의 표시(instances-and-switching.md 9절, rawdev 2026-12-19). active 는 false 다. 목록에서만 빠지고 되살리지 않는다.
+   * 이력 읽기와 합치기, 참조 목록이 이 record 를 찾으므로 지우지 않는다(movedTo 와 같다).
+   */
+  unlisted?: true;
 }
 
 /**

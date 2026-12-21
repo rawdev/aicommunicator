@@ -4,6 +4,7 @@
 // 시험용 패키지(tests/fixtures/file-fixture.ts)다. 작업 폴더에는 큰 파일만 들므로(15절 2번) 큰 파일의 기준을 낮춰(64KB) 본다.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { TOOL_GUIDE } from '../../packages/core/src/mcp/tool-guide.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -520,7 +521,8 @@ test('AI 의 안내: save_output, add_file 의 설명이 full_path 를 사람에
   assert.ok(!GUIDE.includes('work_folder') && !GUIDE.includes('full_path'), GUIDE);
   assert.ok(NOTES.workFolder.includes('AIC keeps the rest (outputs: Saved files in the Outputs tab); when asked where files are, say so and give the folder path'));
   const tools = (await ai.listTools()).tools;
-  const desc = (name: string) => tools.find((t) => t.name === name)?.description ?? '';
+  // 도구 설명은 짧고 온전한 규칙은 read_tool_guide 의 도구 절에 있다(rawdev 2026-12-19)
+  const desc = (name: string) => (tools.some((t) => t.name === name) ? TOOL_GUIDE[name] : '');
   assert.match(desc('save_output'), /full_path is where it is on this computer; tell the person that full path/);
   assert.match(desc('add_file'), /full_path, where it is on this computer; tell the person that full path/);
   assert.deepEqual(tools.filter((t) => /open/i.test(t.name) && /folder/i.test(t.name)).map((t) => t.name), [], 'AI 에게 폴더를 여는 도구가 없다');

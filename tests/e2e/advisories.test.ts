@@ -473,6 +473,7 @@ test('화면: 막은 플러그인의 화면 읽기를 받으면 플러그인 화
   let screenReply: Record<string, unknown> = {};
   const statuses: string[] = [];
   const env = vm.createContext({
+    refreshSyncBand: () => {}, // 연결된 파일의 띠(파일 동기화)는 이 시험이 보는 것이 아니다
     ...koreanHost(),
     h: fakeH,
     button: fakeButton,

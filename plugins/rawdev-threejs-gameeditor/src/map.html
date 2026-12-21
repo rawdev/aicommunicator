@@ -1,0 +1,22 @@
+<section id="mapRoom" hidden aria-label="Map Editor">
+ <div id="mapTools">
+  <button id="mapExit">← 장면</button><strong>맵 에디터</strong>
+  <div class="mapSwitch"><button id="plan2d" aria-pressed="true">2D</button><button id="plan3d" aria-pressed="false">3D</button></div>
+  <div id="mapModes" class="mapSwitch">
+   <button data-mode="pick" aria-pressed="true">선택</button><button data-mode="point">지점</button>
+   <button data-mode="path">경로</button><button data-mode="area">영역</button>
+  </div>
+  <button id="mapUndo" aria-label="마지막 지점 취소">↶</button>
+  <button id="mapLayers" aria-pressed="true">레이어</button>
+ </div>
+ <div id="mapBody">
+  <canvas id="mapCanvas" aria-label="2D Map"></canvas>
+  <div id="mapRail">
+   <div class="mapHeading">레이어</div><div id="layerList"></div>
+   <div class="mapHeading" id="mapIndexTitle">맵 레코드</div><div id="mapIndex"></div>
+  </div>
+  <div id="mapZoom"><button id="mapPlus" aria-label="확대">+</button><button id="mapMinus" aria-label="축소">−</button><button id="mapFit">맞춤</button></div>
+  <div id="mapGuide" role="status"></div>
+  <div id="mapReadout"><strong id="mapName"></strong><span id="mapDetails"></span></div>
+ </div>
+</section>

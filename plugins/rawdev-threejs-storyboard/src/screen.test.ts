@@ -66,14 +66,18 @@ test('화면 파일: 스크립트 둘이 온전하고, draw.js 는 원본과 같
   for (const word of ['buildShape', 'SHAPE_LIMITS', 'ShapeError', 'src/shape', 'src/logic', 'src/ops']) assert.ok(!page.includes(word), word);
 });
 
-test('화면 파일: 같은 소스면 같은 글이고, 작업의 글을 HTML 로 넣지 않으며, 글은 영어다', async () => {
+test('화면 파일: 같은 소스면 같은 글이고, 작업의 글을 HTML 로 넣지 않으며, 기본 글은 영어다', async () => {
   assert.equal(await buildPage(pluginDir), page);
   for (const f of fs.readdirSync(path.join(pluginDir, 'screen')).filter((x) => x.endsWith('.js'))) {
     const code = read(`screen/${f}`);
     assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|DOMParser/.test(code), `${f}: 글 노드로만 넣는다`);
-    // 주석을 뺀 글에 한글과 긴 줄표와 가운뎃점이 없다
+    // 전체 재생 버튼의 한국어 글만 언어 설정에 따라 표시한다
     const text = code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[\s;{},(])\/\/.*$/gm, '$1');
-    assert.ok(!/[가-힣—·]/.test(text), `${f}: ${/.*[가-힣—·].*/.exec(text)?.[0]}`);
+    const english = f === 'bar.js'
+      ? text.replaceAll("? '전체 재생' : 'Play all'", "'Play all'")
+        .replaceAll("? '선택한 컷부터 마지막 컷까지 재생' : 'Play from the selected cut to the end'", "'Play from the selected cut to the end'")
+      : text;
+    assert.ok(!/[가-힣—·]/.test(english), `${f}: ${/.*[가-힣—·].*/.exec(english)?.[0]}`);
   }
   assert.ok(!/[가-힣—·]/.test(read('screen/page.html')), 'page.html');
   // 어두운 테마의 색은 다른 플러그인과 같은 이름이고 AI 의 강조색도 같다
@@ -391,6 +395,38 @@ test('작은 그림: 그 컷에 보이는 것이 바뀔 때만 열쇠가 바뀐�
   // 이름과 글은 그림과 상관없다
   assert.equal(key(change('shots', ids.cut4, { name: 'Other', action: 'Other words' }), ids.cut4), before);
   assert.deepEqual([thumb.isTextOnly({ play: [], camera: [] }), thumb.isTextOnly(ix.shots.get(ids.cut1))], [true, false]);
+});
+
+test('thumbnail keys follow the visible linked GLB files, transforms and loading fallback', () => {
+  const prop = { id: 'pr710', name: 'Test prop', shape: 'box', size: [2, 2, 2], position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1], color: '#eeeeee', parent: null, attach: null, hidden: false };
+  const shot = (id: string, x: number, hide: string[] = []) => ({ id, name: id, length: 1, play: [], hide, camera: [{ t: 0, target: [x, 0, 0], distance: 12, yaw: 0, pitch: 0, fov: 45, roll: 0 }] });
+  const shots = [shot('near', 0), shot('far', 80), shot('hidden', 0, [prop.id])];
+  const ids = ['file-1', 'file-2', 'file-3'];
+  const [first, second, replacement] = ids;
+  type Link = { file: string; offset?: number[]; scale?: number };
+  const keys = (glb?: Link[], loaded = ids) => {
+    const state = indexOf({ ...body, characters: [], props: [{ ...prop, ...(glb ? { glb } : {}) }], shots, scene: { ...body.scene, shots: shots.map((s) => s.id) } });
+    state.linkedGlb = new Map(loaded.map((file) => [file, { bounds: [-1, -1, -1, 1, 1, 1] }]));
+    return shots.map((s) => thumb.firstMoment(state, s.id).key);
+  };
+  const base = keys();
+  const files = [{ file: first }, { file: second }];
+  assert.deepEqual(keys(files, [first]), base);
+  const linked = keys(files);
+  assert.notEqual(linked[0], base[0]);
+  assert.deepEqual(linked.slice(1), base.slice(1));
+  assert.deepEqual(keys(files, [first]), base, 'losing a file returns to the old prop');
+  for (const change of [[{ file: replacement }, files[1]], [{ ...files[0], scale: .5 }, files[1]], [{ ...files[0], offset: [1, 0, 0] }, files[1]]]) {
+    const changed = keys(change);
+    assert.notEqual(changed[0], linked[0]);
+    assert.deepEqual(changed.slice(1), linked.slice(1));
+  }
+  assert.deepEqual(keys(files.map((link) => ({ ...link, scale: 1, offset: [0, 0, 0] }))), linked);
+  const moved = keys(files.map((link) => ({ ...link, offset: [80, 0, 0] })));
+  assert.notEqual(moved[0], linked[0]);
+  assert.notEqual(moved[1], base[1], 'the GLB can enter a cut even when its proxy is out of frame');
+  assert.equal(moved[2], base[2]);
+  assert.deepEqual(keys(), base, 'unlinking restores the original thumbnail');
 });
 
 test('mp4 를 묶는 코드: 비디오 플러그인의 것을 옮긴 사본이 만든 파일을 다시 연다', async () => {

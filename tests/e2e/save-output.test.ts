@@ -4,6 +4,7 @@
 // 사람은 실제 호스트 API 로, AI 는 MCP 로 부른다. 움직이는 SVG 는 마인드맵, 트리, 작업 트리의 재생 순서로 본다.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { TOOL_GUIDE } from '../../packages/core/src/mcp/tool-guide.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -144,7 +145,9 @@ test('save_output 은 도구 목록에 있고 base 를 받지 않는다. 설명�
   const tool = (await ai.listTools()).tools.find((t) => t.name === 'save_output');
   assert.ok(tool, '도구가 있다');
   assert.deepEqual(Object.keys(tool.inputSchema.properties ?? {}).sort(), ['document', 'doing', 'done', 'format', 'instance', 'output', 'scale', 'size', 'tip', 'to_folder', 'view']);
-  const d = tool.description ?? '';
+  // 도구 설명은 짧고 온전한 규칙은 read_tool_guide 의 도구 절에 있다(rawdev 2026-12-19)
+  assert.match(tool.description ?? '', /Only when the person wants a file; to_folder only when they want it in the work folder\./);
+  const d = TOOL_GUIDE.save_output;
   // 작업 폴더(work-folder.md 15절 3번, 4번): 결과물은 AIC 에 두고, 10MB 를 넘는 것과 사람이 파일로 원한 사본만 폴더의 aic-outputs/ 에 쓰며, 코어가
   // 마지막에 쓴 그대로인 파일만 덮어쓴다
   for (const s of [

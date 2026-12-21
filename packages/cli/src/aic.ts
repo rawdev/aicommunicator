@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 import { parseArgs } from 'node:util';
-import { checkLink, copyDatabase, describeDsn, openStorage, PluginRunner, registryClient, registryUrl } from '../../core/src/index.ts';
+import { checkLink, copyDatabase, describeDsn, isHandoffBundle, openStorage, PluginRunner, registryClient, registryUrl } from '../../core/src/index.ts';
 import { openInBrowser } from '../../core/src/host/open-browser.ts';
 import { defaultStorageIn } from '../../core/src/store/storages.ts';
 import { updateLines } from '../../core/src/registry/updates.ts';
@@ -16,7 +16,19 @@ import { checkDataFolder, dataFolderNote, dataFolderWarning, storageFolderNotes 
 import { CLIENTS, desktopConfigPath, type Client } from './setup.ts';
 import { aiServerHint, aiServerLines, CLIENT_TITLES, findAiServers, localSetupEnv, registerAiServers } from './plugin-mcp.ts';
 import { fetchSample, writeSample } from './sample.ts';
-import { DEFAULT_STORAGE_NAME, exportViaCore, exportWorkViaCore, importLines, importViaCore } from './transfer.ts';
+import {
+  checkHandoffViaCore,
+  DEFAULT_STORAGE_NAME,
+  exportHandoffViaCore,
+  exportViaCore,
+  exportWorkViaCore,
+  handoffExportLines,
+  handoffImportLines,
+  handoffPlanLines,
+  importHandoffViaCore,
+  importLines,
+  importViaCore,
+} from './transfer.ts';
 import { toolUsageSummary, usageLines } from './usage.ts';
 import { runWatch } from './watch.ts';
 import { askCoreForCodexWatch, inspectCodexConnection, queueCodexWake, resolveCodex, runCodexWatch } from './watch-codex.ts';
@@ -122,6 +134,13 @@ Usage
                                folder/ in the bundle (never other files there or files that may hold secrets); a .sqlite
                                file never has them. You find work ids in the work list on the screen or in the AI's
                                list_documents, not in aic status
+  aic export <work id> --handoff --out <file>
+                               Make a bundle to continue the work on another computer (the same person, the same work):
+                               the whole work folder except files that may hold keys or passwords, folders whose name
+                               starts with a dot (such as .git), links and aic-replaced/, plus the storage information
+                               without the password. A work in a database server keeps its host and user name in the
+                               bundle, so anyone you give it to can see them. A work in a SQLite storage also carries a
+                               copy of the work
   aic import <file> [--storage <name>] [--yes]
                                Add every work from a file made by aic export (.sqlite) or a work bundle (.zip) to a
                                storage (Import on the screen). A file with one work works the same way. From a bundle,
@@ -130,6 +149,14 @@ Usage
                                asks. If a work id is taken, the work gets a new id. If a name is taken, an "imported"
                                mark is added to it. A file exported by an older version of aic is upgraded in a copy and
                                imported. A file from a newer version is refused
+  aic import <bundle to continue on another computer> [--folder <folder>] [--yes]
+                               Continue a work from another computer with a bundle made by aic export --handoff. It
+                               first shows the database, the folder and how many files are new, the same or different,
+                               and asks. If the database is not registered on this computer, it asks for its password
+                               (hidden). A work in a database server opens the same work; a work in a SQLite storage is
+                               added as a new copy. Without --folder, the work folder of that work on this computer is
+                               used, or a new folder under the data folder. Files that differ are replaced, and the old
+                               ones go to aic-replaced/<date-time>/ in the folder. Files only in the folder are kept
   aic folder <work id> [<folder>] [--export-files]
                                Show or set the work folder of a work on this computer, where its material and result
                                files live (AIC writes only in aic-files/ and aic-outputs/ there). Setting it does not
@@ -607,7 +634,7 @@ async function cmdWatchCodex(args: string[]) {
         if (checked.loaded !== true) return 'Shared server connected and conversation found. Desktop delivery is awaiting confirmation; watching for AIC notifications.';
       },
       status: state,
-      send: async (wake) => queueCodexWake(connection(), wake, console.log),
+      send: (wake, delivery) => queueCodexWake(connection(), wake, console.log, delivery),
     });
     if (result.line) console.log(result.line);
     if (result.code !== 4) process.exitCode = result.code;
@@ -749,13 +776,23 @@ async function cmdExport(l: Layout, args: string[]) {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
-    options: { ...COMMON, out: { type: 'string' }, storage: { type: 'string' }, originals: { type: 'boolean' }, 'folder-files': { type: 'boolean' } },
+    options: { ...COMMON, out: { type: 'string' }, storage: { type: 'string' }, originals: { type: 'boolean' }, 'folder-files': { type: 'boolean' }, handoff: { type: 'boolean' } },
   });
   if (positionals.length > 1) fail('Give only one work id. Export several works one at a time, or export the whole storage (aic export --out works.sqlite)', 2);
   if (!values.out) fail('Give the file to write with --out <file> (for example --out works.sqlite)', 2);
   if (values.originals && (positionals.length !== 1 || !/\.zip$/i.test(values.out))) fail('Use --originals only when you export one work as a zip bundle (for example aic export doc-1 --out work.zip --originals)', 2);
   // 작업 폴더의 파일은 묶음의 folder/ 에만 든다(work-folder.md 10절 1번, 3번)
   if (values['folder-files'] && (positionals.length !== 1 || !/\.zip$/i.test(values.out))) fail('Use --folder-files only when you export one work as a zip bundle (for example aic export doc-1 --out work.zip --folder-files)', 2);
+  // 다른 컴퓨터에서 이어 하기 묶음(draft_work_handoff.md 3절). 코어가 그 파일에 바로 쓴다
+  if (values.handoff) {
+    if (positionals.length !== 1) fail('Give the work id to continue on another computer (for example aic export doc-1 --handoff --out film.zip)', 2);
+    if (values.storage !== undefined || values.originals || values['folder-files']) fail('--handoff takes only the work id and --out. The bundle always has the whole work folder', 2);
+    const { port, data } = common(values);
+    const core = await coreFor(l, port, data);
+    const r = await exportHandoffViaCore(core.url, core.human, positionals[0], path.resolve(values.out));
+    for (const line of handoffExportLines(r)) console.log(line);
+    return;
+  }
   const { port, data } = common(values);
   if (positionals.length === 1) {
     if (values.storage !== undefined) fail('Do not use --storage with a work id. The work id already points to its storage', 2);
@@ -785,10 +822,16 @@ async function cmdExport(l: Layout, args: string[]) {
 
 /** 저장소 전체 가져오기(032 2.3절 6번). 무엇을 할지 먼저 보이고 물은 뒤 더한다. 화면의 [전체 가져오기] 와 같다. */
 async function cmdImport(l: Layout, args: string[]) {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { ...COMMON, storage: { type: 'string' }, yes: { type: 'boolean', short: 'y' } } });
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { ...COMMON, storage: { type: 'string' }, yes: { type: 'boolean', short: 'y' }, folder: { type: 'string' } } });
   const file = positionals[0];
   if (!file) fail('Give the file to import (for example aic import works.sqlite)', 2);
   const { port, data } = common(values);
+  // 다른 컴퓨터에서 이어 하기 묶음은 handoff.json 으로 알아본다(draft_work_handoff.md 6절)
+  if (fs.existsSync(path.resolve(file)) && (await isHandoffBundle(path.resolve(file)))) {
+    if (values.storage !== undefined) fail('Do not use --storage with a bundle to continue on another computer. The bundle names its storage', 2);
+    return importHandoff(l, path.resolve(file), values.folder === undefined ? undefined : path.resolve(values.folder), values.yes, port, data);
+  }
+  if (values.folder !== undefined) fail('--folder is only for a bundle to continue on another computer (made by aic export --handoff)', 2);
   const storage = values.storage ?? DEFAULT_STORAGE_NAME;
   const core = await coreFor(l, port, data);
   const plan = await importViaCore(core.url, core.human, storage, path.resolve(file), true);
@@ -797,6 +840,69 @@ async function cmdImport(l: Layout, args: string[]) {
   const done = await importViaCore(core.url, core.human, storage, path.resolve(file), false);
   for (const line of importLines(done, storage)) console.log(line);
   console.log('After adding, read everything again in the same transaction and confirmed that row counts and bytes match the file.');
+}
+
+/**
+ * 다른 컴퓨터에서 이어 하기 묶음을 가져온다(draft_work_handoff.md 6절). 확인 단계를 보이고, 저장소가 등록되지 않았으면 비밀번호를 숨긴 입력으로 묻고,
+ * 물은 뒤 가져온다. 비밀번호는 코어에 이 요청으로만 보내고 이 명령은 어디에도 남기지 않는다.
+ */
+async function importHandoff(l: Layout, file: string, folder: string | undefined, yes: boolean | undefined, port: number, data: string) {
+  const core = await coreFor(l, port, data);
+  let plan = await checkHandoffViaCore(core.url, core.human, file, folder ? { folder } : {});
+  let password: string | undefined;
+  if (plan.storage.needsPassword) {
+    for (const line of handoffPlanLines(plan)) console.log(line);
+    password = await askHidden(`Password of ${plan.storage.user}@${plan.storage.host}: `);
+    if (!password) fail('No password was given, so nothing was imported');
+    try {
+      plan = await checkHandoffViaCore(core.url, core.human, file, { ...(folder ? { folder } : {}), password });
+    } catch (e) {
+      fail((e as Error).message);
+    }
+    console.log('The password works.');
+  }
+  for (const line of handoffPlanLines(plan)) console.log(line);
+  if (plan.folder.problem) process.exit(1);
+  if (!(await confirmer(yes)('Import?'))) return;
+  const done = await importHandoffViaCore(core.url, core.human, file, { folder: plan.folder.path, ...(password ? { password } : {}) });
+  for (const line of handoffImportLines(done)) console.log(line);
+}
+
+/** 숨긴 입력으로 묻는다(비밀번호). 터미널이 아니면 물을 수 없어 거절한다. 친 글자는 화면에 보이지 않는다. */
+async function askHidden(question: string): Promise<string> {
+  if (!process.stdin.isTTY) fail('The password is asked in a terminal. Run aic import in a terminal, or use the import button on the screen');
+  process.stdout.write(question);
+  const stdin = process.stdin;
+  stdin.setRawMode(true);
+  stdin.resume();
+  stdin.setEncoding('utf8');
+  try {
+    return await new Promise<string>((resolve, reject) => {
+      let text = '';
+      const onData = (chunk: string) => {
+        for (const ch of chunk) {
+          if (ch === '\r' || ch === '\n' || ch === '\u0004') {
+            stdin.off('data', onData);
+            process.stdout.write('\n');
+            return resolve(text);
+          }
+          if (ch === '\u0003') {
+            stdin.off('data', onData);
+            process.stdout.write('\n');
+            return reject(new Error('Cancelled'));
+          }
+          if (ch === '\u007f' || ch === '\b') text = [...text].slice(0, -1).join('');
+          else if (ch >= ' ') text += ch;
+        }
+      };
+      stdin.on('data', onData);
+    });
+  } catch {
+    fail('Cancelled. Nothing was imported');
+  } finally {
+    stdin.setRawMode(false);
+    stdin.pause();
+  }
 }
 
 /**

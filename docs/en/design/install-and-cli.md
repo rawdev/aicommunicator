@@ -81,6 +81,8 @@ All commands take `--port` and `--data`. Help is `aic help` and the version is `
 | `aic export --out <file> [--storage <name>]` | Exports the whole storage as one SQLite file ([Export all] on the screen) |
 | `aic export <work id> --out <file> [--originals]` | Exports one work together with its outputs. If the name ends in `.zip`, it is the same zip bundle as the screen's work export |
 | `aic import <file> [--storage <name>] [--yes]` | Adds the works of an exported file (SQLite or zip) to the storage. It first shows what it will do and asks |
+| `aic export <work id> --handoff --out <file>` | Makes one bundle with the whole work folder and the storage information without the password, so the same person can continue the same work on another computer. It takes no other options ([storage.md](storage.md) section 9 item 7) |
+| `aic import <bundle to continue> [--folder <folder>] [--yes]` | Continues a work with that bundle. It first shows the storage, the work, the folder to unpack into and the file counts, and asks. If the storage is not registered on this computer, it asks for the password with hidden input in the terminal. Without `--folder`, it unpacks into the work folder this computer has for that work. `--folder` is only for this bundle (section 9 item 8) |
 | `aic login`, `aic logout` | Gets or deletes the registry site key ([registry.md](registry.md) section 2) |
 | `aic plugin new <id> [folder]` | Makes a new plugin folder from the starter template. `--title` gives the name |
 | `aic plugin guide` | Shows the plugin guide |
@@ -233,6 +235,7 @@ The core's memory grows with the heaviest single plugin call, not with the numbe
 - [999 section 4.1](../history/999_decisions.md): roles of MCP and the CLI, npm first, package name, no connection IDs in settings files, the bridge starts the core, new version notices
 - [999 section 4](../history/999_decisions.md): work starts in the AI chat app, the role and display of aic watch, watch for Codex, removal of the sync folder, notices for removed plugins
 - [999 section 4.2](../history/999_decisions.md): English command output
+- [Draft of the bundle to continue on another computer](../history/draft_work_handoff.md): `aic export --handoff` and `aic import` of that bundle
 - [035](../history/035_install_design.md): section 3 (package and name), section 4 (commands), section 5 (data folder), section 6 (chat app registration), section 8 (build), section 11 (what rawdev decided), section 14 (new version notices)
 - [032 sections 35.1, 35.5 and 35.7](../history/032_common_protocol_detail_design.md): start order, removal of the sync folder, Codex delivery connection
 - [032 section 33 item 12](../history/032_common_protocol_detail_design.md): closing the session when the chat app closes

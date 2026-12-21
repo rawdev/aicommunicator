@@ -1,0 +1,4 @@
+# made by build.mjs and the tests
+dist/
+ui/index.html
+node_modules/

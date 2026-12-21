@@ -30,6 +30,7 @@ import { jsonMergeText, MAX_MERGED_HTML_BYTES, mergeCounts, mergedBytes, mergedS
 import {
   BUNDLE_FOLDER,
   BUNDLE_GUIDE,
+  BUNDLE_HANDOFF,
   BUNDLE_LIMITS,
   BUNDLE_ORIGINALS,
   BUNDLE_OUTPUTS,
@@ -41,6 +42,7 @@ import {
   extractOriginals,
   extractWorkSqlite,
   fileKind,
+  indexZip,
   listFolderEntries,
   safeOutputName,
   writeZip,
@@ -553,9 +555,11 @@ function instancePlugins(batches: TableBatch[]): { plugins: Array<{ plugin: stri
   for (const r of rowsOf(batches, 'records')) {
     if (r.type !== 'instance') continue;
     try {
-      const c = JSON.parse(String(r.content)) as { package?: unknown; version?: unknown; active?: unknown; movedTo?: unknown };
+      const c = JSON.parse(String(r.content)) as { package?: unknown; version?: unknown; active?: unknown; movedTo?: unknown; unlisted?: unknown };
       // 보관 작업으로 옮긴 화면(032 43.4절 2번)은 이 작업에 표시만 남았으므로 플러그인 목록에도 지운 화면에도 넣지 않는다
       if (c.movedTo) continue;
+      // 목록에서 뺀 화면은 되살릴 수 없으므로 "되살릴 수 있는 지운 화면" 의 수에 넣지 않는다
+      if (c.unlisted === true) continue;
       if (c.active === false) {
         removed += 1;
         continue;
@@ -813,6 +817,11 @@ export interface ImportOptions {
   tmpDir?: string;
   limits?: Partial<BundleLimits>;
   folder?: ImportFolder;
+  /**
+   * 다른 컴퓨터에서 이어 하기 묶음(handoff.ts)의 work.sqlite 를 가져온다. 그 묶음은 목록(handoff.json)으로 먼저 확인했고 folder/ 는 handoff.ts 가 푼다.
+   * 빼면 그 묶음을 거절한다(보통의 가져오기로 들이면 작업 폴더가 따라오지 않는다).
+   */
+  handoff?: boolean;
 }
 
 /** importSqlite 가 받는 것. largePresent 는 가져온 뒤 원본이 이 저장소에 있을 큰 파일의 digest 다. */
@@ -839,6 +848,13 @@ export async function importStorage(into: Storage, file: string, opts: ImportOpt
     const present = await alreadyStored(into, wanted);
     const result = await importSqlite(into, file, { ...opts, largePresent: present });
     return wanted.length ? { ...result, originals: { stored: 0, missing: wanted.length - present.size } } : result;
+  }
+  if (!opts.handoff && (await indexZip(file, opts.limits).catch(rethrowBundle)).some((e) => e.utf8 && e.name === BUNDLE_HANDOFF)) {
+    throw new TransferError(
+      'INVALID_INPUT',
+      'This zip is a bundle for continuing on another computer. Import it with the import button next to the work list or with aic import <file>, which also unpack the work folder',
+      'handoff_bundle',
+    );
   }
   const dir = fs.mkdtempSync(path.join(opts.tmpDir ?? os.tmpdir(), 'aic-bundle-'));
   try {

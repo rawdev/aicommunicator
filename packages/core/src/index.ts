@@ -1,6 +1,8 @@
 export * from './store/store.ts';
 export * from './store/copy.ts';
 export * from './store/transfer.ts';
+export { isHandoffBundle, HANDOFF_JSON, REPLACED_DIR, type HandoffManifest, type HandoffStorage, type HandoffExportResult } from './store/handoff.ts';
+export type { HandoffPlan, HandoffImportResult, HandoffFolderView } from './host/handoff.ts';
 export * from './history/history.ts';
 export * from './runner/runner.ts';
 export * from './runner/packages.ts';

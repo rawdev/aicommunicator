@@ -73,7 +73,7 @@ test('설명서와 샘플: 설명서의 조작과 한도는 실제와 같고, �
   const ops = call('describe', []).operations.map((o: Any) => o.op).sort();
   assert.deepEqual([...new Set([...manual.matchAll(/`([a-z]+\.[a-z]+)`/g)].map((m) => m[1]))].sort(), ops);
   const row = (name: string) => [...new RegExp(`^\\| ${name} \\| (.*) \\|$`, 'm').exec(manual)![1].replaceAll(',', '').matchAll(/\d+/g)].map((m) => Number(m[0]));
-  for (const [name, want] of [['Cuts', [LIMIT.shot, LIMIT.cameraKeys]], ['Characters', [LIMIT.character]], ['Props', [LIMIT.prop]], ['Poses', [LIMIT.pose]], ['Clips', [LIMIT.clip]], ['Keys', [LIMIT.keys, LIMIT.allKeys]], ['Length of a cut or clip', [LIMIT.time]], ['Distance from the middle', [LIMIT.far]], ['Forms made by code', [LIMIT.model]], ['One form', [SHAPE_LIMITS.code, SHAPE_LIMITS.triangles, SHAPE_LIMITS.bytes, SHAPE_LIMITS.parts, SHAPE_LIMITS.joints]], ['All forms together', [LIMIT.meshes, 60000]], ['Exported files in the list', [LIMIT.output]]] as Array<[string, number[]]>) assert.deepEqual(row(name), want, name);
+  for (const [name, want] of [['Cuts', [LIMIT.shot, LIMIT.cameraKeys]], ['Characters', [LIMIT.character]], ['Props', [LIMIT.prop]], ['Poses', [LIMIT.pose]], ['Clips', [LIMIT.clip]], ['Keys', [LIMIT.keys, LIMIT.allKeys]], ['Length of a cut or clip', [LIMIT.time]], ['Distance from the middle', [LIMIT.far]], ['Models', [LIMIT.model]], ['One form', [SHAPE_LIMITS.code, SHAPE_LIMITS.triangles, SHAPE_LIMITS.bytes, SHAPE_LIMITS.parts, SHAPE_LIMITS.joints]], ['All forms together', [LIMIT.meshes, 60000]], ['Exported files in the list', [LIMIT.output]]] as Array<[string, number[]]>) assert.deepEqual(row(name), want, name);
   assert.deepEqual(manifest.samples.map((x: Any) => x.id), ['delivery-robot']);
   const sample = fs.readFileSync(path.join(pluginDir, manifest.samples[0].file), 'utf8');
   assert.ok(sample.length <= 200000, `${sample.length}`);
@@ -114,14 +114,14 @@ test('describe 의 조작 예가 모두 그대로 되고, 같은 요청은 같�
   const w = await scene();
   // file-1 은 램프의 모양 파일이다(model.add 가 만든다). 예가 쓰는 file-3 이 MP4 가 되게 둘을 더 넣는다
   assert.equal((await get(w, 'm1'))!.file, 'file-1');
-  for (const [data, name] of [['one', 'a.txt'], [MP4, 'first.mp4']] as const) await addFile(w, data, name);
+  for (const [data, name] of [['one', 'a.txt'], [MP4, 'first.mp4'], [Buffer.from([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0, 12, 0, 0, 0]), 'source.glb']] as const) await addFile(w, data, name);
   // model.store 의 예는 옛 모양(점이 record 안에 있음)을 옮긴다
   await inlineModel(w, 'm1');
   ok(await send(w, [{ op: 'output.add', input: { file: 'file-3', format: 'mp4' } }]));
   // key.remove 의 예는 0.8초에 있는 머리의 키를 뺀다
   const s = await (async () => {
     ok(await send(w, [{ op: 'key.set', input: { clip: 'k1', character: 'c1', t: 0.8, joints: { head: { bend: 10 } } } }]));
-    return pluginSnapshot(await view(w), 'p1', { 'file-3': { id: 'file-3', fileName: 'first.mp4', kind: 'binary', mediaType: 'video/mp4', bytes: 1, large: false } });
+    return pluginSnapshot(await view(w), 'p1', { 'file-3': { id: 'file-3', fileName: 'first.mp4', kind: 'binary', mediaType: 'video/mp4', bytes: 1, large: false }, 'file-4': { id: 'file-4', fileName: 'source.glb', kind: 'other', mediaType: 'application/octet-stream', bytes: 12, large: false } });
   })();
   for (const { example } of call('describe', []).operations) {
     const ctx = { tempNames: example.as ? [example.as] : [], stepIndex: 0 };
@@ -500,7 +500,8 @@ test('검사: 이 요청에서 만든 모양 파일은 글을 풀어 부분, 점
     [file((f) => { f.digest = '0000000000000000'; }), () => undefined, /the digest in file-1 is not the digest of the shape/],
     [file((f) => { f.parts[0].name = 'lamp'; }), () => undefined, /part 1 in file-1 is "lamp", and the shape has "pole"/],
     [file((f) => { f.parts[0].i = '!!'; }), () => undefined, /the points of part pole in file-1 cannot be read/],
-    [file((f) => { f.parts[0].v = 7; }), () => undefined, /are not \{ name, v, i, w\? \}/],
+    [file((f) => { f.parts[0].v = 7; }), () => undefined, /are not \{ name, v, i, w\?, n\? \}/],
+    [file((f) => { f.parts[0].n = '!!'; }), () => undefined, /the points of part pole in file-1 cannot be read/],
     [file((f) => { f.parts.pop(); }), () => undefined, /have 1 parts, and the shape has 2/],
     [good, (c: Any) => { c.parts[0].triangles += 1; }, /the triangle count of part pole does not match/],
     [good, (c: Any) => { c.parts[1].box[0] -= 0.5; }, /the box of part light does not match its points/],
