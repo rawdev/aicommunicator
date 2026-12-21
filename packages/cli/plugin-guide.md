@@ -1719,6 +1719,9 @@ aic plugin publish yourname-checklist
 
 - `aic plugin pack` makes the package. A hand-made package is rejected if it has links, paths that point outside the folder, or two identical paths.
 - Other people get it with `aic plugin install yourname.checklist` or `aic plugin install yourname.checklist@0.1.0`. Dependencies are fetched too.
+### 8.4 Sharing a skill
+
+If you want to tell the AI at length how to use your plugin, you can publish a skill to the site, separate from the manual. A skill is one markdown file that an AI app reads (`SKILL.md` shape, with `name`, `description` and a version in the front matter). The id is `<account>.<name>`, and you publish it with the same account key as plugins (`PUT /api/skills/<id>/<version>`) or from the My account screen. People who get it put the file where their AI app reads it, as `/skills/<id>` explains. The `aic` command does not publish or install skills. Keep what your plugin screen does in the manifest's `aiGuide` and the manual, and use a skill for things one plugin cannot hold, such as the order for using several plugins together.
 
 ## 9. Checklist before publishing
 

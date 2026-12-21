@@ -1721,6 +1721,9 @@ aic plugin publish yourname-checklist
 
 - 패키지는 `aic plugin pack` 이 만듭니다. 손으로 만든 패키지에 링크, 폴더 밖을 가리키는 경로, 똑같은 경로 두 개가 있으면 거절합니다.
 - 다른 사람은 `aic plugin install yourname.checklist` 나 `aic plugin install yourname.checklist@0.1.0` 으로 받습니다. 의존 플러그인도 함께 받습니다.
+### 8.4 스킬 나누기
+
+플러그인을 AI 가 어떻게 쓰면 좋은지 길게 알려 주고 싶으면, 설명서와 별도로 스킬을 사이트에 올릴 수 있습니다. 스킬은 AI 앱이 읽는 마크다운 파일 하나(`SKILL.md` 모양, 머리말에 `name`, `description`, 버전)입니다. id 는 `<계정>.<이름>` 이고, 플러그인과 같은 계정 키(`PUT /api/skills/<id>/<version>`)나 내 계정 화면으로 올립니다. 받는 사람은 `/skills/<id>` 의 안내대로 파일을 자기 AI 앱이 읽는 곳에 둡니다. `aic` 명령은 스킬을 올리거나 설치하지 않습니다. 플러그인 화면이 하는 일은 manifest 의 `aiGuide` 와 설명서에 두고, 스킬에는 여러 플러그인을 함께 쓰는 순서처럼 플러그인 하나에 담기 어려운 것을 씁니다.
 
 ## 9. 게시하기 전 확인 목록
 
