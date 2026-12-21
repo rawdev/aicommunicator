@@ -313,7 +313,7 @@ test('호스트 화면: 작업 폴더를 쓰지 않는 코어에서 downloadFile
   const run = async (expr: string) => JSON.parse(JSON.stringify(await (vm.runInContext(expr, env) as Promise<unknown>)));
 
   const caps = await run('METHODS.capabilities()');
-  assert.deepEqual(caps.files, { maxBytes: engine.fileLimits.maxBytes, largeBytes: LARGE, addFile: true, download: true });
+  assert.deepEqual(caps.files, { maxBytes: engine.fileLimits.maxBytes, largeBytes: LARGE, addFile: true, download: true, capture: true });
   // 이름을 주면 코어가 정리한 이름으로, 빼면 파일의 이름으로 내려받는다
   assert.deepEqual(await run(`METHODS.downloadFile({ file: '${a.id}', fileName: 'sounds/점프.WAV' })`), { ok: true, fileName: '점프.wav', bytes: wav.length, mediaType: 'audio/wav', savedTo: 'download' });
   assert.equal(saved.at(-1)!.fileName, '점프.wav');
