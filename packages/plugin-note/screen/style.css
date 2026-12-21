@@ -16,6 +16,9 @@ button.icon.small { width: 22px; height: 22px; }
 button.icon.small svg { width: 14px; height: 14px; }
 #page { flex: 1; overflow: auto; position: relative; padding: 28px 24px 120px; box-sizing: border-box; }
 #sheet { margin: 0 auto; }
+/* A frame narrower than the page (a phone, a tablet held upright): the 800px page keeps its layout and is shown smaller to fit the width. main.js sets the scale and pulls in the space the scaled page no longer takes. */
+#page.fit { padding-left: 8px; padding-right: 8px; }
+#page.fit #sheet { margin: 0; transform-origin: 0 0; }
 #empty { text-align: center; color: #59636e; margin: 40px 0 0; }
 #note .nb { cursor: default; }
 #note .nb.changed { animation: changed 2.4s ease-out; }
@@ -42,14 +45,22 @@ button.icon.small svg { width: 14px; height: 14px; }
 #talkCount { font-size: 12px; color: var(--muted); max-width: 120px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #talkSaid { flex: 1; min-width: 0; font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; }
 button.send { font: inherit; padding: 5px 12px; border-radius: 6px; border: 0; background: var(--accent); color: #fff; cursor: pointer; }
-#menu { position: fixed; z-index: 30; min-width: 250px; padding: 6px; background: var(--bar); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); display: flex; flex-direction: column; }
-#menu[hidden] { display: none; }
-#menu button { text-align: left; font: inherit; padding: 6px 10px; border: 0; border-radius: 5px; background: none; color: inherit; cursor: pointer; }
-#menu button:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 8%, transparent); }
-#menu button:disabled { opacity: .5; cursor: default; }
-#menu .m-check { display: flex; align-items: center; gap: 6px; padding: 6px 10px; }
-#menu .m-note { margin: 4px 10px; color: var(--muted); font-size: 12px; }
-#menu .m-head { margin: 8px 10px 2px; color: var(--muted); font-size: 12px; }
+#menu, #layers { position: fixed; z-index: 30; min-width: 250px; padding: 6px; background: var(--bar); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); display: flex; flex-direction: column; }
+#menu[hidden], #layers[hidden] { display: none; }
+#menu button, #layers button { text-align: left; font: inherit; padding: 6px 10px; border: 0; border-radius: 5px; background: none; color: inherit; cursor: pointer; }
+#menu button:hover:not(:disabled), #layers button:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 8%, transparent); }
+#menu button:disabled, #layers button:disabled { opacity: .5; cursor: default; }
+#menu .m-check, #layers .m-check { display: flex; align-items: center; gap: 6px; padding: 6px 10px; }
+#menu .m-note, #layers .m-note { margin: 4px 10px; color: var(--muted); font-size: 12px; max-width: 260px; }
+#menu .m-head, #layers .m-head { margin: 8px 10px 2px; color: var(--muted); font-size: 12px; }
+#layers button.warn { color: #b42318; }
+/* Drawing layers on the note. A stroke is picked by its wide transparent line. While the pen is on, the pen's layer takes every press and the page does not scroll or zoom under the finger. */
+#note .nd-hit { pointer-events: stroke; cursor: pointer; }
+#note circle.nd-hit { pointer-events: fill; }
+#note .nd-stroke.picked-part .nd-halo { stroke: var(--pick); stroke-opacity: .7; }
+#note .nd-stroke.picked-part .nd-line { filter: drop-shadow(0 0 2px var(--pick)); }
+#note .nd-stroke.ai-show .nd-halo { stroke: var(--ai); stroke-opacity: .8; }
+.mp-layer[data-on="true"] { touch-action: none; }
 #help { position: fixed; z-index: 30; right: 10px; top: 46px; width: min(460px, calc(100vw - 20px)); max-height: calc(100vh - 60px); overflow: auto; padding: 4px 16px 10px; box-sizing: border-box; background: var(--bar); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
 #help[hidden] { display: none; }
 #help h2 { font-size: 15px; margin: 12px 0 6px; }

@@ -43,6 +43,8 @@
 .note .mk-comment { background: #fff3bf; border-bottom: 2px solid #f59f00; }
 .note .mk-underline { text-decoration: underline wavy #e8590c; text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
 .note svg.mk-ink { position: absolute; pointer-events: none; overflow: visible; }
+/* Drawing layers: strokes the AI and the person drew, attached to blocks */
+.note svg.nd-layer { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
 .note svg.mk-ink polyline { fill: none; stroke: #e8590c; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; opacity: .9; }
 .note .katex .nmk.mk-replace, .note .katex .nmk.mk-delete { color: #c92a2a; background: #ffe3e3; border-radius: 3px; }
 .note .katex .nmk.mk-comment, .note .katex .nmk.mk-underline, .note .katex .nmk.mk-insert, .note .katex .nmk.mk-ink { background: #fff3bf; border-radius: 3px; }
