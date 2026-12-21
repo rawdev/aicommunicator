@@ -7,7 +7,7 @@ import type { Change, ContentRef, RecordValue, Scope } from '@aic/protocol';
 import { MD_FILE_ID, MD_MAX_BYTES, mdFindHeadings, mdFileIds, mdLines, mdModel as readModel, mdNormalize, mdParser, mdUtf8Bytes, type MdModel, type MdProblem } from './md.js';
 
 const PACKAGE_ID = 'aic.markdown';
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 export const SELECTION_FORMAT = 'aic.markdown/selection-1';
 
 /** 제목의 글자 수. */

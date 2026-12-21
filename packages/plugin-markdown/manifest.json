@@ -1,6 +1,6 @@
 {
   "id": "aic.markdown",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "dataVersion": 1,
   "title": "Markdown",
   "license": "MIT",
@@ -26,7 +26,8 @@
   "about": "A screen that shows a Markdown document as a page: headings, lists, tables, code with colors, Mermaid diagrams and math. The AI writes and changes the document. You read it, select what to change (a paragraph, a table cell, a box in a diagram, a few words, a whole section or some lines of the source) and tell the AI. You can also open a .md file and save the document as a .md file or as an HTML page that opens on its own.",
   "requires": {
     "os": "any",
-    "external": []
+    "external": [],
+    "aic": "1.29.0"
   },
   "examples": [
     {
