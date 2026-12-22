@@ -39,6 +39,7 @@ rawdev decided these on 2026-12-02.
     - Data security is not a reason to keep answers away from the AI. Once a company uses AI, that reason no longer holds. So "the data should not pass through the AI's conversation" is dropped as a reason to choose a relay.
     - Why: an in-house SQL Server plugin that a Codex session was building showed that the screen sent a query and showed the answer to the person, and the AI never read it. Nothing on a database's side chooses or changes anything, so a chart screen and an MCP server that runs SQL can be enough.
     - A saved relay result does not wake the AI (rawdev 2026-12-09: "the rule for waking the AI is when the person sends"). The AI is woken when the person sends. The four wakes today (the cursor, a switch proposal, a new work from the `create_document` dialog, and a selection, [ai-tools.md](ai-tools.md) section 5.2) all come from the person pressing [Allow], choosing or sending. It is the same as a change the person makes on the screen, which does not wake the AI either. When the tool decides a result on its own, the person sees it on the screen and sends it to the AI.
+    - **Exception (rawdev 2026-12-22).** Even a tool that only answers what it is asked may be read by the plugin screen directly through a relay when all three hold: the result is too large to fit in one file, the person needs a different part each time they move the screen, and the AI can read the same data with its own MCP server. The last condition keeps the AI in the loop. The first case is the map plugin `rawdev.gis` with a GIS engine that runs on its own; it is still at the design stage and has no code. When to add this to the public guides (the plugin guide, `/create.md`) is not decided.
     - What does not change: the relay protocol, the core code, item 12 (relay results do not take the cursor), the relay stderr log (section 13 item 15), and the rule of guide section 3.8. The tools of guide section 1.3 still use relays.
 
 ## 3. Registering a connection
@@ -115,6 +116,7 @@ rawdev 2026-12-02 "If it's an outside module that already supports mcp, it could
 - The "read connection" in external connections section 15 item 6 was decided to be this relay.
 - The Edge extension method is not needed once relays exist. If it is used in-house until then, first check the iframe that sent the request, accept only fixed views, and narrow the addresses where the extension runs.
 - A tool that only answers what it is asked, such as a database, a search or a data API, is handled by the AI's own tools and a plugin that shows the result (such as `aic.table`), not by a relay (section 2 item 13).
+- The exception is a tool whose result is very large, where the screen needs a different part each time it moves and the AI can read the same data: the screen reads it through a relay (the exception in section 2 item 13, rawdev 2026-12-22).
 
 ## 11. Guide documents
 
