@@ -100,6 +100,8 @@
   /* 주 화면과 연결된 파일의 띠(#syncBand, draft_file_sync.md 6절 3번)도 같은 모양이다. 연결된 화면에서만 보인다 */
   #band, #fileBand, #folderBand, #syncBand { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 16px; background: var(--band); color: var(--band-text); border-bottom: 1px solid var(--band-line); }
   #band .text, #fileBand .text, #folderBand .text, #syncBand .text { flex: 1; min-width: 200px; overflow-wrap: anywhere; }
+  #syncBand .sync-note { font-weight: 600; overflow-wrap: anywhere; }
+  #syncBand .sync-note.bad { color: var(--warn); }
   #fileBand .btn, #folderBand .btn, #syncBand .btn { border-color: var(--band-line); }
   #folderBand { border-left: 4px solid var(--warn); }
   #dialog .folder-form input.folder-input { width: 100%; box-sizing: border-box; margin: 4px 0 8px; font: inherit; padding: 4px 6px; }

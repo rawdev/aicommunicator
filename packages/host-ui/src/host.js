@@ -962,6 +962,9 @@ async function resolveFolder(m, action) {
 const syncBand = document.getElementById('syncBand');
 let syncState = null; // { doc, view } GET .../sync 의 답
 let syncConflict = null; // { doc, instance, path } 둘 다 바뀌어 [맞추기] 가 거절된 연결. 다음 맞추기나 연결이 바뀌면 지운다
+// { doc, instance, file, text, bad } [맞추기] 와 [다시 보기] 의 결과. 띠의 버튼 옆에 보인다(rawdev 2026-12-22). 상태 줄에만 알리면 이미 같을 때 띠가 그대로라
+// 누른 것이 듣지 않은 것처럼 보인다. 시각을 붙여 거듭 눌러도 바뀐 것이 보인다. 다른 화면으로 가거나 파일 쪽 상태가 바뀌면 보이지 않는다
+let syncNote = null;
 let syncSeq = 0;
 let syncBusy = false;
 
@@ -1003,6 +1006,10 @@ function renderSyncBand() {
         missing: t('연결된 파일 {path} 가 작업 폴더에 없습니다. 이 화면의 내용으로 다시 만들 수 있습니다.', { path: l.path }),
         unknown: t('연결된 파일 {path} 를 읽지 못했습니다. 작업 폴더를 확인하세요.', { path: l.path }),
       }[l.file] ?? t('이 화면은 작업 폴더의 {path} 와 연결되어 있습니다. [맞추기] 를 누르면 바뀐 쪽을 다른 쪽에 맞춥니다.', { path: l.path });
+  if (syncNote && (syncNote.doc !== documentId || syncNote.instance !== l.instance || (syncNote.file ?? l.file) !== l.file)) syncNote = null;
+  // 막 맞춘 결과는 그 뒤 처음 읽은 파일 쪽 상태에 묶는다
+  if (syncNote && !syncNote.busy) syncNote.file = l.file;
+  const note = syncNote ? h('span', { class: syncNote.bad ? 'sync-note bad' : 'sync-note', role: 'status', 'data-sync-note': '' }, syncNote.text) : null;
   const buttons = conflict
     ? [
         button(t('파일 것 남기기'), () => chooseSyncSide(l, 'file'), 'btn', { 'data-sync-prefer': 'file' }),
@@ -1011,7 +1018,23 @@ function renderSyncBand() {
     : l.file === 'missing'
       ? [button(t('화면으로 다시 만들기'), () => chooseSyncSide(l, 'screen'), 'btn', { 'data-sync-prefer': 'screen' })]
       : [button(t('맞추기'), () => runSync(documentId, { instance: l.instance }), 'btn', { 'data-sync-run': l.instance })];
-  syncBand.replaceChildren(h('span', { class: 'text', 'data-sync-band': l.instance, 'data-sync-file': conflict ? 'conflict' : l.file }, text), ...buttons, button(t('다시 보기'), () => refreshSyncBand(), 'btn', { 'data-sync-recheck': '' }));
+  syncBand.replaceChildren(h('span', { class: 'text', 'data-sync-band': l.instance, 'data-sync-file': conflict ? 'conflict' : l.file }, text), ...(note ? [note] : []), ...buttons, button(t('다시 보기'), () => recheckSync(l), 'btn', { 'data-sync-recheck': '' }));
+}
+
+/** 띠에 보일 결과를 둔다. 그리지는 않는다. */
+function noteSync(doc, instance, text, bad = false) {
+  const time = new Date().toLocaleTimeString(dateLocale(), { hour12: false });
+  syncNote = { doc, instance, file: null, text: t('{text} ({time})', { text, time }), bad };
+}
+
+/** [다시 보기]. 파일 쪽 상태를 다시 읽고, 읽은 결과를 띠에 알린다. */
+async function recheckSync(l) {
+  const doc = documentId;
+  await refreshSyncBand();
+  const now = shownSyncLink();
+  if (doc !== documentId || now?.instance !== l.instance) return;
+  noteSync(doc, l.instance, now.file === 'same' ? t('다시 확인했습니다. 파일은 지난번에 맞춘 뒤로 바뀌지 않았습니다') : t('다시 확인했습니다'));
+  renderSyncBand();
 }
 
 // 사람이 탐색기나 편집기에서 파일을 고치고 이 창으로 돌아오면 다시 본다. 코어는 파일을 지켜보지 않는다(draft_file_sync.md 6절 1번)
@@ -1033,23 +1056,33 @@ function syncDoneText(sync) {
 }
 
 /**
- * 맞추기를 코어에 보낸다(POST .../sync). 답을 돌려준다. 둘 다 바뀌어 거절되면 그 연결을 고르기 상태로 두고, 거절은 상태 줄에 알린다. 읽지 못하면 null 이다.
+ * 맞추기를 코어에 보낸다(POST .../sync). 답을 돌려준다. 둘 다 바뀌어 거절되면 그 연결을 고르기 상태로 두고, 결과와 거절은 상태 줄과 띠에 알린다.
+ * 읽지 못하면 null 이다.
  */
 async function runSync(doc, body) {
   if (syncBusy || !doc) return null;
   syncBusy = true;
+  if (body.instance) {
+    syncNote = { doc, instance: body.instance, file: null, text: t('맞추는 중입니다'), bad: false, busy: true };
+    renderSyncBand();
+    syncNote = null;
+  }
   let out = null;
   try {
     out = await api(`/api/documents/${encodeURIComponent(doc)}/sync`, { method: 'POST', body: JSON.stringify(body) });
     if (out?.ok === false) {
       syncConflict = out.reason === 'sync_conflict' && body.instance ? { doc, instance: body.instance, path: out.details?.path ?? body.path ?? '' } : null;
       setStatus(out.reason === 'sync_conflict' ? t('{path} 와 이 화면이 둘 다 바뀌었습니다. 어느 쪽을 남길지 고르세요', { path: out.details?.path ?? body.path ?? '' }) : refusalText(out), true);
+      // 둘 다 바뀐 것은 띠의 글과 버튼이 알린다
+      if (!syncConflict) noteSync(doc, body.instance, refusalText(out), true);
     } else {
       syncConflict = null;
       setStatus(syncDoneText(out?.sync));
+      noteSync(doc, body.instance, syncDoneText(out?.sync));
     }
   } catch (err) {
     setStatus(err.message, true);
+    noteSync(doc, body.instance, err.message, true);
   } finally {
     syncBusy = false;
   }

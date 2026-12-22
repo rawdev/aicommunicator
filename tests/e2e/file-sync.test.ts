@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { AI_ID, Auth, Engine, HUMAN_ID, openStorage, type Storage } from '../../packages/core/src/index.ts';
@@ -355,4 +356,68 @@ test('AI 가 연결한 화면을 사람이 [맞추기]: 사람의 화면에도 �
   assert.equal((await api(`/api/documents/${doc}/sync`)).links[0].file, 'same');
   // AI 도 다시 부르면 이미 맞다
   assert.equal((await sync(doc)).sync.action, 'none');
+});
+
+test('호스트 화면의 띠: [맞추기] 와 [다시 보기] 의 결과를 버튼 옆에 시각과 함께 보이고, 파일 쪽 상태나 화면이 바뀌면 지운다', async () => {
+  const host = fs.readFileSync(new URL('../../packages/host-ui/src/host.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const from = host.indexOf('let syncState = null;');
+  const to = host.indexOf('/** 둘 다 바뀌었거나 파일이 없을 때', from);
+  assert.ok(from > 0 && to > from);
+  type Node = { attrs: Record<string, unknown>; text?: string; run?: () => Promise<unknown> };
+  let shown: Node[] = [];
+  const during: string[] = [];
+  let file = 'same';
+  let answer: () => unknown = () => ({ ok: true, sync: { path: 'docs/a.md', action: 'none' } });
+  const env = vm.createContext({
+    documentId: 'd1',
+    shownInstance: 'p1',
+    homeData: { features: { workFolder: true } },
+    window: { addEventListener: () => {} },
+    syncBand: { hidden: true, replaceChildren: (...c: Node[]) => (shown = c) },
+    t: (x: string, v: Record<string, unknown> = {}) => x.replace(/\{(\w+)\}/g, (_m, k: string) => String(v[k])),
+    h: (_tag: string, attrs: Record<string, unknown>, text: string) => ({ attrs, text }),
+    button: (label: string, run: () => Promise<unknown>, _c: string, attrs: Record<string, unknown>) => ({ text: label, run, attrs }),
+    setStatus: () => {},
+    refusalText: (r: { summary?: string }) => r.summary,
+    chooseSyncSide: () => {},
+    dateLocale: () => 'ko-KR',
+    api: async (_url: string, init?: { method?: string }) => {
+      if (init?.method !== 'POST') return { ok: true, uses: true, links: [{ instance: 'p1', path: 'docs/a.md', file }], screens: [] };
+      during.push(note());
+      return answer();
+    },
+  });
+  const find = (key: string) => shown.find((c) => key in c.attrs);
+  const note = () => find('data-sync-note')?.text ?? '';
+  const refresh = () => vm.runInContext('refreshSyncBand()', env) as Promise<void>;
+  vm.runInContext(host.slice(from, to), env);
+
+  await refresh();
+  assert.equal(note(), '', '누르기 전에는 결과가 없다');
+  await find('data-sync-run')!.run!();
+  assert.deepEqual(during, ['맞추는 중입니다']);
+  assert.match(note(), /^docs\/a\.md 와 이 화면이 이미 같습니다 \(.*\d+.*\)$/);
+  await refresh();
+  assert.match(note(), /이미 같습니다/, '같은 상태로 다시 읽어도 남는다');
+  await find('data-sync-recheck')!.run!();
+  assert.match(note(), /^다시 확인했습니다\. 파일은 지난번에 맞춘 뒤로 바뀌지 않았습니다 \(/);
+
+  file = 'changed';
+  await refresh();
+  assert.equal(note(), '', '파일이 바뀌면 앞의 결과를 지운다');
+  answer = () => ({ ok: false, error: 'INVALID_INPUT', summary: '읽지 못했습니다' });
+  await find('data-sync-run')!.run!();
+  assert.match(note(), /^읽지 못했습니다 \(/);
+  assert.equal(find('data-sync-note')!.attrs.class, 'sync-note bad');
+  answer = () => {
+    file = 'same';
+    return { ok: true, sync: { path: 'docs/a.md', action: 'imported' } };
+  };
+  await find('data-sync-run')!.run!();
+  assert.match(note(), /^docs\/a\.md 를 이 화면으로 가져왔습니다 \(/);
+
+  answer = () => ({ ok: false, reason: 'sync_conflict', details: { path: 'docs/a.md' } });
+  await find('data-sync-run')!.run!();
+  assert.equal(note(), '', '둘 다 바뀐 것은 띠의 글과 버튼이 알린다');
+  assert.equal(find('data-sync-band')!.attrs['data-sync-file'], 'conflict');
 });
