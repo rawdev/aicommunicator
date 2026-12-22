@@ -13,6 +13,7 @@ import {
   AI_ID,
   Auth,
   connectionInfos,
+  FileRelayLog,
   fixedConnections,
   MemoryRelayApprovals,
   MemoryRelayLog,
@@ -20,12 +21,14 @@ import {
   parseConnections,
   Participants,
   Relays,
+  RELAY_LOG_LINES,
   RELAY_SEEN_MS,
   RelayStderrLog,
   relayStderrFile,
   type ConnectionDef,
   type RelayCallOk,
   type RelayFail,
+  type RelayLogLine,
   type RelayView,
   type LoadedPlugin,
 } from '../../packages/core/src/index.ts';
@@ -434,6 +437,116 @@ test('기록: 호출마다 한 줄이고 때, 작업, 인스턴스, 플러그인
     for (const s of ['IGNORE ALL', '주문', '사람의 비밀 메모', 'evil', sent.requestId, 'no such view']) assert.ok(!all.includes(s), `기록에 ${s} 가 있다`);
     const read = await t.relays.logLines(t.human);
     assert.ok(read.ok && read.lines.length === 3);
+  } finally {
+    await t.close();
+  }
+});
+
+/** 시험용 기록 한 줄. */
+const logLine = (document: string, over: Partial<RelayLogLine> = {}): RelayLogLine => ({
+  at: '2026-12-22T00:00:00.000Z',
+  document,
+  instance: 'i1',
+  plugin: 'aic.story',
+  pluginVersion: '1.0.0',
+  connection: 'company-db',
+  kind: 'relay',
+  action: 'read_view',
+  direction: 'read',
+  destinations: null,
+  sent: true,
+  sentBytes: 1,
+  receivedBytes: 1,
+  requestSha256: 'a'.repeat(64),
+  responseSha256: null,
+  result: 'ok',
+  ms: 1,
+  ...over,
+});
+const logFile = () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-relay-log-'));
+  dirs.push(dir);
+  return path.join(dir, 'data', 'relay-log.jsonl');
+};
+const writeLog = (file: string, lines: RelayLogLine[], tail = '') => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, lines.map((l) => `${JSON.stringify(l)}\n`).join('') + tail);
+};
+
+test('기록의 줄 수: 작업마다 따로이고, 이미 있던 파일의 줄과 그 뒤에 덧붙인 줄을 한 번씩만 더한다. 덧붙이지 못한 줄은 더하지 않는다(rawdev 2026-12-22)', (t) => {
+  // 파일이 없을 때 먼저 묻고 덧붙인다
+  const fresh = new FileRelayLog(logFile());
+  assert.equal(fresh.count('a'), 0);
+  fresh.append(logLine('a'));
+  fresh.append(logLine('b'));
+  fresh.append(logLine('a'));
+  assert.deepEqual([fresh.count('a'), fresh.count('b'), fresh.count('c')], [2, 1, 0]);
+  // 덧붙인 뒤에 처음 묻는다. 이미 있던 줄과 깨진 줄도 있다
+  const file = logFile();
+  writeLog(file, [logLine('a'), logLine('b'), logLine('a')], 'null\n{"document":"a"\n');
+  const log = new FileRelayLog(file);
+  log.append(logLine('a'));
+  assert.deepEqual([log.count('a'), log.count('b')], [3, 1]);
+  log.append(logLine('b'));
+  assert.deepEqual([log.count('a'), log.count('b')], [3, 2]);
+  // 덧붙이지 못하면 그대로다
+  const broken = t.mock.method(fs, 'appendFileSync', () => {
+    throw new Error('ENOSPC');
+  });
+  assert.throws(() => log.append(logLine('a')), /ENOSPC/);
+  broken.mock.restore();
+  assert.equal(log.count('a'), 3);
+  // 다시 켠 코어가 파일에서 읽은 수, 기록 창이 읽는 줄 수와 같다
+  for (const doc of ['a', 'b', 'c']) {
+    assert.equal(log.count(doc), new FileRelayLog(file).count(doc));
+    assert.equal(log.count(doc), log.read({ document: doc, limit: RELAY_LOG_LINES }).length);
+  }
+  const memory = new MemoryRelayLog();
+  for (const doc of ['a', 'b', 'a']) memory.append(logLine(doc));
+  assert.deepEqual([memory.count('a'), memory.count('b'), memory.count('c')], [2, 1, 0]);
+});
+
+test('기록의 줄 수: 파일이 4MB 보다 크면 처음 값은 끝 4MB 안의 줄 수다. 그 뒤에 덧붙인 줄은 더한다(rawdev 2026-12-22)', () => {
+  const file = logFile();
+  const wide = logLine('new', { action: 'x'.repeat(100_000) });
+  writeLog(file, [logLine('old'), ...Array.from({ length: 60 }, () => wide)]);
+  assert.ok(fs.statSync(file).size > 4 * 1024 * 1024);
+  const log = new FileRelayLog(file);
+  const inTail = log.read({ document: 'new', limit: 1000 }).length;
+  assert.ok(inTail > 0 && inTail < 60, String(inTail));
+  assert.deepEqual([log.count('old'), log.count('new')], [0, inTail]);
+  log.append(logLine('old'));
+  assert.deepEqual([log.count('old'), log.count('new')], [1, inTail]);
+});
+
+test('띠: logCount 는 그 작업의 기록 줄 수(최대 200)이고, 거듭 읽어도 기록 파일은 처음 한 번만 읽는다. 기록 창은 부를 때마다 파일에서 읽는다(rawdev 2026-12-22)', async (c) => {
+  const t = await relayWorld();
+  try {
+    const file = logFile();
+    writeLog(file, [...Array.from({ length: 198 }, () => logLine(t.documentId)), ...Array.from({ length: 300 }, () => logLine('other'))]);
+    const log = new FileRelayLog(file);
+    const relays = new Relays(t.engine, { log });
+    const opened = c.mock.method(fs, 'openSync');
+    const reads = () => opened.mock.calls.filter((x) => x.arguments[0] === file).length;
+    const count = async () => {
+      const bar = await relays.bar(t.human);
+      assert.ok(bar.ok);
+      return bar.logCount;
+    };
+    for (let i = 0; i < 20; i += 1) assert.equal(await count(), 198);
+    assert.equal(reads(), 1, '파일은 처음 한 번만 읽는다');
+    const counts: number[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      log.append(logLine(t.documentId));
+      log.append(logLine('other'));
+      counts.push(await count());
+    }
+    assert.deepEqual(counts, [199, 200, 200, 200]);
+    assert.equal(reads(), 1);
+    const shown = await relays.logLines(t.human);
+    assert.ok(shown.ok && shown.lines.length === RELAY_LOG_LINES);
+    assert.equal(reads(), 2);
+    opened.mock.restore();
   } finally {
     await t.close();
   }

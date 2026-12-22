@@ -590,6 +590,127 @@ test('호스트 화면: 영어 화면의 [닫기] 와 접은 표시의 글은 �
   assert.deepEqual(env.warnings, [], '영어 사전에 빠진 글이 없다');
 });
 
+/** 띠 읽기의 가짜 코어. 화면이 보낸 GET /relays 를 모아 두고 시험이 하나씩 답한다. deaf 면 끊어도 요청이 끝나지 않는다. */
+async function barHost(deaf = false) {
+  const host = await hostHarness({ core: { url: 'http://127.0.0.1:9' }, humanKey: 'k', documentId: 'doc1', screen: 'i1' } as unknown as Awaited<ReturnType<typeof relayCore>>);
+  const env = host.env as unknown as Record<string, any>;
+  const asked: Array<{ doc: string; aborted: () => boolean; answer: (title: string, logCount?: number) => void; fail: () => void }> = [];
+  let live = 0;
+  let most = 0;
+  env.fetch = (p: string, init: RequestInit) =>
+    new Promise((resolve, reject) => {
+      const doc = /^\/api\/documents\/([^/]+)\/relays$/.exec(p)?.[1];
+      assert.ok(doc, p);
+      live += 1;
+      most = Math.max(most, live);
+      let open = true;
+      const end = (then: () => void) => {
+        if (!open) return;
+        open = false;
+        live -= 1;
+        then();
+      };
+      if (!deaf) init.signal?.addEventListener('abort', () => end(() => reject(new Error('aborted'))));
+      const item = (title: string) => ({ connection: 'company-db', kind: 'relay', title, maker: null, destinations: [], command: null, screens: [{ instance: 'i1', title: '뷰어', plugin: 'aic.story' }], calling: 0, startedAt: '2026-12-22T00:00:00.000Z' });
+      asked.push({
+        doc,
+        aborted: () => init.signal?.aborted === true,
+        answer: (title, logCount = 1) => end(() => resolve({ ok: true, status: 200, json: async () => ({ ok: true, relays: title ? [item(title)] : [], logCount }) })),
+        fail: () => end(() => reject(new Error('Failed to fetch'))),
+      });
+    });
+  const bar = host.elements.get('relayBar')!;
+  const settle = () => new Promise((r) => setTimeout(r, 5));
+  return { env, asked, most: () => most, settle, refresh: (restart?: boolean) => env.refreshRelayBar(restart) as Promise<void>, shown: () => (bar.hidden ? '' : (/\[(중개기 [^\]]+)\]/.exec(bar.text)?.[1] ?? bar.text)), logHidden: () => host.elements.get('relayLogOpen')!.hidden };
+}
+
+test('호스트 화면: 띠 읽기는 한 번에 하나만 보낸다. 읽는 사이의 알림은 몇 번이든 끝난 뒤 한 번만 다시 읽고, 마지막 알림 뒤의 상태를 그린다(rawdev 2026-12-22)', async () => {
+  const b = await barHost();
+  const first = b.refresh();
+  // 첫 요청이 도는 동안 알림이 거듭 온다
+  const later = Array.from({ length: 50 }, () => b.refresh());
+  await b.settle();
+  assert.equal(b.asked.length, 1, '앞의 요청이 끝나기 전에는 더 보내지 않는다');
+  let waited = false;
+  void later[49].then(() => (waited = true));
+  b.asked[0].answer('중개기 앞');
+  await b.settle();
+  assert.equal(b.shown(), '중개기 앞');
+  assert.equal(b.asked.length, 2, '끝난 뒤 한 번 다시 읽는다');
+  assert.equal(waited, false, '기다리는 쪽은 부른 뒤에 보낸 요청의 답까지 기다린다');
+  b.asked[1].answer('중개기 뒤');
+  await Promise.all([first, ...later]);
+  assert.equal(b.shown(), '중개기 뒤', '마지막 상태가 보인다');
+  assert.deepEqual([b.asked.length, b.most()], [2, 1], '요청은 모두 둘이고 한 번에 하나였다');
+  // 다시 읽는 사이에 온 알림도 잃지 않는다
+  void b.refresh();
+  void b.refresh();
+  b.asked[2].answer('중개기 가');
+  await b.settle();
+  const last = b.refresh();
+  b.asked[3].answer('중개기 나');
+  await b.settle();
+  b.asked[4].answer('', 0);
+  await last;
+  assert.deepEqual([b.shown(), b.logHidden(), b.asked.length, b.most()], ['', true, 5, 1]);
+});
+
+test('호스트 화면: 띠를 읽는 사이 작업이 바뀌면 앞 요청이 끝나지 않아도 새 작업의 것을 바로 읽고, 앞 작업의 답은 그리지 않는다. 작업이 없으면 바로 비운다(rawdev 2026-12-22)', async () => {
+  for (const deaf of [false, true]) {
+    const b = await barHost(deaf);
+    const old = b.refresh();
+    void b.refresh();
+    b.env.documentId = 'doc2';
+    const now = b.refresh();
+    assert.deepEqual(b.asked.map((a) => [a.doc, a.aborted()]), [['doc1', true], ['doc2', false]], '앞 요청을 끊고 기다리지 않는다');
+    if (!deaf) assert.equal(b.most(), 1);
+    b.asked[1].answer('중개기 새 작업');
+    await now;
+    assert.equal(b.shown(), '중개기 새 작업');
+    b.asked[0].answer('중개기 옛 작업');
+    await old;
+    assert.equal(b.shown(), '중개기 새 작업', '늦게 온 앞 작업의 답은 그리지 않는다');
+    assert.equal(b.asked.length, 2, '앞 작업의 것은 다시 읽지 않는다');
+    // 작업이 없어지면 진행 중인 요청을 기다리지 않는다
+    void b.refresh();
+    b.env.documentId = null;
+    const none = b.refresh();
+    assert.deepEqual([b.shown(), b.logHidden(), b.asked[2].aborted()], ['', true, true]);
+    await none;
+    b.asked[2].answer('중개기 늦은 답');
+    await b.settle();
+    assert.deepEqual([b.shown(), b.asked.length], ['', 3]);
+  }
+  // 작업을 열 때(openDocument)도 앞 작업의 읽기를 버리고 비운다
+  assert.match(slice('async function openDocument(doc) {', '  renderLinkLights();'), /dropRelayBarRun\(\);\n  renderRelayBar\(\[\], 0\);/);
+});
+
+test('호스트 화면: 띠 읽기가 실패해도 다음 알림은 다시 읽고, 알림 연결을 다시 이으면 답이 오지 않는 요청을 기다리지 않는다(rawdev 2026-12-22)', async () => {
+  const b = await barHost(true);
+  const failed = b.refresh();
+  const during = b.refresh();
+  b.asked[0].fail();
+  await b.settle();
+  assert.deepEqual([b.shown(), b.asked.length], ['', 2], '읽지 못하면 비우고, 그 사이의 알림은 다시 읽는다');
+  b.asked[1].fail();
+  await Promise.all([failed, during]);
+  const next = b.refresh();
+  assert.equal(b.asked.length, 3, '실패한 뒤의 부름은 새로 읽는다');
+  b.asked[2].answer('중개기 회복');
+  await next;
+  assert.equal(b.shown(), '중개기 회복');
+  // 끊긴 연결로 보낸 요청은 답이 오지 않는다. 다시 이은 뒤의 읽기는 새로 보내고, 앞의 것을 기다리던 쪽도 새 답을 받는다
+  const stuck = b.refresh();
+  const again = b.refresh(true);
+  assert.deepEqual([b.asked.length, b.asked[3].aborted()], [5, true]);
+  b.asked[4].answer('중개기 다시 이음');
+  await again;
+  b.asked[3].answer('중개기 늦은 답');
+  await stuck;
+  assert.equal(b.shown(), '중개기 다시 이음');
+  assert.match(slice('async function listen(doc) {', '      const reader = res.body.getReader();'), /refreshRelayBar\(true\);/);
+});
+
 test('호스트 화면: 주 화면의 capabilities 는 relay true, 보기는 false 이고 보기의 relayCall 은 던진다. 조작은 relay 표시를 그대로 넘긴다. relay 알림은 띠를 다시 읽는다', () => {
   assert.match(slice('  async capabilities() {\n    if (!documentId)', '  /** 외부 연결의 지금 상태'), /relay: true,/);
   assert.match(slice('  async capabilities() {\n    const inst = viewInstance', '\n};'), /relay: false/);

@@ -1633,7 +1633,7 @@ async function logoutFromLink(instance, connection, storage) {
 // 화면은 연결 이름이나 명령을 넘기지 못한다. 처음 부를 때, [끊기] 뒤, 중개기가 바뀐 뒤에는 이 호스트 화면이 iframe 밖에 확인 창을 그리고, 사람이
 // [연결] 을 눌러야 코어가 허락을 남긴다. 확인 창의 것(실행 명령, 가는 곳, 도구 목록)은 호스트에서 멈추고 화면에는 받은 데이터만 간다. 주고받는
 // 동안 화면 위쪽에 표시(띠)를 그리고 [끊기] 와 [기록] 을 둔다. 보기 화면에서는 부르지 않는다. 띠와 기록 버튼의 요소는 파일 끝(start 앞)에서 찾는다.
-let relayBarSeq = 0;
+let relayBarRun = null; // 진행 중인 띠 읽기 { doc, again, ctl, done }. GET /relays 는 한 번에 하나만 보낸다(refreshRelayBar)
 let relayAsking = null; // 지금 띄운 확인 창 { key, promise }. 같은 화면의 겹친 부름은 같은 창의 답을 기다린다
 // 사람이 띠의 [닫기] 로 접은 (저장소, 플러그인, 연결) 조합(rawdev 2026-12-09 "이 창이 안사라져. 닫기 버튼도 있으면 좋겠다"). 이 창의 메모리에만 두고
 // 코어에는 남기지 않는다. 화면을 다시 읽으면 다시 띠로 보인다. 줄은 그 줄을 쓰는 화면의 플러그인이 모두 접힌 조합일 때만 접히므로, 같은 연결을
@@ -1850,18 +1850,50 @@ async function relayToolsDialog(v, changed) {
   return yes ? boxes.filter((b) => b.checked).map((b) => b.value) : null;
 }
 
-/** 화면 표시(relay.md 6절)를 다시 읽는다. 늦게 온 응답은 버린다. */
-async function refreshRelayBar() {
-  const mine = ++relayBarSeq;
+/**
+ * 화면 표시(relay.md 6절)를 다시 읽는다. 코어는 호출마다 알림을 두 번 보내므로 화면이 중개기를 잇달아 부르면 이 부름도 잇달아 온다. 진행 중인 요청은
+ * 하나만 두고, 그 사이의 부름은 몇 번이든 끝난 뒤 한 번만 다시 읽는다(rawdev 2026-12-22). 알림마다 요청을 보내면 밀린 요청이 쌓여 브라우저가 이
+ * 페이지의 모든 요청을 거절한다. 돌려주는 약속은 부른 뒤에 보낸 요청의 답을 그린 다음 끝난다. 작업이 바뀌었거나 restart 면(알림 연결을 다시 이음)
+ * 앞의 요청을 기다리지 않고 끊은 뒤 새로 읽는다.
+ */
+function refreshRelayBar(restart = false) {
   const doc = documentId;
+  if (relayBarRun && relayBarRun.doc === doc && !restart) {
+    relayBarRun.again = true;
+    return relayBarRun.done;
+  }
+  dropRelayBarRun();
   if (!doc) {
     renderRelayBar([], 0);
-    return;
+    return Promise.resolve();
   }
-  const out = await api(`/api/documents/${encodeURIComponent(doc)}/relays`).catch(() => null);
-  if (mine !== relayBarSeq || doc !== documentId) return;
-  if (!out || out.ok === false) renderRelayBar([], 0);
-  else renderRelayBar(out.relays, out.logCount);
+  const run = { doc, again: false, ctl: new AbortController(), done: null };
+  relayBarRun = run;
+  run.done = readRelayBar(run);
+  return run.done;
+}
+
+/** 진행 중인 띠 읽기를 버린다. 요청을 끊고, 이미 온 답도 그리지 않는다. */
+function dropRelayBarRun() {
+  relayBarRun?.ctl.abort();
+  relayBarRun = null;
+}
+
+/** 띠 읽기 하나. 읽는 사이 다시 읽으라는 부름이 있었으면 한 번 더 읽는다. 읽지 못하면 빈 표시로 그리고, 다음 부름은 새로 읽는다. */
+async function readRelayBar(run) {
+  try {
+    do {
+      run.again = false;
+      const out = await api(`/api/documents/${encodeURIComponent(run.doc)}/relays`, { signal: run.ctl.signal }).catch(() => null);
+      // 버린 읽기다. 이것을 기다리던 쪽은 대신한 읽기를 기다린다
+      if (relayBarRun !== run) return await relayBarRun?.done;
+      if (run.doc !== documentId) return;
+      if (!out || out.ok === false) renderRelayBar([], 0);
+      else renderRelayBar(out.relays, out.logCount);
+    } while (run.again);
+  } finally {
+    if (relayBarRun === run) relayBarRun = null;
+  }
 }
 
 /** 띠의 한 줄의 글. 어느 화면이 어느 중개기를 통해 어디와 주고받는지와 끊는 방법이다. 접은 표시의 설명에도 그대로 쓴다. */
@@ -2638,7 +2670,8 @@ async function listen(doc) {
       refreshActivity();
       refreshFileBand();
       refreshUndo();
-      refreshRelayBar();
+      // 끊기기 전에 보낸 요청은 답이 오지 않을 수 있어 기다리지 않는다
+      refreshRelayBar(true);
       // 끊긴 사이에 AI 가 보인 곳이 있으면 띠로 보인다(2분 안의 것)
       refreshShowings();
       // 끊긴 사이 놓친 호출의 끝이 있을 수 있으니 외부 연결 표시는 비우고 다시 읽는다
@@ -2773,7 +2806,7 @@ async function openDocument(doc) {
   renderUndo();
   newScreenGeneration();
   // 중개기 표시는 그 작업의 것이다. 새 작업의 알림 연결이 열리면 다시 읽는다
-  relayBarSeq += 1;
+  dropRelayBarRun();
   renderRelayBar([], 0);
   // 외부 연결 표시의 그 작업 몫(밝힌 연결, 열 화면, 주고받는 호출)도 비운다. 이 창이 연 뒤 주고받은 연결은 남는다. 새 작업의 알림 연결이 열리면 다시 읽는다
   linkLightsSeq += 1;

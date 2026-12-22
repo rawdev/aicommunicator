@@ -242,6 +242,8 @@ export interface RelayLogStore {
   append(line: RelayLogLine): void;
   /** 그 작업의 마지막 limit 줄(오래된 것부터). document 를 빼면 모든 작업이다. */
   read(filter: { document?: string; limit: number }): RelayLogLine[];
+  /** 그 작업의 줄 수. 화면 표시를 읽을 때마다 부르므로 기록을 다시 읽지 않고 답해야 한다(rawdev 2026-12-22). */
+  count(document: string): number;
 }
 
 export class MemoryRelayLog implements RelayLogStore {
@@ -254,15 +256,37 @@ export class MemoryRelayLog implements RelayLogStore {
   read(filter: { document?: string; limit: number }): RelayLogLine[] {
     return this.lines.filter((l) => filter.document === undefined || l.document === filter.document).slice(-filter.limit);
   }
+
+  count(document: string): number {
+    return this.lines.filter((l) => l.document === document).length;
+  }
 }
 
 /** 데이터 폴더의 relay-log.jsonl. 한 줄에 JSON 하나를 덧붙인다. 읽을 때는 파일 끝의 4MB 만 읽는다. */
 export class FileRelayLog implements RelayLogStore {
+  /**
+   * 작업마다의 줄 수. 처음 물을 때 파일을 한 번 읽어 만들고 그 뒤에는 덧붙일 때 올린다(rawdev 2026-12-22). 만들기 전에는 null 이다. 처음 값은 파일
+   * 끝 4MB 안의 줄 수라, 파일이 그보다 크면 그 앞의 줄은 들지 않는다. 코어는 이 파일에 덧붙이기만 하고 자르거나 지우지 않는다. 도는 동안 코어 밖에서
+   * 파일을 바꾸면 코어를 다시 켤 때 맞는다.
+   */
+  private counts: Map<string, number> | null = null;
+
   constructor(readonly file: string) {}
 
   append(line: RelayLogLine): void {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     fs.appendFileSync(this.file, `${JSON.stringify(line)}\n`);
+    // 덧붙이지 못했으면 여기까지 오지 않는다. 수를 아직 만들지 않았으면 이 줄은 처음 읽을 때 파일에서 들어온다
+    this.counts?.set(line.document, (this.counts.get(line.document) ?? 0) + 1);
+  }
+
+  count(document: string): number {
+    if (!this.counts) {
+      const counts = new Map<string, number>();
+      for (const l of this.read({ limit: Infinity })) if (typeof l?.document === 'string') counts.set(l.document, (counts.get(l.document) ?? 0) + 1);
+      this.counts = counts;
+    }
+    return this.counts.get(document) ?? 0;
   }
 
   read(filter: { document?: string; limit: number }): RelayLogLine[] {
@@ -801,7 +825,7 @@ export class Relays {
     }
   }
 
-  /** 화면 표시(relay.md 6절). 그 작업의 화면이 지금 프로세스에서 부른 중개기마다 한 줄이다. logCount 는 그 작업의 기록 줄 수다. */
+  /** 화면 표시(relay.md 6절). 그 작업의 화면이 지금 프로세스에서 부른 중개기마다 한 줄이다. logCount 는 그 작업의 기록 줄 수(최대 RELAY_LOG_LINES)다. */
   async bar(ctx: RequestContext): Promise<{ ok: true; relays: RelayBarItem[]; logCount: number } | RelayFail> {
     try {
       await this.person(ctx);
@@ -823,7 +847,7 @@ export class Relays {
           startedAt: s.startedAt,
         });
       }
-      return { ok: true, relays, logCount: this.log.read({ document: ctx.documentId, limit: RELAY_LOG_LINES }).length };
+      return { ok: true, relays, logCount: Math.min(this.log.count(ctx.documentId), RELAY_LOG_LINES) };
     } catch (e) {
       return this.fail(e);
     }
