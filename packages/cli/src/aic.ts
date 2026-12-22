@@ -30,11 +30,12 @@ import {
   importViaCore,
 } from './transfer.ts';
 import { toolUsageSummary, usageLines } from './usage.ts';
-import { runWatch } from './watch.ts';
+import { claudeInbox } from './claude-inbox.ts';
+import { runWatch, WATCH_RETRY_MS, watchCommand } from './watch.ts';
 import { askCoreForCodexWatch, inspectCodexConnection, queueCodexWake, resolveCodex, runCodexWatch } from './watch-codex.ts';
 import { codexSandboxAccount, codexShellNextSteps, codexThreadId } from '../../core/src/data-folder.ts';
 import { askCoreToEnsureCodexServer } from './codex-server.ts';
-import { CODEX_THREAD } from '../../core/src/host/start-guide.ts';
+import { chatOf, CODEX_THREAD } from '../../core/src/host/start-guide.ts';
 import {
   advisoryNoticeLines,
   advisoryQuestionLines,
@@ -95,7 +96,10 @@ Usage
   aic watch [--document <id>]  Print one line and exit when a switch proposal needs the AI's answer or a person's selection
                                has not been read by the AI (the AI runs this in the background). In a Codex shell
                                (CODEX_THREAD_ID is set), it does not wait: it asks the running core to wake that
-                               conversation and exits
+                               conversation and exits. If the core stops, it tries again for about 3 minutes, so
+                               restarting the core does not end it
+                               With --chat <number> (AIC puts it in the command it gives a Claude Code conversation), it
+                               also tells that conversation when it is its turn in an AI discussion
   aic watch --thread <UUID> [--document <id>]
                                Pass AIC notifications to the given Codex conversation and keep waiting (the core starts
                                Codex in the background)
@@ -205,7 +209,8 @@ start options: --db <DSN>, --connections <file>, --secrets <file>, --lan (also a
              computers on 192.168.x.x. The core uses plain http, so anyone on that network who sees the connection ID can read and
              change your works. Use it only on a network you trust)
 setup options: --scope user|local|project (claude-code), --config <file> (claude-desktop)
-watch options: --document <work id>, --timeout <seconds> (no time limit if left out)
+watch options: --document <work id>, --timeout <seconds> (no time limit if left out), --chat <number> and --seen-turn <turn>
+             (AIC writes both into the commands it gives the AI; do not make them up)
 watch --thread options: --remote <Codex server address>, --remote-auth-token-env <variable name>, --retry-pending (resend
              unhandled notifications that are not in the queue)
 check-link options: --yes (also runs send and update), --connections <file>, --secrets <file> (without them,
@@ -520,9 +525,9 @@ async function cmdBridge(l: Layout, args: string[]) {
   });
 }
 
-async function cmdWatch(args: string[]) {
-  // chat 은 코어가 이 대화에 준 명령에 든 번호다(turn-taking.md 4절)
-  const { values } = parseArgs({ args, options: { ...COMMON, document: { type: 'string' }, chat: { type: 'string' }, timeout: { type: 'string' } } });
+async function cmdWatch(l: Layout, args: string[]) {
+  // chat 은 코어가 이 대화에 준 명령에 든 번호이고, seen-turn 은 앞의 명령이 끝나며 알린 차례다(turn-taking.md 4절, 5절)
+  const { values } = parseArgs({ args, options: { ...COMMON, document: { type: 'string' }, chat: { type: 'string' }, 'seen-turn': { type: 'string' }, timeout: { type: 'string' } } });
   const { port, data } = common(values);
   let timeoutMs: number | undefined;
   if (values.timeout !== undefined) {
@@ -530,14 +535,33 @@ async function cmdWatch(args: string[]) {
     if (!Number.isFinite(seconds) || seconds <= 0) fail(`--timeout is not valid: ${values.timeout}`, 2);
     timeoutMs = seconds * 1000;
   }
+  const chat = chatOf(values.chat);
+  if (values.chat !== undefined && !chat) fail('--chat must be the number in the command that AIC gave this conversation.', 2);
   // 코어를 켜지 않는다. 빈 환경 변수는 주지 않은 것으로 본다. AIC_URL 은 bridge 처럼 /mcp 로 끝나도 된다.
-  const url = process.env.AIC_URL?.replace(/\/mcp\/?$/, '') || readRun(data)?.url || `http://127.0.0.1:${port}`;
+  const fixed = process.env.AIC_URL?.replace(/\/mcp\/?$/, '') || undefined;
+  const direct = `http://127.0.0.1:${port}`;
+  // 코어가 다른 포트로 다시 켜질 수 있어 이을 때마다 다시 읽는다. run.json 을 한 번 보았으면, 그것이 없는 동안은 코어가 꺼진 것이다. 그때 기본 포트로
+  // 붙으면 다른 데이터 폴더의 코어에 붙어 연결 ID 가 틀렸다며 끝날 수 있다
+  let recorded = false;
+  const address = (): string | null => {
+    if (fixed) return fixed;
+    const run = readRun(data)?.url;
+    if (run) recorded = true;
+    return run ?? (recorded ? null : direct);
+  };
   const key = process.env.AIC_KEY || readKeys(data)?.ai;
   if (!key) fail(`Could not find the AI's connection ID. Set the AIC_KEY environment variable, or run aic start once with ${data}.`, 2);
   // Codex 의 셸이다(2026-12-08). 이 명령이 끝나도 Codex 는 깨지 않으므로 기다리지 않고 코어에 그 대화의 watcher 를 켜 달라고 한다
   const codexThread = codexThreadId();
-  if (codexThread) return watchFromCodex(url, key, codexThread);
-  const result = await runWatch({ url, key, document: values.document, timeoutMs });
+  if (codexThread) return watchFromCodex(address() ?? direct, key, codexThread);
+  const result = await runWatch({
+    url: address,
+    key,
+    document: values.document,
+    timeoutMs,
+    retryForMs: WATCH_RETRY_MS,
+    ...(chat ? { chat, inbox: claudeInbox(), seenTurn: values['seen-turn'], command: `${watchCommand(l, port, data)}${values.timeout ? ` --timeout ${Number(values.timeout)}` : ''}` } : {}),
+  });
   // 출력을 다 내보낸 뒤에 끝낸다.
   process.stdout.write(`${result.line}
 `, () => process.exit(result.code));
@@ -1222,7 +1246,7 @@ async function main() {
       return cmdBridge(l, rest);
     case 'watch':
       // Claude Code 와 Codex 가 같은 이름을 쓴다. Codex 용 옵션이 있으면 그 대화에 알림을 넣고 계속 기다리는 쪽이다(rawdev 2026-11-29)
-      return rest.some((a) => CODEX_WATCH_OPTION.test(a)) ? cmdWatchCodex(rest) : cmdWatch(rest);
+      return rest.some((a) => CODEX_WATCH_OPTION.test(a)) ? cmdWatchCodex(rest) : cmdWatch(l, rest);
     case 'watch-codex':
       // 옛 이름. 이미 켜져 있는 옛 코어와 적어 둔 명령이 깨지지 않게 남긴다
       return cmdWatchCodex(rest);

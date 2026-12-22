@@ -3,13 +3,16 @@
 // 이 명령은 읽기만 한다. 답은 AI 가 answer_switch 로 한다. app.ts 처럼 인자를 읽지 않고 프로세스를 끝내지 않는다.
 // 사람이 화면에서 선택과 말을 보내도 깨운다(rawdev 2026-11-18). AI 가 read_selection 으로 읽은 선택으로는 다시 깨우지 않는다.
 // AI 가 create_document 로 연 시작할 작업을 사람이 선택창에서 고르거나 취소해도 깨운다(032 2.4절 5번). 작업이 없거나 여럿이어도 그 결과를 기다린다.
+// --chat 이 있으면 여러 AI 의 토론에서 그 대화의 차례가 온 것도 알린다(turn-taking.md 5절). 첫 번째는 대화창의 받은 편지함에 넣고 계속 지켜본다.
 import path from 'node:path';
-import type { SwitchProposalView, WaitingCursor, WaitingRead, WaitingSelection } from '@aic/protocol';
+import type { SwitchProposalView, WaitingCursor, WaitingRead, WaitingSelection, WaitingTurn } from '@aic/protocol';
+import { turnWakeText } from '../../core/src/turns/text.ts';
+import type { ClaudeInbox } from './claude-inbox.ts';
 import { DEFAULT_PORT, defaultDataDir, type Layout } from './paths.ts';
 
 export interface WatchOptions {
-  /** 코어 주소. http://127.0.0.1:4320 같은 것. */
-  url: string;
+  /** 코어 주소. http://127.0.0.1:4320 같은 것. 함수면 이을 때마다 부르고, null 은 코어가 아직 켜지지 않은 것이다(turn-taking.md 5절 7번). */
+  url: string | (() => string | null);
   key: string;
   /** 작업 id. 빼면 작업이 하나일 때 그것이다. */
   document?: string;
@@ -19,14 +22,32 @@ export interface WatchOptions {
   retryMs?: number;
   /** 잇기가 이만큼 이어서 실패하면 그만둔다. 기본 5. */
   maxRetries?: number;
+  /** 주면 maxRetries 대신, 기다린 시간의 합이 이만큼 될 때까지 다시 잇는다. 기다림은 retryMs 에서 시작해 그 다섯 배까지 는다. */
+  retryForMs?: number;
+  /** 코어가 이 대화의 명령에 넣은 번호(turn-taking.md 4절). 주면 그 대화의 차례와 커서와 시작의 결과만 받는다. */
+  chat?: string;
+  /** 이 대화창의 받은 편지함. 없으면 차례도 이 명령이 끝나는 것으로 깨운다. */
+  inbox?: ClaudeInbox | null;
+  /** 차례를 알리고 끝날 때 다시 켜라고 적을 명령. --chat 과 --document 는 여기서 붙인다. */
+  command?: string;
+  /** 앞의 명령이 이미 알린 차례(turnKey). 그 차례로는 다시 깨우지 않는다. */
+  seenTurn?: string;
   signal?: AbortSignal;
 }
 
+/** aic watch 가 코어에 닿지 않을 때 다시 잇는 시간. 코어를 다시 켜거나 버전을 올리는 동안을 넘긴다(turn-taking.md 5절 7번). */
+export const WATCH_RETRY_MS = 180_000;
+
 export type WatchWake =
   | { kind: 'switch' | 'selection' | 'cursor'; key: string; id: string; document: string }
+  | { kind: 'turn'; key: string; id: string; document: string; turn: WaitingTurn }
   | { kind: 'start'; key: string; id: string; document?: string; status: StartOutcome['status'] };
 
 export const cursorWakeKey = (document: string, cursor: WaitingCursor) => JSON.stringify(['cursor', document, cursor.request, cursor.at]);
+
+/** 차례 하나를 한 번 깨운 것의 열쇠(turn-taking.md 5절). 다시 깨우면 wake 가 늘어 다른 열쇠가 된다. */
+export const turnKey = (turn: WaitingTurn) => `${turn.exchange}:${turn.give}:${turn.wake}`;
+export const turnWakeKey = (document: string, turn: WaitingTurn) => JSON.stringify(['turn', document, turnKey(turn)]);
 
 type WatchObservation = { wake?: WatchWake; document?: string };
 
@@ -153,14 +174,21 @@ export function runWatch(o: WatchOptions): Promise<WatchResult> {
 
 /**
  * 어댑터는 시작 결과를 미리 보기만 한다. pending 이 사라지면 다음 작업으로 넘어갈 수 있게 알린다. thread 는 Codex 대화 번호다. 주면 작업의 알림 연결에
- * ?watch=codex&thread=<대화 번호> 를 붙여, 코어가 이 연결을 그 대화의 watcher 로 알아보게 한다(2026-12-08, 화면의 눈 아이콘).
+ * ?watch=codex&thread=<대화 번호> 를 붙여, 코어가 이 연결을 그 대화의 watcher 로 알아보게 한다(2026-12-08, 화면의 눈 아이콘). held 는 이미 넣은
+ * 알림들의 열쇠다. 다시 보내지 않고, 남아 있으면 처리되기를 기다린다.
  */
-export function observeWatch(o: WatchOptions, pending?: string, thread?: string): Promise<WatchResult & WatchObservation> {
-  return watch(o, { pending, thread });
+export function observeWatch(o: WatchOptions, pending?: string, thread?: string, held?: readonly string[]): Promise<WatchResult & WatchObservation> {
+  return watch(o, { pending, thread, held });
 }
 
-async function watch(o: WatchOptions, observe?: { pending?: string; thread?: string }): Promise<WatchResult & WatchObservation> {
-  const base = o.url.replace(/\/+$/, '');
+async function watch(o: WatchOptions, observe?: { pending?: string; thread?: string; held?: readonly string[] }): Promise<WatchResult & WatchObservation> {
+  /** 지금 잇는 코어의 주소. 코어가 다른 포트로 다시 켜질 수 있어 이을 때마다 다시 정한다. */
+  let base = '';
+  const resolveBase = () => {
+    const url = typeof o.url === 'function' ? o.url() : o.url;
+    if (url === null) throw new Error('The core is not up yet');
+    base = url.replace(/\/+$/, '');
+  };
   const retryMs = o.retryMs ?? 2000;
   const maxRetries = o.maxRetries ?? 5;
   const ending = new Ending();
@@ -171,7 +199,12 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
   const timer = o.timeoutMs !== undefined ? setTimeout(() => ending.end(TIMED_OUT), o.timeoutMs) : undefined;
   const headers = { authorization: `Bearer ${o.key}` };
   // Codex 대화의 watcher 는 대화 번호를 붙여, 그 대화가 연 시작할 작업의 결과만 받는다(rawdev 2026-12-09)
-  const waitingPath = observe ? `watch-waiting${observe.thread ? `?thread=${encodeURIComponent(observe.thread)}` : ''}` : 'waiting';
+  const chatQuery = !observe && o.chat ? `?chat=${encodeURIComponent(o.chat)}` : '';
+  const waitingPath = observe ? `watch-waiting${observe.thread ? `?thread=${encodeURIComponent(observe.thread)}` : ''}` : `waiting${chatQuery}`;
+  /** aic watch 가 이미 알린 차례. */
+  let toldTurn = o.seenTurn;
+  /** 이미 알렸지만 아직 처리되지 않은 것이 있는가. 처리에는 알림이 오지 않으므로 그동안 이따금 다시 읽는다. */
+  let recheck = observe?.pending !== undefined;
   /** 지켜보는 작업. 끝날 때 그 작업을 --document 로 붙여 다시 켜라고 적는다(rawdev 2026-12-09). */
   let watched = o.document;
   /**
@@ -186,9 +219,13 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
   });
 
   const observed = (wakes: WatchWake[], document?: string): (WatchResult & WatchObservation) | null => {
-    if (observe?.pending) {
-      return wakes.some((wake) => wake.key === observe.pending) ? null : { code: 0, line: '', document };
-    }
+    // 차례는 처리되지 않은 다른 알림이 있어도 먼저 보낸다(turn-taking.md 5절 4번)
+    const turn = wakes.find((wake) => wake.kind === 'turn');
+    if (turn && turn.key !== observe?.pending) return { code: 0, line: '', document, wake: turn };
+    const queued = wakes.some((wake) => wake.key === observe?.pending || observe?.held?.includes(wake.key));
+    recheck = queued || observe?.pending !== undefined;
+    if (queued) return null;
+    if (observe?.pending) return { code: 0, line: '', document };
     return wakes.length ? { code: 0, line: '', document, wake: wakes[0] } : null;
   };
 
@@ -214,15 +251,16 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
 
   // read_selection 과 list_documents 는 SSE 를 보내지 않는다. 기존 연결을 닫지 않고 수신 여부를 다시 읽는다.
   const refresh = (check: () => Promise<WatchResult | null>) => {
-    if (!observe?.pending) return undefined;
+    if (!observe && !o.chat) return undefined;
     let reading = false;
     let closed = false;
     const interval = setInterval(async () => {
-      if (reading || closed || signal.aborted) return;
+      if (!recheck || reading || closed || signal.aborted) return;
       reading = true;
       try {
         const found = await check();
-        if (!closed && found) ending.end(found);
+        // aic watch 의 읽기는 커서와 시작의 결과를 한 번만 가져가므로, 그사이 연결이 끊겼어도 찾은 것을 버리지 않는다
+        if (found && (!closed || !observe)) ending.end(found);
       } catch (e) {
         if (!closed && e instanceof KeyRefused) ending.end(BAD_KEY);
         // SSE 가 끊기면 아래의 재연결 경로가 처리한다. 읽기만 실패했다면 다음 주기에 다시 본다.
@@ -287,15 +325,15 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
 
   /**
    * 사람이 화면에서 마지막으로 연 작업(rawdev 2026-12-07). 코어의 /api/watch-focus 가 대화 번호 없이 주는 것이다. 열린 작업이 없거나 그 칸이 없는
-   * 옛 코어면 document 가 null 이다. skipped 는 화면에 열렸지만 다른 AI 대화가 create_document 로 열어 코어가 주지 않은 작업이다(rawdev 2026-12-09).
+   * 옛 코어면 document 가 null 이다. --chat 의 대화가 아직 받지 않은 차례가 있으면 코어는 그 작업을 준다(from: turn). skipped 는 화면에 열렸지만 다른 AI 대화가 create_document 로 열어 코어가 주지 않은 작업이다(rawdev 2026-12-09).
    */
   const screenWork = async (): Promise<{ document: string | null; skipped: string[] }> => {
-    const res = await fetch(`${base}/api/watch-focus`, { headers, signal });
+    const res = await fetch(`${base}/api/watch-focus${chatQuery}`, { headers, signal });
     if (res.status === 401) throw new KeyRefused();
     if (!res.ok) return { document: null, skipped: [] };
     const r = (await res.json()) as { document?: unknown; from?: unknown; skipped?: unknown };
     const skipped = Array.isArray(r.skipped) ? r.skipped.filter((d): d is string => typeof d === 'string') : [];
-    return { document: r.from === 'screen' && typeof r.document === 'string' ? r.document : null, skipped };
+    return { document: (r.from === 'screen' || r.from === 'turn') && typeof r.document === 'string' ? r.document : null, skipped };
   };
 
   /**
@@ -334,6 +372,13 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
   };
 
   /**
+   * 차례를 알리고 끝날 때 다시 켜라고 적는 명령. 글이 다른 일보다 이것을 먼저 하라고 하므로, 새 명령은 아직 처리되지 않은 같은 차례를 읽는다. 그것으로
+   * 곧바로 다시 끝나지 않게 이미 알린 차례를 붙인다.
+   */
+  const restartCommand = (documentId: string, key: string) =>
+    `${o.command ?? 'aic watch'}${o.chat ? ` --chat ${o.chat}` : ''} --document ${documentId} --seen-turn ${key}`;
+
+  /**
    * 지금 상태를 읽는다. 깨울 제안이나 AI 가 아직 읽지 않은 사람의 선택이 있거나 작업을 읽지 못하면 결과를, 아니면 null 이다.
    * 둘이 함께 있으면 제안이 먼저다. 사람이 화면에서 옮기기의 답을 기다리기 때문이다. 선택은 답한 뒤 다시 켠 명령이 깨운다. 연 시작할 작업의
    * 결과는 제안 다음이다.
@@ -351,6 +396,7 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
       const wakes: WatchWake[] = [];
       const p = r.proposal;
       const s = waiting.selection;
+      if (waiting.turn) wakes.push({ kind: 'turn', key: turnWakeKey(documentId, waiting.turn), id: waiting.turn.exchange, document: documentId, turn: waiting.turn });
       // [Allow] 로 이 대화에 넘어온 커서가 먼저다(rawdev 2026-12-09). 커서를 쥔 채 아무것도 하지 않으면 사람이 기다린다
       if (waiting.cursor) wakes.push({ kind: 'cursor', key: cursorWakeKey(documentId, waiting.cursor), id: waiting.cursor.request, document: documentId });
       if (p && needsAiAnswer(p)) {
@@ -360,6 +406,16 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
       if (s) wakes.push({ kind: 'selection', key: JSON.stringify(['selection', documentId, s.id, s.at]), id: s.id, document: documentId });
       return observed(wakes, documentId);
     }
+    // 이 대화의 차례가 먼저다(turn-taking.md 5절 5번). 편지함에 넣었으면 끝나지 않고 다른 알림도 계속 본다. 권한 확인을 건너뛰는 대화는 편지함의 글을
+    // 붙잡아 둘 수 있어, 두 번째부터는 끝나는 것으로 깨운다
+    const turn = waiting?.turn;
+    if (turn && turnKey(turn) !== toldTurn) {
+      const key = turnKey(turn);
+      const sent = turn.wake === 1 && o.inbox ? await o.inbox.send(turnWakeText(documentId, turn)) : false;
+      if (!sent) return { code: 0, line: turnWakeText(documentId, turn, { restart: restartCommand(documentId, key) }) };
+      toldTurn = key;
+    }
+    recheck = !!turn;
     // /waiting 이 커서의 깨우기를 이미 가져갔으므로 다른 것보다 먼저 알린다(rawdev 2026-12-09). 커서를 켠 코어에는 AI 의 답을 기다리는 제안이 없다
     if (waiting?.cursor) return { code: 0, line: cursorWakeLine(documentId, waiting.cursor) };
     if (needsAiAnswer(r.proposal)) return { code: 0, line: wakeLine(documentId, r.proposal!, waiting) };
@@ -368,9 +424,18 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
     return null;
   };
 
+  /** check 를 한 번에 하나씩 한다. 알림과 다시 읽기가 겹쳐 같은 차례를 두 번 넣지 않게 한다. */
+  let checking: Promise<unknown> = Promise.resolve();
+  const checkInTurn = (documentId: string): Promise<WatchResult | null> => {
+    const run = () => check(documentId);
+    const next = checking.then(run, run);
+    checking = next;
+    return next;
+  };
+
   /** 연결이 끊길 때까지 듣는다. 깨울 결과가 있으면 그것을, 끊기면 null 이다. 이어진 뒤에는 failures 를 0 으로 돌린다. */
   const listen = async (documentId: string, connected: () => void): Promise<WatchResult | null> => {
-    const mark = observe?.thread ? `?watch=codex&thread=${encodeURIComponent(observe.thread)}` : '';
+    const mark = observe?.thread ? `?watch=codex&thread=${encodeURIComponent(observe.thread)}` : chatQuery;
     const res = await fetch(`${base}/api/documents/${encodeURIComponent(documentId)}/events${mark}`, { headers, signal });
     if (res.status === 401) throw new KeyRefused();
     if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
@@ -378,10 +443,10 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
     const reader = res.body.getReader();
     let stopRefresh: (() => void) | undefined;
     try {
-      const first = await check(documentId);
+      const first = await checkInTurn(documentId);
       if (first) return first;
       if (observe) connected();
-      stopRefresh = refresh(() => check(documentId));
+      stopRefresh = refresh(() => checkInTurn(documentId));
       const decoder = new TextDecoder();
       let buffer = '';
       for (;;) {
@@ -393,10 +458,10 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
           const block = buffer.slice(0, cut);
           buffer = buffer.slice(cut + 2);
           // 종류 없는 알림은 revision 이다. 옮기기 제안, 사람의 선택, 시작할 작업, 커서를 쥔 쪽이 바뀐 알림만 본다. 커서는 [Allow] 로 이 대화에
-          // 넘어온 것을 깨운다(rawdev 2026-12-09)
+          // 넘어온 것을 깨운다(rawdev 2026-12-09). turn 은 토론의 차례가 바뀐 알림이다
           const kind = block.split('\n').find((line) => line.startsWith('event:'))?.slice('event:'.length).trim();
-          if (kind !== 'switch' && kind !== 'selection' && kind !== 'start' && kind !== 'cursor') continue;
-          const found = await check(documentId);
+          if (kind !== 'switch' && kind !== 'selection' && kind !== 'start' && kind !== 'cursor' && kind !== 'turn') continue;
+          const found = await checkInTurn(documentId);
           if (found) return found;
         }
       }
@@ -408,8 +473,11 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
 
   try {
     let failures = 0;
+    /** 이어서 실패하는 동안 기다린 시간의 합. 시계로 재지 않아 컴퓨터가 잠들었던 시간은 들지 않는다. */
+    let waited = 0;
     for (;;) {
       try {
+        resolveBase();
         if (!watched) {
           const picked = await pickDocument();
           if (typeof picked !== 'string') {
@@ -430,11 +498,14 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
         if (e instanceof KeyRefused) return finish(ending.end(BAD_KEY));
         if (e instanceof WatchApiUnavailable) return ending.end({ code: 3, line: 'This core does not support aic watch --thread. Update the core and aic together.' });
         failures += 1;
-        // 처음 잇기에 더해 maxRetries 번 다시 이어 봐도 안 되면 그만둔다.
-        if (failures > maxRetries) return finish(ending.end(UNREACHABLE));
+        if (failures === 1) waited = 0;
+        // 처음 잇기에 더해 maxRetries 번(retryForMs 를 주었으면 그 시간만큼) 다시 이어 봐도 안 되면 그만둔다.
+        if (o.retryForMs === undefined ? failures > maxRetries : waited >= o.retryForMs) return finish(ending.end(UNREACHABLE));
       }
       if (signal.aborted) return finish(ending.result ?? STOPPED);
-      await sleep(retryMs);
+      const pause = o.retryForMs === undefined ? retryMs : Math.min(retryMs * 1.5 ** Math.max(0, failures - 1), retryMs * 5);
+      waited += pause;
+      await sleep(pause);
       if (signal.aborted) return finish(ending.result ?? STOPPED);
     }
   } finally {

@@ -2,9 +2,17 @@
 // 그 칸이 없는 옛 코어에서만 /instances 를 따로 읽는다. 원격 DB 에서는 읽기 한 번이 1초 남짓이라 읽기 수가 곧 깨우는 시간이다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
-import type { SwitchProposalView } from '@aic/protocol';
-import { runWatch, wakeLine } from './watch.ts';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import type { SwitchProposalView, WaitingTurn } from '@aic/protocol';
+import { turnWakeText } from '../../core/src/turns/text.ts';
+import { layout } from './paths.ts';
+import { runWatch, wakeLine, type WatchResult } from './watch.ts';
 
 const proposal = (): SwitchProposalView => ({
   id: 'sw3',
@@ -30,7 +38,7 @@ async function fakeCore(answer: (path: string) => unknown) {
   const srv = http.createServer((req, res) => {
     const path = req.url ?? '';
     hits.push(path);
-    if (path === '/api/documents/d1/events') {
+    if (path.split('?')[0] === '/api/documents/d1/events') {
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       res.write(': 연결됨\n\n');
       streams.push(res);
@@ -100,5 +108,208 @@ test('작업을 읽지 못하면 /instances 의 까닭으로 code 2 다(예전�
     assert.deepEqual(r, { code: 2, line: 'Could not read work d1: 작업 d1 을 찾을 수 없다' });
   } finally {
     await core.close();
+  }
+});
+
+// ---- 토론의 차례(turn-taking.md 5절) ----
+
+const CHAT = '00000000-0000-4000-8000-0000000000a1';
+const WAITING = `/api/documents/d1/waiting?chat=${CHAT}`;
+const turnOf = (o: Partial<WaitingTurn> = {}): WaitingTurn => ({ exchange: 'turn-1', give: 1, wake: 1, round: 1, rounds: 3, role: 'member', name: '검토', posts: [{ instance: 'p1', records: ['r7'] }], ...o });
+const until = async (what: string, ok: () => boolean) => {
+  for (let i = 0; i < 400; i += 1) {
+    if (ok()) return;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  assert.fail(what);
+};
+/** 차례와 선택을 바꿔 가며 읽히는 가짜 코어. 진짜 코어처럼 차례가 있으면 커서를 싣지 않는다. */
+async function turnCore() {
+  const now: { turn: WaitingTurn | null; selection: unknown; cursor: unknown } = { turn: null, selection: null, cursor: null };
+  const core = await fakeCore((p) => (p === WAITING ? { ok: true, ...waiting, proposal: null, ...now, cursor: now.turn ? null : now.cursor } : undefined));
+  return { ...core, now, reads: () => core.hits.filter((p) => p === WAITING).length };
+}
+const fakeInbox = (answer = true) => {
+  const got: string[] = [];
+  return { got, send: async (text: string) => (got.push(text), answer) };
+};
+/** 끝났는지를 기다리지 않고 볼 수 있는 watch. */
+function watchTurns(core: { url: string }, o: Partial<Parameters<typeof runWatch>[0]> = {}) {
+  const stop = new AbortController();
+  const w = { stop, result: null as WatchResult | null, done: null as unknown as Promise<WatchResult> };
+  w.done = runWatch({ url: core.url, key: 'k', document: 'd1', chat: CHAT, command: 'aic watch', signal: stop.signal, ...o }).then((r) => (w.result = r));
+  return w;
+}
+
+test('차례의 첫 번째는 편지함에 넣고 계속 지켜본다. 같은 차례는 한 번만 넣고, 다음 맡기기는 다시 넣고, 두 번째 깨우기는 끝나는 것으로 한다', { timeout: 30_000 }, async () => {
+  const core = await turnCore();
+  const inbox = fakeInbox();
+  const w = watchTurns(core, { inbox });
+  try {
+    await until('첫 읽기', () => core.reads() > 0);
+    assert.ok(core.hits.includes(`/api/documents/d1/events?chat=${CHAT}`), '알림 연결에도 번호를 싣는다');
+    core.now.turn = turnOf();
+    core.notify('turn');
+    await until('편지함', () => inbox.got.length === 1);
+    assert.equal(inbox.got[0], turnWakeText('d1', turnOf()));
+    core.notify('turn');
+    core.notify('cursor');
+    await new Promise((r) => setTimeout(r, 300));
+    assert.deepEqual([inbox.got.length, w.result], [1, null], '같은 차례를 두 번 넣지 않고 끝나지도 않는다');
+    core.now.turn = turnOf({ give: 2, round: 2 });
+    core.notify('turn');
+    await until('다음 맡기기', () => inbox.got.length === 2);
+    core.now.turn = turnOf({ give: 2, round: 2, wake: 2 });
+    core.notify('turn');
+    const r = await w.done;
+    assert.equal(inbox.got.length, 2, '두 번째 깨우기는 편지함에 넣지 않는다');
+    assert.deepEqual(r, { code: 0, line: turnWakeText('d1', core.now.turn, { restart: `aic watch --chat ${CHAT} --document d1 --seen-turn turn-1:2:2` }) });
+    assert.match(r.line, /^This command has ended\. First start it again/);
+
+    // 글이 시키는 대로 먼저 다시 켜면 아직 처리되지 않은 같은 차례를 읽는다. 그것으로 곧바로 끝나지 않는다
+    const again = watchTurns(core, { inbox, seenTurn: 'turn-1:2:2' });
+    const before = core.reads();
+    await until('다시 켠 뒤의 읽기', () => core.reads() > before);
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(again.result, null);
+    again.stop.abort();
+    await again.done;
+  } finally {
+    w.stop.abort();
+    await core.close();
+  }
+});
+
+test('편지함이 없거나 넣지 못하면 첫 번째도 끝나는 것으로 깨운다', { timeout: 20_000 }, async () => {
+  for (const inbox of [null, fakeInbox(false)]) {
+    const core = await turnCore();
+    core.now.turn = turnOf();
+    try {
+      const r = await watchTurns(core, { inbox }).done;
+      assert.equal(r.code, 0);
+      assert.match(r.line, /^This command has ended\./);
+      assert.ok(r.line.includes('You are the member "검토".') && r.line.includes('records r7'), r.line);
+    } finally {
+      await core.close();
+    }
+  }
+});
+
+test('차례와 사람의 선택이 함께 있으면 차례를 먼저 넣고 이어서 선택으로 깨운다', { timeout: 20_000 }, async () => {
+  const core = await turnCore();
+  const inbox = fakeInbox();
+  core.now.turn = turnOf();
+  core.now.selection = { id: 's1', kind: 'concept', where: 'p1', name: '민아', said: '이것부터', at: '2026-12-23T00:00:00.000Z' };
+  try {
+    const r = await watchTurns(core, { inbox }).done;
+    assert.equal(inbox.got.length, 1);
+    assert.match(r.line, /^민아 sent selection s1/);
+  } finally {
+    await core.close();
+  }
+});
+
+test('넣은 차례가 처리되면, 그동안 코어가 미룬 커서의 허락으로 알림 없이도 깨운다', { timeout: 20_000 }, async () => {
+  const core = await turnCore();
+  const inbox = fakeInbox();
+  core.now.turn = turnOf();
+  core.now.cursor = { request: 'c1', name: '민아', at: '2026-12-23T00:00:00.000Z' };
+  const w = watchTurns(core, { inbox });
+  try {
+    await until('편지함', () => inbox.got.length === 1);
+    core.now.turn = null;
+    assert.match((await w.done).line, /^민아 allowed your request for the cursor/);
+  } finally {
+    w.stop.abort();
+    await core.close();
+  }
+});
+
+test('코어가 멈췄다가 다른 포트로 다시 켜지면 주소를 다시 읽어 조용히 이어 가고, 이미 넣은 차례는 다시 넣지 않는다', { timeout: 30_000 }, async () => {
+  const first = await turnCore();
+  const inbox = fakeInbox();
+  first.now.turn = turnOf();
+  let address: string | null = first.url;
+  const asked: (string | null)[] = [];
+  const w = watchTurns(first, { inbox, url: () => (asked.push(address), address), retryMs: 20, retryForMs: 60_000 });
+  let second: Awaited<ReturnType<typeof turnCore>> | null = null;
+  try {
+    await until('편지함', () => inbox.got.length === 1);
+    address = null;
+    await first.close();
+    await until('꺼져 있는 동안 다시 읽기', () => asked.filter((a) => a === null).length >= 3);
+    second = await turnCore();
+    second.now.turn = turnOf();
+    address = second.url;
+    await until('새 주소로 이음', () => second!.reads() > 0);
+    await new Promise((r) => setTimeout(r, 200));
+    assert.deepEqual([inbox.got.length, w.result], [1, null]);
+    second.now.turn = turnOf({ give: 2 });
+    second.notify('turn');
+    await until('이은 뒤의 차례', () => inbox.got.length === 2);
+  } finally {
+    w.stop.abort();
+    await w.done;
+    await second?.close();
+  }
+});
+
+test('retryForMs 는 기다린 시간의 합이 그만큼 될 때까지 점점 늘려 다시 잇고, 연결 ID 가 틀리면 바로 끝난다', { timeout: 20_000 }, async () => {
+  let asked = 0;
+  const r = await runWatch({ url: () => ((asked += 1), null), key: 'k', document: 'd1', retryMs: 20, retryForMs: 200 });
+  assert.equal(r.code, 3);
+  assert.match(r.line, /^Cannot reach the core\./);
+  // 20 + 30 + 45 + 67.5 + 100 = 262.5
+  assert.equal(asked, 6);
+  const srv = http.createServer((_q, res) => { asked += 1; res.writeHead(401).end('{}'); });
+  await new Promise<void>((done) => srv.listen(0, '127.0.0.1', done));
+  asked = 0;
+  try {
+    const refused = await runWatch({ url: `http://127.0.0.1:${(srv.address() as { port: number }).port}`, key: 'k', document: 'd1', retryForMs: 60_000 });
+    assert.match(refused.line, /did not accept the AI's connection ID/);
+    assert.equal(asked, 1);
+  } finally {
+    srv.closeAllConnections();
+    await new Promise<void>((done) => srv.close(() => done()));
+  }
+});
+
+test('명령으로 켠 aic watch --chat 은 환경의 편지함에 넣고 살아 있다가, 두 번째에 다시 켤 명령을 내고 끝난다. 주소와 토큰은 내지 않는다', { timeout: 60_000 }, async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-watch-chat-'));
+  const address = process.platform === 'win32' ? `\\\\.\\pipe\\aic-test-${randomUUID()}` : path.join(data, 'inbox.sock');
+  let got = '';
+  const pipe = net.createServer((s) => { s.on('error', () => undefined); s.on('data', (d) => { got += d; }); });
+  await new Promise<void>((r) => pipe.listen(address, r));
+  const core = await turnCore();
+  core.now.turn = turnOf();
+  const l = layout(import.meta.dirname);
+  let ended = false;
+  try {
+    const done = new Promise<{ code: number | null; out: string }>((resolve) => {
+      const child = execFile(
+        process.execPath,
+        [...l.nodeArgs, 'watch', '--chat', CHAT, '--document', 'd1', '--data', data],
+        { encoding: 'utf8', cwd: os.tmpdir(), timeout: 50_000, env: { ...process.env, AIC_URL: core.url, AIC_KEY: 'k', CODEX_THREAD_ID: '', CLAUDE_CODE_MESSAGING_SOCKET: address, CLAUDE_CODE_MESSAGING_TOKEN: 'secret-token' } },
+        (_e, stdout, stderr) => { ended = true; resolve({ code: child.exitCode, out: stdout + stderr }); },
+      );
+    });
+    await until('편지함에 넣음', () => got.split('\n').length === 3);
+    assert.equal(JSON.parse(got.split('\n')[1]).message.content, turnWakeText('d1', turnOf()));
+    await new Promise((r) => setTimeout(r, 2000));
+    assert.equal(ended, false, '넣은 뒤에도 지켜본다');
+    core.now.turn = turnOf({ wake: 2 });
+    core.notify('turn');
+    const r = await done;
+    assert.equal(r.code, 0, r.out);
+    assert.ok(r.out.includes(`"watch" "--data" "${data.replace(/\\/g, '/')}" --chat ${CHAT} --document d1 --seen-turn turn-1:1:2`), r.out);
+    assert.ok(!r.out.includes('secret-token') && !r.out.includes('aic-test-') && !r.out.includes('inbox.sock'), r.out);
+    // 번호의 모양이 아니면 켜지 않는다
+    const bad = await new Promise<number | null>((resolve) => {
+      const child = execFile(process.execPath, [...l.nodeArgs, 'watch', '--chat', 'abc', '--data', data], { cwd: os.tmpdir(), env: { ...process.env, AIC_URL: core.url, AIC_KEY: 'k' } }, () => resolve(child.exitCode));
+    });
+    assert.equal(bad, 2);
+  } finally {
+    await core.close();
+    await new Promise<void>((r) => pipe.close(() => r()));
   }
 });

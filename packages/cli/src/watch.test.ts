@@ -289,10 +289,10 @@ test('watchCommand 는 인자마다 큰따옴표로 감싸고 역슬래시를 �
 
 type Started = Awaited<ReturnType<typeof startHere>>;
 
-/** name 은 initialize 의 앱 이름이다. Codex 의 대화로 보이려면 codex 가 든 이름(Codex 는 codex-mcp-client)을 준다. */
-async function connectAi(started: Started, name = 'watch-test') {
+/** name 은 initialize 의 앱 이름이다. Codex 의 대화로 보이려면 codex 가 든 이름(Codex 는 codex-mcp-client)을 준다. chat 은 aic bridge 가 싣는 대화 번호다. */
+async function connectAi(started: Started, name = 'watch-test', chat?: string) {
   const client = new Client({ name, version: '0' });
-  await client.connect(new StreamableHTTPClientTransport(new URL(`${started.core.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${started.core.keys.ai}` } } }));
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${started.core.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${started.core.keys.ai}`, ...(chat ? { 'x-aic-chat': chat } : {}) } } }));
   return client;
 }
 const call = async (c: Client, tool: string, args: Record<string, unknown>) => {
@@ -1552,5 +1552,141 @@ test('[Allow] 로 커서를 받은 Codex 가 아닌 대화는 aic watch 가 한 
   } finally {
     for (const x of [a, b, c]) await x?.close();
     await started.stop();
+  }
+});
+
+// ---- 여러 AI 대화가 번갈아 쓰기(turn-taking.md 5절) ----
+
+const chatId = (n: number) => `00000000-0000-4000-8000-0000000000d${n}`;
+/** 받은 편지함이 있는 Claude Code 대화의 aic watch --chat. */
+function chatWatch(started: Started, doc: string, chat: string) {
+  const w = { stop: new AbortController(), inbox: [] as string[], line: null as string | null, done: Promise.resolve() as Promise<unknown> };
+  w.done = runWatch({ url: started.core.url, key: started.core.keys.ai, document: doc, chat, signal: w.stop.signal, inbox: { send: async (text) => (w.inbox.push(text), true) } }).then((r) => { w.line = r.line; });
+  return w;
+}
+let turnSeq = 0;
+async function takeTurn(started: Started, ai: Client, doc: string, turn: unknown, steps: unknown[] = [{ op: 'node.add', input: { name: `글 ${turnSeq += 1}`, kind: '인물' } }]) {
+  const base = (await human(started, `/api/documents/${doc}/instances`)).latest;
+  const r = await call(ai, 'apply_operation', { document: doc, request_id: `turn-${turnSeq += 1}`, base_revision: base, steps, turn });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  return r;
+}
+const turnsOf = async (started: Started, doc: string) => (await human(started, `/api/documents/${doc}/turns`)).turns;
+const codeOf = async (started: Started, doc: string, name: string) =>
+  /as:"([^"]+)"/.exec((await turnsOf(started, doc)).members.find((m: { name: string }) => m.name === name).pasteLine)![1];
+const press = async (started: Started, doc: string, action: string) => {
+  const v = await turnsOf(started, doc);
+  const r = await human(started, `/api/documents/${doc}/turns`, { action, id: v.id, seen: v.seen });
+  assert.ok(r.turns, JSON.stringify(r));
+};
+
+test('토론의 Claude Code 대화 셋: 차례가 온 대화의 aic watch --chat 만 편지함에 넣고 계속 지켜본다. 멈춘 뒤에는 아무도 깨우지 않고, [Allow] 도 받은 대화만 깨운다', { timeout: 90_000 }, async () => {
+  const started = await startWithoutCodexWatch(tmp());
+  const ais = [await connectAi(started, 'claude-code', chatId(1)), await connectAi(started, 'claude-code', chatId(2)), await connectAi(started, 'claude-code', chatId(3))];
+  const [control, review, design] = ais;
+  let watches: ReturnType<typeof chatWatch>[] = [];
+  try {
+    const doc = (await choose(started.core.url, started.core.keys.human, await call(control, 'create_document', { title: '토론', plugin: 'aic.story' }))).documentId;
+    assert.equal((await call(control, 'list_documents', {})).start.document, doc);
+    watches = [1, 2, 3].map((n) => chatWatch(started, doc, chatId(n)));
+    const counts = () => watches.map((w) => w.inbox.length);
+    await takeTurn(started, control, doc, { do: 'ask', topic: '비밀 주제', members: ['검토', '설계'], to: ['검토'] });
+    await takeTurn(started, review, doc, { do: 'join', as: await codeOf(started, doc, '검토') }, []);
+    await takeTurn(started, design, doc, { do: 'join', as: await codeOf(started, doc, '설계') }, []);
+    await waitFor(async () => (await turnsOf(started, doc)).startable, '시작할 수 있음');
+    assert.deepEqual(counts(), [0, 0, 0], '시작 전에는 깨우지 않는다');
+
+    await press(started, doc, 'start');
+    await waitFor(() => watches[1].inbox.length === 1, '검토의 차례');
+    assert.ok(watches[1].inbox[0].includes(`work ${doc}`) && watches[1].inbox[0].includes('You are the member "검토"'), watches[1].inbox[0]);
+    assert.ok(!watches[1].inbox[0].includes('비밀 주제'), '주제는 싣지 않는다');
+    await takeTurn(started, review, doc, { do: 'answer' });
+    await waitFor(() => watches[0].inbox.length === 1, '진행 대화의 차례');
+    await takeTurn(started, control, doc, { do: 'give', to: ['검토', '설계'] });
+    await waitFor(() => watches[1].inbox.length === 2 && watches[2].inbox.length === 1, '둘에게 함께');
+    assert.deepEqual(counts(), [1, 2, 1]);
+
+    await press(started, doc, 'stop');
+    await sleep(3000);
+    assert.deepEqual(counts(), [1, 2, 1], '멈춘 뒤에는 깨우지 않는다');
+    assert.deepEqual(watches.map((w) => w.line), [null, null, null], '셋 모두 계속 지켜본다');
+
+    // Claude Code 대화가 셋이어도 [Allow] 는 커서를 받은 대화의 watch 만 깨운다
+    const request = await cursorAsked(started, design, doc, 'design-refused');
+    assert.equal((await human(started, `/api/documents/${doc}/cursor`, { action: 'allow', request })).ok, true);
+    await waitFor(() => watches[2].line !== null, '설계의 커서');
+    assert.match(watches[2].line!, /allowed your request for the cursor/);
+    await sleep(500);
+    assert.deepEqual([watches[0].line, watches[1].line], [null, null]);
+  } finally {
+    for (const w of watches) w.stop.abort();
+    for (const w of watches) await w.done;
+    for (const c of ais) await c.close();
+    await started.stop();
+  }
+});
+
+test('토론의 Codex 참가자: 코어가 켠 실제 watcher 가 쉬는 대화에 차례를 넣고, 답이 오면 진행 대화의 편지함에 넣는다', { timeout: 90_000 }, async () => {
+  const data = tmp();
+  const thread = '00000000-0000-4000-8000-0000000000c7';
+  const fake = path.join(data, 'codex');
+  const dir = path.join(fake, 'node_modules', '@openai', 'codex', 'bin');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(fake, 'codex.cmd'), '@ECHO off\r\n');
+  fs.writeFileSync(path.join(dir, '..', 'package.json'), '{"type":"commonjs"}');
+  const file = path.join(data, 'queued.jsonl');
+  fs.writeFileSync(path.join(dir, 'codex.js'), `
+    const fs = require('fs');
+    if(process.argv[2] === 'app-server') {
+      const server = require('http').createServer();
+      const wss = new (require(${JSON.stringify(createRequire(import.meta.url).resolve('ws'))}).WebSocketServer)({server});
+      wss.on('connection', ws => ws.on('message', l => {
+        const m=JSON.parse(String(l)); if(m.id===undefined) return;
+        ws.send(JSON.stringify({id:m.id,result:m.id===0?{}:m.method==='thread/read'?{thread:{id:${JSON.stringify(thread)},status:{type:'idle'}}}:{data:[${JSON.stringify(thread)}]}}));
+      }));
+      server.listen(0, '127.0.0.1', () => {
+        const socket = require('net').connect(server.address().port, '127.0.0.1');
+        process.stdin.pipe(socket); socket.pipe(process.stdout);
+        process.stdin.on('end', () => { for(const ws of wss.clients) ws.terminate(); socket.destroy(); server.close(); });
+      });
+    } else { fs.appendFileSync(${JSON.stringify(file)}, JSON.stringify(process.argv.slice(2))+'\\n'); }
+  `);
+  const queued = (): string[][] => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+  const before = process.env.AIC_CODEX_BIN;
+  process.env.AIC_CODEX_BIN = path.join(fake, 'codex.cmd');
+  const started = await startHere({ layout: layout(here), port: 0, data, log: () => undefined });
+  const control = await connectAi(started, 'claude-code', chatId(1));
+  const codex = await connectAi(started, 'codex-mcp-client');
+  let w: ReturnType<typeof chatWatch> | null = null;
+  try {
+    const make = async (title: string) => (await choose(started.core.url, started.core.keys.human, await call(control, 'create_document', { title, plugin: 'aic.story' }))).documentId;
+    const doc = await make('토론');
+    const other = await make('다른 작업');
+    assert.equal((await call(control, 'list_documents', {})).start.document, other);
+    const watch = (w = chatWatch(started, doc, chatId(1)));
+    await call(codex, 'start_work', { client: 'codex', codex_thread: thread });
+    await takeTurn(started, control, doc, { do: 'ask', topic: '비밀 주제', members: ['검토'] });
+    await takeTurn(started, codex, doc, { do: 'join', as: await codeOf(started, doc, '검토') }, []);
+    // 그 Codex 대화는 그사이 다른 작업을 보고 있다
+    await codex.callTool({ name: 'read_concept', arguments: { document: other } });
+    await waitFor(async () => (await turnsOf(started, doc)).startable, '시작할 수 있음');
+    await press(started, doc, 'start');
+    await waitFor(() => queued().length === 1, 'Codex 의 대기열');
+    const message = queued()[0][queued()[0].indexOf('--message') + 1];
+    assert.ok(message.includes(`First call start_work with client "codex" and codex_thread "${thread}".`) && message.includes(`work ${doc}`), message);
+    assert.ok(!message.includes('비밀 주제'));
+    assert.equal(watch.inbox.length, 0);
+    await takeTurn(started, codex, doc, { do: 'answer', agree: true });
+    await waitFor(() => watch.inbox.length === 1, '진행 대화의 차례');
+    assert.match(watch.inbox[0], /You asked for this discussion\./);
+    await takeTurn(started, control, doc, { do: 'finish' });
+    await sleep(3000);
+    assert.deepEqual([queued().length, watch.inbox.length, watch.line], [1, 1, null], '끝난 뒤에는 깨우지 않는다');
+  } finally {
+    w?.stop.abort();
+    await w?.done;
+    for (const c of [control, codex]) await c.close();
+    await started.stop();
+    if (before === undefined) delete process.env.AIC_CODEX_BIN; else process.env.AIC_CODEX_BIN = before;
   }
 });

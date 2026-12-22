@@ -8,9 +8,10 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import Database from 'better-sqlite3';
-import type { WaitingCursor } from '@aic/protocol';
+import type { WaitingCursor, WaitingTurn } from '@aic/protocol';
 import { codexShellNextSteps } from '../../core/src/data-folder.ts';
-import { cursorWakeKey, observeWatch, type WatchOptions, type WatchWake } from './watch.ts';
+import { turnWakeText } from '../../core/src/turns/text.ts';
+import { cursorWakeKey, observeWatch, turnWakeKey, type WatchOptions, type WatchWake } from './watch.ts';
 
 const exec = promisify(execFile);
 
@@ -18,7 +19,13 @@ interface Binding {
   requested?: string;
   document?: string;
   pending?: WatchWake;
+  /**
+   * 이미 Codex 에 넣었고 다시 보내지 않을 알림의 열쇠(turn-taking.md 5절 4번). 차례가 와서 처리를 더 기다리지 않게 된 알림과, 처리된 것으로 본 알림이다.
+   * 토론 동안 코어는 참가자에게 사람의 선택과 제안을 잠시 주지 않으므로, 사라졌다가 다시 보여도 두 번 넣지 않는다. 다시 보이면 처리되기를 기다린다.
+   */
+  held?: string[];
 }
+const HELD_MAX = 20;
 
 function processExists(pid: number): boolean {
   try {
@@ -31,6 +38,7 @@ function processExists(pid: number): boolean {
 }
 
 interface CodexWatchOptions extends WatchOptions {
+  url: string;
   data: string;
   thread: string;
   retryPending?: boolean;
@@ -44,20 +52,28 @@ interface CodexWatchOptions extends WatchOptions {
 interface CodexWakeDelivery {
   signal: AbortSignal;
   markPending: () => void;
-  cursor?: { isCurrent: () => Promise<boolean>; waiting: () => void };
+  /** 대화가 쉴 때까지 기다렸다가 아직 유효할 때만 넣는 알림(커서의 허락, 토론의 차례). what 은 오류 글에 쓰는 이름이다. */
+  whenIdle?: { what: string; isCurrent: () => Promise<boolean>; waiting: () => void };
 }
 
-async function cursorIsCurrent(o: CodexWatchOptions, document: string, key: string, signal: AbortSignal): Promise<boolean> {
+const IDLE_WHAT = { cursor: 'cursor approval', turn: 'discussion turn' } as const;
+
+async function wakeIsCurrent(o: CodexWatchOptions, wake: WatchWake & { document: string }, signal: AbortSignal): Promise<boolean> {
+  const { document, key } = wake;
   const url = `${o.url.replace(/\/+$/, '')}/api/documents/${encodeURIComponent(document)}/watch-waiting?thread=${encodeURIComponent(o.thread)}`;
   try {
     const response = await fetch(url, { headers: { authorization: `Bearer ${o.key}` }, signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]) });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const body = await response.json() as { ok?: boolean; cursor?: WaitingCursor | null };
+    const body = await response.json() as { ok?: boolean; cursor?: WaitingCursor | null; turn?: WaitingTurn | null };
+    if (wake.kind === 'turn') {
+      if (!body.ok || !('turn' in body)) throw new Error('Missing discussion turn information.');
+      return Boolean(body.turn && turnWakeKey(document, body.turn) === key);
+    }
     if (!body.ok || !('cursor' in body)) throw new Error('Missing cursor approval information.');
     return Boolean(body.cursor && cursorWakeKey(document, body.cursor) === key);
   } catch (error) {
     if (signal.aborted) return false;
-    throw new CodexNotSentError(`Could not confirm the cursor approval in AIC. No notification was sent. ${(error as Error).message}`);
+    throw new CodexNotSentError(`Could not confirm the ${wake.kind === 'turn' ? IDLE_WHAT.turn : IDLE_WHAT.cursor} in AIC. No notification was sent. ${(error as Error).message}`);
   }
 }
 
@@ -73,10 +89,13 @@ export async function runCodexWatch(o: CodexWatchOptions) {
       const existing = db.prepare('SELECT pid, state FROM binding WHERE thread = ?').get(o.thread) as { pid: number | null; state: string } | undefined;
       if (existing?.pid && processExists(existing.pid)) throw new Error('This Codex conversation is already being watched from the same AIC data folder.');
       let current: Binding = existing ? JSON.parse(existing.state) : {};
-      if (o.retryPending) delete current.pending;
+      if (o.retryPending) {
+        delete current.pending;
+        delete current.held;
+      }
       if (current.requested !== o.document) {
         if (current.pending) throw new Error('First run this again with the previous --document to confirm the notification was handled.');
-        current = { requested: o.document, document: o.document };
+        current = { requested: o.document, document: o.document, held: current.held };
       }
       db.prepare('INSERT OR REPLACE INTO binding (thread, pid, state) VALUES (?, ?, ?)').run(o.thread, process.pid, JSON.stringify(current));
       return current;
@@ -86,6 +105,11 @@ export async function runCodexWatch(o: CodexWatchOptions) {
       ? `A previous notification may already be queued (${binding.pending.kind} ${binding.pending.id}). Check this conversation before using --retry-pending. It will not be sent again automatically.`
       : connectionNote || 'Connected to the Codex conversation. Waiting for AIC notifications.');
     if (binding.pending) o.log(`Waiting for AIC to handle the previous ${binding.pending.kind} ${binding.pending.id} notification.`);
+    /** 이미 넣은 알림을 다시 보내지 않게 적는다. 차례는 다시 깨울 때 열쇠가 바뀌므로 적지 않는다. 저장은 부르는 쪽이 한다. */
+    const hold = (wake: WatchWake | undefined) => {
+      if (!wake || wake.kind === 'turn') return;
+      binding.held = [...(binding.held ?? []).filter((key) => key !== wake.key), wake.key].slice(-HELD_MAX);
+    };
 
     // 이 대화의 AI 가 일하는 작업을 따라간다(rawdev 2026-11-29). 작업이 바뀌면 지금 듣던 것을 멈추고 그 작업을 다시 듣는다. 프로세스는 그대로다.
     // 사람이 --document 로 작업을 정해 켰으면 그 작업만 지켜본다. 사람의 화면은 지켜볼 작업이 없을 때 처음 고르는 데만 쓴다(rawdev 2026-12-09).
@@ -100,15 +124,19 @@ export async function runCodexWatch(o: CodexWatchOptions) {
     let following: boolean | null = o.document ? false : null;
     let followChanged: () => void = () => undefined;
     /** 코어가 마지막으로 알려 준 작업. 지켜보던 작업을 읽지 못하게 되었을 때 다시 고르는 데 쓴다. */
-    type Focus = { document: string; from: 'ai' | 'screen' };
+    type Focus = { document: string; from: WorkFrom };
     let latest = null as Focus | null;
-    const watchWork = (document: string, from: 'ai' | 'screen') => {
+    const watchWork = (document: string, from: WorkFrom) => {
       o.log(
-        from === 'screen'
+        from === 'turn'
+          ? `It is the turn of this conversation in the AI discussion in work ${document}. Watching that work.`
+          : from === 'screen'
           ? `The AI of this conversation has not called a work tool yet, and the person opened work ${document} on the screen last. Watching that work.`
           : `The AI of this conversation is working in work ${document}. Watching that work.`,
       );
-      // 앞 작업에 보낸 알림의 처리는 더 기다리지 않는다. 처리하지 않은 선택은 그 작업으로 돌아오면 다시 보낸다
+      // 앞 작업에 보낸 알림의 처리는 더 기다리지 않는다. 처리하지 않은 선택은 그 작업으로 돌아오면 다시 보낸다. 차례 때문에 잠깐 옮기는 것이면 AI 가
+      // 그 작업을 떠난 것이 아니므로 다시 보내지 않는다
+      if (from === 'turn') hold(binding.pending);
       binding.document = document;
       delete binding.pending;
       save.run(JSON.stringify(binding), o.thread);
@@ -131,7 +159,7 @@ export async function runCodexWatch(o: CodexWatchOptions) {
       for (;;) {
         round = new AbortController();
         const signal = AbortSignal.any([stopAll.signal, round.signal]);
-        const result = await observeWatch({ ...o, signal, document: binding.document }, binding.pending?.key, o.thread);
+        const result = await observeWatch({ ...o, signal, document: binding.document }, binding.pending?.key, o.thread, binding.held);
         if (o.signal?.aborted) return result;
         if (round.signal.aborted) continue;
         // 지켜보던 작업을 읽지 못한다(저장소를 목록에서 뺐거나 열지 못한다). 그 작업을 놓고, 코어가 마지막으로 알려 준 다른 작업이 있으면 그것을,
@@ -165,37 +193,44 @@ export async function runCodexWatch(o: CodexWatchOptions) {
         }
         if (result.code !== 0) return result;
         binding.document = result.document;
-        if (binding.pending) {
+        // 처리되지 않은 알림이 있어도 차례가 왔으면(result.wake) 아래에서 차례를 보낸다
+        if (binding.pending && !result.wake) {
           const previous = binding.pending;
           if (previous.kind === 'start' && previous.document) binding.document = previous.document;
+          hold(previous);
           delete binding.pending;
           save.run(JSON.stringify(binding), o.thread);
           o.status?.('ready', previous.kind === 'cursor'
             ? 'The previous cursor approval is no longer pending in AIC. Waiting for the next notification.'
+            : previous.kind === 'turn'
+            ? 'The previous discussion turn is no longer pending in AIC. Waiting for the next notification.'
             : 'The previous notification was handled in AIC. Waiting for the next notification.');
           continue;
         }
 
         const wake = result.wake!;
+        const previous = binding.pending;
         let marked = false;
         let waitingForTurn = false;
         const delivery: CodexWakeDelivery = {
           signal,
           // Put the wake on disk just before queueing. Waiting for a turn is not a send attempt.
           markPending: () => {
+            hold(previous);
             binding.pending = wake;
             save.run(JSON.stringify(binding), o.thread);
             marked = true;
           },
         };
-        if (wake.kind === 'cursor') {
-          const { document, key } = wake;
-          delivery.cursor = {
-            isCurrent: () => cursorIsCurrent(o, document, key, signal),
+        if (wake.kind === 'cursor' || wake.kind === 'turn') {
+          const what = IDLE_WHAT[wake.kind];
+          delivery.whenIdle = {
+            what,
+            isCurrent: () => wakeIsCurrent(o, wake, signal),
             waiting: () => {
               if (waitingForTurn) return;
               waitingForTurn = true;
-              const note = `Waiting for the current Codex turn before sending cursor approval ${wake.id}.`;
+              const note = `Waiting for the current Codex turn before sending ${what} ${wake.id}.`;
               o.log(note);
               o.status?.('waiting', note);
             },
@@ -208,13 +243,15 @@ export async function runCodexWatch(o: CodexWatchOptions) {
           if (!marked && signal.aborted) continue;
           // Preserve ambiguous send attempts across restart and clear ones that never reached Codex.
           if (binding.pending === wake && (error as { notSent?: unknown }).notSent === true) {
-            delete binding.pending;
+            // 보내지 못했으므로 앞에서 처리를 기다리던 알림으로 되돌린다
+            if (previous) binding.pending = previous;
+            else delete binding.pending;
             save.run(JSON.stringify(binding), o.thread);
           }
           throw error;
         }
         if (!marked) {
-          if (waitingForTurn && !signal.aborted) o.status?.('ready', 'The cursor approval is no longer pending in AIC. No notification was sent.');
+          if (waitingForTurn && !signal.aborted) o.status?.('ready', `The ${wake.kind === 'turn' ? IDLE_WHAT.turn : IDLE_WHAT.cursor} is no longer pending in AIC. No notification was sent.`);
           continue;
         }
         if (warning) {
@@ -237,16 +274,20 @@ export async function runCodexWatch(o: CodexWatchOptions) {
   }
 }
 
+/** 지켜볼 작업을 정한 까닭. AI 가 도구를 부른 작업, 사람이 화면에서 연 작업, 토론의 차례가 온 작업. */
+type WorkFrom = 'ai' | 'screen' | 'turn';
+
 /**
  * 이 Codex 대화의 AI 가 지금 일하는 작업을 코어에서 읽고(/api/watch-focus), 작업에 매이지 않는 알림 연결의 focus 알림마다 다시 읽는다.
  * AI 가 아직 작업 도구를 부르지 않았으면 코어는 사람이 화면에서 마지막으로 연 작업을 준다(from: screen, rawdev 2026-12-07). AI 의 작업이 생기면
  * 그것이 먼저이고, 그 뒤로는 화면에서 다른 작업을 열어도 바뀌지 않는다. 작업이나 from 이 바뀌면 change 를 부른다. 화면에서 고른 작업과 같은
  * 작업의 도구를 AI 가 불러도(from 만 바뀌어도) 알린다. 화면의 것은 옮기지 않고 AI 의 것은 옮기므로 부르는 쪽이 둘을 가린다(rawdev 2026-12-09).
+ * 이 대화가 아직 받지 않은 토론의 차례가 있으면 코어는 그 작업을 먼저 준다(from: turn, turn-taking.md 5절 4번).
  * 옛 코어라 그 주소가 없으면 known(false) 를 부르고 그만둔다. 연결이 끊기면 다시 잇는다.
  */
 async function followFocus(
   o: { url: string; key: string; thread: string; signal: AbortSignal },
-  on: { change: (document: string, from: 'ai' | 'screen') => void; known: (yes: boolean) => void },
+  on: { change: (document: string, from: WorkFrom) => void; known: (yes: boolean) => void },
 ): Promise<void> {
   const base = o.url.replace(/\/+$/, '');
   const headers = { authorization: `Bearer ${o.key}` };
@@ -258,7 +299,7 @@ async function followFocus(
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const r = (await res.json()) as { document?: string | null; from?: string | null };
     const document = r.document ?? null;
-    const from = r.from === 'screen' ? 'screen' : 'ai';
+    const from = r.from === 'screen' || r.from === 'turn' ? r.from : 'ai';
     if (document && `${from} ${document}` !== last) {
       last = `${from} ${document}`;
       on.change(document, from);
@@ -383,7 +424,10 @@ export async function askCoreForCodexWatch(o: AskCodexWatch): Promise<{ code: 0 
   };
 }
 
-export function codexWakeMessage(wake: WatchWake): string {
+/** thread 는 받는 Codex 대화의 번호다. 차례의 글이 start_work 에 넘기라고 적는다. */
+export function codexWakeMessage(wake: WatchWake, thread?: string): string {
+  // 차례의 글은 aic watch 와 같은 것이다(turn-taking.md 5절 6번)
+  if (wake.kind === 'turn') return turnWakeText(wake.document, wake.turn, { codexThread: thread });
   const id = JSON.stringify(wake.id);
   const document = JSON.stringify(wake.document);
   const intro = 'The AIC screen sent a notification to this conversation. Read the current state with the AIC MCP tools and handle the event only if it is still valid. You do not need a separate watch command. If the AIC MCP tools are not in your tool list, reuse an aic bridge session you already opened for this work or open one, and keep it open while you wait for cursor approval. When finished, release any cursor you hold with done: true, then close the bridge cleanly.';
@@ -628,25 +672,25 @@ export const QUEUED_OPEN_LINE = 'Queued in Codex. Codex said it could not resume
 
 export async function queueCodexWake(o: CodexConnection, wake: WatchWake, log?: (message: string) => void, delivery?: CodexWakeDelivery) {
   // 확인 중 실패하면 queue를 부르기 전이라 확실히 미전송이다. queue 호출 후의 불확실한 실패와 구분한다.
-  const cursor = delivery?.cursor;
+  const whenIdle = delivery?.whenIdle;
   const signal = delivery?.signal ?? o.signal;
   const probe = { ...o, signal };
-  if (cursor) {
-    // A busy thread can handle this approval in its current turn. Do not put it on the Codex queue yet.
+  if (whenIdle) {
+    // A busy thread can handle this in its current turn. Do not put it on the Codex queue yet.
     for (;;) {
-      if (!await cursor.isCurrent()) return;
+      if (!await whenIdle.isCurrent()) return;
       const { threadStatus } = await inspectCodexConnection(probe, true);
       if (threadStatus === 'idle' || threadStatus === 'notLoaded') {
-        if (!await cursor.isCurrent()) return;
+        if (!await whenIdle.isCurrent()) return;
         break;
       }
-      if (threadStatus !== 'active') throw new CodexNotSentError('Could not confirm that the Codex conversation is idle. No cursor approval notification was sent.');
-      cursor.waiting();
+      if (threadStatus !== 'active') throw new CodexNotSentError(`Could not confirm that the Codex conversation is idle. No ${whenIdle.what} notification was sent.`);
+      whenIdle.waiting();
       await delay(1000, undefined, { signal });
     }
   } else await checkCodexConnection(probe);
   if (signal.aborted) return;
-  const args = [...o.codex.args, 'queue', '--thread', o.thread, '--message', codexWakeMessage(wake), '--resume'];
+  const args = [...o.codex.args, 'queue', '--thread', o.thread, '--message', codexWakeMessage(wake, o.thread), '--resume'];
   if (o.remote) args.push('--remote', o.remote);
   if (o.tokenEnv) args.push('--remote-auth-token-env', o.tokenEnv);
   let stderr: string;

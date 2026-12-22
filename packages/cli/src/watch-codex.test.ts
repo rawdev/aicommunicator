@@ -4,7 +4,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
+import http from 'node:http';
 import path from 'node:path';
+import type { WaitingTurn } from '@aic/protocol';
+import { turnWakeText } from '../../core/src/turns/text.ts';
 import { checkCodexConnection, inspectCodexConnection, CodexNotSentError, codexWakeMessage, queueCodexWake, QUEUED_OPEN_LINE, resolveCodex } from './watch-codex.ts';
 import { WebSocketServer } from 'ws';
 import Database from 'better-sqlite3';
@@ -429,5 +432,225 @@ test('설치된 CLI의 명시한 서버 전송: 큐 수신 뒤 재개 실패 경
   } finally {
     for (const ws of server.clients) ws.terminate();
     await new Promise<void>((r) => server.close(() => r()));
+  }
+});
+
+// ---- 토론의 차례(turn-taking.md 5절 4번) ----
+
+const turnOf = (o: Partial<WaitingTurn> = {}): WaitingTurn => ({ exchange: 'turn-1', give: 1, wake: 1, round: 1, rounds: 3, role: 'member', name: '검토', posts: [{ instance: 'p1', records: ['r7'] }], ...o });
+const selectionOf = (id: string) => ({ id, kind: 'concept', where: 'p1', name: '민아', said: null, at: `at-${id}` });
+const until = async (what: string, ok: () => boolean) => {
+  for (let i = 0; i < 500; i += 1) {
+    if (ok()) return;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  assert.fail(what);
+};
+interface FakeWork { turn?: WaitingTurn | null; selection?: unknown; cursor?: unknown; start?: unknown }
+
+/** watcher 가 읽는 것만 있는 가짜 코어. 진짜 코어처럼, 받지 않은 차례가 있는 작업이 watch-focus 에 먼저 나오고 그동안 커서와 시작은 싣지 않는다. */
+async function turnCore(focus: string, works: Record<string, FakeWork>) {
+  const streams = new Map<string, Set<http.ServerResponse>>();
+  const core = { focus, works, url: '' };
+  const srv = http.createServer((req, res) => {
+    const p = new URL(req.url!, 'http://local').pathname;
+    const send = (body: unknown) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
+    if (p.endsWith('/events')) {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write(': connected\n\n');
+      const set = streams.get(p) ?? new Set();
+      streams.set(p, set);
+      set.add(res);
+      req.on('close', () => set.delete(res));
+      return;
+    }
+    if (p === '/api/watch-focus') {
+      const turn = Object.keys(core.works).find((d) => core.works[d].turn);
+      return send({ ok: true, document: turn ?? core.focus, from: turn ? 'turn' : 'ai' });
+    }
+    const work = core.works[/^\/api\/documents\/([^/]+)\/watch-waiting$/.exec(p)?.[1] ?? ''];
+    if (!work) return send({ ok: false, summary: 'unknown' });
+    send({ ok: true, latest: 'h1', pending: [], more: 0, proposal: null, selection: work.selection ?? null, turn: work.turn ?? null, cursor: work.turn ? null : (work.cursor ?? null), start: work.turn ? null : (work.start ?? null) });
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  core.url = `http://127.0.0.1:${(srv.address() as { port: number }).port}`;
+  const write = (p: string, line: string) => { for (const s of streams.get(p) ?? []) s.write(line); };
+  return Object.assign(core, {
+    notify: (doc: string, kind: string) => write(`/api/documents/${doc}/events`, `event: ${kind}\ndata: x\n\n`),
+    refocus: () => write('/api/events', `event: focus\ndata: ${THREAD}\n\n`),
+    close: async () => { srv.closeAllConnections(); await new Promise<void>((r) => srv.close(() => r())); },
+  });
+}
+type Core = Awaited<ReturnType<typeof turnCore>>;
+/** 차례를 바꾸고 진짜 코어처럼 작업과 watcher 에 알린다. */
+const give = (core: Core, doc: string, turn: WaitingTurn | null) => {
+  core.works[doc].turn = turn;
+  core.notify(doc, 'turn');
+  core.refocus();
+};
+function watcher(core: Core, data: string, o: Partial<Parameters<typeof runCodexWatch>[0]> = {}) {
+  const w = { stop: new AbortController(), sent: [] as WatchWake[], notes: [] as string[], logs: [] as string[], done: null as unknown as Promise<unknown> };
+  w.done = runCodexWatch({
+    url: core.url, key: 'k', data, thread: THREAD, signal: w.stop.signal,
+    log: (l) => { w.logs.push(l); },
+    status: (_s, note) => { w.notes.push(note); },
+    send: async (wake, delivery) => { delivery.markPending(); w.sent.push(wake); },
+    ...o,
+  });
+  return w;
+}
+const brief = (w: { sent: WatchWake[] }) => w.sent.map((x) => (x.kind === 'turn' ? `turn ${x.turn.give}/${x.turn.wake} ${x.document}` : `${x.kind} ${x.id} ${x.document}`));
+const settle = () => new Promise((r) => setTimeout(r, 2800)); // 처리됐는지 다시 읽는 주기(2.5초)보다 길다
+
+test('차례는 대화가 쉴 때까지 기다렸다가 아직 유효할 때만 한 번 넣는다. 다시 켜도 같은 차례는 넣지 않고, 다시 깨우기와 다음 맡기기는 넣는다', { timeout: 60_000 }, async () => {
+  const data = tmp();
+  const core = await turnCore('A', { A: {} });
+  const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  await new Promise<void>((r) => server.once('listening', () => r()));
+  let status = 'active';
+  server.on('connection', (socket) => socket.on('message', (bytes) => {
+    const m = JSON.parse(bytes.toString());
+    if (m.id !== undefined) socket.send(JSON.stringify({ id: m.id, result: m.method === 'thread/read' ? { thread: { id: THREAD, status: { type: status } } } : {} }));
+  }));
+  const file = path.join(data, 'queued.jsonl');
+  const script = `require('node:fs').appendFileSync(${JSON.stringify(file)}, JSON.stringify(process.argv.slice(1)) + '\\n');`;
+  const queued = (): string[][] => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+  const remote = `ws://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const stop = new AbortController();
+  const send: Parameters<typeof runCodexWatch>[0]['send'] = (wake, delivery) =>
+    queueCodexWake({ codex: { command: process.execPath, args: ['-e', script, '--'], from: 'test Codex CLI' }, thread: THREAD, remote, signal: stop.signal }, wake, undefined, delivery);
+  let w = watcher(core, data, { send });
+  try {
+    await until('작업을 지켜봄', () => w.logs.some((l) => l.includes('Watching that work.')));
+    // 일하는 중에 온 차례를 그 턴에서 처리하면 넣지 않는다
+    give(core, 'A', turnOf());
+    await until('쉬기를 기다림', () => w.notes.some((n) => n.includes('current Codex turn before sending discussion turn turn-1')));
+    assert.deepEqual(queued(), []);
+    core.works.A.turn = null;
+    status = 'idle';
+    await until('처리된 차례를 버림', () => w.notes.some((n) => n.includes('discussion turn is no longer pending in AIC. No notification was sent.')));
+    assert.deepEqual(queued(), []);
+
+    give(core, 'A', turnOf({ give: 2 }));
+    await until('쉬는 대화에 넣음', () => queued().length === 1);
+    const message = queued()[0][4];
+    assert.equal(message, turnWakeText('A', turnOf({ give: 2 }), { codexThread: THREAD }));
+    assert.ok(message.indexOf('start_work') > 0 && message.indexOf('start_work') < message.indexOf('read_changes for work A'), message);
+    assert.ok(message.includes(THREAD));
+
+    // 다시 켜도 같은 차례는 다시 넣지 않는다. 다시 깨우기(wake 2)는 넣는다
+    w.stop.abort();
+    await w.done;
+    w = watcher(core, data, { send });
+    await until('앞의 차례를 기다림', () => w.notes.some((n) => n.includes('may already be queued (turn turn-1)')));
+    await settle();
+    assert.equal(queued().length, 1);
+    give(core, 'A', turnOf({ give: 2, wake: 2 }));
+    await until('두 번째 깨우기', () => queued().length === 2);
+    give(core, 'A', turnOf({ give: 3 }));
+    await until('다음 맡기기', () => queued().length === 3);
+    assert.ok(queued()[1][4].includes('This is a reminder.'));
+  } finally {
+    w.stop.abort();
+    stop.abort();
+    await w.done.catch(() => undefined);
+    for (const s of server.clients) s.terminate();
+    await new Promise<void>((r) => server.close(() => r()));
+    await core.close();
+  }
+});
+
+test('읽지 않은 선택을 기다리는 동안에도 다른 작업의 차례를 먼저 보내고, 돌아온 뒤 그 선택을 두 번 보내지 않으며 다음 선택은 보낸다', { timeout: 60_000 }, async () => {
+  const core = await turnCore('B', { A: {}, B: { selection: selectionOf('s1') } });
+  const data = tmp();
+  let w = watcher(core, data);
+  try {
+    await until('B 의 선택', () => w.sent.length === 1);
+    give(core, 'A', turnOf());
+    await until('A 의 차례', () => w.sent.length === 2);
+    assert.ok(w.logs.some((l) => l.startsWith('It is the turn of this conversation in the AI discussion in work A.')), w.logs.join('\n'));
+    // 그 대화가 A 의 도구를 불러 차례를 받고, 다시 B 에서 일한다
+    give(core, 'A', null);
+    await settle();
+    assert.deepEqual(brief(w), ['selection s1 B', 'turn 1/1 A'], '넣은 선택을 다시 보내지 않는다');
+    w.stop.abort();
+    await w.done;
+    w = watcher(core, data);
+    await settle();
+    assert.deepEqual(brief(w), [], '다시 켜도 다시 보내지 않는다');
+    core.works.B.selection = selectionOf('s2');
+    core.notify('B', 'selection');
+    await until('다음 선택', () => w.sent.length === 1);
+    assert.deepEqual(brief(w), ['selection s2 B']);
+  } finally {
+    w.stop.abort();
+    await w.done;
+    await core.close();
+  }
+});
+
+test('같은 작업의 차례도 읽지 않은 알림보다 먼저다. 토론 동안 코어가 감춘 선택과 커서가 다시 보여도 두 번 보내지 않고, 보내지 않은 것은 잃지 않는다', { timeout: 60_000 }, async () => {
+  const core = await turnCore('A', { A: { selection: selectionOf('s1') } });
+  const w = watcher(core, tmp());
+  try {
+    await until('선택', () => w.sent.length === 1);
+    // 토론에 들어가 선택이 감춰졌다. watcher 는 처리된 것으로 본다
+    core.works.A.selection = null;
+    await until('처리된 것으로 봄', () => w.notes.some((n) => n.includes('was handled in AIC')));
+    core.works.A.cursor = { request: 'c1', name: '민아', at: 'x' };
+    give(core, 'A', turnOf());
+    await until('차례', () => w.sent.length === 2);
+    await settle();
+    assert.deepEqual(brief(w), ['selection s1 A', 'turn 1/1 A'], '차례가 있는 동안 커서는 코어가 싣지 않는다');
+    // 차례를 받았다. 그동안 미룬 커서는 온다
+    give(core, 'A', null);
+    await until('미룬 커서', () => w.sent.length === 3);
+    // 토론이 끝나 감췄던 선택이 다시 보인다. 처리될 때까지 기다리고, 읽은 뒤의 새 선택은 보낸다
+    core.works.A.cursor = null;
+    core.works.A.selection = selectionOf('s1');
+    core.notify('A', 'turn');
+    await settle();
+    assert.deepEqual(brief(w), ['selection s1 A', 'turn 1/1 A', 'cursor c1 A']);
+    core.works.A.selection = selectionOf('s2');
+    core.notify('A', 'selection');
+    await until('새 선택', () => w.sent.length === 4);
+    assert.equal(w.sent[3].id, 's2');
+  } finally {
+    w.stop.abort();
+    await w.done;
+    await core.close();
+  }
+});
+
+test('Codex 에 닿지 못해 보내지 못한 차례는 앞의 알림을 지우지 않고, 다시 켜면 차례만 다시 보낸다', { timeout: 60_000 }, async () => {
+  const core = await turnCore('A', { A: { selection: selectionOf('s1') } });
+  const data = tmp();
+  const first = watcher(core, data, {
+    send: async (wake, delivery) => {
+      delivery.markPending();
+      if (wake.kind === 'turn') throw new CodexNotSentError('Codex 를 실행하지 못했다');
+      first.sent.push(wake);
+    },
+  });
+  try {
+    await until('선택', () => first.sent.length === 1);
+    let failed: Error | null = null;
+    first.done.catch((e: Error) => { failed = e; });
+    give(core, 'A', turnOf());
+    await until('보내지 못해 끝남', () => /실행하지 못했다/.test(failed?.message ?? ''));
+    const db = new Database(path.join(data, 'codex-watch.sqlite'), { readonly: true });
+    const state = JSON.parse((db.prepare('SELECT state FROM binding WHERE thread = ?').get(THREAD) as { state: string }).state);
+    db.close();
+    assert.equal(state.pending?.id, 's1');
+    const again = watcher(core, data);
+    await until('차례를 다시 보냄', () => again.sent.length === 1);
+    give(core, 'A', null);
+    await settle();
+    assert.deepEqual(brief(again), ['turn 1/1 A']);
+    again.stop.abort();
+    await again.done;
+  } finally {
+    first.stop.abort();
+    await core.close();
   }
 });
