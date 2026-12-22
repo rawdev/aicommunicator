@@ -1,0 +1,540 @@
+// 여러 AI 대화가 번갈아 쓰기(turn-taking.md)를 실제 코어와 MCP 연결과 HTTP 로 지난다. 대화를 가리는 번호, 사람만 누르는 시작, 함께 답하기, 커서 돌려주기,
+// 깨우는 글의 재료(/waiting), Codex 의 watcher 켜기, 다시 켜기를 본다. 차례와 시간의 규칙은 packages/core/src/turns/turns.test.ts 가 가짜 시계로 본다.
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import type { CallContext } from '@aic/plugin-sdk';
+import type { AiConnection } from '../../packages/core/src/host/start-guide.ts';
+import { newAiConnection } from '../../packages/core/src/host/start-guide.ts';
+import { PluginRunner } from '../../packages/core/src/runner/runner.ts';
+import { startCore, type RunningCore } from '../../packages/core/src/start.ts';
+import { choose } from './start-helper.ts';
+
+process.env.AIC_NO_BROWSER = '1';
+const packages = path.resolve(import.meta.dirname, '../../packages');
+const WATCH = 'aic-test watch --port 1';
+const uuid = (n: number) => `00000000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`;
+const CONTROL = uuid(1);
+const TEXT = '다른 AI 가 쓴 글';
+const TOPIC = '모바일 앱을 만들 것인가';
+
+interface Ai {
+  client: Client;
+  call: (tool: string, args: Record<string, unknown>, meta?: Record<string, unknown>) => Promise<any>;
+}
+
+/** 시험의 코어 하나. 데이터 폴더를 지니고 다시 켤 수 있다. 여는 것은 모두 시험이 끝날 때 닫는다. */
+async function stage(t: TestContext) {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-turns-'));
+  const opened: string[] = [];
+  const watched: string[] = [];
+  let connection: AiConnection;
+  let core: RunningCore;
+  const clients = new Set<Client>();
+  const watches = new Set<AbortController>();
+  const boot = async () => {
+    connection = newAiConnection();
+    core = await startCore({
+      port: 0,
+      data,
+      language: 'ko',
+      pluginDirs: [packages],
+      watchCommand: WATCH,
+      aiConnection: connection,
+      openScreen: (url) => (opened.push(url), true),
+      codexWatch: (thread) => {
+        const already = connection.codexWatches?.some((w) => w.thread === thread) ?? false;
+        watched.push(thread);
+        if (!already) connection.codexWatches = [...(connection.codexWatches ?? []), { thread, status: 'ready', note: '' }];
+        return { started: !already, already, ready: true };
+      },
+      log: () => {},
+      error: () => {},
+    });
+  };
+  const down = async () => {
+    for (const w of watches) w.abort();
+    watches.clear();
+    for (const c of clients) await c.close().catch(() => undefined);
+    clients.clear();
+    await core.close();
+  };
+  await boot();
+  t.after(async () => {
+    await down();
+    fs.rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  });
+  const http = async (p: string, body?: unknown, key = core.keys.human) => {
+    const res = await fetch(core.url + p, { method: body === undefined ? 'GET' : 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    return { status: res.status, ...((await res.json()) as any) };
+  };
+  const ai = async (name: string, headers: Record<string, string> = {}, key = core.keys.ai): Promise<Ai> => {
+    const client = new Client({ name, version: '1' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${core.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${key}`, ...headers } } }));
+    clients.add(client);
+    return {
+      client,
+      call: async (tool, args, meta) => {
+        const r = (await client.callTool({ name: tool, arguments: args, ...(meta ? { _meta: meta } : {}) })) as { content: Array<{ text?: string }> };
+        const text = r.content.map((c) => c.text ?? '').join('\n');
+        return text.startsWith('{') ? JSON.parse(text) : { text };
+      },
+    };
+  };
+  const claude = (n: number) => ai('claude-code', { 'x-aic-chat': uuid(n) });
+  const work = async (who: Ai, title = '토론') => (await choose(core.url, core.keys.human, await who.call('create_document', { title, plugin: 'aic.process-log' }))).documentId;
+  /** 그 대화의 aic watch 처럼 알림을 듣는다. 온 알림의 종류를 모은다. */
+  const watch = async (doc: string, query: string, key = core.keys.ai) => {
+    const stop = new AbortController();
+    watches.add(stop);
+    const heard: string[] = [];
+    const res = await fetch(`${core.url}/api/documents/${doc}/events${query}`, { headers: { authorization: `Bearer ${key}` }, signal: stop.signal });
+    const reader = res.body!.getReader();
+    void (async () => {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) return;
+        for (const m of Buffer.from(value).toString().matchAll(/^event: (\S+)/gm)) heard.push(m[1]);
+      }
+    })().catch(() => undefined);
+    return { heard, stop: () => stop.abort() };
+  };
+  const waiting = (doc: string, query: string) => http(`/api/documents/${doc}/waiting${query}`, undefined, core.keys.ai);
+  const latest = async (doc: string) => (await http(`/api/documents/${doc}/instances`)).latest as string;
+  const holder = async (doc: string) => (await http(`/api/documents/${doc}/instances`)).cursor?.holder ?? null;
+  const turns = async (doc: string) => (await http(`/api/documents/${doc}/turns`)).turns;
+  const act = async (doc: string, action: string, more: Record<string, unknown> = {}) => {
+    const v = await turns(doc);
+    return http(`/api/documents/${doc}/turns`, { action, id: v.id, seen: v.seen, ...more });
+  };
+  return { boot, down, http, ai, claude, work, watch, waiting, latest, holder, turns, act, opened, watched, get core() { return core; }, get connection() { return connection; } };
+}
+type Stage = Awaited<ReturnType<typeof stage>>;
+
+let seq = 0;
+const text = (title = '글') => [{ op: 'log.add', input: { title, decided: TEXT } }];
+/** turn 요청 하나. base 를 빼면 지금의 끝이다. */
+async function send(s: Stage, who: Ai, doc: string, turn: unknown, o: { steps?: unknown[]; base?: string; id?: string; meta?: Record<string, unknown> } = {}) {
+  return who.call('apply_operation', { document: doc, request_id: o.id ?? `t-${(seq += 1)}`, base_revision: o.base ?? (await s.latest(doc)), steps: o.steps ?? text(), ...(turn ? { turn } : {}) }, o.meta);
+}
+const asOf = (line: string) => /as:"([^"]+)"/.exec(line)![1];
+const eventually = async (what: string, ok: () => Promise<boolean> | boolean) => {
+  for (let i = 0; i < 100; i += 1) {
+    if (await ok()) return;
+    await new Promise((r) => setTimeout(r, 30));
+  }
+  assert.fail(what);
+};
+
+/** Claude Code 진행 대화와 참가자들이 모두 들어와 시작한 토론. */
+async function running(s: Stage, names = ['검토', '설계'], rounds = 3) {
+  const control = await s.claude(1);
+  const doc = await s.work(control);
+  await s.watch(doc, `?chat=${CONTROL}`);
+  assert.equal((await send(s, control, doc, { do: 'ask', topic: TOPIC, members: names, rounds })).turn?.state, 'waiting');
+  const members: Ai[] = [];
+  for (const [i, m] of ((await s.turns(doc)).members as any[]).entries()) {
+    const who = await s.claude(i + 2);
+    members.push(who);
+    const joined = await send(s, who, doc, { do: 'join', as: asOf(m.pasteLine) }, { steps: [] });
+    assert.equal(joined.ok, true, JSON.stringify(joined));
+    await s.watch(doc, `?chat=${uuid(i + 2)}`);
+  }
+  await eventually('시작할 수 있다', async () => (await s.turns(doc)).startable);
+  const started = await s.act(doc, 'start');
+  assert.equal(started.turns?.state, 'running', JSON.stringify(started));
+  return { control, members, doc };
+}
+
+test('대화의 번호: 이 컴퓨터의 Claude Code 연결에만 그 대화의 aic watch 명령(--chat)을 준다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const command = async (who: Ai, client = 'claude-code') => (await who.call('start_work', { client })).wake.command;
+  const [a, b] = [await s.claude(1), await s.claude(2)];
+  assert.equal(await command(a), `${WATCH} --chat ${uuid(1)}`);
+  assert.equal(await command(b), `${WATCH} --chat ${uuid(2)}`);
+  assert.ok(a.client.getInstructions()!.includes(`${WATCH} --chat ${uuid(1)}`), '안내문의 명령도 같다');
+  assert.equal(await command(await s.ai('claude-code')), WATCH, '번호가 없는 옛 bridge');
+  assert.equal(await command(await s.ai('claude-code', { 'x-aic-chat': 'abc' })), WATCH, '번호의 모양이 아니다');
+  assert.equal(await command(await s.ai('codex-mcp-client', { 'x-aic-chat': uuid(3) })), WATCH, 'Codex 는 자기 대화 번호를 쓴다');
+  assert.equal(await command(await s.ai('claude-desktop', { 'x-aic-chat': uuid(3) })), WATCH, '깨울 수 없는 대화창은 start_work 에 다른 이름을 적어도 그대로다');
+});
+
+test('실제 bridge: 프로세스마다 다른 번호를 싣고, Codex 가 도구 호출의 _meta 에 실은 대화 번호를 그대로 옮긴다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const bridge = async (name: string) => {
+    const client = new Client({ name, version: '1' });
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'CODEX_THREAD_ID')) as Record<string, string>;
+    await client.connect(new StdioClientTransport({
+      command: process.execPath,
+      args: ['--import', import.meta.resolve('tsx'), fileURLToPath(new URL('../../packages/stdio-bridge/src/index.ts', import.meta.url))],
+      env: { ...env, AIC_URL: `${s.core.url}/mcp`, AIC_KEY: s.core.keys.ai },
+      stderr: 'pipe',
+    }));
+    t.after(() => client.close().catch(() => undefined));
+    return async (tool: string, args: Record<string, unknown>, meta?: Record<string, unknown>) =>
+      JSON.parse(((await client.callTool({ name: tool, arguments: args, ...(meta ? { _meta: meta } : {}) })) as { content: Array<{ text: string }> }).content[0].text);
+  };
+  const ids: string[] = [];
+  for (const call of [await bridge('claude-code'), await bridge('claude-code')]) {
+    const command = (await call('start_work', { client: 'claude-code' })).wake.command as string;
+    ids.push(/^aic-test watch --port 1 --chat ([\da-f-]{36})$/.exec(command)![1]);
+  }
+  assert.notEqual(ids[0], ids[1]);
+  const doc = await s.work(await s.claude(1));
+  const codex = await bridge('codex-mcp-client');
+  const join = (meta?: Record<string, unknown>) => codex('apply_operation', { document: doc, request_id: 'b-1', base_revision: 'h1', steps: [], turn: { do: 'join', as: '검토-abc234' } }, meta);
+  assert.equal((await join()).reason, 'turn_unknown_chat');
+  assert.equal((await join({ threadId: uuid(41) })).reason, 'turn_not_started', '번호를 알았으므로 토론이 없다는 까닭으로 거절된다');
+});
+
+test('watch 꺼짐 알림: 번호가 있는 대화는 그 대화의 watch 만 본다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const a = await s.claude(1);
+  const doc = await s.work(a);
+  const mine = await s.watch(doc, `?chat=${uuid(1)}`);
+  assert.equal((await send(s, a, doc, null)).watch_off, undefined);
+  // 같은 AI 키의 다른 대화가 이 작업을 지켜봐도 이 대화는 깨어나지 않는다
+  const b = await s.claude(2);
+  assert.match((await send(s, b, doc, null)).watch_off, new RegExp(`--chat ${uuid(2)} --document ${doc}`));
+  mine.stop();
+  await s.watch(doc, `?chat=${uuid(2)}`);
+  await eventually('닫힌 뒤에는 이 대화에 알린다', async () => /watch is off/.test((await send(s, a, doc, null)).watch_off ?? ''));
+});
+
+test('처음부터 끝까지: 사람만 읽고 시작하고, 참가자들이 같은 기준으로 함께 답하고, 합의로 끝난다', { timeout: 120_000 }, async (t) => {
+  const s = await stage(t);
+  const seen: CallContext[] = [];
+  const real = PluginRunner.prototype.call;
+  PluginRunner.prototype.call = function (this: PluginRunner, ...args: Parameters<typeof real>) {
+    if (args[1] === 'plan') seen.push((args[2] as unknown[]).at(-1) as CallContext);
+    return real.apply(this, args);
+  } as typeof real;
+  t.after(() => { PluginRunner.prototype.call = real; });
+
+  const control = await s.claude(1);
+  const doc = await s.work(control);
+  await s.watch(doc, `?chat=${CONTROL}`);
+  assert.equal(await s.turns(doc), null);
+  const screen = await s.watch(doc, '', s.core.keys.human);
+  const names = ['검토', '설계', '반대', '비용'];
+  const asked = await send(s, control, doc, { do: 'ask', topic: TOPIC, members: names, rounds: 3 });
+  assert.equal(asked.turn.state, 'waiting');
+  assert.deepEqual(asked.turn.left, { 검토: 3, 설계: 3, 반대: 3, 비용: 3 });
+  await eventually('화면이 알림을 받는다', () => screen.heard.includes('turn'));
+  let v = await s.turns(doc);
+  assert.equal(v.topic, TOPIC);
+  assert.equal(v.startable, false);
+  // 붙여 넣는 줄과 코드는 사람만 본다. AI 의 답에는 없다
+  const codes = v.members.map((m: any) => asOf(m.pasteLine).split('-').at(-1));
+  for (const code of codes) assert.ok(!JSON.stringify(asked).includes(code));
+  for (const body of [undefined, ...['start', 'decline', 'stop', 'drop'].map((action) => ({ action, id: v.id, seen: v.seen, member: '검토' }))]) {
+    const r = await s.http(`/api/documents/${doc}/turns`, body, s.core.keys.ai);
+    assert.equal(r.reason, 'person_only', JSON.stringify(body));
+  }
+  assert.equal((await s.act(doc, 'start')).reason, 'turn_not_ready');
+
+  const members: Ai[] = [];
+  for (const [i, m] of v.members.entries()) {
+    const who = await s.claude(i + 2);
+    members.push(who);
+    assert.equal((await send(s, who, doc, { do: 'join', as: `${m.name}-wrong1` }, { steps: [] })).reason, 'turn_name');
+    const joined = await send(s, who, doc, { do: 'join', as: asOf(m.pasteLine) }, { steps: [] });
+    assert.ok(joined.turn.note.includes(`${WATCH} --chat ${uuid(i + 2)} --document ${doc}`), joined.turn.note);
+  }
+  v = await s.turns(doc);
+  assert.deepEqual(v.members.map((m: any) => [m.joined, m.wakeable, m.note]), names.map(() => [true, false, 'watch_missing']));
+  assert.equal((await s.act(doc, 'start')).reason, 'turn_not_ready', '지켜보기가 없다');
+  for (let i = 0; i < 4; i += 1) await s.watch(doc, `?chat=${uuid(i + 2)}`);
+  await eventually('모두 깨울 수 있다', async () => (await s.turns(doc)).startable);
+  assert.equal((await s.http(`/api/documents/${doc}/turns`, { action: 'start', id: v.id, seen: 'old' })).reason, 'turn_changed');
+  for (const rounds of [0, 11, 1.5]) assert.equal((await s.act(doc, 'start', { rounds })).error, 'INVALID_INPUT');
+  assert.equal((await s.act(doc, 'dance')).error, 'INVALID_INPUT');
+  assert.equal((await send(s, members[0], doc, { do: 'answer' })).reason, 'turn_not_started');
+  const base = await s.latest(doc);
+  v = (await s.act(doc, 'start', { rounds: 2 })).turns;
+  assert.deepEqual([v.state, v.rounds, v.round, v.waiting], ['running', 2, 1, names]);
+
+  // 깨우는 글의 재료. 그 대화의 것만이고 주제와 글은 없다
+  const w = await s.waiting(doc, `?chat=${uuid(2)}`);
+  assert.deepEqual({ ...w.turn, exchange: '', posts: [] }, { exchange: '', give: 1, wake: 1, round: 1, rounds: 2, role: 'member', name: '검토', posts: [] });
+  assert.equal(w.turn.posts[0].records.length, 1);
+  assert.ok(!JSON.stringify(w).includes(TOPIC) && !JSON.stringify(w.turn).includes(TEXT));
+  assert.equal((await s.waiting(doc, `?chat=${CONTROL}`)).turn, null);
+  assert.equal((await s.waiting(doc, '')).turn, undefined);
+
+  // 넷이 같은 기준으로 함께 답한다. 모두 저장되고 커서는 남지 않는다
+  const answers = await Promise.all(members.map((m) => send(s, m, doc, { do: 'answer', agree: false }, { base })));
+  assert.deepEqual(answers.map((a) => a.ok), [true, true, true, true], JSON.stringify(answers));
+  assert.equal(new Set(answers.map((a) => a.revision)).size, 4);
+  assert.equal(await s.holder(doc), null);
+  assert.equal((await s.waiting(doc, `?chat=${uuid(2)}`)).turn, null);
+  const back = (await s.waiting(doc, `?chat=${CONTROL}`)).turn;
+  assert.deepEqual([back.role, back.name, back.posts.length], ['control', 'Claude Code', 4]);
+  assert.deepEqual(seen.slice(-4).map((c) => [c.writer?.name, c.writer?.app, c.turn]).sort(), names.map((n) => [n, 'Claude Code', { do: 'answer', agree: false }]).sort());
+
+  // read_changes 의 turn 줄과, 차례가 온 뒤 처음 부른 도구의 안내 한 번
+  const read = (await control.call('read_changes', { document: doc })).text as string;
+  assert.match(read.split('\n').findLast((l) => l.startsWith('turn: '))!, /^turn: \{"state":"running","rounds":2,.*your turn/);
+  assert.equal((await s.waiting(doc, `?chat=${CONTROL}`)).turn, null, '도구를 불렀으면 받은 것이다');
+  assert.equal((await send(s, control, doc, { do: 'give', to: ['없음'] })).reason, 'turn_name');
+  assert.equal((await send(s, control, doc, { do: 'give', to: names }, { steps: [] })).reason, 'turn_needs_write');
+  assert.equal((await send(s, control, doc, { do: 'give' })).error, 'INVALID_INPUT');
+  assert.equal((await send(s, control, doc, { do: 'give', to: names })).turn.waiting.length, 4);
+  const first = await members[0].call('read_memos', { document: doc });
+  assert.match(first.text, /it is your turn now \(round 2 of 2\).*You are "검토"/s);
+  assert.doesNotMatch((await members[0].call('read_memos', { document: doc })).text, /it is your turn now/);
+  for (const m of members) assert.equal((await send(s, m, doc, { do: 'answer', agree: true })).ok, true);
+  assert.equal((await send(s, control, doc, { do: 'give', to: ['검토'] })).reason, 'turn_no_rounds');
+  const done = await send(s, control, doc, { do: 'finish' });
+  assert.deepEqual([done.turn.state, done.turn.reason], ['ended', 'agreed']);
+  assert.deepEqual(seen.at(-1)!.turn, { do: 'finish', agreed: true });
+  assert.equal(seen.at(-1)!.writer!.name, 'Claude Code');
+  // 끝난 것은 참가자마다 한 번 알린다
+  const told = (await members[1].call('read_changes', { document: doc })).text;
+  assert.match(told, /turn: \{"state":"ended".*agreed/);
+  assert.doesNotMatch((await members[1].call('read_changes', { document: doc })).text, /turn: \{/);
+  assert.match((await send(s, members[2], doc, null)).notes?.join(' ') ?? '', /has ended/);
+  v = await s.turns(doc);
+  assert.deepEqual([v.state, v.reason], ['ended', 'agreed']);
+  for (let i = 1; i <= 5; i += 1) assert.ok(!JSON.stringify(v).includes(uuid(i)), '대화의 번호는 화면에도 없다');
+});
+
+test('거절된 turn 요청은 아무것도 바꾸지 않고 커서를 돌려주며, 다시 보낸 요청은 같은 답이다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const { control, members: [a, b], doc } = await running(s);
+  const before = await s.latest(doc);
+  // 쓰기가 틀려 엔진이 거절한 답도, 검사에서 거절한 답도 커서를 쥔 채 두지 않는다
+  const bad = await send(s, a, doc, { do: 'answer' }, { steps: [{ op: 'log.nothing', input: {} }] });
+  assert.equal(bad.ok, false);
+  assert.equal(await s.holder(doc), null);
+  // 전에 쥔 커서도 돌려준다
+  assert.equal((await send(s, a, doc, null)).ok, true);
+  assert.equal(await s.holder(doc), 'ai');
+  assert.equal((await send(s, a, doc, { do: 'finish' })).reason, 'turn_not_yours');
+  assert.equal(await s.holder(doc), null);
+  assert.equal((await send(s, a, doc, null)).ok, true);
+  assert.equal((await send(s, a, doc, { do: 'answer', topic: 'x' })).error, 'INVALID_INPUT');
+  assert.equal(await s.holder(doc), null);
+  assert.notEqual(await s.latest(doc), before);
+
+  const ok = await send(s, a, doc, { do: 'answer' }, { id: 'same', base: before });
+  assert.equal(ok.ok, true, JSON.stringify(ok));
+  const again = await send(s, a, doc, { do: 'answer' }, { id: 'same', base: before });
+  assert.deepEqual([again.revision, again.turn], [ok.revision, ok.turn]);
+  // 두 대화가 같은 번호와 글을 보냈다. AI 들은 참여자 하나라서, 짝을 보지 않으면 둘째 대화의 글이 저장된 것처럼 읽힌다
+  const stolen = await send(s, b, doc, { do: 'answer' }, { id: 'same', base: before });
+  assert.equal(stolen.error, 'REQUEST_ID_REUSED');
+  assert.deepEqual((await s.turns(doc)).waiting, ['설계']);
+  assert.equal((await send(s, a, doc, { do: 'answer' })).reason, 'turn_not_yours', '한 번 받은 차례에 두 번 답하지 못한다');
+  // turn 없는 참가자의 글은 저장된다. 토론에 없는 대화는 turn 을 쓰지 못한다
+  assert.equal((await send(s, await s.claude(9), doc, { do: 'answer' })).reason, 'turn_not_member');
+  assert.equal((await send(s, control, doc, { do: 'ask', topic: 'x', members: ['가'] })).reason, 'turn_waiting');
+});
+
+test('사람의 커서 때문에 답하지 못하면 표시하고, 커서가 풀리면 다시 깨운다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const { members: [a], doc } = await running(s, ['검토']);
+  await a.call('read_changes', { document: doc });
+  assert.equal((await s.waiting(doc, `?chat=${uuid(2)}`)).turn, null);
+  const screen = await s.watch(doc, '', s.core.keys.human);
+  assert.equal((await s.http(`/api/documents/${doc}/cursor`, { action: 'edit' })).ok, true);
+  const refused = await send(s, a, doc, { do: 'answer' });
+  assert.equal(refused.reason, 'cursor_with_person', JSON.stringify(refused));
+  assert.equal((await s.turns(doc)).members[0].cursor, true);
+  assert.equal(await s.holder(doc), 'human');
+  assert.equal((await s.http(`/api/documents/${doc}/cursor`, { action: 'done' })).ok, true);
+  assert.equal((await s.waiting(doc, `?chat=${uuid(2)}`)).turn.wake, 2);
+  assert.equal((await s.turns(doc)).members[0].cursor, false);
+  await a.call('read_changes', { document: doc });
+  assert.equal((await send(s, a, doc, { do: 'answer' })).ok, true);
+  screen.stop();
+});
+
+test('토론이 도는 동안 사람의 선택은 진행 대화의 watch 에만 주고, 참가자의 start_work 는 화면을 열지 않는다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const { members: [a], doc } = await running(s, ['검토']);
+  const before = s.opened.length;
+  const start = await a.call('start_work', { client: 'claude-code' });
+  assert.equal(start.screen, 'not_opened');
+  assert.match(start.screen_note, /running AI discussion/);
+  assert.equal(s.opened.length, before);
+  await (await s.claude(9)).call('start_work', { client: 'claude-code' });
+  assert.equal(s.opened.length, before + 1, '토론에 없는 대화면 연다');
+  const sent = await s.http(`/api/documents/${doc}/concept-selections`, { base: await s.latest(doc), role: 'change', said: '이것을 고쳐 줘', payload: { format: 'test/1' }, records: [] });
+  assert.equal(sent.ok, true, JSON.stringify(sent));
+  const got = async (n: number) => (await s.waiting(doc, `?chat=${uuid(n)}`)).selection?.id ?? null;
+  assert.equal(await got(2), null);
+  assert.equal(await got(1), sent.selection, '진행 대화는 받는다');
+  assert.equal(await got(9), sent.selection, '토론에 없는 대화는 전과 같다');
+});
+
+test('멈추기와 휴지통: 그 뒤의 답은 저장 전에 거절하고 다시 깨우지 않는다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const { members: [a], doc } = await running(s, ['검토']);
+  const before = await s.latest(doc);
+  assert.equal((await s.act(doc, 'stop')).turns.reason, 'stopped');
+  assert.equal((await s.waiting(doc, `?chat=${uuid(2)}`)).turn, null);
+  assert.equal((await send(s, a, doc, { do: 'answer' })).reason, 'turn_ended');
+  assert.equal(await s.latest(doc), before);
+  const again = await running(s, ['검토']);
+  assert.equal((await s.http(`/api/documents/${again.doc}/trash`, { confirm: true })).ok, true);
+  assert.equal((await s.http(`/api/documents/${again.doc}/trash/restore`, {})).ok, true);
+  assert.deepEqual([(await s.turns(again.doc)).state, (await s.turns(again.doc)).reason], ['ended', 'work_gone']);
+});
+
+test('저장소를 목록에서 빼면 그 저장소의 토론을 지운다. 같은 이름으로 더한 다른 저장소에 앞의 허락이 붙지 않는다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-turns-extra-'));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+  // 화면의 저장소 더하기는 시험의 임시 폴더(AppData 아래)를 받지 않아 목록 파일에 적고 다시 켠다
+  const file = path.join(path.dirname(s.core.mcpFile), 'turns.json');
+  await s.down();
+  fs.writeFileSync(path.join(path.dirname(file), 'storages.json'), JSON.stringify({ storages: [{ name: 'extra', kind: 'sqlite', folder, prefix: 's1' }], prefixes: {} }));
+  await s.boot();
+  const control = await s.claude(1);
+  const doc = (await choose(s.core.url, s.core.keys.human, await control.call('create_document', { title: '밖', plugin: 'aic.process-log' }), { storage: 'extra' })).documentId;
+  const asked = await send(s, control, doc, { do: 'ask', topic: TOPIC, members: ['검토'] });
+  assert.equal(asked.ok, true, JSON.stringify(asked));
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).exchanges[0].storage, 'extra');
+  const removed = await s.http('/api/storages/extra/remove', { confirm: true });
+  assert.equal(removed.ok, true, JSON.stringify(removed));
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).exchanges, []);
+});
+
+test('Codex: 대화 번호를 모르면 거절하고, 도구 호출의 _meta.threadId 나 start_work 로 알면 된다. 차례가 오면 그 작업을 먼저 본다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const control = await s.claude(1);
+  const doc = await s.work(control);
+  await s.watch(doc, `?chat=${CONTROL}`);
+  const elsewhere = await s.work(control, '다른 작업');
+  await send(s, control, doc, { do: 'ask', topic: TOPIC, members: ['검토', '설계'], rounds: 2 });
+  const [m1, m2] = (await s.turns(doc)).members;
+  const codex = await s.ai('codex-mcp-client');
+  const unknown = await send(s, codex, doc, { do: 'join', as: asOf(m1.pasteLine) }, { steps: [], id: 'join-1' });
+  assert.equal(unknown.reason, 'turn_unknown_chat');
+  assert.match(unknown.summary, /start_work with codex_thread/);
+  // Codex 가 아닌 연결의 _meta 는 믿지 않는다
+  assert.equal((await send(s, await s.ai('claude-desktop'), doc, { do: 'join', as: asOf(m1.pasteLine) }, { steps: [], meta: { threadId: uuid(41) } })).reason, 'turn_unknown_chat');
+  assert.equal((await s.http(`/api/watch-focus?thread=${uuid(41)}`, undefined, s.core.keys.ai)).from, null);
+  assert.equal((await send(s, codex, doc, { do: 'join', as: asOf(m1.pasteLine) }, { steps: [], meta: { threadId: 'nope' } })).reason, 'turn_unknown_chat');
+  assert.equal((await send(s, codex, doc, { do: 'join', as: asOf(m1.pasteLine) }, { steps: [], id: 'join-1', meta: { threadId: uuid(41) } })).ok, true);
+  assert.ok(s.watched.includes(uuid(41)), '들어온 Codex 대화의 watcher 를 코어가 켠다');
+  const other = await s.ai('codex-mcp-client');
+  assert.equal((await other.call('start_work', { client: 'codex', codex_thread: uuid(42) })).ok, true);
+  assert.equal((await send(s, other, doc, { do: 'join', as: asOf(m2.pasteLine) }, { steps: [] })).ok, true);
+  assert.equal((await s.turns(doc)).members[0].app, 'Codex');
+  // 41 은 그사이 다른 작업에서 일했다. 차례가 오면 그 작업이 먼저이고, 받은 뒤에는 도구를 부른 작업으로 돌아온다
+  await codex.call('read_memos', { document: elsewhere });
+  const focus = async (n: number) => {
+    const r = await s.http(`/api/watch-focus?thread=${uuid(n)}`, undefined, s.core.keys.ai);
+    return [r.document, r.from];
+  };
+  assert.deepEqual(await focus(41), [elsewhere, 'ai']);
+  assert.equal((await s.act(doc, 'start')).turns.state, 'running');
+  assert.deepEqual(await focus(41), [doc, 'turn']);
+  assert.equal((await s.http(`/api/documents/${doc}/watch-waiting?thread=${uuid(41)}`, undefined, s.core.keys.ai)).turn.name, '검토');
+  await codex.call('read_changes', { document: doc });
+  await codex.call('read_memos', { document: elsewhere });
+  assert.deepEqual(await focus(41), [elsewhere, 'ai']);
+  // 깨어난 Codex 는 번호를 모르는 새 연결로 붙는다. 호출마다 싣는 번호로 같은 대화가 된다
+  const woken = await s.ai('codex-mcp-client');
+  assert.equal((await send(s, woken, doc, { do: 'answer' }, { meta: { threadId: uuid(41) } })).ok, true);
+  assert.deepEqual((await s.turns(doc)).waiting, ['설계']);
+  // watcher 가 끊기면 화면이 그렇게 본다
+  s.connection.codexWatches = s.connection.codexWatches!.map((w) => (w.thread === uuid(42) ? { ...w, status: 'failed' } : w));
+  assert.deepEqual([(await s.turns(doc)).members[1].wakeable, (await s.turns(doc)).members[1].note], [false, 'codex_failed']);
+});
+
+test('[Allow] 로 넘긴 커서와 시작의 결과: Claude Code 대화가 여럿이어도 번호가 같은 watch 만 깨운다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const [a, b] = [await s.claude(1), await s.claude(2)];
+  const doc = await s.work(a);
+  await s.watch(doc, '', s.core.keys.human);
+  assert.equal((await s.http(`/api/documents/${doc}/cursor`, { action: 'edit' })).ok, true);
+  assert.equal((await send(s, a, doc, null)).reason, 'cursor_with_person');
+  const request = (await s.http(`/api/documents/${doc}/instances`)).cursor.requests[0].id;
+  assert.equal((await s.http(`/api/documents/${doc}/cursor`, { action: 'allow', request })).ok, true);
+  assert.equal((await s.waiting(doc, '')).cursor, null, '번호가 없는 watch 는 전처럼 누구인지 몰라 깨우지 않는다');
+  assert.equal((await s.waiting(doc, `?chat=${uuid(2)}`)).cursor, null);
+  assert.ok((await s.waiting(doc, `?chat=${uuid(1)}`)).cursor);
+  await choose(s.core.url, s.core.keys.human, await b.call('create_document', { title: '둘째', plugin: 'aic.process-log' }));
+  const start = async (n: number) => (await s.http(`/api/waiting?chat=${uuid(n)}`, undefined, s.core.keys.ai)).start?.documentTitle;
+  assert.notEqual(await start(1), '둘째');
+  assert.equal(await start(2), '둘째');
+});
+
+test('원격: AI 는 turn 을 쓰지 못하고 번호도 믿지 않는다. 사람은 멈추기만 한다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const { doc } = await running(s, ['검토']);
+  const add = async (kind: string) => {
+    const r = await s.http('/api/participants', { kind, name: `먼 ${kind}` });
+    assert.equal((await s.http(`/api/documents/${doc}/participants`, { participant: r.participant.id, allowed: true })).ok, true);
+    return r.key as string;
+  };
+  const [aiKey, humanKey] = [await add('ai'), await add('human')];
+  const remote = await s.ai('claude-code', { 'x-aic-chat': uuid(2) }, aiKey);
+  assert.equal((await send(s, remote, doc, { do: 'answer' })).reason, 'turn_remote');
+  assert.equal((await s.http(`/api/documents/${doc}/waiting?chat=${uuid(2)}`, undefined, aiKey)).turn, undefined);
+  const id = (await s.turns(doc)).id;
+  assert.equal((await s.http(`/api/documents/${doc}/turns`, undefined, humanKey)).reason, 'local_only');
+  assert.equal((await s.http(`/api/documents/${doc}/turns`, { action: 'decline', id }, humanKey)).reason, 'local_only');
+  const stopped = await s.http(`/api/documents/${doc}/turns`, { action: 'stop', id }, humanKey);
+  assert.deepEqual([stopped.ok, stopped.turns], [true, undefined], JSON.stringify(stopped));
+  assert.equal((await s.turns(doc)).reason, 'stopped');
+  // 원격 AI 가 이 컴퓨터의 대화 번호로 알림을 들어도 그 대화를 깨울 수 있는 것으로 보지 않는다
+  const control = await s.claude(1);
+  const alone = await s.work(control, '원격의 지켜보기');
+  await send(s, control, alone, { do: 'ask', topic: TOPIC, members: ['검토'] });
+  const list = (await s.http('/api/participants')).participants as Array<{ id: string; kind: string; name: string }>;
+  const ai = list.find((p) => p.name === '먼 ai')!;
+  assert.equal((await s.http(`/api/documents/${alone}/participants`, { participant: ai.id, allowed: true })).ok, true);
+  await s.watch(alone, `?chat=${CONTROL}`, aiKey);
+  assert.equal((await s.turns(alone)).control.note, 'watch_missing');
+  await s.watch(alone, `?chat=${CONTROL}`);
+  await eventually('이 컴퓨터의 것이면 깨울 수 있다', async () => (await s.turns(alone)).control.wakeable);
+});
+
+test('다시 켜기: 새 포트와 새 연결에서 같은 토론이 이어지고, Codex 의 watcher 를 다시 켜며, 저장만 된 답은 다시 보내면 차례가 옮겨 간다', { timeout: 120_000 }, async (t) => {
+  const s = await stage(t);
+  const control = await s.claude(1);
+  const doc = await s.work(control);
+  await s.watch(doc, `?chat=${CONTROL}`);
+  await send(s, control, doc, { do: 'ask', topic: TOPIC, members: ['검토'], rounds: 2 });
+  const file = path.join(path.dirname(s.core.mcpFile), 'turns.json');
+  const codex = await s.ai('codex-mcp-client', { 'x-aic-codex-thread': uuid(41) });
+  assert.equal((await send(s, codex, doc, { do: 'join', as: asOf((await s.turns(doc)).members[0].pasteLine) }, { steps: [] })).ok, true);
+  assert.equal((await s.act(doc, 'start')).turns.state, 'running');
+  const base = await s.latest(doc);
+  const held = fs.readFileSync(file, 'utf8');
+  const answer = { id: 'crash', base };
+  const saved = await send(s, codex, doc, { do: 'answer' }, answer);
+  assert.equal(saved.ok, true);
+  await s.down();
+  // 저장한 뒤 차례를 적기 전에 코어가 꺼진 것처럼 파일을 되돌린다
+  fs.writeFileSync(file, held);
+  s.watched.length = 0;
+  await s.boot();
+  assert.deepEqual(s.watched, [uuid(41)]);
+  assert.deepEqual((await s.turns(doc)).waiting, ['검토']);
+  assert.equal((await s.http(`/api/documents/${doc}/watch-waiting?thread=${uuid(41)}`, undefined, s.core.keys.ai)).turn.role, 'member');
+  const back = await s.ai('codex-mcp-client', { 'x-aic-codex-thread': uuid(41) });
+  const resent = await send(s, back, doc, { do: 'answer' }, answer);
+  assert.deepEqual([resent.revision, resent.turn?.state], [saved.revision, 'running'], JSON.stringify(resent));
+  assert.equal(await s.latest(doc), saved.revision, '글은 하나다');
+  assert.deepEqual((await s.turns(doc)).waiting, []);
+  assert.equal((await s.waiting(doc, `?chat=${CONTROL}`)).turn.role, 'control');
+  assert.doesNotMatch(fs.readFileSync(file, 'utf8'), new RegExp(TEXT), '글은 파일에 없다');
+  // 끝난 토론의 Codex 는 다시 켜도 watcher 를 켜지 않는다
+  assert.equal((await s.act(doc, 'stop')).ok, true);
+  await s.down();
+  s.watched.length = 0;
+  await s.boot();
+  assert.deepEqual(s.watched, []);
+  assert.equal((await s.turns(doc)).reason, 'stopped');
+});

@@ -66,7 +66,7 @@ export interface ShowClock {
   later: (fn: () => void, ms: number) => () => void;
 }
 
-const realClock: ShowClock = {
+export const realClock: ShowClock = {
   now: () => Date.now(),
   later: (fn, ms) => {
     const t = setTimeout(fn, ms);

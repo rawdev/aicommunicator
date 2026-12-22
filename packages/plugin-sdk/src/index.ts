@@ -185,6 +185,18 @@ export interface CallContext {
    * keys 로 좁힌 것이다. 조작 입력에는 결과물이 들어가지 않으므로 플러그인은 이것만 읽는다.
    */
   artifact?: PassedArtifact;
+  /**
+   * 이 요청을 보낸 쪽(turn-taking.md 4절). 요청의 조작을 계산하는 plan 에만 오고 옛 코어에는 없다. 사람이면 그 이름, AI 면 대화창의 이름이고, 번갈아
+   * 쓰는 토론의 참가자면 그 참가자 이름이다. app 은 AI 의 대화창 이름이다. AI 들은 접속 구분자 하나를 함께 쓰므로 실수를 막는 표시이지 증명이 아니다.
+   */
+  writer?: { kind: 'human' | 'ai'; name: string; app?: string };
+  /**
+   * 요청의 turn 칸을 코어가 검사해 받아들인 것(turn-taking.md 4절). 없으면 토론의 글이 아니다. agree 는 answer 가 진행 대화의 글을 그대로
+   * 받아들인다는 표시, agreed 는 이 finish 가 모두의 합의로 끝나는가다.
+   */
+  turn?: { do: 'ask' | 'give' | 'answer' | 'finish'; agree?: boolean; agreed?: boolean };
+  /** 이 요청을 처리하는 때(ISO). 플러그인에는 시계가 없다. */
+  at?: string;
 }
 
 export interface PlanOk {

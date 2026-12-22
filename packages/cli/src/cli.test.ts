@@ -547,6 +547,24 @@ test('aic bridge 는 꺼진 코어를 뒤에서 켜고, 코어가 꺼지거나 �
   }
 });
 
+test('startHere 는 코어를 켠 Claude Code 대화의 메시지 소켓과 토큰을 환경에서 지운다. 코어가 띄우는 프로그램이 물려받지 않는다(turn-taking.md 9절 7번)', async () => {
+  const names = ['CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN'];
+  for (const name of names) process.env[name] = 'test-only';
+  const data = tmp();
+  try {
+    const started = await startHere({ layout: layout(here), port: 0, data, log: () => undefined });
+    try {
+      const child = spawnSync(process.execPath, ['-e', 'process.stdout.write(Object.keys(process.env).join("\\n"))'], { encoding: 'utf8' });
+      assert.equal(child.status, 0);
+      for (const name of names) assert.ok(!(name in process.env) && !child.stdout.split('\n').includes(name), name);
+    } finally {
+      await started.stop();
+    }
+  } finally {
+    for (const name of names) delete process.env[name];
+  }
+});
+
 test('명령 해석 없이 함수로 부른다: startHere, runningCore, register(실행 파일이나 트레이 앱이 부를 모양, 035 12절)', async () => {
   const data = tmp();
   const l = layout(here);

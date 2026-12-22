@@ -5,3 +5,6 @@ process.env.AIC_NO_UPDATE_CHECK = '1';
 // Codex 의 셸에서 시험을 돌려도 aic watch 와 데이터 폴더 확인이 Codex 의 셸에서 부른 것으로 보지 않게 한다(2026-12-08). Codex 의 셸을 보는 시험은
 // env 를 따로 준다
 delete process.env.CODEX_THREAD_ID;
+// Claude Code 의 셸에서 시험을 돌려도 시험이 그 대화의 받은 편지함에 글을 넣지 못하게 한다(turn-taking.md 5절 9번)
+delete process.env.CLAUDE_CODE_MESSAGING_SOCKET;
+delete process.env.CLAUDE_CODE_MESSAGING_TOKEN;

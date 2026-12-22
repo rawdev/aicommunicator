@@ -93,6 +93,9 @@ const WATCH_TROUBLE: readonly CodexWatchState['status'][] = ['failed', 'uncertai
 
 /** 이 프로세스 안에서 코어를 켜고 run.json 을 쓴다. 이미 켜져 있는지는 부르는 쪽이 runningCore 로 먼저 본다. */
 export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore> {
+  // 코어를 켠 Claude Code 대화의 메시지 소켓과 토큰을 지운다(turn-taking.md 9절 7번). 코어가 띄우는 Codex 서버, watcher, 중개기, 바깥 MCP 서버가 환경을
+  // 물려받으면 그 프로그램이 그 대화에 글을 넣을 수 있다. 자기 대화를 깨우는 aic watch 는 대화창이 따로 켜므로 그대로 가진다
+  for (const name of Object.keys(process.env)) if (name.startsWith('CLAUDE_CODE_MESSAGING_')) delete process.env[name];
   // 다른 일(Codex 공유 서버, 표시 파일)보다 먼저 데이터 폴더에 쓸 수 있는지 본다. Codex 의 샌드박스 안이면 밖에서 켜는 방법을 적은 글로 멈춘다(2026-12-08)
   assertDataWritable(o.data);
   let core!: RunningCore;

@@ -26,6 +26,8 @@ import {
 import { buildMcpServer, GUIDE, PLUGINS_LINE, SECURITY_SECTION, START_NOTES, watchGuideText } from '../../packages/core/src/mcp/mcp.ts';
 import { editingChangedNote, leadingJson, NOTE_AGAIN_MS, NoteGate, NOTES, SHORT_NOTE_MAX, situationsIn, startNext } from '../../packages/core/src/mcp/notes.ts';
 import { TOOL_GUIDE } from '../../packages/core/src/mcp/tool-guide.ts';
+import { TURN_GUIDE, TURN_RULES } from '../../packages/core/src/turns/text.ts';
+import { TURN_MEMBERS_MAX, TURN_NAME_MAX, TURN_ROUNDS_DEFAULT, TURN_ROUNDS_MAX, TURN_TOPIC_MAX } from '../../packages/core/src/turns/turns.ts';
 import { WorkFolders } from '../../packages/core/src/files/folder.ts';
 import { runner, story } from '../conformance/helpers.ts';
 
@@ -60,6 +62,16 @@ async function connect(c: { engine: Engine; reads: Reads }, opts: Parameters<typ
     },
   };
 }
+
+test('read_tool_guide: 번갈아 쓰기의 다섯 가지 요청과 규칙이 apply_operation 절에 있고, 도구 목록에는 칸만 있다(turn-taking.md 7절)', () => {
+  const section = TOOL_GUIDE.apply_operation;
+  for (const form of ['{ do: "ask", topic, members: [names], to?, rounds? }', '{ do: "join", as }', '{ do: "give", to: [names] }', '{ do: "answer", agree? }', '{ do: "finish" }']) assert.ok(section.includes(form), form);
+  for (const rule of [...TURN_RULES.all, ...TURN_RULES.member, ...TURN_RULES.control]) assert.ok(section.includes(rule), rule);
+  // 글에 적은 한도는 코어의 것이다
+  assert.ok(section.includes(`up to ${TURN_TOPIC_MAX} characters`) && section.includes(`1 to ${TURN_MEMBERS_MAX} names of up to ${TURN_NAME_MAX}`) && section.includes(`default ${TURN_ROUNDS_DEFAULT}, at most ${TURN_ROUNDS_MAX}`));
+  assert.doesNotMatch(TURN_GUIDE, /[—·]/);
+  assert.ok(!GUIDE.includes('discussion between AI'));
+});
 
 test('안내문: 늘 필요한 부분만 남아 7,200자 아래이고, 옮긴 절은 없다. 서버 안내는 GUIDE 와 플러그인 한 줄이다', () => {
   // 되풀이되는 칸의 설명과 read_tool_guide 의 한 줄이 안내문으로 와서 6,500 에서 늘렸다(rawdev 2026-12-19)

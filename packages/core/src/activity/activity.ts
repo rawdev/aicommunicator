@@ -41,6 +41,8 @@ export function doingLine(text: string | undefined): string | null {
 
 export class Activity {
   private readonly docs = new Map<string, Map<ParticipantId, Entry>>();
+  /** 작업마다 aic watch --chat 이 연 연결의 대화 번호와 수, 마지막 연결이 닫힌 때(turn-taking.md 4절). 그 대화를 이 작업에서 깨울 수 있는지 본다. */
+  private readonly chats = new Map<string, Map<string, { open: number; endedAt: string | null }>>();
   /** 작업마다 이 코어로 들어온 마지막 선택 id. 같은 DB 를 쓰는 다른 코어로 보낸 선택은 여기에 없다. */
   private readonly sent = new Map<string, string>();
 
@@ -118,9 +120,14 @@ export class Activity {
 
   /**
    * 알림 연결을 열었다. 지켜보는지가 바뀔 때만 알린다. codex 는 Codex 대화의 watcher 가 연 연결의 대화 번호다. 지켜보는지는 그대로이고 종류만 바뀌면
-   * 화면의 눈 아이콘이 다시 읽도록 그때도 알린다.
+   * 화면의 눈 아이콘이 다시 읽도록 그때도 알린다. chat 은 aic watch --chat 의 대화 번호다.
    */
-  open(documentId: string, participant: ParticipantId, codex?: string): void {
+  open(documentId: string, participant: ParticipantId, codex?: string, chat?: string): void {
+    if (chat) {
+      const chats = this.chats.get(documentId) ?? new Map<string, { open: number; endedAt: string | null }>();
+      this.chats.set(documentId, chats);
+      chats.set(chat, { open: (chats.get(chat)?.open ?? 0) + 1, endedAt: null });
+    }
     const e = this.entry(documentId, participant);
     e.watching += 1;
     if (codex) {
@@ -134,8 +141,19 @@ export class Activity {
     } else if (codex && e.codex?.get(codex) === 1) this.changed(documentId, participant);
   }
 
-  /** 알림 연결이 닫혔다. codex 는 open 에 준 것과 같다. */
-  close(documentId: string, participant: ParticipantId, codex?: string): void {
+  /** 그 대화의 aic watch 가 이 작업을 지켜보는가와 마지막으로 닫힌 때. 켠 적이 없으면 둘 다 없다. */
+  chatWatch(documentId: string, chat: string): { watching: boolean; watchEndedAt: string | null } {
+    const c = this.chats.get(documentId)?.get(chat);
+    return { watching: (c?.open ?? 0) > 0, watchEndedAt: c?.endedAt ?? null };
+  }
+
+  /** 알림 연결이 닫혔다. codex 와 chat 은 open 에 준 것과 같다. */
+  close(documentId: string, participant: ParticipantId, codex?: string, chat?: string): void {
+    const c = chat ? this.chats.get(documentId)?.get(chat) : undefined;
+    if (c && c.open > 0) {
+      c.open -= 1;
+      if (c.open === 0) c.endedAt = this.now();
+    }
     const e = this.entry(documentId, participant);
     if (e.watching === 0) return;
     e.watching -= 1;

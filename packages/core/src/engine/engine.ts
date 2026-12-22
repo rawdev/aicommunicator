@@ -49,8 +49,8 @@ import {
   type SwitchCause,
   type SwitchProposalView,
 } from '@aic/protocol';
-import type { PluginLogic, StateSnapshot, Violation } from '@aic/plugin-sdk';
-import { Cursors, type CursorParty, type RequestConnection } from '../cursor/cursor.ts';
+import type { CallContext, PluginLogic, StateSnapshot, Violation } from '@aic/plugin-sdk';
+import { appTitle, Cursors, type CursorParty, type RequestConnection } from '../cursor/cursor.ts';
 import { Presence } from '../cursor/presence.ts';
 import { REMOTE_PREFIX } from '../auth/participants.ts';
 import { NOT_ON_WORK_LIST, WorkAccess } from '../auth/work-access.ts';
@@ -108,6 +108,17 @@ export interface RequestContext {
    * 서버와 MCP 가 연결마다 정하고, 빼면 이 컴퓨터의 요청이다(코어 안의 요청과 시험).
    */
   local?: boolean;
+  /** 플러그인의 plan 에 건넬 글쓴이(turn-taking.md 4절). 토론의 참가자일 때 MCP 가 준다. 빼면 참여자와 연결에서 정한다. */
+  writer?: CallContext['writer'];
+  /** 받아들인 turn 칸의 사실(turn-taking.md 4절). plan 에 그대로 건넨다. 요청의 같음 검사와 저장에는 들지 않는다. */
+  turn?: CallContext['turn'];
+  /**
+   * 토론의 답을 쓰는 대화가 차례를 받은 때의 revision(turn-taking.md 3절 8번). 기준이 이것보다 앞서지 않으면 내 기록의 끝보다 앞이어도 받는다. AI
+   * 들은 참여자 하나라서, 함께 차례를 받은 다른 대화가 먼저 답하면 그 뒤의 답이 모두 거절되기 때문이다.
+   */
+  turnBase?: RevisionId;
+  /** 다시 온 요청이라 앞의 답을 돌려줄 때 그 답의 revision 으로 부른다. 저장 작업이 끝난 뒤 한 번이다. */
+  onReplay?: (revision: RevisionId) => void;
 }
 
 export class AicError extends Error {
@@ -499,6 +510,9 @@ interface NewPluginFiles {
   texts: ReadonlyMap<string, string>;
 }
 
+/** 요청의 조작을 계산하는 plan 에 함께 건네는 것(CallContext 의 writer, turn, at). */
+type WriteFacts = Pick<CallContext, 'writer' | 'turn' | 'at'>;
+
 export class Engine {
   readonly history: History;
   readonly refs: RefIndex;
@@ -508,9 +522,10 @@ export class Engine {
   /**
    * 결과물, 선택, 옮기기 제안, 외부 연결 기록처럼 revision 이 아닌 것이 저장된 뒤에 부른다(030 7.3절, 032 10.3절). activity 는
    * 저장하지 않는 AI 의 활동이 바뀐 것이고 id 는 그 참여자다(032 22절 2번). relay 는 그 작업의 화면이 쓰는 중개기의 프로세스, 호출, 허락이
-   * 바뀐 것이고 id 는 연결 이름이다(relay.md 6절). 호스트 화면이 띠를 다시 그린다.
+   * 바뀐 것이고 id 는 연결 이름이다(relay.md 6절). turn 은 번갈아 쓰기의 요청, 차례, 끝이 바뀐 것이고 id 는 토론의 id 다(turn-taking.md 5절). 호스트
+   * 화면이 띠를 다시 그린다.
    */
-  onNotice: (documentId: string, kind: 'artifact' | 'selection' | 'switch' | 'link' | 'activity' | 'output' | 'cursor' | 'presence' | 'file' | 'relay', id: string) => void = () => {};
+  onNotice: (documentId: string, kind: 'artifact' | 'selection' | 'switch' | 'link' | 'activity' | 'output' | 'cursor' | 'presence' | 'file' | 'relay' | 'turn', id: string) => void = () => {};
   /**
    * AI 가 편집 인스턴스가 아닌 화면을 고친 마지막 revision(rawdev 2026-12-11). 작업마다, 화면마다 하나이고 메모리에만 둔다. 화면 목록의 "AI 가
    * 고침" 표시가 인스턴스 읽기(readInstances)로 읽는다. 사람이 그 화면을 보았는지는 화면이 기억한다.
@@ -2057,7 +2072,7 @@ export class Engine {
           return seen.response as T;
         }
         // 2. 기준 검사. 기준이 마지막 switch 앞이면 옮긴 뒤 도착한 옛 요청이다(032 3.3절).
-        await this.checkBase(tx, ctx.participant, req.base);
+        await this.checkBase(tx, ctx.participant, req.base, ctx.turnBase);
         const plugin = this.lazyPlugin(tx, ctx);
         // 3. 합치기. 보정 요청은 부딪힌 곳을 스스로 처리하므로 합치지 않는다.
         const resolving = 'resolves' in req && Array.isArray(req.resolves) && req.resolves.length > 0;
@@ -2075,7 +2090,7 @@ export class Engine {
         this.noteAiEdits(ctx.documentId, response);
         if (notify) notify(response);
         else this.onCommit(ctx.documentId, (response as unknown as OperationOk).revision);
-      }
+      } else ctx.onReplay?.((response as unknown as OperationOk).revision);
       return response;
     } catch (e) {
       return this.failure(ctx, e);
@@ -2122,13 +2137,15 @@ export class Engine {
   /**
    * 기준은 있어야 하고, 마지막 switch revision 앞일 수 없으며(032 3.3절), 그 참여자 history 의 끝보다, 앞선 성공 요청에서
    * 합치기에 쓴 기준보다 앞설 수 없다. 구간 검사를 편집 인스턴스가 아니라 switch revision 으로 하는 것은 p1 에서 p2 로
-   * 갔다가 p1 로 돌아온 사이에 늦게 온 첫 p1 구간의 요청을 거절하기 위해서다.
+   * 갔다가 p1 로 돌아온 사이에 늦게 온 첫 p1 구간의 요청을 거절하기 위해서다. turnBase 는 토론의 답이면 차례를 받은 때의 revision 이다. 기준이 그것보다
+   * 앞서지 않으면 history 의 끝과 앞선 기준은 보지 않는다(turn-taking.md 3절 8번).
    */
-  async checkBase(tx: DocTx, participant: ParticipantId, base: RevisionId): Promise<void> {
+  async checkBase(tx: DocTx, participant: ParticipantId, base: RevisionId, turnBase?: RevisionId): Promise<void> {
     const seq = revisionSeq(base);
     if (!(await tx.revisionInfo(base))) throw new AicError('INVALID_INPUT', `Base ${base} is not in this work`, 'base_unknown');
     const last = await lastSwitch(tx);
     if (last && seq < last.seq) throw await this.switchedSinceBase(tx, base, last);
+    if (turnBase !== undefined && seq >= revisionSeq(turnBase)) return;
     const end = await this.history.participantEnd(tx, participant);
     if (seq < revisionSeq(end)) {
       throw new AicError('STALE_BASE', `Base ${base} is before the end ${end} of my history. Read again and send again`, 'base_behind_own_end');
@@ -2199,7 +2216,7 @@ export class Engine {
    * 플러그인의 plan 이 계산한다. 앞 조작의 결과를 뒤 조작이 임시 이름으로 본다. 플러그인에는 코어 record 와 다른 인스턴스의
    * record 를 넘기지 않는다.
    */
-  private async planSteps(tx: DocTx, plugin: PluginGetter, view: StateView, steps: OperationStep[], instance: RecordId, participant: ParticipantId, artifact?: PassedArtifact, importer?: Importer) {
+  private async planSteps(tx: DocTx, plugin: PluginGetter, view: StateView, steps: OperationStep[], instance: RecordId, participant: ParticipantId, artifact?: PassedArtifact, importer?: Importer, facts: WriteFacts = {}) {
     const tempNames = steps.flatMap((s) => (s.as ? [s.as] : []));
     if (new Set(tempNames).size !== tempNames.length) throw new AicError('INVALID_INPUT', 'The same temporary name cannot be used twice');
     // 쓰기 버전 검사와 버전 올리기는 계획 앞에 한다(033 4.3절). 플러그인 조작이 쓰는 인스턴스는 instance 하나다. 버전 올리기는 참여자마다
@@ -2367,7 +2384,7 @@ export class Engine {
       // 건넨 결과물은 조작 입력이 아니라 CallContext.artifact 로만 간다(033 4.1절). 가리키는 파일이 없으면 files 칸이 없어 지금까지와 같다
       const files = await planFiles(step);
       const writer = await plugin(instance, 'write');
-      const res = this.runner.call(writer, 'plan', [files ? { ...pluginState(), files } : pluginState(), step, { tempNames, stepIndex: i, ...(artifact ? { artifact } : {}) }]);
+      const res = this.runner.call(writer, 'plan', [files ? { ...pluginState(), files } : pluginState(), step, { tempNames, stepIndex: i, ...(artifact ? { artifact } : {}), ...facts }]);
       if ('error' in res) {
         // 모르는 조작의 거절에는 조작의 온전한 모양을 읽는 방법을 붙인다(rawdev 2026-12-09). 플러그인의 거절에는 까닭이 없어 칸이 틀린 것과 찾아
         // 바꾸기가 맞지 않은 것, 한도를 넘은 것을 가리지 못한다. 그래서 아는 조작의 거절은 그대로 두고, 처음 쓰기 전에 읽으라는 것은 안내문에 있다
@@ -2708,8 +2725,9 @@ export class Engine {
     instance: RecordId,
     artifact?: PassedArtifact,
     importer?: Importer,
+    facts?: WriteFacts,
   ): Promise<Planned & { temp: Map<string, string>; newFiles?: NewPluginFiles; madeFiles: string[] }> {
-    const { touched, summary, sameAsTemp, newFiles: texts, madeFiles } = await this.planSteps(tx, plugin, view, req.steps, instance, participant, artifact, importer);
+    const { touched, summary, sameAsTemp, newFiles: texts, madeFiles } = await this.planSteps(tx, plugin, view, req.steps, instance, participant, artifact, importer, facts);
     const { resolved, temp, replaced } = await this.assignIds(tx, touched);
     const clash = sameAsTemp?.(replaced);
     if (clash) throw clash;
@@ -2727,9 +2745,20 @@ export class Engine {
 
   private async applyOps(ctx: RequestContext, tx: DocTx, plugin: PluginGetter, req: OperationRequest, cause: Cause, merged: MergeResult, instance: RecordId, artifact?: PassedArtifact, made?: string[]): Promise<OperationOk> {
     const view = await this.history.view(tx, ctx.participant);
-    const planned = await this.planned(tx, plugin, view, req, ctx.participant, instance, artifact);
+    const planned = await this.planned(tx, plugin, view, req, ctx.participant, instance, artifact, undefined, await this.writeFacts(tx, ctx));
     made?.push(...planned.madeFiles);
     return this.commitPlanned(ctx, tx, plugin, req, cause, merged, planned);
+  }
+
+  /**
+   * apply_operation 의 plan 에 건네는 글쓴이, 차례, 때(turn-taking.md 4절). 데이터 들이기와 파일 맞추기에는 주지 않는다. 참여자의 이름은 그 작업의
+   * 저장 작업에서 읽는다. 모르는 참여자는 AI 로 본다(cursorParty 와 같다).
+   */
+  private async writeFacts(tx: DocTx, ctx: RequestContext): Promise<WriteFacts> {
+    const row = await tx.participant(ctx.participant);
+    const app = row?.kind === 'human' || !ctx.connection ? undefined : appTitle(ctx.connection.app);
+    const writer = ctx.writer ?? { kind: row?.kind ?? ('ai' as const), name: app ?? row?.name ?? ctx.participant, ...(app ? { app } : {}) };
+    return { writer, ...(ctx.turn ? { turn: ctx.turn } : {}), at: this.now() };
   }
 
   /**

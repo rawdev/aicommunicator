@@ -100,6 +100,15 @@ export function codexThreadOf(value: unknown): string | null {
   return CODEX_THREAD.test(v) ? v.toLowerCase() : null;
 }
 
+/**
+ * aic bridge 가 켜질 때 만들어 모든 요청에 싣는 자기 번호(turn-taking.md 4절). bridge 는 대화창의 대화마다 하나라서 Claude Code 의 대화를 가린다. Codex
+ * 의 대화 번호를 아는 bridge 는 싣지 않는다. 코어는 이 컴퓨터의 Claude Code 연결일 때만 믿는다. aic watch --chat 이 같은 번호로 연결한다.
+ */
+export const CHAT_HEADER = 'x-aic-chat';
+
+/** 머리글이나 aic watch 가 붙인 chat 이 UUID 의 모양이면 소문자로, 아니면 null 이다. */
+export const chatOf = codexThreadOf;
+
 /** Codex 를 깨우지 못하는 동안 읽는 방법. */
 const READ_UNTIL = 'Until then, the AI reads what the person sends from the screen with read_selection when the person says so.';
 

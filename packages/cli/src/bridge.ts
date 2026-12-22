@@ -3,9 +3,10 @@
 // 보낸 줄의 인자 크기와 \uXXXX 의 수를 params._meta 에 싣는다(WireTap, rawdev 2026-12-09).
 // 표준 출력은 MCP 메시지만 나가야 하므로 알림은 모두 표준 오류로 낸다.
 // 환경에 Codex 의 대화 번호(CODEX_THREAD_ID)가 있으면 코어로 가는 요청의 머리글에 싣는다(rawdev 2026-12-11). 코어는 같은 Codex 대화가 새 MCP
-// 세션으로 다시 붙은 것을 하나로 묶는다.
+// 세션으로 다시 붙은 것을 하나로 묶는다. 그 번호가 없으면 켜질 때 만든 이 bridge 의 번호를 싣는다(turn-taking.md 4절).
 // aic setup 은 네 대화창을 모두 이 명령으로 등록한다(032 35절). 그래서 코어가 다시 켜져도(플러그인 설치, aic stop 뒤의 다시 켜기) 대화창이
 // 다시 연결하지 않고 이어 쓰도록, 코어가 세션을 모른다고 하거나 연결을 받지 않으면 스스로 다시 붙는다.
+import { randomUUID } from 'node:crypto';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
@@ -13,7 +14,7 @@ import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from '@modelcontextprotocol/sdk/shared/stdio.js';
 import { toolCallWires, WIRE_META_KEY, type ToolCallWire } from '../../core/src/mcp/tool-usage.ts';
 import { codexThreadId } from '../../core/src/data-folder.ts';
-import { CODEX_THREAD_HEADER, codexThreadOf } from '../../core/src/host/start-guide.ts';
+import { CHAT_HEADER, CODEX_THREAD_HEADER, codexThreadOf } from '../../core/src/host/start-guide.ts';
 
 type Id = string | number;
 const requestId = (m: JSONRPCMessage): Id | undefined => ('method' in m && 'id' in m ? (m.id as Id) : undefined);
@@ -236,11 +237,13 @@ export type BridgeTarget = () => Promise<{ url: string; key: string }>;
 
 /**
  * 코어로 가는 요청에 더할 머리글(rawdev 2026-12-11). 이 bridge 를 띄운 대화창이 환경에 Codex 의 대화 번호(CODEX_THREAD_ID)를 넣었으면 그 번호를
- * 싣는다. 코어는 이 컴퓨터의 연결일 때만 그 번호를 이 MCP 세션의 것으로 적는다. 대화 번호의 모양이 아니면 싣지 않는다.
+ * 싣는다. 코어는 이 컴퓨터의 연결일 때만 그 번호를 이 MCP 세션의 것으로 적는다. 대화 번호의 모양이 아니면 싣지 않는다. chat 은 이 bridge 의
+ * 번호이고, Codex 의 대화 번호가 없을 때만 싣는다. 코어가 그 번호로 대화를 가린다(turn-taking.md 4절).
  */
-export function bridgeHeaders(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+export function bridgeHeaders(env: NodeJS.ProcessEnv = process.env, chat?: string): Record<string, string> {
   const thread = codexThreadOf(codexThreadId(env));
-  return thread ? { [CODEX_THREAD_HEADER]: thread } : {};
+  if (thread) return { [CODEX_THREAD_HEADER]: thread };
+  return chat ? { [CHAT_HEADER]: chat } : {};
 }
 
 /**
@@ -249,7 +252,8 @@ export function bridgeHeaders(env: NodeJS.ProcessEnv = process.env): Record<stri
  */
 export async function runBridge(source: string | BridgeTarget, key?: string): Promise<void> {
   const target: BridgeTarget = typeof source === 'function' ? source : async () => ({ url: source, key: key ?? '' });
-  const extra = bridgeHeaders();
+  // 번호는 한 번만 만든다. 코어가 다시 켜져 다시 붙어도 같은 대화다
+  const extra = bridgeHeaders(process.env, randomUUID());
   const connect = async (): Promise<Transport> => {
     const t = await target();
     const remote = new StreamableHTTPClientTransport(new URL(t.url), { requestInit: { headers: { Authorization: `Bearer ${t.key}`, ...extra } } });

@@ -3,13 +3,13 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import path from 'node:path';
 import { McpServer, type ToolCallback } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import type { OperationStep, ParticipantId } from '@aic/protocol';
+import type { OperationRequest, OperationStep, ParticipantId } from '@aic/protocol';
 import type { Activity } from '../activity/activity.ts';
 import { Tips } from '../activity/tips.ts';
 import { ConceptScreens, READ_IMAGE_SIDE } from '../concept/concept.ts';
 import { LOCAL_ONLY, LOCAL_ONLY_TEXT, onThisComputer, withoutFolderPath } from '../auth/participants.ts';
 import { listedParticipant } from '../auth/work-access.ts';
-import { appName, type RequestConnection } from '../cursor/cursor.ts';
+import { appKind, appName, type RequestConnection } from '../cursor/cursor.ts';
 import { AicError, type Engine, type RequestContext } from '../engine/engine.ts';
 import { Exchanges } from '../exchange/exchange.ts';
 import { WorkFiles } from '../files/files.ts';
@@ -25,15 +25,17 @@ import { localStorageLabel, type Language } from '../settings/language.ts';
 import { SHOW_RECORDS_MAX, SHOW_SAID_MAX, Showings } from '../show/show.ts';
 import { StorageUnavailableError, type StorageSlot } from '../store/routing.ts';
 import { StoreBusyError } from '../store/store.ts';
-import { LINK_PACKAGE } from '../switch/editing.ts';
+import { editingInstance, LINK_PACKAGE } from '../switch/editing.ts';
 import type { Switches } from '../switch/switch.ts';
+import { START_NO_SCREEN } from '../turns/text.ts';
+import { cursorWait, turnRequest, Turns, TURN_ROUNDS_MAX, type TurnFacts } from '../turns/turns.ts';
 import type { PluginManager } from '../registry/manager.ts';
 import { updateLines, type UpdateResult } from '../registry/updates.ts';
 import { toolCallRecord, toolCallWireOf, type ToolUsageRecorder } from './tool-usage.ts';
 import { TOOL_GUIDE, toolGuideLine } from './tool-guide.ts';
 import { BRIEF_NOTES, editingChangedNote, editingIn, leadingJson, NOTES, NoteGate, situationsIn, startNext } from './notes.ts';
 import { WorkStarts, type StartMine, type StartView } from '../workstart/workstart.ts';
-import { CODEX_THREAD, coreLogFor, WORK_CLIENTS, wakeFor, type CodexWatchStart, type WorkClient } from '../host/start-guide.ts';
+import { CODEX_THREAD, codexThreadOf, coreLogFor, WORK_CLIENTS, wakeFor, type CodexWatchStart, type WorkClient } from '../host/start-guide.ts';
 
 // 0단계(021 5절)와 비교 실험(023 6.5절)에서 얻은 규칙을 함께 적었다. 어느 응답보다 먼저 알아야 하는 규칙만 둔다(draft_guide_split.md, rawdev 2026-12-09).
 // 그 상황에서만 필요한 규칙은 그 상황을 알리는 응답(notes.ts), 도구 설명, 거절 글, 외부 연결의 화면 사용법(reads.ts 의 LINK_GUIDE)에 있다.
@@ -437,6 +439,8 @@ export function buildMcpServer(
      * 1초 제한과 나중에 연 화면이 읽는 마지막 것을 연결마다 따로 두지 않기 위해서다. 빼면(시험) 이 MCP 서버의 것을 만들고 아무 화면에도 보내지 않는다.
      */
     showings?: Showings;
+    /** 여러 AI 대화의 번갈아 쓰기(turn-taking.md). 코어에 하나이고 서버가 준다. 빼면(시험) 이 MCP 서버의 것을 만든다. */
+    turns?: Turns;
     pluginManager?: PluginManager;
     starts?: WorkStarts;
     /** 화면의 언어(settings.json). 기본 저장소의 label 이 따른다. 빼면 한국어다. */
@@ -460,8 +464,12 @@ export function buildMcpServer(
        * (POST /api/codex-watch). 서버가 연결마다 메모리에만 둔다. 없으면 null 이다.
        */
       codexThread?: () => string | null;
-      /** start_work 가 받은 Codex 대화 번호를 서버에 적는다. */
-      noteCodexThread?: (thread: string) => void;
+      /** start_work 나 도구 호출의 _meta 가 알린 Codex 대화 번호를 서버에 적는다. from 은 코어의 기록에 적을 어디서 알았는지다. */
+      noteCodexThread?: (thread: string, from: string) => void;
+      /** 번갈아 쓰기가 쓰는 이 대화의 번호(turn-taking.md 4절). 모르면 null 이다. */
+      turnChat?: () => string | null;
+      /** 이 Claude Code 대화의 번호. watch 명령의 --chat 과 같다. 없으면 null 이다. */
+      chat?: () => string | null;
       /** AI 가 작업 도구를 부른 작업. 서버가 이 연결의 마지막 작업으로 적어 두고, 나중에 watcher 를 이 연결에 이을 때 그 작업을 따르게 한다. */
       noteWork?: (document: string) => void;
       /** 그 MCP 세션이 아직 열려 있는가. 시작할 작업을 연 대화가 닫혔으면 이 대화가 다시 이은 것일 수 있다. */
@@ -502,6 +510,7 @@ export function buildMcpServer(
   const starts = opts?.starts ?? new WorkStarts(engine);
   const workFiles = opts?.workFiles ?? new WorkFiles(engine, reads);
   const showings = opts?.showings ?? new Showings(engine, reads);
+  const turns = opts?.turns ?? new Turns();
   // 화면 사이에 데이터를 넘긴다(draft_plugin_exchange.md). 데이터 파일과 앞서 들인 것의 표는 engine.exchange 에 하나이고 이것은 연결마다 만든다
   const exchanges = new Exchanges(engine, reads, concepts, workFiles);
   // 화면과 작업 폴더의 파일 맞추기(draft_file_sync.md). 상태가 없어 연결마다 만든다
@@ -539,6 +548,18 @@ export function buildMcpServer(
   let codexThread: string | null = null;
   /** 지금의 Codex 대화 번호. start_work 가 받은 것이 없으면 코어가 이 연결에 이은 것이다(rawdev 2026-12-09). */
   const threadNow = (): string | null => codexThread ?? opts?.session?.codexThread?.() ?? null;
+  const turnChat = (): string | null => opts?.session?.turnChat?.() ?? null;
+  /**
+   * Codex 가 도구 호출마다 싣는 자기 대화 번호(params._meta.threadId, turn-taking.md 4절). 깨어난 Codex 는 새 MCP 프로세스로 붙고 그 환경에 대화 번호가
+   * 없는 일이 있어, 이것이 있으면 먼저 쓴다. 이 컴퓨터의 Codex 연결이고 대화 번호의 모양일 때만 믿는다.
+   */
+  const noteMetaThread = (extra: unknown) => {
+    if (!local || appKind(appName(server.server.getClientVersion()?.name)) !== 'codex') return;
+    const thread = codexThreadOf((extra as { _meta?: { threadId?: unknown } } | undefined)?._meta?.threadId);
+    if (!thread || thread === threadNow()) return;
+    codexThread = thread;
+    opts?.session?.noteCodexThread?.(thread, 'from a tool call of Codex');
+  };
   /** 이 MCP 연결의 대화창. start_work 가 받는다. 받은 뒤의 ai_servers 는 그 대화창의 명령만 싣는다. */
   let workClient: WorkClient | null = null;
   /**
@@ -583,6 +604,9 @@ export function buildMcpServer(
   const ownStart: StartMine = (opener) => {
     const session = connection()?.session;
     if (!opener || !session || opener.session === session) return true;
+    // Claude Code 대화의 번호를 둘 다 알면 그것으로 가른다(turn-taking.md 4절). 코어나 연결이 다시 켜져도 같은 대화다
+    const chat = opts?.session?.chat?.();
+    if (chat && opener.chat) return opener.chat === chat;
     const thread = threadNow();
     if (thread && opener.thread) return opener.thread === thread;
     if (opts?.session?.sessionOpen?.(opener.session) !== false) return false;
@@ -621,6 +645,7 @@ export function buildMcpServer(
   const registerTool = <A extends z.ZodRawShape>(name: string, config: { description: string; inputSchema: A }, cb: ToolCallback<A>) => {
     registered.push(name);
     return server.registerTool(name, { ...config, inputSchema: { ...config.inputSchema, tip: tipParam } }, (async (args: { tip?: string }, extra: unknown) => {
+      noteMetaThread(extra);
       if (args.tip !== undefined) await noteTip(args.tip).catch(() => undefined);
       const usage = opts?.toolUsage;
       if (!usage) return (cb as (args: unknown, extra: unknown) => unknown)(args, extra);
@@ -681,7 +706,9 @@ export function buildMcpServer(
     // 원격 AI 는 이 컴퓨터의 aic watch 를 켜지 못한다(명령에 이 컴퓨터의 경로가 든다, draft_participant_cursor.md 2.3절).
     // start_work 로 대화 번호를 알린 Codex 대화는 코어가 켠 watch 가 작업을 따라가므로 AI 가 켜라는 알림이 맞지 않는다
     if (!local || threadNow() || !documentId || !opts?.activity || !(await aiKind)) return null;
-    const v = opts.activity.view(documentId, participant);
+    // 대화의 번호를 알면 그 대화가 켠 watch 만 본다. 다른 Claude Code 대화의 watch 는 이 대화를 깨우지 않는다(turn-taking.md 5절 7번)
+    const chat = opts.session?.chat?.();
+    const v = chat ? opts.activity.chatWatch(documentId, chat) : opts.activity.view(documentId, participant);
     if (v.watching) return null;
     if (v.watchEndedAt === null) {
       // 한 번도 켜지 않았다(rawdev 2026-11-18). 지침의 글을 놓쳤을 수 있으므로 이 연결에서 작업마다 한 번만 알린다. 백그라운드 명령이 없는
@@ -795,8 +822,12 @@ export function buildMcpServer(
     return out;
   };
 
-  /** 모든 작업 도구가 부른다. 그래서 활동도 여기서 적는다. 활동은 보이기만 하므로 적지 못해도 도구는 그대로 돈다. */
-  const ctx = async (document: string | undefined, call: { tool: string; doing?: string; done?: boolean }): Promise<RequestContext> => {
+  /**
+   * 모든 작업 도구가 부른다. 그래서 활동도 여기서 적는다. 활동은 보이기만 하므로 적지 못해도 도구는 그대로 돈다. quietTurn 이면 번갈아 쓰기의 차례가
+   * 왔다는 안내를 붙이지 않는다. 답이 스스로 차례를 말하는 도구(turn 요청, read_changes)가 준다.
+   */
+  const ctx = async (document: string | undefined, call: { tool: string; doing?: string; done?: boolean; quietTurn?: boolean }): Promise<RequestContext> => {
+    const startedAt = Date.now();
     let documentId = document;
     if (!documentId) {
       // 원격 참여자는 들어올 수 있는 작업 가운데서 고른다(cursor.md 13절 10번)
@@ -828,6 +859,10 @@ export function buildMcpServer(
       opts?.session?.noteWork?.(documentId);
       const thread = threadNow();
       if (thread) opts?.session?.focus?.(thread, documentId);
+      // 차례를 받은 대화가 이 작업의 도구를 불렀다(turn-taking.md 5절 5번). 차례가 왔다거나 토론이 끝났다는 안내를 한 번 붙인다
+      const chat = turnChat();
+      const turnNote = chat ? turns.called(documentId, chat, startedAt, call.quietTurn) : null;
+      if (turnNote) noteForCall(turnNote);
     }
     const client = server.server.getClientVersion();
     // 원격 AI 의 요청이면 local 을 false 로 둔다. 답에 이 컴퓨터의 경로를 싣지 않는다(save_output 의 full_path, read_changes 의 작업 폴더 알림)
@@ -890,15 +925,17 @@ export function buildMcpServer(
           };
         }
         const session = opts?.session;
-        // 화면은 사람 키의 알림 연결이 하나도 없을 때만 연다. 이미 열린 화면이 있으면 새 탭을 만들지 않는다
-        let screen: 'opened' | 'already_open' | 'not_opened' = 'not_opened';
-        if (session && session.screens() > 0) screen = 'already_open';
-        else if (session?.openScreen?.()) screen = 'opened';
         // 이 연결이 어느 Codex 대화의 것인지 적어 둔다. 그 대화의 aic watch 가 AI 가 일하는 작업을 따라간다(rawdev 2026-11-29)
         if (client === 'codex' && codex_thread && CODEX_THREAD.test(codex_thread)) {
           codexThread = codex_thread.toLowerCase();
-          session?.noteCodexThread?.(codexThread);
+          session?.noteCodexThread?.(codexThread, 'from start_work');
         }
+        // 화면은 사람 키의 알림 연결이 하나도 없을 때만 연다. 이미 열린 화면이 있으면 새 탭을 만들지 않는다. 도는 토론에 든 대화면 열지 않는다(turn-taking.md 5절 9번)
+        const chat = turnChat();
+        const inDiscussion = chat !== null && turns.running(chat);
+        let screen: 'opened' | 'already_open' | 'not_opened' = 'not_opened';
+        if (session && session.screens() > 0) screen = 'already_open';
+        else if (!inDiscussion && session?.openScreen?.()) screen = 'opened';
         workClient = client;
         session?.noteClient?.(client);
         // codex_thread 를 넘기지 않았어도 코어가 Codex 의 셸에서 켠 watcher 를 이 연결에 이었으면 그 대화 번호를 쓴다(rawdev 2026-12-09)
@@ -910,7 +947,9 @@ export function buildMcpServer(
             ? 'Opened the person\'s screen in the browser. If the person does not see it, run aic open in a shell or tell them to run it; it prints the address with the connection ID, which you may give them.'
             : screen === 'already_open'
               ? 'The person\'s screen is already open. If the person cannot find it, run aic open in a shell or tell them to run it; it prints the address with the connection ID, which you may give them.'
-              : 'Could not open the screen. Run aic open in a shell or tell the person to run it; it prints the address with the connection ID, which you may give them.';
+              : inDiscussion
+                ? START_NO_SCREEN
+                : 'Could not open the screen. Run aic open in a shell or tell the person to run it; it prints the address with the connection ID, which you may give them.';
         const updates = await startUpdates(opts?.updates);
         const pluginNotes = engine.storagePluginNotes();
         // 사람이 지금 화면에서 연 작업(rawdev 2026-12-07). 마지막으로 연 것이 앞이고 작업 목록에 있는 것만 싣는다. 없으면 싣지 않는다
@@ -1021,7 +1060,7 @@ export function buildMcpServer(
       return answered(async () => {
         // 이 시작을 연 대화(rawdev 2026-12-09). 그 결과와 그 작업은 이 대화의 것이고, 같은 AI 키의 다른 대화의 watch 가 가져가지 않는다
         const session = connection()?.session;
-        const opener = session ? { session, thread: threadNow(), codex: codexChat() } : undefined;
+        const opener = session ? { session, thread: threadNow(), codex: codexChat(), chat: opts?.session?.chat?.() ?? null } : undefined;
         const opened = await starts.open({ participant, tool: client, ...(opener ? { opener } : {}) }, { title, ...(plugin !== undefined ? { plugin } : {}) });
         // 사람이 어디에 저장할지 물을 때의 설명(draft_guide_split.md 2.3절 Storage places 2번). 대화 상자가 저장소를 고르게 할 때만 필요하다
         return {
@@ -1191,7 +1230,11 @@ export function buildMcpServer(
     },
     async ({ document, since, doing, done }) =>
       answered(async () => {
-        const c = await ctx(document, { tool: 'read_changes', doing, done });
+        const c = await ctx(document, { tool: 'read_changes', doing, done, quietTurn: true });
+        // 번갈아 쓰기의 지금 상태(turn-taking.md 5절 5번). 이 답은 글이라 맨 끝에 한 줄로 싣는다. 끝난 것을 알린 뒤에는 다시 싣지 않는다
+        const chat = turnChat();
+        const turn = local ? turns.stateFor(c.documentId, chat) : null;
+        const turnLine = turn ? `\n\nturn: ${JSON.stringify(turn)}` : '';
         // since 가 없으면 새 대화다. 작업 개요가 있으면 맨 위에 싣고 그 뒤의 변경만 싣는다(draft_work_reading_note.md 4절)
         const listed = listedOf(c.documentId);
         const read = await reads.readChanges(c, since ?? null, { brief: true, listed });
@@ -1204,12 +1247,13 @@ export function buildMcpServer(
           noteForCall(BRIEF_NOTES.noBrief);
         }
         await noteChangedFiles(c);
+        if (turn && chat) turns.called(c.documentId, chat, Date.now());
         if (!securityShown && SECURITY_SECTION) {
           securityShown = true;
           // 작업 개요가 맨 위에 오는 약속을 지키려고 끝에 붙인다
-          return `${read.text}\n\n${SECURITY_SECTION}\n(These rules are also in the server instructions. Full instructions: read_tool_guide { tools: ["instructions"] }.)`;
+          return `${read.text}\n\n${SECURITY_SECTION}\n(These rules are also in the server instructions. Full instructions: read_tool_guide { tools: ["instructions"] }.)${turnLine}`;
         }
-        return read.text;
+        return `${read.text}${turnLine}`;
       }),
   );
 
@@ -1251,15 +1295,32 @@ export function buildMcpServer(
           })
           .optional()
           .describe('Output for usesArtifact operations, only when decided with the person'),
+        // do 마다 칸이 다르지만 객체 하나로 둔다. 갈래가 있는 모양(oneOf)을 읽지 못하고 글로 보내는 대화창이 있다. do 에 맞는 칸인지는 turnRequest 가 본다
+        turn: z
+          .strictObject({
+            do: z.enum(['ask', 'join', 'give', 'answer', 'finish']),
+            topic: z.string().optional(),
+            members: z.array(z.string()).optional(),
+            to: z.array(z.string()).optional(),
+            rounds: z.number().int().min(1).max(TURN_ROUNDS_MAX).optional(),
+            as: z.string().optional(),
+            agree: z.boolean().optional(),
+          })
+          .optional()
+          .describe('Discussion between AI conversations (see guide)'),
         doing: doingParam,
         done: doneParam,
       },
     },
-    async ({ document, request_id, base_revision, instance, steps, human_words, resolves, take, chosen_by_human, selection, reports, artifact, doing, done }) =>
+    async ({ document, request_id, base_revision, instance, steps, human_words, resolves, take, chosen_by_human, selection, reports, artifact, turn, doing, done }) =>
       answered(async () => {
-        const c = await ctx(document, { tool: 'apply_operation', doing, done });
-        await claimForWrite(c.documentId, selection);
-        return engine.apply(c, {
+        const c = await ctx(document, { tool: 'apply_operation', doing, done, quietTurn: turn !== undefined });
+        const chat = turnChat();
+        const save = async (facts: TurnFacts, onReplay?: RequestContext['onReplay']) => {
+          await claimForWrite(c.documentId, selection);
+          return engine.apply({ ...c, ...facts, ...(onReplay ? { onReplay } : {}) }, request);
+        };
+        const request: OperationRequest = {
           requestId: request_id,
           base: base_revision,
           ...(instance ? { instance } : {}),
@@ -1271,7 +1332,59 @@ export function buildMcpServer(
           ...(selection ? { selection } : {}),
           ...(reports?.length ? { reports } : {}),
           ...(artifact ? { artifact: { id: artifact.id, ...(artifact.keys !== undefined ? { keys: artifact.keys } : {}) } } : {}),
-        });
+        };
+        /** 커서 때문에 거절됐는데 그것을 적는 사이에 커서가 풀렸으면 알림이 이미 지나갔다. 바로 다시 깨운다. */
+        const missedCursor = (out: { ok: boolean; reason?: string }) => {
+          if (cursorWait(out) && engine.cursors.holderOf(c.documentId) === null) turns.cursorFree(c.documentId);
+        };
+        if (turn === undefined) {
+          // 토론의 참가자면 turn 없이 쓴 글에도 그 이름을 붙인다. 커서 때문에 거절되면 풀릴 때 다시 깨운다(turn-taking.md 4절, 5절 2번)
+          const writer = chat && local ? turns.writerOf(c.documentId, chat) : undefined;
+          const out = await save(writer ? { writer } : {});
+          const wait = cursorWait(out);
+          if (wait) turns.refusedByCursor(c.documentId, chat, wait);
+          missedCursor(out);
+          return out;
+        }
+        // 번갈아 쓰기의 요청(turn-taking.md 3절). 끝나면 성공이든 거절이든 커서를 돌려준다
+        const release = () => void engine.cursors.release(c.documentId, participant, connection());
+        let asked: ReturnType<typeof turnRequest>;
+        try {
+          asked = turnRequest(turn);
+        } catch (e) {
+          release();
+          throw e;
+        }
+        const watchCommand = opts?.watchCommand;
+        const out = await turns.request(
+          c.documentId,
+          { chat, session: connection()?.session ?? null, app: appName(server.server.getClientVersion()?.name), local, watch: watchCommand ? `${watchCommand} --document ${c.documentId}` : null },
+          { requestId: request_id, turn: asked, steps: request.steps.length, plugin: request.steps.some((s) => !s.op.startsWith('core.')) },
+          {
+            save: async (facts) => {
+              let replayed: string | null = null;
+              const saved = await save(facts, (revision) => {
+                replayed = revision;
+              });
+              return { out: saved, replayed };
+            },
+            work: () =>
+              engine.storage.transaction(
+                c.documentId,
+                async (tx) => ({
+                  latest: (await tx.latestRevision())!,
+                  editing: (await editingInstance(tx)) ?? '',
+                  storage: starts.places.route(c.documentId).slot.name,
+                  createdAt: (await tx.document())!.createdAt,
+                  people: (await tx.participants()).filter((p) => p.kind === 'human').map((p) => p.name),
+                }),
+                { readOnly: true },
+              ),
+            release,
+          },
+        );
+        missedCursor(out);
+        return out;
       }),
   );
 

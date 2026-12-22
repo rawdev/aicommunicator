@@ -1,0 +1,177 @@
+// 번갈아 쓰기의 토론을 두는 곳(turn-taking.md 8절). 이 컴퓨터의 데이터 폴더의 turns.json 이고 DB, history, 내보내기에는 넣지 않는다. 그래서 작업을
+// 가져온 쪽이나 같은 서버 DB 를 쓰는 다른 컴퓨터가 사람의 허락을 들여오지 못한다. 규칙은 turns.ts 에 있고 여기는 모양과 파일만 안다.
+import fs from 'node:fs';
+import path from 'node:path';
+import type { RevisionId, TurnAnswer, TurnEndReason, TurnPost, TurnRequest } from '@aic/protocol';
+
+/** 대화 하나가 쥔 차례. 답하거나 토론이 끝나거나 빠질 때까지 남는다. 때는 모두 ms 다. */
+export interface HeldTurn {
+  /** 차례를 받은 때의 마지막 revision. 답의 기준과 다시 온 요청을 이것과 견준다. */
+  revision: RevisionId;
+  at: number;
+  /** 조용해진 때. 차례를 받은 때, 마지막 도구 호출, 커서가 풀린 때 가운데 가장 늦은 것이다. */
+  since: number;
+  /** 이 차례에서 몇 번째 깨우기까지 냈는가. 1 부터다. */
+  wake: number;
+  /** 마지막 깨우기를 낸 때와, 그 뒤에 도구를 불러 받은 것으로 보는 번호. wake 가 seen 보다 크면 아직 알릴 것이 남았다. */
+  wokeAt: number;
+  seen: number;
+  /** 조용해서 다시 깨운 적이 있는가. 차례마다 한 번이다. */
+  quietWoken: boolean;
+  /** 쓰기가 커서 때문에 거절되어 풀리기를 기다리는가. person 이면 사람의 커서라서 조용한 시간을 재지 않는다. */
+  cursor: 'person' | 'ai' | null;
+  /** 차례가 왔다는 안내를 도구의 답에 실었는가. */
+  told: boolean;
+}
+
+/** 토론에 든 대화 하나. chat 은 codex:<대화 번호> 나 claude:<bridge 의 번호> 이고 코어 밖으로 내지 않는다. */
+export interface TurnParty {
+  name: string;
+  chat: string | null;
+  /** 대화창의 이름(Claude Code, Codex). */
+  app: string | null;
+  turn: HeldTurn | null;
+  /** 끝난 것을 이 대화에 알려야 하는가. 알리면 false 다. */
+  tellEnd: boolean;
+}
+
+export interface TurnMember extends TurnParty {
+  /** 사람이 붙여 넣는 줄에 든 짧은 임의의 글. */
+  code: string;
+  answers: number;
+  /** 마지막 답의 합의 여부와 그 답을 한 맡기기 번호. */
+  agree: boolean | null;
+  answeredGive: number;
+  dropped: 'person' | 'quiet' | null;
+}
+
+/** 받아들인 요청 하나. saved 는 엔진에 글을 저장한 요청인가다. */
+export interface TurnRecord {
+  chat: string;
+  id: string;
+  do: TurnRequest['do'];
+  saved: boolean;
+  answer: TurnAnswer;
+}
+
+export interface Exchange {
+  id: string;
+  storage: string;
+  document: string;
+  /** 작업을 만든 때. 저장소를 바꾼 뒤 같은 id 의 다른 작업에 허락이 붙지 않게 한다. */
+  documentCreatedAt: string;
+  topic: string;
+  rounds: number;
+  state: 'waiting' | 'running' | 'ended';
+  reason: TurnEndReason | null;
+  askedAt: number;
+  startedAt: number | null;
+  endedAt: number | null;
+  /** 맡기기 번호. 시작할 때 1 이고 진행 대화가 차례를 줄 때마다 하나씩 는다. */
+  give: number;
+  /** 첫 차례를 받을 참가자와 마지막 맡기기를 받은 참가자의 이름, 그 맡기기의 revision. */
+  first: string[];
+  givenTo: string[];
+  givenRevision: RevisionId | null;
+  /** 받아들인 마지막 요청의 revision. 끝난 뒤의 옛 ask 를 가린다. */
+  lastRevision: RevisionId | null;
+  /** 진행 대화의 마지막 글과, 이번 맡기기에 온 답들. */
+  post: TurnPost | null;
+  answers: TurnPost[];
+  control: TurnParty;
+  members: TurnMember[];
+  requests: TurnRecord[];
+}
+
+/** 토론을 두는 곳. 켤 때 한 번 읽고 바뀔 때마다 모두 쓴다. 쓰지 못하면 던진다. */
+export interface TurnStore {
+  read(): Exchange[];
+  write(all: Exchange[]): void;
+}
+
+const TURNS_FORMAT = 'aic-turns/1';
+
+/** 메모리 안의 토론. 시험과 데이터 폴더가 없는 코어에 쓴다. */
+export class MemoryTurnStore implements TurnStore {
+  all: Exchange[] = [];
+
+  read(): Exchange[] {
+    return structuredClone(this.all);
+  }
+
+  write(all: Exchange[]): void {
+    this.all = structuredClone(all);
+  }
+}
+
+/** 데이터 폴더의 turns.json. 같은 폴더의 임시 파일에 쓴 뒤 바꿔 넣는다. 읽지 못하는 파일과 모양이 틀린 줄은 허락이 없는 것으로 보고 한 줄로 알린다. */
+export class FileTurnStore implements TurnStore {
+  constructor(
+    readonly file: string,
+    private readonly log: (line: string) => void = () => {},
+  ) {}
+
+  read(): Exchange[] {
+    if (!fs.existsSync(this.file)) return [];
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.file, 'utf8')) as { format?: unknown; exchanges?: unknown };
+      if (raw.format !== TURNS_FORMAT || !Array.isArray(raw.exchanges)) throw new Error('unknown format');
+      const all = raw.exchanges.filter(isExchange);
+      if (all.length < raw.exchanges.length) this.log(`turns.json: ignored ${raw.exchanges.length - all.length} damaged discussion(s)`);
+      return all;
+    } catch (e) {
+      this.log(`turns.json could not be read, so no AI discussion is allowed to continue: ${(e as Error).message}`);
+      return [];
+    }
+  }
+
+  write(all: Exchange[]): void {
+    const tmp = `${this.file}.${process.pid}.${Date.now()}.tmp`;
+    try {
+      fs.mkdirSync(path.dirname(this.file), { recursive: true });
+      fs.writeFileSync(tmp, `${JSON.stringify({ format: TURNS_FORMAT, exchanges: all }, null, 2)}\n`);
+      fs.renameSync(tmp, this.file);
+    } finally {
+      fs.rmSync(tmp, { force: true });
+    }
+  }
+}
+
+type Row = Record<string, unknown>;
+const isRow = (v: unknown): v is Row => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isText = (v: unknown): v is string => typeof v === 'string';
+const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const orNull = (check: (v: unknown) => boolean) => (v: unknown) => v === null || check(v);
+const listOf = (check: (v: unknown) => boolean) => (v: unknown) => Array.isArray(v) && v.every(check);
+/** 적힌 칸마다 맞는지 본다. 모르는 칸은 두고, 빠진 칸은 틀린 것이다. */
+const shaped = (shape: Record<string, (v: unknown) => boolean>) => (v: unknown) => isRow(v) && Object.entries(shape).every(([k, check]) => check(v[k]));
+const oneOf = (...values: unknown[]) => (v: unknown) => values.includes(v);
+const isFlag = (v: unknown) => typeof v === 'boolean';
+
+const isTurn = shaped({ revision: isText, at: isNumber, since: isNumber, wake: isNumber, wokeAt: isNumber, seen: isNumber, quietWoken: isFlag, cursor: oneOf('person', 'ai', null), told: isFlag });
+const PARTY = { name: isText, chat: orNull(isText), app: orNull(isText), turn: orNull(isTurn), tellEnd: isFlag };
+const isPost = shaped({ instance: isText, records: listOf(isText) });
+const isExchangeRow = shaped({
+  id: isText,
+  storage: isText,
+  document: isText,
+  documentCreatedAt: isText,
+  topic: isText,
+  rounds: isNumber,
+  state: oneOf('waiting', 'running', 'ended'),
+  reason: oneOf('agreed', 'finished', 'stopped', 'no_answer', 'declined', 'work_gone', null),
+  askedAt: isNumber,
+  startedAt: orNull(isNumber),
+  endedAt: orNull(isNumber),
+  give: isNumber,
+  first: listOf(isText),
+  givenTo: listOf(isText),
+  givenRevision: orNull(isText),
+  lastRevision: orNull(isText),
+  post: orNull(isPost),
+  answers: listOf(isPost),
+  control: shaped(PARTY),
+  members: listOf(shaped({ ...PARTY, code: isText, answers: isNumber, agree: orNull(isFlag), answeredGive: isNumber, dropped: oneOf('person', 'quiet', null) })),
+  requests: listOf(shaped({ chat: isText, id: isText, do: oneOf('ask', 'join', 'give', 'answer', 'finish'), saved: isFlag, answer: isRow })),
+});
+const isExchange = (v: unknown): v is Exchange => isExchangeRow(v);

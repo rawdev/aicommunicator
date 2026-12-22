@@ -336,6 +336,11 @@ export interface WaitingRead {
    * 때만 있다. 코어가 이 watch 가 그 대화의 것인지 가르지 못하면 싣지 않는다. 이 칸이 없는 옛 코어는 커서로 깨우지 않는다.
    */
   cursor?: WaitingCursor | null;
+  /**
+   * 이 watch 의 대화가 받은 차례(turn-taking.md 5절). 그 대화가 차례를 받은 뒤 이 작업의 도구를 부르면 없어지고, 다시 깨울 때 wake 가 늘어 다시
+   * 온다. 질의 chat 이나 thread 로 어느 대화인지 말한 watch 만 받는다. 이 칸이 있으면 시작의 결과와 커서는 이 읽기에 싣지 않는다.
+   */
+  turn?: WaitingTurn | null;
 }
 
 /** [Allow] 로 AI 대화에 넘어온 커서(rawdev 2026-12-09). request 는 허락한 요청의 id, name 은 허락한 사람의 이름, at 은 허락한 때다. */
@@ -343,6 +348,102 @@ export interface WaitingCursor {
   request: string;
   name: string;
   at: string;
+}
+
+/**
+ * 대화 하나가 받은 차례(turn-taking.md 5절 6번). 깨우는 글의 재료라서 주제와 다른 AI 의 글은 없다. exchange 는 토론의 id, give 는 맡기기 번호,
+ * wake 는 이 차례에서 몇 번째로 깨우는가(1부터)다. 셋을 이으면 알림의 열쇠다. name 은 받은 쪽의 이름이고 진행 대화는 앱 이름이다. posts 는 읽을 글의
+ * 화면과 record 다. dropped 는 이번 맡기기에서 조용해서 빠진 참가자다.
+ */
+export interface WaitingTurn {
+  exchange: string;
+  give: number;
+  wake: number;
+  round: number;
+  rounds: number;
+  role: 'control' | 'member';
+  name: string;
+  posts: TurnPost[];
+  dropped?: string[];
+}
+
+/** 토론의 글 하나가 있는 곳. instance 는 화면이고 records 는 그 요청이 만든 record 다. */
+export interface TurnPost {
+  instance: RecordId;
+  records: RecordId[];
+}
+
+/**
+ * apply_operation 의 turn 칸(turn-taking.md 3절). 번갈아 쓰기의 신호이고 OperationRequest 에는 넣지 않는다. 요청의 같음 검사와 저장에 들지
+ * 않게 하려는 것이다.
+ */
+export type TurnRequest =
+  | { do: 'ask'; topic: string; members: string[]; to?: string[]; rounds?: number }
+  | { do: 'join'; as: string }
+  | { do: 'give'; to: string[] }
+  | { do: 'answer'; agree?: boolean }
+  | { do: 'finish' };
+
+/** 토론이 끝난 까닭(turn-taking.md 7절). */
+export type TurnEndReason = 'agreed' | 'finished' | 'stopped' | 'no_answer' | 'declined' | 'work_gone';
+
+/** turn 요청의 답과 read_changes 의 turn 줄. left 는 참가자마다 남은 횟수, waiting 은 답을 기다리는 참가자다. note 는 AI 가 다음에 할 일이다. */
+export interface TurnAnswer {
+  state: 'waiting' | 'running' | 'ended';
+  rounds: number;
+  left?: Record<string, number>;
+  waiting?: string[];
+  reason?: TurnEndReason;
+  note: string;
+}
+
+/** 토론 하나를 사람의 화면이 보는 모양(GET /api/documents/:id/turns). 대화 번호는 싣지 않는다. */
+export interface TurnsView {
+  id: string;
+  state: 'waiting' | 'running' | 'ended';
+  /** AI 가 쓴 글이다. 화면이 그렇게 밝힌다. */
+  topic: string;
+  rounds: number;
+  /** 지금 몇 회째인가. 시작 전에는 0 이다. */
+  round: number;
+  reason: TurnEndReason | null;
+  at: { asked: string; started: string | null; ended: string | null };
+  control: TurnPartyView;
+  members: TurnMemberView[];
+  /** 지금 답을 기다리는 참가자의 이름. 진행 대화의 차례면 비어 있다. */
+  waiting: string[];
+  /** 남은 참가자가 모두 들어왔고 진행 대화까지 모두 깨울 수 있어 [시작] 을 누를 수 있는가. */
+  startable: boolean;
+  /** 화면에 보인 참가자의 표. [시작] 이 그대로 돌려주고, 그사이 바뀌었으면 거절한다. */
+  seen: string;
+}
+
+/**
+ * 토론의 대화 하나. app 은 대화창의 이름이고 아직 들어오지 않았으면 null 이다. wakeable 은 지금 깨울 수 있는가, note 는 깨울 수 없는 까닭이다
+ * (watch_missing: 이 작업을 지켜보는 aic watch 가 없음, codex_ 로 시작: Codex 를 깨우는 명령의 상태). quietSince 는 차례를 쥔 대화가 조용해진 때이고
+ * cursor 는 그 대화가 사람의 커서를 기다리는 중이라는 표시다.
+ */
+export interface TurnPartyView {
+  name: string;
+  app: string | null;
+  wakeable: boolean;
+  note: string | null;
+  holds: boolean;
+  quietSince: string | null;
+  cursor: boolean;
+}
+
+export interface TurnMemberView extends TurnPartyView {
+  joined: boolean;
+  /** 답한 횟수와 남은 횟수. */
+  answers: number;
+  left: number;
+  /** 마지막 답의 합의 여부. 아직 답하지 않았으면 null 이다. */
+  agreed: boolean | null;
+  /** 토론에서 빠졌는가. person 은 시작 전에 사람이 뺀 것, quiet 는 30분 동안 조용했던 것이다. */
+  dropped: 'person' | 'quiet' | null;
+  /** 이 참가자의 대화창에 붙여 넣을 한 줄. 시작 전의 남은 참가자에게만 있고 사람에게만 준다. */
+  pasteLine: string | null;
 }
 
 /** 사람의 지금 선택 하나의 요약. kind 는 개념 화면에서 가리킨 것(concept)인지 결과물 글에서 고른 것(artifact)인지다. */

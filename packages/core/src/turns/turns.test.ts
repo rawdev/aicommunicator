@@ -1,0 +1,565 @@
+// 번갈아 쓰기의 차례와 파일(turn-taking.md 3절, 5절, 7절, 8절). 시각을 바꿔 끼우고 엔진 대신 revision 만 매기는 가짜 저장을 쓴다. 실제 엔진과 MCP,
+// 커서를 지나는 흐름은 tests/e2e/turns.test.ts 가 본다.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { OperationFail, OperationOk, TurnAnswer, TurnRequest } from '@aic/protocol';
+import { AicError } from '../engine/engine.ts';
+import type { ShowClock } from '../show/show.ts';
+import { FileTurnStore, MemoryTurnStore, type TurnStore } from './store.ts';
+import { pasteLine, TURN_NOTES, turnWakeText } from './text.ts';
+import { TURN_REMIND_MS, TURN_SILENT_MS, Turns, type TurnCaller, type TurnFacts, type TurnReply } from './turns.ts';
+
+const DOC = 'doc-1';
+const MIN = 60_000;
+const CONTROL = 'claude:c0';
+
+/** 바꿔 끼우는 시각. advance 는 그사이에 걸린 기다림을 제 때에 부른다. */
+function fakeClock() {
+  let t = 1_000_000_000;
+  const waits: Array<{ at: number; fn: () => void; live: boolean }> = [];
+  const clock: ShowClock = {
+    now: () => t,
+    later: (fn, ms) => {
+      const w = { at: t + ms, fn, live: true };
+      waits.push(w);
+      return () => { w.live = false; };
+    },
+  };
+  return {
+    clock,
+    waiting: () => waits.filter((w) => w.live).length,
+    advance(ms: number) {
+      const end = t + ms;
+      for (;;) {
+        const next = waits.filter((w) => w.live && w.at <= end).sort((a, b) => a.at - b.at)[0];
+        if (!next) break;
+        next.live = false;
+        t = Math.max(t, next.at);
+        next.fn();
+      }
+      t = end;
+    },
+  };
+}
+
+type Save = { requestId: string; facts: TurnFacts };
+
+/** 토론 하나의 무대. 저장은 revision 을 하나씩 매기고, 같은 요청 번호면 앞의 답을 다시 준다. */
+function stage(o: { store?: TurnStore; clock?: ReturnType<typeof fakeClock>; revision?: number; saved?: Map<string, OperationOk> } = {}) {
+  const time = o.clock ?? fakeClock();
+  const logs: string[] = [];
+  const turns = new Turns({ store: o.store ?? new MemoryTurnStore(), clock: time.clock, log: (l) => logs.push(l) });
+  const changes: string[] = [];
+  turns.onChange = (d, id) => changes.push(`${d} ${id}`);
+  const world = { revision: o.revision ?? 10, saves: [] as Save[], saved: o.saved ?? new Map<string, OperationOk>(), released: [] as string[], refuse: null as string | null, hold: null as Promise<void> | null };
+  let n = 0;
+  const caller = (chat: string | null, extra: Partial<TurnCaller> = {}): TurnCaller => ({ chat, session: chat ? `s-${chat}` : 's-none', app: chat?.startsWith('codex:') ? 'codex-mcp-client' : 'claude-code', local: true, watch: 'aic watch --chat x --document doc-1', ...extra });
+  const send = (chat: string | null, turn: TurnRequest, extra: { id?: string; steps?: number; plugin?: boolean; caller?: Partial<TurnCaller> } = {}): Promise<TurnReply> => {
+    const requestId = extra.id ?? `r-${(n += 1)}`;
+    const steps = extra.steps ?? (turn.do === 'join' ? 0 : 1);
+    return turns.request(DOC, caller(chat, extra.caller), { requestId, turn, steps, plugin: extra.plugin ?? steps > 0 }, {
+      save: async (facts) => {
+        world.saves.push({ requestId, facts });
+        const before = world.saved.get(requestId);
+        if (before) return { out: before, replayed: before.revision };
+        if (world.hold) await world.hold;
+        if (world.refuse) return { out: { ok: false, error: 'INVALID_STATE', reason: world.refuse, summary: 'refused' } as OperationFail, replayed: null };
+        world.revision += 1;
+        const out = { ok: true, revision: `h${world.revision}`, ids: {}, created: [`say-${world.revision}`], summary: '', merged: null, others_pending: [], notices: [], conflicts: [], editing: { id: 'p1', title: 'x', kind: 'concept' } } as unknown as OperationOk;
+        world.saved.set(requestId, out);
+        return { out, replayed: null };
+      },
+      work: async () => ({ latest: `h${world.revision}`, editing: 'p1', storage: 'Default', createdAt: '2026-12-23T00:00:00.000Z', people: ['rawdev'] }),
+      release: () => { world.released.push(chat ?? '-'); },
+    });
+  };
+  const code = (name: string) => /as:"(.*)-(\w+)"/.exec(turns.view(DOC)!.members.find((m) => m.name === name)!.pasteLine!)![2];
+  const join = (chat: string, name: string) => send(chat, { do: 'join', as: `${name}-${code(name)}` });
+  const start = (more: { rounds?: number; seen?: string } = {}) => turns.start(DOC, { id: turns.view(DOC)!.id, seen: turns.view(DOC)!.seen, latest: `h${world.revision}`, ...more });
+  /** 그 대화가 이 작업의 도구를 부른다. */
+  const tool = (chat: string, at = time.clock.now()) => turns.called(DOC, chat, at);
+  return { turns, time, logs, changes, world, send, join, start, tool, code };
+}
+
+/** 이름마다 대화 하나로 요청, 참가, 시작까지 한다. 대화는 codex:<이름> 이다. */
+async function running(names = ['검토'], more: { rounds?: number; to?: string[] } = {}, o: Parameters<typeof stage>[0] = {}) {
+  const s = stage(o);
+  turnOf(await s.send(CONTROL, { do: 'ask', topic: '주제', members: names, ...(more.to ? { to: more.to } : {}), ...(more.rounds ? { rounds: more.rounds } : {}) }, { id: 'ask' }));
+  for (const name of names) turnOf(await s.join(`codex:${name}`, name));
+  s.start();
+  return s;
+}
+
+function turnOf(r: TurnReply): TurnAnswer {
+  assert.equal(r.ok, true, JSON.stringify(r));
+  return r.turn!;
+}
+
+async function refused(p: Promise<unknown>, reason: string, code = 'INVALID_STATE'): Promise<AicError> {
+  try {
+    const r = await p;
+    assert.fail(`${reason} expected, got ${JSON.stringify(r)}`);
+  } catch (e) {
+    assert.ok(e instanceof AicError, String(e));
+    assert.equal(e.reason ?? e.code, reason, e.message);
+    assert.equal(e.code, code, e.message);
+    return e;
+  }
+}
+const thrown = (fn: () => void, reason: string) => refused((async () => fn())(), reason);
+
+test('참가자 하나: 요청, 참가, 시작, 답, 맡기기, 합의로 끝내기까지. 진행 대화가 마지막 글을 쓴다', async () => {
+  const s = stage();
+  const asked = turnOf(await s.send(CONTROL, { do: 'ask', topic: '주제', members: ['검토'], rounds: 2 }));
+  assert.deepEqual([asked.state, asked.rounds, asked.left], ['waiting', 2, { 검토: 2 }]);
+  // 붙여 넣을 줄은 AI 에게 주지 않는다. 사람의 화면만 받는다
+  assert.ok(!JSON.stringify(asked).includes(s.code('검토')));
+  assert.equal(s.turns.waitingFor(DOC, CONTROL), null);
+  const joined = turnOf(await s.join('codex:a', '검토'));
+  assert.match(joined.note, /You joined as "검토"/);
+  assert.equal(s.turns.waitingFor(DOC, 'codex:a'), null, '시작 전에는 차례가 없다');
+  s.start();
+  const first = s.turns.waitingFor(DOC, 'codex:a')!;
+  assert.deepEqual([first.give, first.wake, first.round, first.rounds, first.role, first.name], [1, 1, 1, 2, 'member', '검토']);
+  assert.deepEqual(first.posts, [{ instance: 'p1', records: ['say-11'] }]);
+  const a1 = turnOf(await s.send('codex:a', { do: 'answer' }));
+  assert.deepEqual([a1.state, a1.left, a1.waiting], ['running', { 검토: 1 }, undefined]);
+  assert.equal(s.turns.waitingFor(DOC, 'codex:a'), null);
+  const back = s.turns.waitingFor(DOC, CONTROL)!;
+  assert.deepEqual([back.role, back.round, back.posts], ['control', 1, [{ instance: 'p1', records: ['say-12'] }]]);
+  const g = turnOf(await s.send(CONTROL, { do: 'give', to: ['검토'] }));
+  assert.deepEqual(g.waiting, ['검토']);
+  assert.deepEqual([s.turns.waitingFor(DOC, 'codex:a')!.give, s.turns.waitingFor(DOC, 'codex:a')!.round], [2, 2]);
+  turnOf(await s.send('codex:a', { do: 'answer', agree: true }));
+  // 횟수를 모두 썼으면 끝맺기만 된다
+  await refused(s.send(CONTROL, { do: 'give', to: ['검토'] }), 'turn_no_rounds');
+  const end = turnOf(await s.send(CONTROL, { do: 'finish' }));
+  assert.deepEqual([end.state, end.reason, end.left], ['ended', 'agreed', undefined]);
+  assert.deepEqual(s.world.saves.at(-1)!.facts.turn, { do: 'finish', agreed: true });
+  assert.deepEqual(s.world.saves.at(-1)!.facts.writer, { kind: 'ai', name: 'Claude Code', app: 'Claude Code' });
+  assert.deepEqual(s.world.saves[1].facts, { writer: { kind: 'ai', name: '검토', app: 'Codex' }, turn: { do: 'answer' }, turnBase: 'h11' });
+  assert.equal(s.world.released.length, s.world.saves.length + 2, '성공이든 거절이든 커서를 돌려준다');
+  await refused(s.send('codex:a', { do: 'answer' }), 'turn_ended');
+});
+
+test('참가자 셋: 함께 차례를 받고, 모두 답했을 때 진행 대화를 한 번 깨운다. 하나에게만 맡기면 그 횟수만 준다', async () => {
+  const s = await running(['가', '나', '다'], { rounds: 3 });
+  for (const n of ['가', '나', '다']) assert.equal(s.turns.waitingFor(DOC, `codex:${n}`)!.wake, 1);
+  turnOf(await s.send('codex:나', { do: 'answer' }));
+  const two = turnOf(await s.send('codex:가', { do: 'answer' }));
+  assert.deepEqual(two.waiting, ['다']);
+  assert.equal(s.turns.waitingFor(DOC, CONTROL), null);
+  turnOf(await s.send('codex:다', { do: 'answer' }));
+  const back = s.turns.waitingFor(DOC, CONTROL)!;
+  assert.equal(back.wake, 1);
+  assert.deepEqual(back.posts.map((p) => p.records[0]), ['say-12', 'say-13', 'say-14']);
+  const g = turnOf(await s.send(CONTROL, { do: 'give', to: ['나', '나'] }));
+  assert.deepEqual([g.waiting, g.left], [['나'], { 가: 2, 나: 2, 다: 2 }]);
+  assert.equal(s.turns.waitingFor(DOC, 'codex:가'), null);
+  await refused(s.send('codex:가', { do: 'answer' }), 'turn_not_yours');
+  assert.equal(s.turns.view(DOC)!.round, 2);
+  turnOf(await s.send('codex:나', { do: 'answer', agree: true }));
+  // 마지막 맡기기가 모두에게 간 것이 아니므로 합의가 아니다
+  assert.equal(turnOf(await s.send(CONTROL, { do: 'finish' })).reason, 'finished');
+});
+
+test('to 를 준 요청은 그 참가자만 먼저 받는다. finish 는 답을 기다리는 중에도 된다', async () => {
+  const s = await running(['초안', '검토'], { to: ['초안'] });
+  assert.ok(s.turns.waitingFor(DOC, 'codex:초안'));
+  assert.equal(s.turns.waitingFor(DOC, 'codex:검토'), null);
+  const end = turnOf(await s.send(CONTROL, { do: 'finish' }));
+  assert.equal(end.reason, 'finished');
+  assert.match(s.tool('codex:초안')!, /has ended/);
+  assert.equal(s.tool('codex:초안'), null, '끝난 것은 한 번만 알린다');
+  assert.equal(s.tool(CONTROL), null, '끝낸 대화에는 알리지 않는다');
+});
+
+test('합의는 모두에게 맡긴 마지막 글에 모두 agree 했을 때만이다', async () => {
+  for (const [agree, reason] of [[true, 'agreed'], [false, 'finished']] as const) {
+    const s = await running(['가', '나'], { rounds: 2 });
+    for (const n of ['가', '나']) turnOf(await s.send(`codex:${n}`, { do: 'answer', agree: true }));
+    turnOf(await s.send(CONTROL, { do: 'give', to: ['가', '나'] }));
+    turnOf(await s.send('codex:가', { do: 'answer', agree: true }));
+    turnOf(await s.send('codex:나', { do: 'answer', agree }));
+    assert.equal(turnOf(await s.send(CONTROL, { do: 'finish' })).reason, reason);
+  }
+});
+
+test('거절: 까닭마다 상태가 그대로이고 커서는 돌아간다', async () => {
+  const s = stage();
+  const still = async (p: Promise<unknown>, reason: string, code?: string) => {
+    const before = JSON.stringify(s.turns.view(DOC));
+    const saves = s.world.saves.length;
+    const released = s.world.released.length;
+    const e = await refused(p, reason, code);
+    assert.equal(JSON.stringify(s.turns.view(DOC)), before);
+    assert.equal(s.world.saves.length, saves, '저장 전에 거절한다');
+    assert.equal(s.world.released.length, released + 1);
+    return e;
+  };
+  const ask = (members: string[], more: object = {}) => s.send(CONTROL, { do: 'ask', topic: '주제', members, ...more });
+  await still(s.send(CONTROL, { do: 'give', to: ['검토'] }), 'turn_not_started');
+  for (const bad of ['', ' ', 'a'.repeat(21), '가"나', '가`나', '가\n나', "가'나", '가\u2028나']) await still(ask([bad]), 'INVALID_INPUT', 'INVALID_INPUT');
+  await still(ask(['검토', ' 검토 ']), 'INVALID_INPUT', 'INVALID_INPUT');
+  await still(ask(['Review', 'review']), 'INVALID_INPUT', 'INVALID_INPUT');
+  await still(ask(['RawDev']), 'INVALID_INPUT', 'INVALID_INPUT');
+  await still(ask(['claude code']), 'INVALID_INPUT', 'INVALID_INPUT');
+  await still(s.send(CONTROL, { do: 'ask', topic: '두\n줄', members: ['검토'] }), 'INVALID_INPUT', 'INVALID_INPUT');
+  await still(ask(['검토'], { to: ['없음'] }), 'turn_name');
+  await still(s.send(CONTROL, { do: 'ask', topic: '주제', members: ['검토'] }, { caller: { local: false } }), 'turn_remote');
+  assert.match((await still(s.send(null, { do: 'ask', topic: '주제', members: ['검토'] }, { caller: { app: 'codex-mcp-client' } }), 'turn_unknown_chat')).message, /codex_thread/);
+  assert.match((await still(s.send(null, { do: 'ask', topic: '주제', members: ['검토'] }), 'turn_unknown_chat')).message, /open this chat window again/);
+  assert.match((await still(s.send(null, { do: 'ask', topic: '주제', members: ['검토'] }, { caller: { app: 'other' } }), 'turn_unknown_chat')).message, /Only Claude Code and Codex/);
+  turnOf(await ask(['검토', '보안']));
+  await still(ask(['다른']), 'turn_waiting');
+  await still(s.send(CONTROL, { do: 'give', to: ['검토'] }), 'turn_not_started');
+  await still(s.send('codex:a', { do: 'join', as: '검토-wrong1' }), 'turn_name');
+  await still(s.send('codex:a', { do: 'join', as: '검토' }), 'turn_name');
+  await still(s.send('codex:a', { do: 'join', as: `검토-${s.code('검토')}` }, { steps: 1 }), 'INVALID_INPUT', 'INVALID_INPUT');
+  await still(s.join(CONTROL, '검토'), 'turn_name');
+  turnOf(await s.join('codex:a', '검토'));
+  await still(s.join('codex:a', '보안'), 'turn_name');
+  // MCP 세션 하나가 대화 번호를 바꿔 두 역할을 갖지 못한다
+  await still(s.send('codex:b', { do: 'join', as: `보안-${s.code('보안')}` }, { caller: { session: 's-codex:a' } }), 'turn_name');
+  turnOf(await s.join('codex:b', '보안'));
+  s.start();
+  await still(s.send('codex:c', { do: 'answer' }), 'turn_not_member');
+  await still(s.send(CONTROL, { do: 'answer' }), 'turn_not_yours');
+  await still(s.send(CONTROL, { do: 'give', to: ['검토'] }), 'turn_not_yours');
+  await still(s.send('codex:a', { do: 'finish' }), 'turn_not_yours');
+  await still(s.send('codex:a', { do: 'answer' }, { steps: 0 }), 'turn_needs_write');
+  await still(s.send('codex:a', { do: 'answer' }, { steps: 1, plugin: false }), 'turn_needs_write');
+  turnOf(await s.send('codex:a', { do: 'answer' }));
+  turnOf(await s.send('codex:b', { do: 'answer' }));
+  await still(s.send(CONTROL, { do: 'give', to: ['없음'] }), 'turn_name');
+  s.turns.stop(DOC, s.turns.view(DOC)!.id);
+  const ended = await still(s.send(CONTROL, { do: 'give', to: ['검토'] }), 'turn_ended');
+  assert.match(ended.message, /stopped/);
+  await still(s.send('codex:c', { do: 'answer' }), 'turn_not_member');
+});
+
+test('참가: 시작 전이면 맞는 코드의 새 대화가 대신하고, 같은 대화가 두 번 붙여 넣어도 된다', async () => {
+  const s = stage();
+  turnOf(await s.send(CONTROL, { do: 'ask', topic: '주제', members: ['검토', '보안'] }));
+  turnOf(await s.join('codex:a', '검토'));
+  const seen = s.turns.view(DOC)!.seen;
+  turnOf(await s.join('codex:a', '검토'));
+  assert.equal(s.turns.view(DOC)!.seen, seen);
+  turnOf(await s.join('claude:z', '검토'));
+  assert.deepEqual(s.turns.view(DOC)!.members.map((m) => [m.name, m.app, m.joined]), [['검토', 'Claude Code', true], ['보안', null, false]]);
+  assert.notEqual(s.turns.view(DOC)!.seen, seen);
+  // 밀려난 대화는 다른 이름으로 들어올 수 있다
+  turnOf(await s.join('codex:a', '보안'));
+  // 시작한 뒤에는 새 대화가 들어오지 못한다. 이미 든 대화가 같은 줄을 다시 붙여 넣은 것은 된다
+  const line = `검토-${s.code('검토')}`;
+  s.start();
+  await refused(s.send('codex:n', { do: 'join', as: line }), 'turn_not_member');
+  assert.equal(turnOf(await s.send('claude:z', { do: 'join', as: line })).state, 'running');
+});
+
+test('시작: 모두 들어왔고 모두 깨울 수 있고 화면이 본 그대로일 때만 된다', async () => {
+  const s = stage();
+  let asleep: string | null = null;
+  s.turns.unreachable = (_d, chat) => (chat === asleep ? 'watch_missing' : null);
+  const asked = turnOf(await s.send(CONTROL, { do: 'ask', topic: '주제', members: ['검토', '보안'] }));
+  assert.ok(!asked.note.includes('aic watch'), '깨울 수 있으면 명령을 싣지 않는다');
+  const stale = s.turns.view(DOC)!.seen;
+  await thrown(() => s.start(), 'turn_not_ready');
+  turnOf(await s.join('codex:a', '검토'));
+  await thrown(() => s.start(), 'turn_not_ready');
+  await thrown(() => s.start({ seen: stale }), 'turn_changed');
+  await thrown(() => s.turns.start(DOC, { id: 'turn-other', seen: stale, latest: 'h1' }), 'turn_changed');
+  assert.throws(() => s.turns.drop(DOC, s.turns.view(DOC)!.id, '없음'), (e: AicError) => e.code === 'TARGET_NOT_FOUND');
+  s.turns.drop(DOC, s.turns.view(DOC)!.id, '보안');
+  assert.equal(s.turns.view(DOC)!.members[1].dropped, 'person');
+  await thrown(() => s.turns.drop(DOC, s.turns.view(DOC)!.id, '검토'), 'turn_last_member');
+  for (const chat of [CONTROL, 'codex:a']) {
+    asleep = chat;
+    assert.equal(s.turns.view(DOC)!.startable, false);
+    await thrown(() => s.start(), 'turn_not_ready');
+  }
+  asleep = null;
+  assert.equal(s.turns.view(DOC)!.startable, true);
+  s.start({ rounds: 9 });
+  assert.equal(s.turns.waitingFor(DOC, 'codex:a')!.rounds, 9);
+  await thrown(() => s.start(), 'turn_started');
+  await thrown(() => s.turns.drop(DOC, s.turns.view(DOC)!.id, '검토'), 'turn_started');
+  await thrown(() => s.turns.decline(DOC, s.turns.view(DOC)!.id), 'turn_started');
+  assert.ok(s.logs.some((l) => /started in doc-1: 1 member\(s\), 9 round/.test(l)) && !s.logs.join().includes('주제'));
+});
+
+test('안 하기는 진행 대화에 한 번 알리고, 다시 요청할 수 있다. 끝난 것은 작업마다 마지막 하나만 남는다', async () => {
+  const store = new MemoryTurnStore();
+  const s = stage({ store });
+  for (let i = 0; i < 3; i += 1) {
+    turnOf(await s.send(CONTROL, { do: 'ask', topic: '주제', members: ['검토'] }, { steps: i === 0 ? 1 : 0 }));
+    assert.equal(s.turns.stateFor(DOC, CONTROL)!.state, 'waiting');
+    s.turns.decline(DOC, s.turns.view(DOC)!.id);
+    s.time.advance(1000);
+    assert.equal(s.turns.stateFor(DOC, CONTROL)!.reason, 'declined');
+    if (i === 1) continue;
+    assert.match(s.tool(CONTROL)!, /declined/);
+    assert.equal(s.tool(CONTROL), null);
+    assert.equal(s.turns.stateFor(DOC, CONTROL), null);
+  }
+  assert.equal(s.world.saves.length, 1, '빈 steps 는 엔진을 거치지 않는다');
+  assert.equal(store.all.length, 1);
+});
+
+test('한 번에 하나: 저장하는 동안 다음 답은 기다리고, 저장하는 사이에 멈추면 글은 남고 차례는 움직이지 않는다', async () => {
+  const s = await running(['가', '나']);
+  let open!: () => void;
+  s.world.hold = new Promise((r) => { open = r; });
+  const order: string[] = [];
+  const a = s.send('codex:가', { do: 'answer' }).then((r) => (order.push('가'), r));
+  const b = s.send('codex:나', { do: 'answer' }).then((r) => (order.push('나'), r), (e: AicError) => (order.push(`나 ${e.reason}`), e));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(s.world.saves.length, 2, '여는 글과 가의 답만 저장을 시작했다');
+  s.turns.stop(DOC, s.turns.view(DOC)!.id);
+  assert.equal(s.turns.view(DOC)!.state, 'ended', '멈추기는 저장을 기다리지 않는다');
+  open();
+  const kept = turnOf(await a);
+  await b;
+  assert.deepEqual(order, ['가', '나 turn_ended']);
+  assert.deepEqual([kept.state, kept.reason], ['ended', 'stopped']);
+  assert.match(kept.note, /saved, but the turn did not move/);
+  assert.equal(s.turns.view(DOC)!.members[0].answers, 0);
+});
+
+test('같은 요청을 다시 보내면 그 뒤에 차례가 움직였어도 같은 답이다. 다른 대화가 같은 번호를 쓰면 거절한다', async () => {
+  const s = await running(['가', '나']);
+  const first = turnOf(await s.send('codex:가', { do: 'answer' }, { id: 'same' }));
+  turnOf(await s.send('codex:나', { do: 'answer' }));
+  turnOf(await s.send(CONTROL, { do: 'give', to: ['가'] }));
+  const changes = s.changes.length;
+  assert.deepEqual(turnOf(await s.send('codex:가', { do: 'answer' }, { id: 'same' })), first);
+  assert.equal(s.changes.length, changes, '다시 온 요청은 아무도 깨우지 않는다');
+  assert.ok(s.turns.waitingFor(DOC, 'codex:가'), '새로 받은 차례는 그대로다');
+  await refused(s.send('codex:나', { do: 'answer' }, { id: 'same' }), 'REQUEST_ID_REUSED', 'REQUEST_ID_REUSED');
+  await refused(s.send('codex:가', { do: 'answer' }, { id: 'same', steps: 0 }), 'REQUEST_ID_REUSED', 'REQUEST_ID_REUSED');
+  await refused(s.send('codex:가', { do: 'join', as: 'x-y' }, { id: 'same' }), 'REQUEST_ID_REUSED', 'REQUEST_ID_REUSED');
+});
+
+test('적히지 않은 요청이 다시 온 것이면 차례를 받은 뒤에 저장된 글일 때만 받아들인다', async () => {
+  const s = await running();
+  // 앞의 차례에서 저장한 요청의 기록만 잊은 것처럼 한다. 다시 받은 차례에 그 요청을 보내면 새 글이 없는 답이다
+  turnOf(await s.send('codex:검토', { do: 'answer' }, { id: 'old-1' }));
+  s.turns['all'][0].requests = [];
+  turnOf(await s.send(CONTROL, { do: 'give', to: ['검토'] }));
+  await refused(s.send('codex:검토', { do: 'answer' }, { id: 'old-1' }), 'turn_needs_write');
+  assert.equal(s.turns.view(DOC)!.members[0].holds, true);
+  // 저장은 됐는데 차례를 적지 못한 요청은 살린다
+  const w = await running();
+  const write = w.turns['store'].write;
+  w.turns['store'].write = () => { throw new Error('disk full'); };
+  const half = turnOf(await w.send('codex:검토', { do: 'answer' }, { id: 'half' }));
+  assert.match(half.note, /Send the same request again/);
+  assert.deepEqual([half.state, half.waiting], ['running', ['검토']]);
+  assert.equal(w.turns.waitingFor(DOC, CONTROL), null);
+  w.turns['store'].write = write;
+  assert.equal(turnOf(await w.send('codex:검토', { do: 'answer' }, { id: 'half' })).waiting, undefined);
+  assert.ok(w.turns.waitingFor(DOC, CONTROL));
+});
+
+test('적히지 않은 ask 가 다시 오면 앞의 토론보다 뒤에 저장된 글일 때만 요청이 된다', async () => {
+  const s = await running();
+  turnOf(await s.send('codex:검토', { do: 'answer' }));
+  turnOf(await s.send(CONTROL, { do: 'finish' }));
+  s.turns['all'][0].requests = [];
+  await refused(s.send(CONTROL, { do: 'ask', topic: '주제', members: ['검토'] }, { id: 'ask' }), 'turn_needs_write');
+  s.turns['store'].write = () => { throw new Error('disk full'); };
+  const lost = turnOf(await s.send(CONTROL, { do: 'ask', topic: '주제', members: ['검토'] }, { id: 'ask-2' }));
+  assert.match(lost.note, /Send the same request again/);
+  delete (s.turns['store'] as { write?: unknown }).write;
+  assert.equal(turnOf(await s.send(CONTROL, { do: 'ask', topic: '주제', members: ['검토'] }, { id: 'ask-2' })).state, 'waiting');
+});
+
+test('깨우기: 받은 때 한 번, 5분 조용하면 한 번 더, 그 뒤에는 되풀이하지 않는다', async () => {
+  const s = await running();
+  const chat = 'codex:검토';
+  const wake = () => s.turns.waitingFor(DOC, chat)?.wake ?? null;
+  assert.equal(wake(), 1);
+  s.time.advance(TURN_REMIND_MS - 1);
+  assert.equal(wake(), 1);
+  // 4분 59초에 도구를 부르면 시계가 처음부터다. 차례를 받은 것으로 본다
+  assert.match(s.tool(chat)!, /it is your turn now/);
+  assert.equal(s.tool(chat), null, '안내는 한 번이다');
+  assert.equal(wake(), null);
+  s.time.advance(TURN_REMIND_MS - 1);
+  assert.equal(wake(), null);
+  const before = s.changes.length;
+  s.time.advance(1);
+  assert.equal(wake(), 2);
+  assert.equal(s.changes.length, before + 1);
+  s.tool(chat);
+  s.time.advance(20 * MIN);
+  assert.equal(wake(), null);
+  assert.equal(s.changes.length, before + 1);
+});
+
+test('차례가 오기 전에 시작된 도구 호출은 차례를 받은 것으로 보지 않는다', async () => {
+  const s = await running();
+  const early = s.time.clock.now() - 1;
+  s.time.advance(MIN);
+  assert.equal(s.tool('codex:검토', early), null);
+  assert.equal(s.turns.waitingFor(DOC, 'codex:검토')!.wake, 1);
+});
+
+test('커서: 사람의 커서를 기다리는 동안 시계가 멈추고, 풀리면 한 번 더 깨운다', async () => {
+  const s = await running();
+  const chat = 'codex:검토';
+  s.world.refuse = 'cursor_with_person';
+  s.tool(chat);
+  assert.equal((await s.send(chat, { do: 'answer' })).ok, false);
+  assert.equal(s.world.released.at(-1), chat);
+  assert.equal(s.turns.view(DOC)!.members[0].cursor, true);
+  s.time.advance(3 * TURN_SILENT_MS);
+  assert.equal(s.turns.view(DOC)!.members[0].dropped, null);
+  assert.equal(s.turns.waitingFor(DOC, chat), null);
+  s.turns.cursorFree(DOC, 'codex:other');
+  assert.equal(s.turns.waitingFor(DOC, chat), null, '다른 대화가 받은 커서로는 깨우지 않는다');
+  s.turns.cursorFree(DOC);
+  assert.equal(s.turns.waitingFor(DOC, chat)!.wake, 2);
+  s.turns.cursorFree(DOC);
+  assert.equal(s.turns.waitingFor(DOC, chat)!.wake, 2);
+  // 다른 AI 대화의 커서면 시계는 그대로 흐른다
+  s.world.refuse = 'cursor_with_other_ai';
+  await s.send(chat, { do: 'answer' });
+  assert.equal(s.turns.view(DOC)!.members[0].cursor, false);
+  s.time.advance(TURN_SILENT_MS);
+  assert.equal(s.turns.view(DOC)!.reason, 'no_answer');
+});
+
+test('30분: 조용한 참가자는 빼고 진행 대화를 깨운다. 진행 대화가 조용하거나 참가자가 남지 않으면 no_answer 다', async () => {
+  const s = await running(['가', '나'], { rounds: 3 });
+  turnOf(await s.send('codex:가', { do: 'answer', agree: true }));
+  s.time.advance(TURN_SILENT_MS);
+  const v = s.turns.view(DOC)!;
+  assert.deepEqual([v.state, v.members.map((m) => m.dropped), v.waiting], ['running', [null, 'quiet'], []]);
+  const w = s.turns.waitingFor(DOC, CONTROL)!;
+  assert.deepEqual([w.wake, w.dropped], [1, ['나']]);
+  assert.match(turnWakeText(DOC, w), /Taken out after 30 quiet minutes: "나"/);
+  assert.match((await refused(s.send('codex:나', { do: 'answer' }), 'turn_not_member')).message, /30 quiet minutes/);
+  await refused(s.send(CONTROL, { do: 'give', to: ['나'] }), 'turn_name');
+  // 남은 모두가 합의했으면 합의다
+  assert.equal(turnOf(await s.send(CONTROL, { do: 'finish' })).reason, 'agreed');
+
+  const all = await running(['가', '나']);
+  all.time.advance(TURN_SILENT_MS);
+  assert.equal(all.turns.view(DOC)!.reason, 'no_answer');
+
+  const control = await running();
+  turnOf(await control.send('codex:검토', { do: 'answer' }));
+  control.time.advance(TURN_SILENT_MS);
+  assert.deepEqual([control.turns.view(DOC)!.reason, control.turns.view(DOC)!.members[0].dropped], ['no_answer', null]);
+  assert.match(control.tool('codex:검토')!, /no_answer/);
+  assert.equal(control.time.waiting(), 0, '끝난 뒤에는 기다림을 걸지 않는다');
+});
+
+test('다시 켜기: 상태와 깨운 횟수가 이어지고, 30분이 지난 것은 끝난다. 다른 작업이 된 것은 지운다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-turns-'));
+  try {
+    const file = path.join(dir, 'turns.json');
+    const clock = fakeClock();
+    const s = await running(['가', '나'], {}, { store: new FileTurnStore(file), clock });
+    s.tool('codex:가');
+    clock.advance(TURN_REMIND_MS);
+    s.tool('codex:가');
+    s.turns.close();
+    assert.ok(!fs.readdirSync(dir).some((f) => f.endsWith('.tmp')));
+    const same = { storage: 'Default', createdAt: '2026-12-23T00:00:00.000Z', trashed: false };
+    const again = (work: typeof same | null | 'unknown', c = clock) => {
+      const n = stage({ store: new FileTurnStore(file), clock: c, revision: s.world.revision, saved: s.world.saved });
+      return n.turns.resume(async () => work).then(() => n);
+    };
+    const kept = fs.readFileSync(file, 'utf8');
+    const n = await again(same);
+    assert.equal(n.turns.waitingFor(DOC, 'codex:가'), null, '이미 받은 차례로 다시 깨우지 않는다');
+    assert.equal(n.turns.waitingFor(DOC, 'codex:나')!.wake, 2);
+    turnOf(await n.send('codex:가', { do: 'answer' }, { id: 'after-restart' }));
+    n.turns.close();
+    fs.writeFileSync(file, kept);
+    assert.equal((await again('unknown')).turns.view(DOC)!.state, 'running', '저장소를 아직 열지 못했으면 둔다');
+    for (const other of [null, { ...same, createdAt: '2027-01-01T00:00:00.000Z' }, { ...same, storage: 'other' }]) {
+      fs.writeFileSync(file, kept);
+      const gone = await again(other);
+      assert.equal(gone.turns.view(DOC), null);
+      assert.match(gone.logs.join(), /not the same work/);
+      assert.ok(!gone.logs.join().includes('주제'));
+    }
+    fs.writeFileSync(file, kept);
+    assert.equal((await again({ ...same, trashed: true })).turns.view(DOC)!.reason, 'work_gone');
+    fs.writeFileSync(file, kept);
+    clock.advance(TURN_SILENT_MS);
+    assert.equal((await again(same)).turns.view(DOC)!.reason, 'no_answer');
+    // 망가진 파일은 허락이 없는 것이다
+    for (const bad of ['{', '{"format":"aic-turns/9","exchanges":[]}', '{"format":"aic-turns/1","exchanges":[{"id":"x"}]}']) {
+      fs.writeFileSync(file, bad);
+      const lines: string[] = [];
+      assert.deepEqual(new FileTurnStore(file, (l) => lines.push(l)).read(), []);
+      assert.equal(lines.length, 1);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('휴지통과 저장소 빼기는 토론을 끝내고 아무에게도 알리지 않는다', async () => {
+  const s = await running();
+  s.turns.workGone(DOC);
+  assert.equal(s.turns.view(DOC)!.reason, 'work_gone');
+  assert.equal(s.tool('codex:검토'), null);
+  const t = await running();
+  t.turns.forgetStorage('other');
+  assert.equal(t.turns.view(DOC)!.state, 'running');
+  t.turns.forgetStorage('Default');
+  assert.equal(t.turns.view(DOC), null);
+});
+
+test('사람의 화면에 가는 모양과 깨우는 글에 대화 번호, 주제, 다른 AI 의 글이 없다', async () => {
+  const s = stage();
+  turnOf(await s.send(CONTROL, { do: 'ask', topic: 'SECRET TOPIC', members: ['검토'] }));
+  turnOf(await s.join('codex:thread-1', '검토'));
+  assert.equal(s.turns.view(DOC)!.members[0].pasteLine, pasteLine(DOC, '검토', s.code('검토')));
+  assert.ok(!s.turns.view(DOC)!.members[0].pasteLine!.includes('SECRET'));
+  for (const text of [JSON.stringify(s.turns.view(DOC))]) assert.ok(!text.includes('thread-1') && !text.includes(CONTROL), text);
+  s.start();
+  assert.ok(!JSON.stringify(s.turns.view(DOC)).includes('thread-1'));
+  assert.equal(s.turns.view(DOC)!.members[0].pasteLine, null, '시작한 뒤에는 줄이 없다');
+  const w = s.turns.waitingFor(DOC, 'codex:thread-1')!;
+  const text = turnWakeText(DOC, w, { codexThread: 'T-1' });
+  assert.ok(!JSON.stringify(w).includes('SECRET') && !text.includes('SECRET'));
+  const lines = text.split('\n');
+  assert.match(lines[0], /^AIC: it is your turn .*doc-1\. If read_changes says it is not your turn now, do nothing\.$/);
+  assert.match(lines[1], /start_work .*"T-1"/);
+  assert.match(text, /say-11/);
+  const second = turnWakeText(DOC, { ...w, wake: 2 });
+  assert.ok(!/reminder/.test(text) && /reminder.*do not wait: write the question on the AIC screen, state your assumption, and answer now/.test(second));
+  // 질문으로 토론이 멈추지 않게 하는 규칙은 AI 에게 가는 글마다 있다. 가정은 허락이 아니다
+  for (const t of [text, second]) assert.match(t, /do not ask it in the chat and do not wait for an answer.*it is not permission/);
+  assert.match(pasteLine(DOC, '검토', 'abc'), /Do not ask me questions in this chat or wait for me/);
+  for (const note of [TURN_NOTES.asked(null), TURN_NOTES.joined('검토', null)]) assert.match(note, /do not ask your user in the chat or wait for an answer/);
+  assert.match(TURN_NOTES.finished, /each question they have not answered with the assumption/);
+  assert.match(turnWakeText(DOC, w, { restart: 'aic watch --chat c' }), /^This command has ended\. First start it again .*aic watch --chat c/);
+  assert.ok(!/[—·]/.test(text));
+});
+
+test('참가자의 watch 에는 진행 대화를 깨울 수 있는 동안 사람의 선택과 옮기기 제안을 주지 않는다. 참가자의 쓰기는 늘 참가자 이름이다', async () => {
+  const s = await running();
+  let control: string | null = null;
+  s.turns.unreachable = (_d, chat) => (chat === CONTROL ? control : null);
+  assert.deepEqual([s.turns.heldBack(DOC, 'codex:검토'), s.turns.heldBack(DOC, CONTROL), s.turns.heldBack(DOC, 'codex:x')], [true, false, false]);
+  control = 'watch_missing';
+  assert.equal(s.turns.heldBack(DOC, 'codex:검토'), false);
+  assert.deepEqual(s.turns.writerOf(DOC, 'codex:검토'), { kind: 'ai', name: '검토', app: 'Codex' });
+  assert.equal(s.turns.writerOf(DOC, CONTROL), undefined);
+  assert.equal(s.turns.running('codex:검토'), true);
+  assert.equal(s.turns.workFor('codex:검토'), DOC);
+  s.tool('codex:검토');
+  assert.equal(s.turns.workFor('codex:검토'), null);
+  s.turns.stop(DOC, s.turns.view(DOC)!.id);
+  assert.deepEqual([s.turns.running('codex:검토'), s.turns.writerOf(DOC, 'codex:검토'), s.turns.chats()], [false, undefined, []]);
+});

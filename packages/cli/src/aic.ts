@@ -521,7 +521,8 @@ async function cmdBridge(l: Layout, args: string[]) {
 }
 
 async function cmdWatch(args: string[]) {
-  const { values } = parseArgs({ args, options: { ...COMMON, document: { type: 'string' }, timeout: { type: 'string' } } });
+  // chat 은 코어가 이 대화에 준 명령에 든 번호다(turn-taking.md 4절)
+  const { values } = parseArgs({ args, options: { ...COMMON, document: { type: 'string' }, chat: { type: 'string' }, timeout: { type: 'string' } } });
   const { port, data } = common(values);
   let timeoutMs: number | undefined;
   if (values.timeout !== undefined) {

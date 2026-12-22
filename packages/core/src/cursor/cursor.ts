@@ -177,6 +177,19 @@ export function appName(name: unknown): string {
   return clean || 'AI';
 }
 
+/** AI 대화창의 종류(turn-taking.md 4절). 앱이 initialize 에서 알린 이름으로 정한다. Codex 는 codex-mcp-client, Claude Code 는 claude-code 로 알린다. */
+export type AppKind = 'codex' | 'claude' | 'other';
+export function appKind(app: string): AppKind {
+  if (/codex/i.test(app)) return 'codex';
+  return /^claude[ -]?code/i.test(app) ? 'claude' : 'other';
+}
+
+/** 사람이 알아보는 대화창 이름. 종류를 알면 그 이름이고 모르면 앱이 알린 이름 그대로다. */
+export function appTitle(app: string): string {
+  const kind = appKind(app);
+  return kind === 'codex' ? 'Codex' : kind === 'claude' ? 'Claude Code' : app;
+}
+
 /** 이 컴퓨터 안의 주소인가. 화면과 응답에는 이 컴퓨터가 아닐 때만 IP 를 싣는다. */
 export function isLoopback(ip: string): boolean {
   const v4 = ip.startsWith('::ffff:') ? ip.slice('::ffff:'.length) : ip;

@@ -44,12 +44,13 @@ export interface StartView {
 /**
  * 시작할 작업을 연 AI 대화(rawdev 2026-12-09). MCP 세션 번호, 그때의 Codex 대화 번호, 그 대화창이 Codex 인지다. 같은 AI 키의 다른 대화(Claude Code 와
  * Codex)가 연 시작의 결과가 이 대화의 watch 를 깨우거나 그 작업을 화면에서 가져가지 않게 가른다. 화면의 [새 작업] 과 세션 번호가 없는 연결(시험의
- * 메모리 연결)에는 없다.
+ * 메모리 연결)에는 없다. chat 은 Claude Code 대화의 번호(turn-taking.md 4절)이고 모르면 null 이다.
  */
 export interface StartOpener {
   session: string;
   thread: string | null;
   codex: boolean;
+  chat: string | null;
 }
 
 /** 그 시작을 연 대화가 읽는 쪽의 대화인가. opener 가 null 이면 어느 대화가 열었는지 모르는 시작이다. */

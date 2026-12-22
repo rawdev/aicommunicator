@@ -106,3 +106,19 @@ test('bridgeHeaders: 환경에 Codex 의 대화 번호(CODEX_THREAD_ID)가 있�
   assert.deepEqual(bridgeHeaders({ CODEX_THREAD_ID: 'abc' }), {});
   assert.deepEqual(bridgeHeaders({ CODEX_THREAD_ID: `${thread}\r\nx-evil: 1` }), {}, '줄바꿈이 든 값은 싣지 않는다');
 });
+
+test('bridgeHeaders: 이 bridge 의 번호는 x-aic-chat 으로 싣고, Codex 의 대화 번호를 알면 싣지 않는다(turn-taking.md 4절)', () => {
+  const chat = '00000000-0000-4000-8000-0000000000cd';
+  assert.deepEqual(bridgeHeaders({}, chat), { 'x-aic-chat': chat });
+  assert.deepEqual(bridgeHeaders({ CODEX_THREAD_ID: chat }, '00000000-0000-4000-8000-0000000000ef'), { 'x-aic-codex-thread': chat });
+});
+
+test('WireTap: Codex 가 도구 호출의 _meta 에 실은 대화 번호(threadId)와 다른 칸은 그대로 코어로 간다', () => {
+  const tap = new WireTap();
+  const sent = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'x', arguments: { q: '가' }, _meta: { threadId: 'T', progressToken: 3 } } } as JSONRPCMessage;
+  tap.push(Buffer.from(`${JSON.stringify(sent)}\n`));
+  const marked = tap.mark(sent) as unknown as { params: { _meta: Record<string, unknown> } };
+  assert.equal(marked.params._meta.threadId, 'T');
+  assert.equal(marked.params._meta.progressToken, 3);
+  assert.ok(marked.params._meta[WIRE_META_KEY], '잰 값도 함께 싣는다');
+});
