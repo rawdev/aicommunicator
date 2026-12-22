@@ -97,10 +97,12 @@
   /* 옮기기(032 10.1절). 지금 편집 인스턴스(#editing)는 읽어 주는 프로그램에만 남기고 눈으로는 왼쪽 화면 목록에서 본다 */
   /* 쓰이지 않게 된 큰 파일의 띠(#fileBand)도 같은 모양이다. 원본을 지울지 남길지 묻는다. 작업 폴더의 띠(#folderBand)는 폴더의 파일이 기록과 어긋났거나 폴더가 정해지지 않았을 때 보인다 */
   /* 띠는 알림이라 노란색을 그대로 둔다. 메모는 녹색이 되어(rawdev 2026-12-08) 띠의 색은 --band 로 따로 둔다 */
-  /* 주 화면과 연결된 파일의 띠(#syncBand, draft_file_sync.md 6절 3번)도 같은 모양이다. 연결된 화면에서만 보인다 */
+  /* 주 화면과 연결된 파일의 띠(#syncBand, draft_file_sync.md 6절 3번)도 같은 모양이다. 할 일이 있을 때만 보이고, 결과만 보일 때(.quiet)는 노란색을 쓰지 않는다 */
   #band, #fileBand, #folderBand, #syncBand { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 16px; background: var(--band); color: var(--band-text); border-bottom: 1px solid var(--band-line); }
   #band .text, #fileBand .text, #folderBand .text, #syncBand .text { flex: 1; min-width: 200px; overflow-wrap: anywhere; }
+  #syncBand.quiet { background: var(--panel); color: var(--text); border-bottom-color: var(--line); }
   #syncBand .sync-note { font-weight: 600; overflow-wrap: anywhere; }
+  #syncBand.quiet .sync-note { flex: 1; font-weight: 400; }
   #syncBand .sync-note.bad { color: var(--warn); }
   #fileBand .btn, #folderBand .btn, #syncBand .btn { border-color: var(--band-line); }
   #folderBand { border-left: 4px solid var(--warn); }
@@ -698,6 +700,10 @@
     <!-- 작업 폴더(work-folder.md 12절 29번, rawdev 2026-12-03). 작업을 열었고 코어가 작업 폴더를 쓸 때만 보인다. 작업 목록 줄의 [작업 폴더] 와 같은 경로 입력 창을 연다. title 에 지금 경로가 든다 -->
     <button type="button" class="icon-btn" id="workFolderOpen" aria-haspopup="dialog" aria-label="작업 폴더" title="작업 폴더" hidden>
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h4l1.5 1.5H14v7H2z"/></svg>
+    </button>
+    <!-- 연결된 파일과 맞추기(host-screen.md 2절, rawdev 2026-12-22). 주 화면이 작업 폴더의 파일과 연결되어 있을 때만 보인다. title 에 파일 이름이 든다 -->
+    <button type="button" class="icon-btn" id="syncRun" aria-label="연결된 파일과 맞추기" title="연결된 파일과 맞추기" hidden>
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6.5h10L9.5 3.5"/><path d="M13.5 9.5h-10l3 3"/></svg>
     </button>
     <!-- 이 작업의 참여자(cursor.md 13절 10번, rawdev 2026-12-17). 원격 참여자마다 이 작업에 들어올지를 켜고 끈다. 이 컴퓨터의 사람 화면에서 작업을 열었고
          원격 참여자가 하나라도 있을 때만 보인다 -->

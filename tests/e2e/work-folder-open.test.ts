@@ -443,7 +443,7 @@ test('호스트 화면의 위쪽 줄: 작업을 열었고 features.workFolder �
     const on: Record<string, () => unknown> = {};
     return { hidden: true, attrs, on, children: [] as unknown[], setAttribute(k: string, v: string) { attrs[k] = v; }, addEventListener(k: string, f: () => unknown) { on[k] = f; }, replaceChildren(...c: unknown[]) { this.children = c; } };
   };
-  const els: Record<string, ReturnType<typeof makeEl>> = { folderBand: makeEl(), workFolderOpen: makeEl() };
+  const els: Record<string, ReturnType<typeof makeEl>> = { folderBand: makeEl(), workFolderOpen: makeEl(), syncRun: makeEl() };
   const btn = els.workFolderOpen;
   let folder: string | null = null;
   const gets: string[] = [];

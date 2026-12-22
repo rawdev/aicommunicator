@@ -956,14 +956,22 @@ async function resolveFolder(m, action) {
 }
 
 // ---- 화면과 연결된 파일 맞추기(draft_file_sync.md 6절, rawdev 2026-12-18) ----
-// 주 화면이 작업 폴더의 파일과 연결되어 있으면 위쪽 띠(syncBand)에 파일 이름과 [맞추기] 를 보인다. 코어는 파일을 지켜보지 않으므로 작업을 열 때,
-// 창으로 돌아올 때, revision 이 올 때 다시 읽어 파일이 바뀌었으면 알린다. 가져오기와 쓰기는 사람이 [맞추기] 를 누를 때만 한다. 둘 다 바뀌었으면 어느
-// 쪽을 남길지 사람이 고른다. 연결과 끊기는 작업 폴더 창에서 한다. 모두 사람의 키로만 되는 일이고 그 revision 은 사람의 것이다.
+// 주 화면이 작업 폴더의 파일과 연결되어 있으면 위쪽 줄에 [맞추기] 아이콘(syncRun)을 두고, 할 일이 있을 때만 노란 띠(syncBand)를 보인다(rawdev 2026-12-22
+// "노란색이 안사라져"). 할 일은 파일이 바뀌었거나, 없거나, 읽지 못하거나, 둘 다 바뀐 것이다. 코어는 파일을 지켜보지 않으므로 작업을 열 때, 창으로 돌아올
+// 때, revision 이 올 때 다시 읽는다. 가져오기와 쓰기는 사람이 [맞추기] 를 누를 때만 한다. 둘 다 바뀌었으면 어느 쪽을 남길지 사람이 고른다. 연결과 끊기는
+// 작업 폴더 창에서 한다. 모두 사람의 키로만 되는 일이고 그 revision 은 사람의 것이다.
 const syncBand = document.getElementById('syncBand');
+const syncRunBtn = document.getElementById('syncRun');
+syncRunBtn.addEventListener('click', () => {
+  const l = shownSyncLink();
+  if (l) runSync(documentId, { instance: l.instance });
+});
 let syncState = null; // { doc, view } GET .../sync 의 답
 let syncConflict = null; // { doc, instance, path } 둘 다 바뀌어 [맞추기] 가 거절된 연결. 다음 맞추기나 연결이 바뀌면 지운다
-// { doc, instance, file, text, bad } [맞추기] 와 [다시 보기] 의 결과. 띠의 버튼 옆에 보인다(rawdev 2026-12-22). 상태 줄에만 알리면 이미 같을 때 띠가 그대로라
-// 누른 것이 듣지 않은 것처럼 보인다. 시각을 붙여 거듭 눌러도 바뀐 것이 보인다. 다른 화면으로 가거나 파일 쪽 상태가 바뀌면 보이지 않는다
+// { doc, instance, file, text, bad } [맞추기] 와 [다시 보기] 의 결과(rawdev 2026-12-22). 상태 줄에만 알리면 누른 것이 듣지 않은 것처럼 보여 띠에도 보인다.
+// 할 일이 없으면 결과만 옅은 띠로 SYNC_NOTE_MS 동안 보였다가 사라진다. 실패한 까닭은 사람이 닫을 때까지 둔다. 다른 화면으로 가거나 파일 쪽 상태가
+// 바뀌면 보이지 않는다
+const SYNC_NOTE_MS = 6000;
 let syncNote = null;
 let syncSeq = 0;
 let syncBusy = false;
@@ -992,12 +1000,13 @@ function shownSyncLink() {
 
 function renderSyncBand() {
   const l = shownSyncLink();
+  syncRunBtn.hidden = !l;
   if (!l) {
     syncBand.hidden = true;
     syncBand.replaceChildren();
     return;
   }
-  syncBand.hidden = false;
+  syncRunBtn.title = t('작업 폴더의 {path} 와 맞추기', { path: l.path });
   const conflict = syncConflict?.doc === documentId && syncConflict.instance === l.instance ? syncConflict : null;
   const text = conflict
     ? t('{path} 와 이 화면이 지난 맞추기 뒤에 둘 다 바뀌었습니다. 어느 쪽을 남길지 고르세요.', { path: l.path })
@@ -1005,11 +1014,19 @@ function renderSyncBand() {
         changed: t('연결된 파일 {path} 가 AIC 밖에서 바뀌었습니다. [맞추기] 를 누르면 이 화면으로 가져옵니다.', { path: l.path }),
         missing: t('연결된 파일 {path} 가 작업 폴더에 없습니다. 이 화면의 내용으로 다시 만들 수 있습니다.', { path: l.path }),
         unknown: t('연결된 파일 {path} 를 읽지 못했습니다. 작업 폴더를 확인하세요.', { path: l.path }),
-      }[l.file] ?? t('이 화면은 작업 폴더의 {path} 와 연결되어 있습니다. [맞추기] 를 누르면 바뀐 쪽을 다른 쪽에 맞춥니다.', { path: l.path });
+      }[l.file];
   if (syncNote && (syncNote.doc !== documentId || syncNote.instance !== l.instance || (syncNote.file ?? l.file) !== l.file)) syncNote = null;
   // 막 맞춘 결과는 그 뒤 처음 읽은 파일 쪽 상태에 묶는다
   if (syncNote && !syncNote.busy) syncNote.file = l.file;
   const note = syncNote ? h('span', { class: syncNote.bad ? 'sync-note bad' : 'sync-note', role: 'status', 'data-sync-note': '' }, syncNote.text) : null;
+  syncBand.hidden = !text && !note;
+  syncBand.classList.toggle('quiet', !text);
+  if (!text) {
+    // 할 일이 없다. 결과가 있으면 그것만 보인다
+    const close = syncNote?.bad ? [button(t('닫기'), () => ((syncNote = null), renderSyncBand()), 'btn', { 'data-sync-close': '' })] : [];
+    syncBand.replaceChildren(...(note ? [note, ...close] : []));
+    return;
+  }
   const buttons = conflict
     ? [
         button(t('파일 것 남기기'), () => chooseSyncSide(l, 'file'), 'btn', { 'data-sync-prefer': 'file' }),
@@ -1021,10 +1038,16 @@ function renderSyncBand() {
   syncBand.replaceChildren(h('span', { class: 'text', 'data-sync-band': l.instance, 'data-sync-file': conflict ? 'conflict' : l.file }, text), ...(note ? [note] : []), ...buttons, button(t('다시 보기'), () => recheckSync(l), 'btn', { 'data-sync-recheck': '' }));
 }
 
-/** 띠에 보일 결과를 둔다. 그리지는 않는다. */
+/** 띠에 보일 결과를 둔다. 그리지는 않는다. 실패가 아니면 SYNC_NOTE_MS 뒤에 지운다. */
 function noteSync(doc, instance, text, bad = false) {
-  const time = new Date().toLocaleTimeString(dateLocale(), { hour12: false });
-  syncNote = { doc, instance, file: null, text: t('{text} ({time})', { text, time }), bad };
+  const mine = { doc, instance, file: null, text, bad };
+  syncNote = mine;
+  if (bad) return;
+  setTimeout(() => {
+    if (syncNote !== mine) return;
+    syncNote = null;
+    renderSyncBand();
+  }, SYNC_NOTE_MS);
 }
 
 /** [다시 보기]. 파일 쪽 상태를 다시 읽고, 읽은 결과를 띠에 알린다. */
@@ -1033,7 +1056,7 @@ async function recheckSync(l) {
   await refreshSyncBand();
   const now = shownSyncLink();
   if (doc !== documentId || now?.instance !== l.instance) return;
-  noteSync(doc, l.instance, now.file === 'same' ? t('다시 확인했습니다. 파일은 지난번에 맞춘 뒤로 바뀌지 않았습니다') : t('다시 확인했습니다'));
+  noteSync(doc, l.instance, now.file === 'same' ? t('파일이 그대로입니다. 하실 일이 없습니다') : t('다시 확인했습니다'));
   renderSyncBand();
 }
 

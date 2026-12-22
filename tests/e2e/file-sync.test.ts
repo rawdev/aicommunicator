@@ -358,7 +358,7 @@ test('AI 가 연결한 화면을 사람이 [맞추기]: 사람의 화면에도 �
   assert.equal((await sync(doc)).sync.action, 'none');
 });
 
-test('호스트 화면의 띠: [맞추기] 와 [다시 보기] 의 결과를 버튼 옆에 시각과 함께 보이고, 파일 쪽 상태나 화면이 바뀌면 지운다', async () => {
+test('호스트 화면: 노란 띠는 할 일이 있을 때만 보이고, [맞추기] 는 위쪽 줄의 아이콘이다. 결과는 잠깐 보였다가 사라지고 실패는 닫을 때까지 남는다', async () => {
   const host = fs.readFileSync(new URL('../../packages/host-ui/src/host.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   const from = host.indexOf('let syncState = null;');
   const to = host.indexOf('/** 둘 다 바뀌었거나 파일이 없을 때', from);
@@ -368,19 +368,23 @@ test('호스트 화면의 띠: [맞추기] 와 [다시 보기] 의 결과를 버
   const during: string[] = [];
   let file = 'same';
   let answer: () => unknown = () => ({ ok: true, sync: { path: 'docs/a.md', action: 'none' } });
+  const timers: Array<() => void> = [];
+  const band = { hidden: true, quiet: false, replaceChildren: (...c: Node[]) => (shown = c), classList: { toggle: (_c: string, on: boolean) => (band.quiet = on) } };
+  const runBtn = { hidden: true, title: '' };
   const env = vm.createContext({
     documentId: 'd1',
     shownInstance: 'p1',
     homeData: { features: { workFolder: true } },
     window: { addEventListener: () => {} },
-    syncBand: { hidden: true, replaceChildren: (...c: Node[]) => (shown = c) },
+    syncBand: band,
+    syncRunBtn: runBtn,
+    setTimeout: (f: () => void) => timers.push(f),
     t: (x: string, v: Record<string, unknown> = {}) => x.replace(/\{(\w+)\}/g, (_m, k: string) => String(v[k])),
     h: (_tag: string, attrs: Record<string, unknown>, text: string) => ({ attrs, text }),
     button: (label: string, run: () => Promise<unknown>, _c: string, attrs: Record<string, unknown>) => ({ text: label, run, attrs }),
     setStatus: () => {},
     refusalText: (r: { summary?: string }) => r.summary,
     chooseSyncSide: () => {},
-    dateLocale: () => 'ko-KR',
     api: async (_url: string, init?: { method?: string }) => {
       if (init?.method !== 'POST') return { ok: true, uses: true, links: [{ instance: 'p1', path: 'docs/a.md', file }], screens: [] };
       during.push(note());
@@ -392,32 +396,52 @@ test('호스트 화면의 띠: [맞추기] 와 [다시 보기] 의 결과를 버
   const refresh = () => vm.runInContext('refreshSyncBand()', env) as Promise<void>;
   vm.runInContext(host.slice(from, to), env);
 
+  const press = () => vm.runInContext("runSync('d1', { instance: 'p1' })", env) as Promise<unknown>;
+  const later = () => timers.splice(0).forEach((f) => f());
+
   await refresh();
-  assert.equal(note(), '', '누르기 전에는 결과가 없다');
-  await find('data-sync-run')!.run!();
+  assert.deepEqual([band.hidden, runBtn.hidden, runBtn.title], [true, false, '작업 폴더의 docs/a.md 와 맞추기'], '할 일이 없으면 아이콘만 있다');
+  await press();
   assert.deepEqual(during, ['맞추는 중입니다']);
-  assert.match(note(), /^docs\/a\.md 와 이 화면이 이미 같습니다 \(.*\d+.*\)$/);
+  assert.deepEqual([band.hidden, band.quiet, note()], [false, true, 'docs/a.md 와 이 화면이 이미 같습니다']);
   await refresh();
-  assert.match(note(), /이미 같습니다/, '같은 상태로 다시 읽어도 남는다');
-  await find('data-sync-recheck')!.run!();
-  assert.match(note(), /^다시 확인했습니다\. 파일은 지난번에 맞춘 뒤로 바뀌지 않았습니다 \(/);
+  assert.equal(note(), 'docs/a.md 와 이 화면이 이미 같습니다', '같은 상태로 다시 읽어도 시간이 될 때까지 남는다');
+  later();
+  assert.equal(band.hidden, true, '시간이 되면 띠가 사라진다');
+
+  answer = () => ({ ok: false, error: 'INVALID_INPUT', summary: '읽지 못했습니다' });
+  await press();
+  later();
+  assert.deepEqual([band.hidden, note(), find('data-sync-note')!.attrs.class], [false, '읽지 못했습니다', 'sync-note bad'], '실패는 저절로 사라지지 않는다');
+  await find('data-sync-close')!.run!();
+  assert.equal(band.hidden, true);
 
   file = 'changed';
   await refresh();
-  assert.equal(note(), '', '파일이 바뀌면 앞의 결과를 지운다');
-  answer = () => ({ ok: false, error: 'INVALID_INPUT', summary: '읽지 못했습니다' });
-  await find('data-sync-run')!.run!();
-  assert.match(note(), /^읽지 못했습니다 \(/);
-  assert.equal(find('data-sync-note')!.attrs.class, 'sync-note bad');
+  assert.deepEqual([band.hidden, band.quiet, note()], [false, false, ''], '파일이 바뀌면 노란 띠가 나온다');
+  await find('data-sync-recheck')!.run!();
+  assert.equal(note(), '다시 확인했습니다');
+  later();
+  assert.deepEqual([band.hidden, note()], [false, ''], '할 일이 있는 띠는 남고 결과만 사라진다');
+  file = 'same';
+  await find('data-sync-recheck')!.run!();
+  assert.deepEqual([band.quiet, note()], [true, '파일이 그대로입니다. 하실 일이 없습니다']);
+  file = 'changed';
+  await refresh();
   answer = () => {
     file = 'same';
     return { ok: true, sync: { path: 'docs/a.md', action: 'imported' } };
   };
   await find('data-sync-run')!.run!();
-  assert.match(note(), /^docs\/a\.md 를 이 화면으로 가져왔습니다 \(/);
+  assert.deepEqual([band.quiet, note()], [true, 'docs/a.md 를 이 화면으로 가져왔습니다']);
+  later();
+  assert.equal(band.hidden, true);
 
   answer = () => ({ ok: false, reason: 'sync_conflict', details: { path: 'docs/a.md' } });
-  await find('data-sync-run')!.run!();
-  assert.equal(note(), '', '둘 다 바뀐 것은 띠의 글과 버튼이 알린다');
+  await press();
+  assert.deepEqual([band.hidden, band.quiet, note()], [false, false, ''], '둘 다 바뀐 것은 띠의 글과 버튼이 알린다');
   assert.equal(find('data-sync-band')!.attrs['data-sync-file'], 'conflict');
+
+  vm.runInContext("shownInstance = 'p2'; renderSyncBand()", env);
+  assert.deepEqual([band.hidden, runBtn.hidden], [true, true], '연결되지 않은 화면에는 아이콘도 없다');
 });
