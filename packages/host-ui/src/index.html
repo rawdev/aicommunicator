@@ -581,10 +581,44 @@
   @keyframes update-marquee { to { transform: translateX(-100%); } }
   #updateLine .update-marquee-track { display: inline-block; padding-left: 100%; animation: update-marquee var(--update-marquee-duration, 60s) linear var(--update-marquee-delay, 0s) infinite; }
   #updateLine:hover .update-marquee-track, #updateLine:focus-within .update-marquee-track { animation-play-state: paused; }
-  #startDialog, #settingsDialog, #statsDialog, #phoneDialog { position: fixed; inset: 0; z-index: 58; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .35); }
+  #startDialog, #settingsDialog, #statsDialog, #phoneDialog, #turnDialog { position: fixed; inset: 0; z-index: 58; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .35); }
   #startDialog { z-index: 62; }
-  #startDialog .box, #settingsDialog .box, #statsDialog .box, #phoneDialog .box { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; width: min(94vw, 640px); max-height: 90vh; overflow: auto; }
-  #startDialog h2, #settingsDialog h2, #statsDialog h2, #phoneDialog h2 { font-size: 15px; margin: 6px 0 6px; }
+  #startDialog .box, #settingsDialog .box, #statsDialog .box, #phoneDialog .box, #turnDialog .box { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; width: min(94vw, 640px); max-height: 90vh; overflow: auto; }
+  #startDialog h2, #settingsDialog h2, #statsDialog h2, #phoneDialog h2, #turnDialog h2 { font-size: 15px; margin: 6px 0 6px; }
+  /* 여러 AI 대화의 토론(turn-taking.md 6절). 확인 창은 할 일의 순서대로 놓는다. 띠는 여느 때는 조용한 색이고 사람이 할 일이 있을 때만(.attention)
+     다른 띠와 같은 노란색이다 */
+  #turnDialog h2:focus, #turnBand:focus { outline: none; }
+  #turnDialog h3 { font-size: 14px; font-weight: 600; margin: 14px 0 6px; }
+  #turnDialog p { margin: 6px 0; overflow-wrap: anywhere; }
+  #turnDialog .meta { font-size: 12px; color: var(--muted); }
+  #turnDialog .turn-topic { padding: 6px 10px; background: var(--bg); border-radius: 6px; }
+  #turnDialog .turn-topic .meta { display: block; }
+  .turn-rows { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+  .turn-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; }
+  .turn-row .who { flex: 1 1 140px; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+  .turn-row .who .meta { font-weight: 400; }
+  .turn-row .state { color: var(--muted); font-size: 13px; }
+  .turn-row[data-state="ready"] .state { color: var(--accent); font-weight: 600; }
+  .turn-row[data-state="stuck"] .state { color: var(--warn); font-weight: 600; }
+  .turn-row .help, .turn-row details { flex: 1 1 100%; font-size: 13px; }
+  #turnDialog .turn-row .help { margin: 0; }
+  .turn-row summary { color: var(--muted); cursor: pointer; }
+  .turn-row textarea { font-size: 12px; border-color: var(--line); }
+  #turnDialog .turn-copied { color: var(--accent); }
+  .turn-copied:empty { display: none; }
+  .turn-rounds { display: flex; align-items: center; gap: 8px; color: var(--text); }
+  #turnDialog .turn-note { font-size: 13px; }
+  #turnDialog .turn-why { color: var(--warn); }
+  #turnDialog .btn:disabled { opacity: .45; cursor: default; }
+  /* 창이 화면보다 길어도 버튼은 늘 보인다 */
+  #turnDialog .actions { position: sticky; bottom: -12px; justify-content: flex-end; margin: 6px 0 -12px; padding: 8px 0 12px; background: var(--panel); }
+  #turnBand { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 4px 16px 4px 13px; border-left: 3px solid var(--accent); border-bottom: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: 13px; }
+  #turnBand .mark { font-weight: 600; color: var(--accent); white-space: nowrap; }
+  #turnBand .text { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+  #turnBand.attention { background: var(--band); color: var(--band-text); border-color: var(--band-line); border-left-color: var(--warn); }
+  #turnBand.attention .mark { color: inherit; }
+  #turnBand.attention .btn:not(.primary) { border-color: var(--band-line); }
+  @media (max-width: 560px) { #turnBand .btn { margin-left: auto; } #turnBand .text { order: 1; flex-basis: 100%; } }
   /* 휴대폰에서 접속하기(install-and-cli.md 12절 8번). 작은 창이다. QR 코드는 어두운 화면에서도 흰 바탕에 검은 모듈로 그린다(카메라가 읽도록) */
   #phoneDialog .box { width: min(94vw, 440px); }
   #phoneDialog p { margin: 6px 0; overflow-wrap: anywhere; }
@@ -752,6 +786,7 @@
 <div id="updateLine" role="note" aria-label="새 버전 알림" hidden></div>
 <div id="statsPrompt" role="region" aria-label="사용 통계 안내" hidden></div>
 <div id="relayBar" role="status" aria-live="polite" aria-label="중개기 표시" hidden></div>
+<div id="turnBand" role="region" aria-label="AI 토론" tabindex="-1" hidden></div>
 <div id="band" role="region" aria-label="옮기기 제안" hidden></div>
 <div id="fileBand" role="region" aria-label="쓰지 않게 된 파일" hidden></div>
 <div id="folderBand" role="region" aria-label="작업 폴더" hidden></div>
@@ -883,6 +918,12 @@
   <div class="box">
     <h2 id="startTitle">새 작업</h2>
     <div id="startBody"></div>
+  </div>
+</div>
+<div id="turnDialog" role="dialog" aria-modal="true" aria-labelledby="turnTitle" hidden>
+  <div class="box">
+    <h2 id="turnTitle" tabindex="-1">AI 토론 시작하기</h2>
+    <div id="turnBody"></div>
   </div>
 </div>
 <div id="settingsDialog" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" hidden>

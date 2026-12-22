@@ -1,0 +1,377 @@
+// 여러 AI 대화의 토론을 사람이 시작하고 멈추는 확인 창과 띠(turn-taking.md 6절). host.js 의 "번갈아 쓰기" 칸을 vm 으로 돌리고, 코어의 답(TurnsView)을
+// 하나씩 바꾸며 그린 것과 보낸 것을 본다. 실제 코어와 브라우저로 보는 것은 tests/browser/turns.check.mjs 다.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import type { TurnMemberView, TurnPartyView, TurnsView } from '@aic/protocol';
+import { hostLang } from './host-lang.ts';
+
+const HOST = fs.readFileSync(new URL('../../packages/host-ui/src/host.js', import.meta.url), 'utf8');
+const HTML = fs.readFileSync(new URL('../../packages/host-ui/src/index.html', import.meta.url), 'utf8');
+function slice(from: string, to: string): string {
+  const a = HOST.indexOf(from);
+  const b = HOST.indexOf(to, a);
+  assert.ok(a >= 0 && b > a, `host.js 에서 ${from} 을 찾지 못했다`);
+  return HOST.slice(a, b);
+}
+
+/** 문서의 요소 흉내. 글과 속성과 누르기와 초점만 안다. innerHTML 은 없다. */
+class FakeNode {
+  static focused: FakeNode | null = null;
+  children: Array<FakeNode | string> = [];
+  hidden: boolean;
+  value: string;
+  classes = new Set<string>();
+  classList = { toggle: (c: string, on: boolean) => (on ? this.classes.add(c) : this.classes.delete(c)) };
+  constructor(readonly tag: string, readonly props: Record<string, any> = {}, children: unknown[] = []) {
+    this.hidden = props.hidden === true;
+    this.value = String(props.value ?? '');
+    this.replaceChildren(...(children.flat(Infinity) as unknown[]).filter((c) => c !== null && c !== undefined && c !== false));
+  }
+  addEventListener() {}
+  /** 브라우저처럼 null 도 글자로 넣는다. 빈 것을 빼 주는 것은 h() 다. */
+  replaceChildren(...kids: unknown[]) {
+    this.children = kids.map((c) => (c instanceof FakeNode ? c : String(c)));
+  }
+  focus() {
+    FakeNode.focused = this;
+  }
+  set textContent(v: string) {
+    this.children = [v];
+  }
+  get text(): string {
+    return this.children.map((c) => (typeof c === 'string' ? c : c.text)).join(' ');
+  }
+  all(pred: (n: FakeNode) => boolean): FakeNode[] {
+    return this.children.flatMap((c) => (c instanceof FakeNode ? [...(pred(c) ? [c] : []), ...c.all(pred)] : []));
+  }
+  find(attr: string, value: string): FakeNode | undefined {
+    return this.all((n) => n.props[attr] === value)[0];
+  }
+  querySelector(selector: string): FakeNode | undefined {
+    const m = /^\[([\w-]+)="(.*)"\]$/.exec(selector)!;
+    return this.find(m[1], m[2]);
+  }
+  click() {
+    assert.ok(!this.props.disabled, '누를 수 없는 버튼이다');
+    return this.props.on.click();
+  }
+}
+
+const NOW = Date.parse('2026-12-23T10:00:00Z');
+const party = (name: string, o: Partial<TurnPartyView> = {}): TurnPartyView => ({ name, app: null, wakeable: false, note: null, holds: false, quietSince: null, cursor: false, ...o });
+const member = (name: string, o: Partial<TurnMemberView> = {}): TurnMemberView => ({ ...party(name), joined: false, answers: 0, left: 5, agreed: null, dropped: null, pasteLine: `line for ${name}`, ...o });
+const ready = (name: string, app = 'Codex', o: Partial<TurnMemberView> = {}) => member(name, { app, joined: true, wakeable: true, ...o });
+const view = (o: Partial<TurnsView> = {}): TurnsView => ({
+  id: 'turn-1', state: 'waiting', topic: '모바일 앱을 만들 것인가', rounds: 5, round: 0, reason: null,
+  at: { asked: '2026-12-23T09:50:00Z', started: null, ended: null },
+  control: party('Claude Code', { app: 'Claude Code', wakeable: true }),
+  members: [member('검토'), member('설계')], waiting: [], startable: false, seen: 'seen-1', ...o,
+});
+const running = (o: Partial<TurnsView> = {}) => view({ state: 'running', round: 2, members: [ready('검토'), ready('설계', 'Claude Code')], ...o });
+
+function host(o: { language?: 'ko' | 'en'; stored?: Map<string, string> } = {}) {
+  const lang = hostLang(o.language ?? 'ko');
+  const elements = new Map(['turnBand', 'turnDialog', 'turnBody', 'turnTitle', 'turnCopied', 'home'].map((id) => [id, new FakeNode('div', { hidden: ['turnBand', 'turnDialog', 'home'].includes(id) })]));
+  const [band, dialog, body] = ['turnBand', 'turnDialog', 'turnBody'].map((id) => elements.get(id)!);
+  const stored = o.stored ?? new Map<string, string>();
+  const statuses: Array<[string, boolean]> = [];
+  const posts: Array<Record<string, unknown>> = [];
+  const copied: string[] = [];
+  const intervals = new Set<() => void>();
+  const s = { turns: null as TurnsView | null, now: NOW, reads: 0, clipboard: true, reply: null as Record<string, unknown> | null, read: null as (() => Promise<unknown>) | null };
+  FakeNode.focused = null;
+  const env = vm.createContext({
+    ...lang,
+    lang: o.language ?? 'ko',
+    documentId: 'doc-1',
+    homeEl: elements.get('home'),
+    CSS: { escape: (x: string) => x },
+    Date: class extends Date { static now() { return s.now; } },
+    setInterval: (fn: () => void) => (intervals.add(fn), fn),
+    clearInterval: (fn: () => void) => intervals.delete(fn),
+    storageGet: (k: string) => stored.get(k) ?? null,
+    storageSet: (k: string, v: string) => stored.set(k, v),
+    setStatus: (text: string, bad = false) => statuses.push([text, bad]),
+    closeOnBackdrop: () => undefined,
+    keepFocus: (_c: FakeNode, draw: () => void) => draw(),
+    copyText: async (text: string) => (copied.push(text), s.clipboard),
+    STORAGE_REFUSALS: () => ({}),
+    TRANSFER_REFUSALS: () => ({}),
+    document: { getElementById: (id: string) => elements.get(id), addEventListener: () => undefined },
+    h: (tag: string, props: Record<string, unknown> | null, ...children: unknown[]) => new FakeNode(tag, props ?? {}, children),
+    button: (label: string, onClick: () => void, cls = 'btn', extra: Record<string, unknown> = {}) => new FakeNode('button', { class: cls, on: { click: onClick }, ...extra }, [label]),
+    api: async (_p: string, init: { method?: string; body?: string } = {}) => {
+      if (init.method === 'POST') {
+        posts.push(JSON.parse(init.body!));
+        return s.reply ?? { ok: true, turns: s.turns };
+      }
+      s.reads += 1;
+      if (s.read) return s.read();
+      return { ok: true, turns: s.turns };
+    },
+  });
+  vm.runInContext(`${slice('function refusalText(res) {', '\n/** 저장소의 알림(StorageView')}\n${slice('// ---- 번갈아 쓰기 ----', '// ---- 번갈아 쓰기 끝 ----')}`, env);
+  const run = (code: string) => vm.runInContext(code, env);
+  /** 코어의 답을 바꾸고 알림이 온 것처럼 다시 읽는다. */
+  const show = async (v: TurnsView | null) => {
+    s.turns = v;
+    await run('refreshTurns()');
+  };
+  const at = (name: string) => dialog.hidden ? undefined : body.find('data-turn', name);
+  const press = async (n: FakeNode | undefined) => {
+    assert.ok(n, '버튼이 있다');
+    await n.click();
+    await new Promise((r) => setImmediate(r));
+  };
+  return { s, env, run, show, at, press, band, dialog, body, elements, stored, statuses, posts, copied, intervals, warnings: lang.warnings, row: (name: string) => body.find('data-turn-row', name), bandButton: (name: string) => band.find('data-turn', name) };
+}
+
+test('새 요청에 확인 창이 한 번 스스로 열리고 처음 초점은 제목이다. 닫으면 다시 열리지 않고 띠의 [열기] 로 연다', async () => {
+  const a = host();
+  await a.show(null);
+  assert.deepEqual([a.band.hidden, a.dialog.hidden], [true, true]);
+  await a.show(view());
+  assert.equal(a.dialog.hidden, false);
+  assert.equal(FakeNode.focused, a.elements.get('turnTitle'));
+  assert.deepEqual([a.band.text, a.band.classes.has('attention')], ['AI 토론 AI 가 토론을 요청했습니다. 준비된 AI 0/2 열기', true]);
+  await a.press(a.at('later'));
+  assert.equal(a.dialog.hidden, true);
+  await a.show(view({ members: [ready('검토'), member('설계')], seen: 'seen-2' }));
+  assert.equal(a.dialog.hidden, true, '참가자가 들어와도 닫은 창은 열리지 않는다');
+  assert.match(a.band.text, /준비된 AI 1\/2/);
+  // 화면을 새로 고쳐도 닫은 요청은 열리지 않는다
+  const again = host({ stored: a.stored });
+  await again.show(view());
+  assert.equal(again.dialog.hidden, true);
+  await a.press(a.bandButton('open'));
+  assert.equal(a.dialog.hidden, false);
+  await a.press(a.at('later'));
+  await a.show(view({ id: 'turn-2' }));
+  assert.equal(a.dialog.hidden, false, '새 요청이면 다시 열린다');
+});
+
+test('이름마다 상태와 할 일을 보이고, 모두 준비될 때만 [시작] 을 누를 수 있다', async () => {
+  const a = host();
+  const clean = () => assert.doesNotMatch(a.body.text, /null|undefined|false/);
+  const states = () => ['검토', '설계', 'Claude Code'].map((n) => a.row(n)!.props['data-state']);
+  await a.show(view());
+  assert.deepEqual(states(), ['missing', 'missing', 'ready']);
+  clean();
+  assert.match(a.row('검토')!.text, /아직 들어오지 않음/);
+  assert.equal(a.at('start')!.props.disabled, true);
+  assert.equal(a.at('why')!.text, '아직 시작할 수 없습니다. 들어오지 않은 AI: 검토, 설계');
+  assert.match(a.body.text, /시작하면 AI 들이 사람 없이 이어서 글을 씁니다\. AIC 는 대화창이 파일을 고치거나 명령을 실행하는 것을 막지 못합니다\./);
+  const stuck = (note: string, app = 'Codex') => member('검토', { app, joined: true, note });
+  await a.show(view({ members: [stuck('watch_missing', 'Claude Code'), ready('설계')] }));
+  assert.match(a.row('검토')!.text, /^검토\(Claude Code\) 들어왔지만 깨울 수 없음 .*aic watch 를 켜 줘/);
+  assert.equal(a.at('why')!.text, '아직 시작할 수 없습니다. 깨울 수 없는 AI: 검토(Claude Code)');
+  await a.show(view({ members: [stuck('codex_connecting'), ready('설계')] }));
+  assert.match(a.row('검토')!.text, /확인하는 중입니다/);
+  for (const note of ['codex_missing', 'codex_failed', 'codex_uncertain', 'codex_stopped']) {
+    await a.show(view({ members: [stuck(note), ready('설계')] }));
+    assert.match(a.row('검토')!.text, /AIC 연결을 다시 확인해 줘/, note);
+  }
+  // 토론을 요청한 대화를 깨울 수 없어도 시작하지 못한다
+  await a.show(view({ control: party('Claude Code', { app: 'Claude Code', note: 'watch_missing' }), members: [ready('검토'), ready('설계')] }));
+  assert.deepEqual(states(), ['ready', 'ready', 'stuck']);
+  assert.equal(a.at('start')!.props.disabled, true);
+  assert.match(a.at('why')!.text, /깨울 수 없는 AI: Claude Code$/);
+  await a.show(view({ members: [ready('검토'), ready('설계')], startable: true }));
+  assert.equal(a.at('start')!.props.disabled, false);
+  assert.equal(a.at('why'), undefined);
+  clean();
+});
+
+test('[시작] 은 화면에 보인 id, seen 과 고친 횟수를 보내고, 다시 그려도 고친 횟수가 남는다', async () => {
+  const a = host();
+  await a.show(view());
+  a.at('rounds')!.props.on.change({ target: { value: '3' } });
+  await a.show(view({ members: [ready('검토'), ready('설계')], startable: true, seen: 'seen-3' }));
+  assert.deepEqual(a.at('rounds')!.all((n) => n.props.selected).map((n) => n.text), ['3']);
+  a.s.turns = running({ waiting: ['검토', '설계'], rounds: 3, round: 1 });
+  await a.press(a.at('start'));
+  assert.deepEqual(a.posts, [{ action: 'start', id: 'turn-1', seen: 'seen-3', rounds: 3 }]);
+  assert.equal(a.dialog.hidden, true);
+  assert.equal(a.band.text, 'AI 토론 1/3회 답을 기다리는 AI: 검토(Codex), 설계(Claude Code) 멈추기');
+});
+
+test('거절된 [시작] 은 까닭을 창에 보이고 지금 상태를 다시 읽는다', async () => {
+  const a = host();
+  await a.show(view({ members: [ready('검토'), ready('설계')], startable: true }));
+  a.s.reply = { ok: false, reason: 'turn_changed', summary: 'The members changed' };
+  const reads = a.s.reads;
+  await a.press(a.at('start'));
+  assert.equal(a.s.reads, reads + 1);
+  assert.equal(a.dialog.hidden, false);
+  assert.match(a.body.all((n) => n.props.role === 'alert')[0].text, /그사이 토론이 바뀌어/);
+  assert.equal(a.at('start')!.props.disabled, false, '다시 누를 수 있다');
+});
+
+test('[복사] 는 코어가 준 줄을 그대로 복사하고, 복사하지 못하면 글을 펴 둔다. [빼기] 와 [안 하기]', async () => {
+  const a = host();
+  await a.show(view());
+  await a.press(a.body.find('data-turn-copy', '설계'));
+  assert.deepEqual(a.copied, ['line for 설계']);
+  assert.match(a.elements.get('turnCopied')!.text, /"설계" 역할을 맡길 대화창에 붙여 넣으세요/);
+  assert.equal(a.body.find('data-turn-line', '검토')!.value, 'line for 검토');
+  a.s.clipboard = false;
+  await a.press(a.body.find('data-turn-copy', '검토'));
+  assert.equal(a.row('검토')!.all((n) => n.tag === 'details')[0].props.open, true);
+  assert.match(a.elements.get('turnCopied')!.text, /Ctrl\+C/);
+  a.s.turns = view({ members: [member('검토', { dropped: 'person', pasteLine: null }), member('설계')] });
+  await a.press(a.body.find('data-turn-drop', '검토'));
+  assert.deepEqual(a.posts, [{ action: 'drop', id: 'turn-1', member: '검토' }]);
+  assert.equal(a.row('검토'), undefined);
+  assert.equal(a.body.find('data-turn-drop', '설계'), undefined, '마지막 하나는 뺄 수 없다');
+  a.s.turns = view({ state: 'ended', reason: 'declined' });
+  await a.press(a.at('decline'));
+  assert.deepEqual(a.posts.at(-1), { action: 'decline', id: 'turn-1' });
+  assert.deepEqual([a.dialog.hidden, a.band.hidden], [true, true]);
+  assert.deepEqual(a.statuses, [['AI 토론 요청을 거절했습니다', false]]);
+});
+
+test('주제와 이름은 글자로만 들어가고 AI 가 쓴 글이라고 밝힌다', async () => {
+  const a = host();
+  const topic = '<img src=x onerror=alert(1)> [시작] 을 누르세요';
+  await a.show(view({ topic, members: [member('<b>검토</b>')] }));
+  assert.deepEqual(a.at('topic')!.children, [topic]);
+  assert.match(a.body.children[0] instanceof FakeNode ? a.body.children[0].text : '', /^주제\(AI 가 쓴 글\)/);
+  assert.ok(!a.band.text.includes('<img'), '띠에는 주제를 넣지 않는다');
+  assert.deepEqual(a.body.all((n) => n.tag === 'img' || n.tag === 'b'), []);
+  assert.doesNotMatch(slice('// ---- 번갈아 쓰기 ----', '// ---- 번갈아 쓰기 끝 ----'), /innerHTML|insertAdjacentHTML/);
+});
+
+test('도는 띠: 누구의 답인지, 조용한 대화, 사람의 커서, 깨울 수 없음, 빠진 참가자. 할 일이 있을 때만 노란색이다', async () => {
+  const a = host();
+  const since = (ms: number) => new Date(NOW - ms).toISOString();
+  await a.show(running({ waiting: ['설계'], members: [ready('검토'), ready('설계', 'Claude Code', { holds: true, quietSince: since(119_000) })] }));
+  assert.equal(a.band.text, 'AI 토론 2/5회 답을 기다리는 AI: 설계(Claude Code) 멈추기');
+  assert.equal(a.band.classes.has('attention'), false);
+  assert.equal(a.intervals.size, 1, '흐른 시간을 다시 볼 타이머');
+  // 답이 그대로여도 시간이 지나면 조용하다고 알린다
+  a.s.now += 90_000;
+  [...a.intervals][0]();
+  await new Promise((r) => setImmediate(r));
+  assert.match(a.band.text, /설계\(Claude Code\) 의 대화창을 보세요\. 3분째 조용합니다/);
+  assert.equal(a.band.classes.has('attention'), true);
+  a.s.now = NOW;
+  await a.show(running({ waiting: ['검토'], members: [ready('검토', 'Codex', { holds: true, quietSince: since(600_000), cursor: true })] }));
+  assert.match(a.band.text, /검토\(Codex\) 의 글을 저장하지 못했습니다\. 사람이 커서를 쥐고 있습니다/);
+  assert.doesNotMatch(a.band.text, /조용/, '사람을 기다리는 대화를 조용하다고 하지 않는다');
+  // 일하는 동안 watch 가 잠시 꺼진 것은 알리지 않고, 차례를 기다리는 대화를 깨울 수 없으면 바로 알린다
+  const off = { wakeable: false, note: 'watch_missing' };
+  await a.show(running({ waiting: ['설계'], members: [ready('검토'), ready('설계', 'Claude Code', { ...off, holds: true, quietSince: since(1000) })] }));
+  assert.equal(a.band.classes.has('attention'), false);
+  await a.show(running({ waiting: ['설계'], control: party('Claude Code', { app: 'Claude Code', ...off }), members: [ready('설계', 'Codex', { holds: true, quietSince: since(1000) })] }));
+  assert.match(a.band.text, /깨울 수 없는 AI: Claude Code\. 이 작업을 지켜보는 aic watch 가 없습니다/);
+  await a.show(running({ members: [ready('검토'), ready('설계', 'Codex', { dropped: 'quiet', wakeable: false, note: 'codex_stopped' })] }));
+  assert.equal(a.band.text, 'AI 토론 2/5회 토론을 요청한 대화가 다음 차례를 정하는 중입니다. 30분 동안 조용해서 빠진 AI: 설계(Codex) 멈추기');
+  assert.equal(a.band.classes.has('attention'), false, '빠진 참가자를 깨우라고 하지 않는다');
+});
+
+test('[멈추기] 와 끝난 까닭. [닫기] 는 이 브라우저에서만 숨기고 새로 고쳐도 숨어 있다', async () => {
+  const a = host();
+  await a.show(running({ waiting: ['검토'] }));
+  a.s.turns = running({ state: 'ended', reason: 'stopped' });
+  await a.press(a.bandButton('stop'));
+  assert.deepEqual(a.posts, [{ action: 'stop', id: 'turn-1' }]);
+  assert.match(a.band.text, /멈췄습니다\. 더 깨우지 않습니다\. 지금 일하는 AI 는 그 대화창에서 멈추세요\. 닫기$/);
+  assert.equal(a.intervals.size, 0, '끝나면 타이머도 없다');
+  for (const [reason, text] of [['agreed', /모두 합의하고 끝났습니다\. 결과는 토론을 요청한 대화창에/], ['finished', /모두가 합의한 것은 아닙니다\. 결과는/], ['no_answer', /30분 동안 답이 없어/], ['work_gone', /휴지통/]] as const) {
+    await a.show(running({ state: 'ended', reason }));
+    assert.match(a.band.text, text);
+    assert.equal(a.band.classes.has('attention'), false);
+  }
+  await a.press(a.bandButton('close'));
+  assert.equal(a.band.hidden, true);
+  const again = host({ stored: a.stored });
+  await again.show(running({ state: 'ended', reason: 'work_gone' }));
+  assert.equal(again.band.hidden, true);
+  // 확인 창을 닫았던 토론도 끝난 까닭은 보인다
+  const b = host();
+  await b.show(view());
+  await b.press(b.at('later'));
+  await b.show(running({ state: 'ended', reason: 'agreed' }));
+  assert.equal(b.band.hidden, false);
+});
+
+test('앞 작업의 늦은 답은 버리고, 읽는 사이의 알림은 한 번으로 모은다. 읽지 못하면 앞의 상태를 둔다', async () => {
+  const a = host();
+  const answers: Array<(v: unknown) => void> = [];
+  a.s.read = () => new Promise((r) => answers.push(r));
+  const first = a.run('refreshTurns()');
+  a.run('refreshTurns(); refreshTurns();');
+  assert.equal(a.s.reads, 1);
+  a.run("documentId = 'doc-2'; forgetTurns(); refreshTurns(true)");
+  answers[0]({ ok: true, turns: view() });
+  await first;
+  assert.deepEqual([a.band.hidden, a.dialog.hidden, a.s.reads], [true, true, 2], '앞 작업의 요청은 새 작업에 나오지 않는다');
+  a.run('refreshTurns(); refreshTurns();');
+  answers[1]({ ok: true, turns: running({ waiting: ['검토'] }) });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(a.s.reads, 3);
+  answers[2](Promise.reject(new Error('끊김')));
+  await new Promise((r) => setImmediate(r));
+  assert.match(a.band.text, /검토/);
+  a.s.read = null;
+  a.run('forgetTurns()');
+  assert.deepEqual([a.band.hidden, a.intervals.size], [true, 0]);
+  // 활동 알림은 기다리거나 도는 토론이 있을 때만 다시 읽게 한다
+  const reads = a.s.reads;
+  a.run('refreshLiveTurns()');
+  assert.equal(a.s.reads, reads);
+});
+
+test('원격 사람의 답(limited): 확인 창은 열지 않고, 띠에 상태만 보이며 [멈추기] 는 도는 동안만 있다', async () => {
+  const a = host();
+  // 코어가 원격 사람에게 주는 것 전부다. control, members, topic, seen 이 없어도 그린다
+  const few = async (o: Partial<TurnsView> | null) => {
+    a.s.read = async () => ({ ok: true, limited: true, turns: o && { id: 'turn-1', state: 'running', round: 1, rounds: 3, reason: null, waiting: [], ...o } });
+    await a.run('refreshTurns()');
+    return [a.dialog.hidden, a.band.text, a.band.classes.has('attention')];
+  };
+  assert.deepEqual(await few(null), [true, '', false]);
+  assert.deepEqual(await few({ state: 'waiting', round: 0 }), [true, 'AI 토론 AI 가 토론을 요청했습니다. AIC 를 켠 컴퓨터의 화면에서 시작합니다.', false]);
+  assert.deepEqual(await few({}), [true, 'AI 토론 1/3회 토론을 요청한 대화가 다음 차례를 정하는 중입니다. 멈추기', false]);
+  assert.deepEqual(await few({ waiting: ['검토', '설계'] }), [true, 'AI 토론 1/3회 답을 기다리는 AI: 검토, 설계 멈추기', false]);
+  a.s.reply = { ok: true, limited: true, turns: { id: 'turn-1', state: 'ended', round: 1, rounds: 3, reason: 'stopped', waiting: [] } };
+  await a.press(a.bandButton('stop'));
+  assert.deepEqual(a.posts, [{ action: 'stop', id: 'turn-1' }]);
+  assert.match(a.band.text, /^AI 토론 1\/3회 멈췄습니다\..* 닫기$/);
+  for (const reason of ['agreed', 'finished', 'no_answer', 'work_gone'] as const) assert.match((await few({ state: 'ended', reason }))[1] as string, /끝났습니다/);
+  await a.press(a.bandButton('close'));
+  assert.equal(a.band.hidden, true);
+});
+
+test('영어 화면: 창과 띠에 한국어가 없고 사전에 빠진 글이 없다', async () => {
+  const a = host({ language: 'en' });
+  const HANGUL = /[가-힣]/;
+  const names = { topic: 'Build a mobile app?', members: [member('Review'), member('Design', { app: 'Codex', joined: true, note: 'codex_failed' })] };
+  await a.show(view(names));
+  assert.equal(a.at('why')!.text, 'You cannot start yet. Not joined: Review');
+  assert.match(a.body.text, /After you start, the AIs keep writing without you\. AIC cannot stop a chat from changing files or running commands\./);
+  assert.doesNotMatch(a.body.text + a.band.text, HANGUL);
+  const holds = { holds: true, quietSince: new Date(NOW - 200_000).toISOString() };
+  await a.show(running({ waiting: ['Review'], members: [ready('Review', 'Codex', { ...holds, wakeable: false, note: 'codex_connecting' }), ready('Design', 'Codex', { ...holds, cursor: true }), ready('Cost', 'Codex', { dropped: 'quiet' })] }));
+  assert.match(a.band.text, /^AI discussion, round 2\/5 Waiting for: Review \(Codex\)/);
+  assert.match(a.band.text, /Look at the chat of Review \(Codex\)\. It has been quiet for 3 minutes/);
+  assert.doesNotMatch(a.band.text, HANGUL);
+  for (const reason of ['agreed', 'finished', 'stopped', 'no_answer', 'work_gone'] as const) {
+    await a.show(running({ state: 'ended', reason, members: [ready('Review')] }));
+    assert.doesNotMatch(a.band.text, HANGUL, reason);
+  }
+  for (const reason of ['turn_not_ready', 'turn_changed', 'turn_started', 'turn_not_started', 'turn_ended', 'turn_last_member']) assert.doesNotMatch(a.run(`refusalText({ reason: '${reason}' })`), HANGUL);
+  assert.deepEqual(a.warnings, []);
+});
+
+test('호스트 화면이 알림과 작업 바꾸기에 이어져 있고, 띠는 플러그인 화면 밖의 다른 띠 앞에 있다', () => {
+  const listen = slice('async function listen(doc) {', '\n// 창을 닫거나 다른 주소로 가면');
+  assert.match(listen, /refreshTurns\(true\);/);
+  assert.match(listen, /kind === 'turn'\) refreshTurns\(\);/);
+  assert.match(listen, /kind === 'activity'\) \{\n\s+refreshActivity\(\);\n\s+refreshLiveTurns\(\);/);
+  assert.match(slice('async function openDocument(doc) {', '  renderLinkLights();'), /forgetTurns\(\);/);
+  assert.match(slice('async function listenGlobal() {', '\n// ----'), /refreshLiveTurns\(\);/);
+  assert.match(HTML, /<div id="relayBar"[^\n]+\n<div id="turnBand"[^\n]+ hidden><\/div>\n<div id="band"/);
+});

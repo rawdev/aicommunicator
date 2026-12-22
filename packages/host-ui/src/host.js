@@ -2695,6 +2695,7 @@ async function listen(doc) {
       refreshUndo();
       // 끊기기 전에 보낸 요청은 답이 오지 않을 수 있어 기다리지 않는다
       refreshRelayBar(true);
+      refreshTurns(true);
       // 끊긴 사이에 AI 가 보인 곳이 있으면 띠로 보인다(2분 안의 것)
       refreshShowings();
       // 끊긴 사이 놓친 호출의 끝이 있을 수 있으니 외부 연결 표시는 비우고 다시 읽는다
@@ -2733,11 +2734,16 @@ async function listen(doc) {
           // 외부 연결이 바깥과 주고받는 호출이 시작하거나 끝났다(external-links.md 11절 6번). 몸은 한 줄의 JSON 이다
           else if (kind === 'link-activity') onLinkActivity(/^data: (.*)$/m.exec(block)?.[1] ?? '');
           // AI 의 활동이 바뀌었다(032 22절 2번). 기다림 상자가 열려 있을 때만 다시 읽는다
-          else if (kind === 'activity') refreshActivity();
+          else if (kind === 'activity') {
+            refreshActivity();
+            refreshLiveTurns();
+          }
           // 작업의 파일이 더해지거나 지워졌거나, 쓰이지 않게 된 큰 파일이 있다. 목록을 다시 읽고 띠에서 지울지 묻는다
           else if (kind === 'file') refreshFileBand();
           // 이 작업의 화면이 쓰는 중개기의 프로세스, 호출, 허락이 바뀌었다(relay.md 6절). 화면 위쪽의 표시를 다시 그린다
           else if (kind === 'relay') refreshRelayBar();
+          // 여러 AI 대화가 번갈아 쓰는 토론의 요청, 차례, 끝, 깨울 수 있는지가 바뀌었다(turn-taking.md 6절)
+          else if (kind === 'turn') refreshTurns();
           // AI 가 show_on_screen 으로 이 작업의 곳을 보였다(draft_ai_show_on_screen.md). 몸은 한 줄의 JSON 이고 말에 빈칸이 있다
           else if (kind === 'show') {
             try {
@@ -2831,6 +2837,7 @@ async function openDocument(doc) {
   // 중개기 표시는 그 작업의 것이다. 새 작업의 알림 연결이 열리면 다시 읽는다
   dropRelayBarRun();
   renderRelayBar([], 0);
+  forgetTurns();
   // 외부 연결 표시의 그 작업 몫(밝힌 연결, 열 화면, 주고받는 호출)도 비운다. 이 창이 연 뒤 주고받은 연결은 남는다. 새 작업의 알림 연결이 열리면 다시 읽는다
   linkLightsSeq += 1;
   for (const item of linkLightItems.values()) {
@@ -4004,6 +4011,13 @@ function refusalText(res) {
     relay_error: () => t('중개기가 {error} 로 답했습니다', { error: res.error }),
     tools_required: () => t('도구를 하나 이상 골라야 합니다'),
     tool_unknown: () => t('manifest 와 서버 양쪽에 있는 도구만 고를 수 있습니다'),
+    // 여러 AI 대화의 토론에서 사람이 누른 것(turns/turns.ts)
+    turn_not_ready: () => t('아직 준비되지 않은 AI 가 있어 시작하지 않았습니다'),
+    turn_changed: () => t('그사이 토론이 바뀌어 하지 않았습니다. 바뀐 것을 보고 다시 누르세요'),
+    turn_started: () => t('이미 시작한 토론입니다'),
+    turn_not_started: () => t('아직 시작하지 않은 토론입니다'),
+    turn_ended: () => t('이미 끝난 토론입니다'),
+    turn_last_member: () => t('마지막 하나는 뺄 수 없습니다. 하지 않으려면 [안 하기] 를 누르세요'),
     relay_busy: () => t('다른 중개기 확인 창이 열려 있습니다. 답한 뒤 다시 부릅니다'),
     ...STORAGE_REFUSALS(d),
     ...TRANSFER_REFUSALS(d),
@@ -9166,6 +9180,7 @@ async function listenGlobal() {
           else if (kind === 'ai') {
             refreshGuide();
             refreshActivity();
+            refreshLiveTurns();
           }
           // 등록 사이트의 알림이 바뀌었다(036 18절)
           else if (kind === 'advisories') refreshAdvisories();
@@ -9182,6 +9197,291 @@ async function listenGlobal() {
     delay = Math.min(delay * 2, 5000);
   }
 }
+
+// ---- 번갈아 쓰기 ----
+// 여러 AI 대화가 번갈아 쓰는 토론의 확인 창과 띠(turn-taking.md 6절). 코어의 GET /turns 를 그대로 그린다. 플러그인 화면 밖의 것이라 플러그인은
+// 띄우거나 누를 수 없다. 주제와 이름은 AI 가 쓴 글이라 글자로만 넣는다. 원격 사람에게는 코어가 상태, 회, 까닭, 기다리는 이름만 주므로(limited)
+// 띠와 [멈추기] 만 보인다.
+const turnBandEl = document.getElementById('turnBand');
+const turnDialog = document.getElementById('turnDialog');
+const turnBody = document.getElementById('turnBody');
+const TURN_CLOSED_NAME = 'aic-turn-closed'; // 이 브라우저에서 닫은 것. 작업마다 "<토론 id> <상태>" 하나다
+const TURN_QUIET_MS = 2 * 60 * 1000;
+const TURN_ROUNDS_MAX = 10;
+let turnsNow = null; // GET /turns 의 turns. 원격 사람의 답이면 limited 가 true 이고 control, members, topic, seen 이 없다
+let turnRun = null; // 진행 중인 읽기 { doc, again, done }. 한 번에 하나만 보낸다
+let turnTimer = null;
+let turnBandKey = null;
+let turnUi = turnUiFor(null); // 확인 창에서 고르는 중인 것. 알림으로 다시 그려도 남는다
+
+function turnUiFor(id) {
+  return { id, rounds: null, open: new Set(), copied: null, error: '', busy: false };
+}
+
+/**
+ * 토론의 상태를 다시 읽는다. 읽는 동안의 부름은 끝난 뒤 한 번으로 모은다(refreshRelayBar 와 같다). restart 면 앞의 요청을 기다리지 않고 새로 읽는다.
+ */
+function refreshTurns(restart = false) {
+  if (!documentId) return Promise.resolve();
+  if (turnRun && turnRun.doc === documentId && !restart) {
+    turnRun.again = true;
+    return turnRun.done;
+  }
+  const run = { doc: documentId, again: false, done: null };
+  turnRun = run;
+  run.done = readTurns(run);
+  return run.done;
+}
+
+/** 코어의 답(GET 과 POST 가 같다)에서 화면이 지닐 모양. */
+const turnsOf = (out) => (out.turns ? { ...out.turns, limited: out.limited === true } : null);
+
+/** 읽기 하나. 읽지 못하면 앞의 상태를 그대로 둔다. 작업을 바꿨거나 새로 읽기 시작했으면 늦게 온 답은 버린다. */
+async function readTurns(run) {
+  try {
+    do {
+      run.again = false;
+      const out = await api(`/api/documents/${encodeURIComponent(run.doc)}/turns`, { waitNote: false }).catch(() => null);
+      if (turnRun !== run || run.doc !== documentId) return;
+      if (out && out.ok !== false) turnsNow = turnsOf(out);
+      renderTurns();
+    } while (run.again);
+  } finally {
+    if (turnRun === run) turnRun = null;
+  }
+}
+
+/** 작업을 바꿨다. 앞 작업의 띠와 창을 내린다. 새 작업의 것은 알림 연결이 열리면 읽는다. */
+function forgetTurns() {
+  turnRun = null;
+  turnsNow = null;
+  renderTurns();
+}
+
+/** 토론에 든 AI 의 활동이나 Codex 를 깨우는 명령이 바뀌었을 수 있다. 기다리거나 도는 토론이 있을 때만 다시 읽는다. */
+function refreshLiveTurns() {
+  if (turnsNow?.state === 'waiting' || turnsNow?.state === 'running') refreshTurns();
+}
+
+const turnClosed = (v) => storageGet(`${TURN_CLOSED_NAME}:${documentId}`) === `${v.id} ${v.state}`;
+const closeTurn = (v) => storageSet(`${TURN_CLOSED_NAME}:${documentId}`, `${v.id} ${v.state}`);
+
+/** 이름 뒤에 대화창의 이름을 붙인다. 토론을 요청한 대화는 이름이 곧 대화창의 이름이다. */
+const turnName = (p) => (p.app && p.app !== p.name ? t('{name}({app})', { name: p.name, app: p.app }) : p.name);
+const turnNames = (list) => list.map(turnName).join(', ');
+const turnPresent = (v) => v.members.filter((m) => !m.dropped);
+
+/** 깨울 수 없는 까닭과 할 일. note 는 코어의 까닭(watch_missing, codex_ 로 시작하는 상태)이다. */
+function turnWakeHelp(note) {
+  if (note === 'watch_missing') return t('이 작업을 지켜보는 aic watch 가 없습니다. 그 대화창에 "이 작업을 지켜보는 aic watch 를 켜 줘" 라고 말하세요.');
+  if (note === 'codex_connecting') return t('Codex 에 알림을 보내는 연결을 확인하는 중입니다. 잠시 기다리세요.');
+  return t('Codex 에 알림을 보내는 연결이 없거나 끊겼습니다. 그 대화창에 "AIC 연결을 다시 확인해 줘" 라고 말하세요.');
+}
+
+/** 새 요청이면 확인 창을 한 번 스스로 연다. 닫은 요청은 띠의 [열기] 로 연다. 시작했거나 없어졌으면 창을 닫는다. */
+function renderTurns() {
+  const v = turnsNow;
+  if (turnUi.id !== (v?.id ?? null)) turnUi = turnUiFor(v?.id ?? null);
+  // 조용한 시간은 흐르기만 해도 바뀐다. 도는 동안만 30초마다 다시 읽는다
+  if (v?.state === 'running' && !turnTimer) turnTimer = setInterval(() => refreshTurns(), 30_000);
+  else if (v?.state !== 'running' && turnTimer) {
+    clearInterval(turnTimer);
+    turnTimer = null;
+  }
+  renderTurnBand();
+  const waiting = v?.state === 'waiting' && !v.limited && homeEl.hidden;
+  if (!waiting) turnDialog.hidden = true;
+  else if (!turnDialog.hidden) renderTurnDialog();
+  else if (!turnClosed(v)) openTurnDialog();
+}
+
+/** 끝난 까닭(turn-taking.md 7절). */
+function turnEndText(v) {
+  const result = t('결과는 토론을 요청한 대화창에 나옵니다.');
+  if (v.reason === 'agreed') return `${t('모두 합의하고 끝났습니다.')} ${result}`;
+  if (v.reason === 'finished') return `${t('결론을 쓰고 끝났습니다. 모두가 합의한 것은 아닙니다.')} ${result}`;
+  if (v.reason === 'stopped') return t('멈췄습니다. 더 깨우지 않습니다. 지금 일하는 AI 는 그 대화창에서 멈추세요.');
+  if (v.reason === 'no_answer') return t('30분 동안 답이 없어 끝났습니다. AI 대화창이 멈춰 있는지 보세요.');
+  return t('작업을 휴지통으로 옮겼거나 저장소를 뺀 뒤 끝났습니다.');
+}
+
+/** 도는 동안 사람이 볼 것. 하나에 한 줄이고 없으면 빈 목록이다. */
+function turnAlerts(v) {
+  const out = [];
+  for (const p of [v.control, ...turnPresent(v)]) {
+    const quiet = p.holds && p.quietSince ? Date.now() - Date.parse(p.quietSince) : 0;
+    const name = turnName(p);
+    if (p.cursor) out.push(t('{name} 의 글을 저장하지 못했습니다. 사람이 커서를 쥐고 있습니다. 위쪽의 [완료] 나 커서 요청의 [허락] 을 누르세요.', { name }));
+    else if (quiet > TURN_QUIET_MS) out.push(t('{name} 의 대화창을 보세요. {minutes}분째 조용합니다. 허락을 묻고 멈췄을 수 있습니다.', { name, minutes: Math.floor(quiet / 60_000) }));
+    // 차례를 받아 일하는 동안에는 aic watch 가 잠시 꺼져 있을 수 있다. 조용할 때만 알린다
+    if (!p.wakeable && (!p.holds || quiet > TURN_QUIET_MS)) out.push(`${t('깨울 수 없는 AI: {name}.', { name })} ${turnWakeHelp(p.note)}`);
+  }
+  return out;
+}
+
+/** 띠. 사람이 할 일이 있을 때만 노란색이다. 글이 그대로면 다시 그리지 않아 누르던 버튼의 초점을 잃지 않는다. */
+function renderTurnBand() {
+  const v = turnsNow;
+  let mark = t('AI 토론');
+  let lines = [];
+  let attention = false;
+  const buttons = [];
+  if (v && homeEl.hidden && !(v.state === 'ended' && (v.reason === 'declined' || turnClosed(v)))) {
+    if (v.state === 'waiting' && v.limited) lines = [t('AI 가 토론을 요청했습니다. AIC 를 켠 컴퓨터의 화면에서 시작합니다.')];
+    else if (v.state === 'waiting') {
+      const all = turnPresent(v);
+      lines = [t('AI 가 토론을 요청했습니다. 준비된 AI {ready}/{count}', { ready: all.filter((m) => m.joined && m.wakeable).length, count: all.length })];
+      attention = true;
+      buttons.push(button(t('열기'), openTurnDialog, 'btn primary', { 'data-turn': 'open', 'data-home-field': 'turn-open' }));
+    } else {
+      // 첫 답 전에 멈추면 0회다. 그때는 횟수를 적지 않는다
+      if (v.round > 0) mark = t('AI 토론 {round}/{rounds}회', { round: v.round, rounds: v.rounds });
+      const gone = v.limited ? [] : v.members.filter((m) => m.dropped === 'quiet');
+      const alerts = v.state === 'running' && !v.limited ? turnAlerts(v) : [];
+      attention = alerts.length > 0;
+      const now = v.waiting.length
+        ? t('답을 기다리는 AI: {names}', { names: v.limited ? v.waiting.join(', ') : turnNames(v.members.filter((m) => v.waiting.includes(m.name))) })
+        : t('토론을 요청한 대화가 다음 차례를 정하는 중입니다.');
+      lines = [v.state === 'running' ? now : turnEndText(v), ...(gone.length ? [t('30분 동안 조용해서 빠진 AI: {names}', { names: turnNames(gone) })] : []), ...alerts];
+      buttons.push(v.state === 'running' ? button(t('멈추기'), () => turnAction('stop'), 'btn', { 'data-turn': 'stop', 'data-home-field': 'turn-stop' }) : button(t('닫기'), () => { closeTurn(v); renderTurns(); }, 'btn', { 'data-turn': 'close', 'data-home-field': 'turn-close' }));
+    }
+  }
+  const key = lines.length ? JSON.stringify([v.id, v.state, mark, lines, attention]) : null;
+  if (key === turnBandKey) return;
+  turnBandKey = key;
+  turnBandEl.hidden = key === null;
+  turnBandEl.classList.toggle('attention', attention);
+  keepFocus(turnBandEl, () => turnBandEl.replaceChildren(
+    ...(key === null ? [] : [h('span', { class: 'mark' }, mark), h('div', { class: 'text', role: 'status' }, lines.map((l) => h('div', null, l))), ...buttons]),
+  ));
+}
+
+/** 확인 창을 연다. 처음 초점은 제목이다. [시작] 에 두면 열리자마자 누른 Enter 가 시작이 된다. */
+function openTurnDialog() {
+  if (turnsNow?.state !== 'waiting') return;
+  turnDialog.hidden = false;
+  renderTurnDialog();
+  document.getElementById('turnTitle').focus();
+}
+
+/** 창만 닫는다. 요청은 띠에 남는다. */
+function closeTurnDialog() {
+  if (turnsNow) closeTurn(turnsNow);
+  turnDialog.hidden = true;
+  turnBandEl.focus();
+}
+
+/** 대화창에 붙여 넣을 줄을 복사한다. 클립보드를 쓰지 못하면 접힌 글을 펴서 골라 둔다. */
+async function copyTurnLine(m) {
+  const field = () => turnBody.querySelector(`[data-turn-line="${CSS.escape(m.name)}"]`);
+  let ok = await copyText(m.pasteLine, field());
+  if (!ok) {
+    turnUi.open.add(m.name);
+    renderTurnDialog();
+    ok = await copyText(m.pasteLine, field());
+  }
+  const text = ok ? t('복사했습니다. 이제 "{name}" 역할을 맡길 대화창에 붙여 넣으세요.', { name: m.name }) : t('복사하지 못했습니다. 글을 골라 두었으니 Ctrl+C 로 복사합니다.');
+  turnUi.copied = { name: m.name, text };
+  document.getElementById('turnCopied').textContent = text;
+}
+
+/** 이름 하나의 줄. 이름, 상태, 할 일과 버튼이다. 토론을 요청한 대화는 이미 들어와 있으므로 상태만 있다. */
+function turnRow(p, removable) {
+  const member = p.pasteLine !== undefined;
+  const state = member && !p.joined ? 'missing' : p.wakeable ? 'ready' : 'stuck';
+  const text = { missing: t('아직 들어오지 않음'), stuck: member ? t('들어왔지만 깨울 수 없음') : t('깨울 수 없음'), ready: t('준비됨') }[state];
+  return h(
+    'li',
+    { class: 'turn-row', 'data-turn-row': p.name, 'data-state': state },
+    h('span', { class: 'who' }, turnName(p), member ? null : h('span', { class: 'meta' }, ` ${t('토론을 요청한 대화')}`)),
+    h('span', { class: 'state' }, text),
+    member ? button(t('복사'), () => copyTurnLine(p), state === 'missing' ? 'btn primary' : 'btn', { 'aria-label': t('{label} 복사', { label: p.name }), 'data-turn-copy': p.name, 'data-home-field': `turn-copy-${p.name}` }) : null,
+    member && removable ? button(t('빼기'), () => turnAction('drop', { member: p.name }), 'btn', { 'aria-label': t('빼기: {name}', { name: p.name }), disabled: turnUi.busy, 'data-turn-drop': p.name, 'data-home-field': `turn-drop-${p.name}` }) : null,
+    state === 'stuck' ? h('p', { class: 'help' }, turnWakeHelp(p.note)) : null,
+    member
+      ? h(
+          'details',
+          { open: turnUi.open.has(p.name), on: { toggle: (ev) => turnUi.open[ev.target.open ? 'add' : 'delete'](p.name) } },
+          h('summary', { 'data-home-field': `turn-line-${p.name}` }, t('붙여 넣을 글 보기')),
+          h('textarea', { readonly: true, rows: 4, value: p.pasteLine, 'aria-label': t('붙여 넣을 글: {name}', { name: p.name }), 'data-turn-line': p.name }),
+          h('p', { class: 'meta' }, t('다른 대화창에 잘못 넣었으면 맞는 대화창에 다시 붙여 넣으세요.')),
+        )
+      : null,
+  );
+}
+
+/** 확인 창의 내용. 알림이 올 때마다 다시 그리고, 고른 횟수와 펼친 글과 초점은 그대로 둔다. */
+function renderTurnDialog() {
+  const v = turnsNow;
+  const all = turnPresent(v);
+  const missing = all.filter((m) => !m.joined);
+  const stuck = [v.control, ...all].filter((p) => p.joined !== false && !p.wakeable);
+  const why = missing.length
+    ? t('아직 시작할 수 없습니다. 들어오지 않은 AI: {names}', { names: turnNames(missing) })
+    : stuck.length
+      ? t('아직 시작할 수 없습니다. 깨울 수 없는 AI: {names}', { names: turnNames(stuck) })
+      : '';
+  // 복사한 이름의 대화가 들어왔으면 붙여 넣으라는 글을 내린다
+  if (!missing.some((m) => m.name === turnUi.copied?.name)) turnUi.copied = null;
+  const rounds = turnUi.rounds ?? v.rounds;
+  const pick = h(
+    'select',
+    { 'data-turn': 'rounds', 'data-home-field': 'turn-rounds', on: { change: (ev) => { turnUi.rounds = Number(ev.target.value); } } },
+    Array.from({ length: TURN_ROUNDS_MAX }, (_, i) => h('option', { value: String(i + 1), selected: i + 1 === rounds }, String(i + 1))),
+  );
+  keepFocus(turnBody, () => turnBody.replaceChildren(
+    h('p', { class: 'turn-topic' }, h('span', { class: 'meta' }, t('주제(AI 가 쓴 글)')), h('span', { 'data-turn': 'topic' }, v.topic)),
+    h('h3', null, t('1. 이름마다 [복사] 를 눌러, 그 역할을 맡길 Claude Code 나 Codex 대화창에 붙여 넣으세요.')),
+    h('ul', { class: 'turn-rows' }, all.map((m) => turnRow(m, all.length > 1)), turnRow(v.control, false)),
+    h('p', { id: 'turnCopied', class: 'turn-copied', role: 'status' }, turnUi.copied?.text),
+    h('h3', null, t('2. 모두 준비되면 [시작] 을 누르세요.')),
+    h('label', { class: 'turn-rounds' }, t('AI 마다 답하는 횟수'), pick),
+    h('p', { class: 'turn-note' }, t('시작하면 AI 들이 사람 없이 이어서 글을 씁니다. AIC 는 대화창이 파일을 고치거나 명령을 실행하는 것을 막지 못합니다.')),
+    ...(turnUi.error ? [h('p', { class: 'warn-text', role: 'alert' }, turnUi.error)] : []),
+    ...(why ? [h('p', { id: 'turnWhy', class: 'turn-why', 'data-turn': 'why' }, why)] : []),
+    h(
+      'div',
+      { class: 'actions' },
+      button(t('안 하기'), () => turnAction('decline'), 'btn', { disabled: turnUi.busy, 'data-turn': 'decline', 'data-home-field': 'turn-decline' }),
+      button(t('닫기'), closeTurnDialog, 'btn', { 'data-turn': 'later', 'data-home-field': 'turn-later' }),
+      button(t('시작'), () => turnAction('start', { seen: v.seen, rounds }), 'btn primary', { disabled: !v.startable || turnUi.busy, 'aria-describedby': why ? 'turnWhy' : null, 'data-turn': 'start', 'data-home-field': 'turn-start' }),
+    ),
+  ));
+}
+
+/** 사람이 누른 것을 보낸다. 답에 바뀐 상태가 들어 있다. 거절되면 까닭을 보이고 지금 상태를 다시 읽는다. */
+async function turnAction(action, extra = {}) {
+  const v = turnsNow;
+  const doc = documentId;
+  if (!v || turnUi.busy) return;
+  const ui = turnUi;
+  ui.busy = true;
+  ui.error = '';
+  if (!turnDialog.hidden) renderTurnDialog();
+  const out = await api(`/api/documents/${encodeURIComponent(doc)}/turns`, { method: 'POST', body: JSON.stringify({ action, id: v.id, ...extra }) }).catch((err) => ({ ok: false, summary: err.message }));
+  ui.busy = false;
+  if (doc !== documentId) return;
+  const failed = out.ok === false;
+  if (failed) {
+    if (turnDialog.hidden || turnUi !== ui) setStatus(refusalText(out), true);
+    else ui.error = refusalText(out);
+  } else if (action === 'decline') setStatus(t('AI 토론 요청을 거절했습니다'));
+  if (!failed) {
+    // 누르기 전에 보낸 읽기의 답이 이 답을 덮지 않게 한다
+    turnRun = null;
+    turnsNow = turnsOf(out);
+  }
+  const opened = !turnDialog.hidden;
+  renderTurns();
+  if (opened && turnDialog.hidden) turnBandEl.focus();
+  if (failed) await refreshTurns(true);
+}
+
+closeOnBackdrop(turnDialog, closeTurnDialog);
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && !turnDialog.hidden) closeTurnDialog();
+});
+// ---- 번갈아 쓰기 끝 ----
 
 // ---- AI 연결(032 25.1절, 35.2절 7번). AI 대화창에서 AIC 로 일하자고 하면 AI 가 start_work 를 부르고 시작한다. 이 코어가 켜진 뒤 AI 가
 // 아직 연결하지 않았으면 위쪽 줄 아래에 이 칸을 스스로 열어 AI 에게 보낼 한 줄을 보이고, AI 가 연결하면(ai 알림) 닫는다. 위쪽 줄의
@@ -11103,6 +11403,7 @@ function showHome() {
   renderCursorNote();
   renderAiShowBand();
   renderLinkLights();
+  renderTurns();
 }
 
 function homeView() {
