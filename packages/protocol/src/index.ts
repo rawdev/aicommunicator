@@ -418,6 +418,9 @@ export interface TurnsView {
   seen: string;
 }
 
+/** 원격 사람의 화면이 보는 줄인 모양. 띠와 [멈추기] 에 드는 것만이다. 답은 { ok, turns, limited: true } 다. */
+export type LimitedTurnsView = Pick<TurnsView, 'id' | 'state' | 'round' | 'rounds' | 'reason' | 'waiting'>;
+
 /**
  * 토론의 대화 하나. app 은 대화창의 이름이고 아직 들어오지 않았으면 null 이다. wakeable 은 지금 깨울 수 있는가, note 는 깨울 수 없는 까닭이다
  * (watch_missing: 이 작업을 지켜보는 aic watch 가 없음, codex_ 로 시작: Codex 를 깨우는 명령의 상태). quietSince 는 차례를 쥔 대화가 조용해진 때이고

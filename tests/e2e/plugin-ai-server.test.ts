@@ -122,19 +122,21 @@ test('list_plugins, describe_document, start_work: ai_servers 와 대화창마�
     // start_work 는 사람이 화면에 연 작업이 쓰는 플러그인의 것만 싣는다
     const none = await local.call('start_work', { client: 'codex' });
     assert.equal('ai_servers' in none, false, '연 작업이 없다');
-    assert.equal('notes' in none, false, 'ai_servers 가 없으면 그 할 일도 없다');
+    assert.deepEqual(none.notes, [START_NOTES.discussion], 'ai_servers 가 없으면 그 할 일도 없다. 번갈아 쓰기의 한 줄은 깨울 수 있는 두 앱에만 늘 있다');
     onScreen = [treeDoc];
     assert.equal('ai_servers' in (await local.call('start_work', { client: 'codex' })), false, '연 작업이 그 칸이 없는 플러그인만 쓴다');
     onScreen = [treeDoc, w.documentId];
     const started = await local.call('start_work', { client: 'codex' });
     assert.deepEqual(started.ai_servers, [{ plugin: 'aic.story', server: 'acme-tools', tools: TOOLS, note: 'Gives the AI the Acme tools.', setup: { codex: 'aic plugin mcp aic.story --client codex' } }]);
     // ai_servers 가 있는 답에만 할 일이 맨 앞의 notes 로 붙는다(2026-12-10)
-    assert.deepEqual(started.notes, [START_NOTES.aiServers]);
+    assert.deepEqual(started.notes, [START_NOTES.aiServers, START_NOTES.discussion]);
     // start_work 뒤에는 그 대화창의 명령만 싣는다
     assert.deepEqual(plugin(await local.call('list_plugins', {}), 'aic.story').ai_servers[0].setup, { codex: 'aic plugin mcp aic.story --client codex' });
     assert.deepEqual(guide(await local.call('describe_document', { document: w.documentId }), 'aic.story').ai_servers[0].setup, { codex: 'aic plugin mcp aic.story --client codex' });
     // 목록에 없는 대화창은 --client 없이 네 대화창의 명령을 모두 보이는 명령이다
-    assert.deepEqual((await local.call('start_work', { client: 'other' })).ai_servers[0].setup, { other: 'aic plugin mcp aic.story' });
+    const other = await local.call('start_work', { client: 'other' });
+    assert.deepEqual(other.ai_servers[0].setup, { other: 'aic plugin mcp aic.story' });
+    assert.deepEqual(other.notes, [START_NOTES.aiServers], '깨울 수 없는 대화창에는 번갈아 쓰기의 한 줄이 없다');
 
     // 등록 사이트의 알림으로 막은 플러그인의 서버는 들이라고 권하지 않는다
     w.engine.advisory = (p) => (p.manifest.id === 'aic.story' ? { blocked: true, line: 'Blocked by a registry site advisory' } : null);

@@ -114,11 +114,14 @@ export interface RequestContext {
   turn?: CallContext['turn'];
   /**
    * 토론의 답을 쓰는 대화가 차례를 받은 때의 revision(turn-taking.md 3절 8번). 기준이 이것보다 앞서지 않으면 내 기록의 끝보다 앞이어도 받는다. AI
-   * 들은 참여자 하나라서, 함께 차례를 받은 다른 대화가 먼저 답하면 그 뒤의 답이 모두 거절되기 때문이다.
+   * 들은 참여자 하나라서, 함께 차례를 받은 다른 대화가 먼저 답하면 그 뒤의 답이 모두 거절되기 때문이다. 대신 기준 뒤에 바뀐 record 를 쓰는지는 내
+   * 것까지 본다.
    */
   turnBase?: RevisionId;
   /** 다시 온 요청이라 앞의 답을 돌려줄 때 그 답의 revision 으로 부른다. 저장 작업이 끝난 뒤 한 번이다. */
   onReplay?: (revision: RevisionId) => void;
+  /** 이 요청의 쓰기로 사람이 빈 커서를 쥐었을 때 부른다. 전부터 쥐고 있었으면 부르지 않는다. */
+  onCursorTaken?: () => void;
 }
 
 export class AicError extends Error {
@@ -1223,8 +1226,8 @@ export class Engine {
     if (!this.cursorOn) return;
     const party = await this.cursorParty(tx, ctx);
     await this.cursorGate(ctx, party, async (more = {}) => ({ editing: await this.editingInfo(tx), cursor: this.cursors.view(ctx.documentId, ctx), ...more }));
-    if (party.kind === 'human') this.cursors.takeByPerson(ctx.documentId, ctx.participant, party.name);
-    else this.cursors.take(ctx.documentId, ctx.participant, ctx.connection);
+    if (party.kind !== 'human') this.cursors.take(ctx.documentId, ctx.participant, ctx.connection);
+    else if (this.cursors.takeByPerson(ctx.documentId, ctx.participant, party.name)) ctx.onCursorTaken?.();
   }
 
   /** 커서를 쥐거나 요청하는 쪽. 참여자의 종류와 이름은 그 작업의 저장 작업에서 읽는다. 모르는 참여자는 AI 로 본다(지금과 같다). */
@@ -2661,15 +2664,22 @@ export class Engine {
     );
   }
 
-  /** 기준 뒤에 공통에 든 다른 참여자의 변경. 합치기가 넣은 것이라도 원래 revision 이 기준 안이면 이미 본 것이다. */
-  private async changedAfterBase(tx: DocTx, participant: ParticipantId, base: RevisionId) {
+  /** 기준 뒤에 공통에 든 다른 참여자의 변경. 합치기가 넣은 것이라도 원래 revision 이 기준 안이면 이미 본 것이다. own 이면 이 참여자의 것도 든다. */
+  private async changedAfterBase(tx: DocTx, participant: ParticipantId, base: RevisionId, own = false) {
     const baseSeq = revisionSeq(base);
-    return (await tx.commonChangesAfter(baseSeq)).filter((c) => c.author !== participant && revisionSeq(c.sourceRevision ?? c.revision) > baseSeq);
+    return (await tx.commonChangesAfter(baseSeq)).filter((c) => (own || c.author !== participant) && revisionSeq(c.sourceRevision ?? c.revision) > baseSeq);
   }
 
-  /** 다섯 가지 처리의 첫째. 이번 요청이 쓰는 record 가 기준 뒤에 공통에서 바뀌었으면 거절한다. */
-  private async rejectStale(tx: DocTx, participant: ParticipantId, base: RevisionId, writes: Set<RecordId>): Promise<void> {
-    const hit = (await this.changedAfterBase(tx, participant, base)).find((c) => writes.has(c.record));
+  /**
+   * 다섯 가지 처리의 첫째. 이번 요청이 쓰는 record 가 기준 뒤에 공통에서 바뀌었으면 거절한다. own 이면(토론의 답) 이 참여자가 바꾼 것도 본다. 기준이
+   * 내 기록의 끝보다 앞일 수 있어, 같은 AI 키의 다른 대화가 고친 것을 모르고 덮어쓰지 않게 한다. 새 record 는 새 id 라 걸리지 않는다.
+   */
+  private async rejectStale(tx: DocTx, participant: ParticipantId, base: RevisionId, writes: Set<RecordId>, own = false): Promise<void> {
+    const later: Array<{ record: RecordId; revision: RevisionId }> = await this.changedAfterBase(tx, participant, base, own);
+    if (own) {
+      for (const r of await this.history.pendingRevisions(tx, participant)) if (r.seq > revisionSeq(base)) for (const c of r.changes) later.push({ record: c.record, revision: r.id });
+    }
+    const hit = later.find((c) => writes.has(c.record));
     if (hit) throw new AicError('STALE_BASE', `${hit.record} changed after base ${base} (${hit.revision}). Read again and send again`, 'record_changed_after_base');
   }
 
@@ -2726,6 +2736,7 @@ export class Engine {
     artifact?: PassedArtifact,
     importer?: Importer,
     facts?: WriteFacts,
+    inTurn = false,
   ): Promise<Planned & { temp: Map<string, string>; newFiles?: NewPluginFiles; madeFiles: string[] }> {
     const { touched, summary, sameAsTemp, newFiles: texts, madeFiles } = await this.planSteps(tx, plugin, view, req.steps, instance, participant, artifact, importer, facts);
     const { resolved, temp, replaced } = await this.assignIds(tx, touched);
@@ -2733,7 +2744,7 @@ export class Engine {
     if (clash) throw clash;
     const changes = this.toChangeRows(view, resolved);
     const created = changes.filter((c) => c.before === null).map((c) => c.record);
-    await this.rejectStale(tx, participant, req.base, new Set(changes.map((c) => c.record)));
+    await this.rejectStale(tx, participant, req.base, new Set(changes.map((c) => c.record)), inTurn);
     const missing = changes.flatMap((c) => Object.values(c.position?.refs ?? {})).filter((t) => t.startsWith('$'));
     if (missing.length > 0) throw new AicError('INVALID_STATE', `Position references ${missing.join(', ')} disappeared within this request`);
     // 플러그인이 만든 파일의 글은 그 인스턴스의 validate 가 받는다(draft_3d_shape_files.md 5.2절)
@@ -2745,7 +2756,7 @@ export class Engine {
 
   private async applyOps(ctx: RequestContext, tx: DocTx, plugin: PluginGetter, req: OperationRequest, cause: Cause, merged: MergeResult, instance: RecordId, artifact?: PassedArtifact, made?: string[]): Promise<OperationOk> {
     const view = await this.history.view(tx, ctx.participant);
-    const planned = await this.planned(tx, plugin, view, req, ctx.participant, instance, artifact, undefined, await this.writeFacts(tx, ctx));
+    const planned = await this.planned(tx, plugin, view, req, ctx.participant, instance, artifact, undefined, await this.writeFacts(tx, ctx), ctx.turnBase !== undefined);
     made?.push(...planned.madeFiles);
     return this.commitPlanned(ctx, tx, plugin, req, cause, merged, planned);
   }

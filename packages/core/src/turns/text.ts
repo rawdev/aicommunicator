@@ -56,7 +56,7 @@ export function turnWakeText(documentId: string, turn: WaitingTurn, opts: { code
   if (opts.restart) out.push(`This command has ended. First start it again in the background, or the next turn cannot reach you: ${opts.restart}`);
   out.push(
     `AIC: it is your turn in the AI discussion in work ${documentId}. If read_changes says it is not your turn now, do nothing.`,
-    ...(opts.codexThread ? [`First call start_work with client "codex" and codex_thread "${opts.codexThread}".`] : []),
+    ...(opts.codexThread ? [`First call start_work with client "codex" and codex_thread "${opts.codexThread}". If the AIC tools are not in your tool list, use an aic bridge session that is already open for this work or open one, and close it when you finish.`] : []),
   );
   if (turn.wake > 1) out.push('This is a reminder. If you are waiting for an answer from your user, do not wait: write the question on the AIC screen, state your assumption, and answer now.');
   out.push(control ? `Round ${turn.round} of ${turn.rounds}. You asked for this discussion.` : `Round ${turn.round} of ${turn.rounds}. You are the member "${turn.name}".`);

@@ -12,6 +12,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { CallContext } from '@aic/plugin-sdk';
 import type { AiConnection } from '../../packages/core/src/host/start-guide.ts';
 import { newAiConnection } from '../../packages/core/src/host/start-guide.ts';
+import { Reads } from '../../packages/core/src/reads/reads.ts';
 import { PluginRunner } from '../../packages/core/src/runner/runner.ts';
 import { startCore, type RunningCore } from '../../packages/core/src/start.ts';
 import { choose } from './start-helper.ts';
@@ -356,6 +357,28 @@ test('사람의 커서 때문에 답하지 못하면 표시하고, 커서가 풀
   screen.stop();
 });
 
+test('토론이 도는 동안 사람이 화면에서 고친 것은 커서를 쥐지 않는다. [Edit] 으로 쥔 커서와 토론이 없는 작업은 전과 같다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const { members: [a], doc } = await running(s, ['검토']);
+  const screen = await s.watch(doc, '', s.core.keys.human);
+  let n = 0;
+  const human = async () => s.http(`/api/documents/${doc}/operations`, { requestId: `person-${(n += 1)}`, base: await s.latest(doc), steps: text() });
+  assert.equal((await human()).ok, true);
+  assert.equal(await s.holder(doc), null);
+  // 거절된 쓰기도 커서를 남기지 않는다
+  assert.equal((await s.http(`/api/documents/${doc}/operations`, { requestId: 'person-bad', base: await s.latest(doc), steps: [{ op: 'no.such', input: {} }] })).ok, false);
+  assert.equal(await s.holder(doc), null);
+  assert.equal((await s.http(`/api/documents/${doc}/cursor`, { action: 'edit' })).ok, true);
+  assert.equal((await human()).ok, true);
+  assert.equal(await s.holder(doc), 'human', '[Edit] 으로 쥔 것은 [Done] 까지다');
+  assert.equal((await s.http(`/api/documents/${doc}/cursor`, { action: 'done' })).ok, true);
+  assert.equal((await send(s, a, doc, { do: 'answer' })).ok, true);
+  assert.equal((await s.act(doc, 'stop')).turns.reason, 'stopped');
+  assert.equal((await human()).ok, true);
+  assert.equal(await s.holder(doc), 'human', '토론이 끝난 뒤에는 전과 같다');
+  screen.stop();
+});
+
 test('토론이 도는 동안 사람의 선택은 진행 대화의 watch 에만 주고, 참가자의 start_work 는 화면을 열지 않는다', { timeout: 60_000 }, async (t) => {
   const s = await stage(t);
   const { members: [a], doc } = await running(s, ['검토']);
@@ -469,7 +492,96 @@ test('[Allow] 로 넘긴 커서와 시작의 결과: Claude Code 대화가 여�
   assert.equal(await start(2), '둘째');
 });
 
-test('원격: AI 는 turn 을 쓰지 못하고 번호도 믿지 않는다. 사람은 멈추기만 한다', { timeout: 60_000 }, async (t) => {
+test('대화창을 다시 열면 앞의 번호로 연 작업과 시작의 결과를 이어받는다. 연 대화가 아직 붙어 있으면 다른 대화의 것이다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const [a, b] = [await s.claude(1), await s.claude(2)];
+  const doc = await s.work(a, '첫째가 연 작업');
+  await s.watch(doc, '', s.core.keys.human);
+  const focus = async (n: number) => s.http(`/api/watch-focus?chat=${uuid(n)}`, undefined, s.core.keys.ai);
+  // 사람이 화면에 연 작업은 그것을 연 대화의 watch 만 고른다
+  assert.deepEqual(await focus(1), { status: 200, ok: true, document: doc, from: 'screen' });
+  assert.deepEqual(await focus(2), { status: 200, ok: true, document: null, from: null, skipped: [doc] });
+  // 같은 번호의 대화가 하나 더 붙어 있으면(bridge 가 다시 이었다) 앞의 연결이 닫혀도 아직 그 대화의 것이다
+  const again = await s.claude(1);
+  const end = async (who: Ai) => {
+    await (who.client.transport as StreamableHTTPClientTransport).terminateSession();
+    await who.client.close();
+  };
+  const made = await a.call('create_document', { title: '고르기 전에 닫힘', plugin: 'aic.process-log' });
+  assert.equal(made.ok, true, JSON.stringify(made));
+  await end(a);
+  await choose(s.core.url, s.core.keys.human, made);
+  const start = async (n: number) => (await s.http(`/api/watch-waiting?chat=${uuid(n)}`, undefined, s.core.keys.ai)).start?.documentTitle ?? null;
+  assert.equal((await focus(2)).document, null);
+  assert.equal(await start(2), null);
+  assert.equal((await b.call('list_documents', {})).start, undefined);
+  await end(again);
+  assert.deepEqual(await focus(2), { status: 200, ok: true, document: doc, from: 'screen' });
+  assert.equal(await start(2), '고르기 전에 닫힘');
+  assert.equal((await b.call('list_documents', {})).start?.documentTitle, '고르기 전에 닫힘');
+});
+
+test('read_changes 를 읽는 사이에 차례가 오거나 토론이 끝나면 그 답이 그것을 말한다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const { control, members: [a, b], doc } = await running(s);
+  assert.equal((await send(s, a, doc, { do: 'answer' })).ok, true);
+  // 다음 읽기 한 번의 사이에 일을 끼운다
+  const real = Reads.prototype.readChanges;
+  t.after(() => { Reads.prototype.readChanges = real; });
+  const during = (fn: () => Promise<unknown>) => {
+    Reads.prototype.readChanges = async function (this: Reads, ...args: Parameters<typeof real>) {
+      Reads.prototype.readChanges = real;
+      await fn();
+      return real.apply(this, args);
+    } as typeof real;
+  };
+  const line = async (who: Ai) => JSON.parse(/turn: (\{.*\})$/m.exec((await who.call('read_changes', { document: doc })).text)![1]);
+  during(async () => {
+    assert.equal((await send(s, b, doc, { do: 'answer' })).ok, true);
+    assert.equal((await send(s, control, doc, { do: 'give', to: ['검토'] })).ok, true);
+  });
+  const mine = await line(a);
+  assert.deepEqual(mine.waiting, ['검토']);
+  assert.match(mine.note, /your turn/i);
+  assert.equal((await s.waiting(doc, `?chat=${uuid(2)}`)).turn, null, '알렸으므로 받은 것이다');
+  during(() => s.act(doc, 'stop'));
+  const ended = await line(a);
+  assert.deepEqual([ended.state, ended.reason], ['ended', 'stopped']);
+});
+
+test('답을 다시 보내도 그 뒤에 받은 차례의 알림은 남는다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const { control, members: [a], doc } = await running(s, ['검토']);
+  const first = { id: 'lost', base: await s.latest(doc) };
+  const answered = await send(s, a, doc, { do: 'answer' }, first);
+  assert.equal((await send(s, control, doc, { do: 'give', to: ['검토'] })).ok, true);
+  assert.deepEqual((await send(s, a, doc, { do: 'answer' }, first)).turn, answered.turn);
+  assert.equal((await s.waiting(doc, `?chat=${uuid(2)}`)).turn?.give, 2);
+});
+
+test('Codex: start_work 를 부르지 않아도 대화 번호를 알면 작업 도구를 부를 때 그 대화의 watcher 를 연결마다 한 번 켠다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const doc = await s.work(await s.claude(1));
+  const read = (who: Ai, meta?: Record<string, unknown>) => who.call('read_memos', { document: doc }, meta);
+  const codex = await s.ai('codex-mcp-client');
+  await read(codex);
+  assert.deepEqual(s.watched, [], '번호를 모르면 켜지 못한다');
+  await read(codex, { threadId: uuid(41) });
+  await read(codex, { threadId: uuid(41) });
+  assert.deepEqual(s.watched, [uuid(41)]);
+  // bridge 의 머리글로 안 번호도 같다. Claude Code 의 대화로는 켜지 않는다
+  await read(await s.ai('codex-mcp-client', { 'x-aic-codex-thread': uuid(42) }));
+  await read(await s.claude(2));
+  assert.deepEqual(s.watched, [uuid(41), uuid(42)]);
+  // 코어를 다시 켜면 watcher 가 없다. 대화는 start_work 없이 이어 간다
+  await s.down();
+  s.watched.length = 0;
+  await s.boot();
+  assert.equal((await send(s, await s.ai('codex-mcp-client'), doc, null, { meta: { threadId: uuid(41) } })).watch_off, undefined);
+  assert.deepEqual(s.watched, [uuid(41)]);
+});
+
+test('원격: AI 는 turn 을 쓰지 못하고 번호도 믿지 않는다. 사람은 줄인 상태를 읽고 멈추기만 한다', { timeout: 60_000 }, async (t) => {
   const s = await stage(t);
   const { doc } = await running(s, ['검토']);
   const add = async (kind: string) => {
@@ -482,10 +594,16 @@ test('원격: AI 는 turn 을 쓰지 못하고 번호도 믿지 않는다. 사�
   assert.equal((await send(s, remote, doc, { do: 'answer' })).reason, 'turn_remote');
   assert.equal((await s.http(`/api/documents/${doc}/waiting?chat=${uuid(2)}`, undefined, aiKey)).turn, undefined);
   const id = (await s.turns(doc)).id;
-  assert.equal((await s.http(`/api/documents/${doc}/turns`, undefined, humanKey)).reason, 'local_only');
-  assert.equal((await s.http(`/api/documents/${doc}/turns`, { action: 'decline', id }, humanKey)).reason, 'local_only');
+  // 휴대폰의 띠와 [멈추기] 에 드는 것만 준다. 줄의 코드, 화면의 표, 주제와 대화창은 없다
+  const small = { id, state: 'running', round: 1, rounds: 3, reason: null, waiting: ['검토'] };
+  assert.deepEqual(await s.http(`/api/documents/${doc}/turns`, undefined, humanKey), { status: 200, ok: true, turns: small, limited: true });
+  for (const action of ['start', 'decline', 'drop']) assert.equal((await s.http(`/api/documents/${doc}/turns`, { action, id, seen: '', member: '검토' }, humanKey)).reason, 'local_only', action);
+  // 들이지 않은 작업이면 다른 작업 API 처럼 거절한다
+  const closed = await s.work(await s.claude(7), '들이지 않은 작업');
+  assert.deepEqual(await s.http(`/api/documents/${closed}/turns`, undefined, humanKey), await s.http(`/api/documents/${closed}/instances`, undefined, humanKey));
+  assert.notEqual((await s.http(`/api/documents/${closed}/turns`, undefined, humanKey)).ok, true);
   const stopped = await s.http(`/api/documents/${doc}/turns`, { action: 'stop', id }, humanKey);
-  assert.deepEqual([stopped.ok, stopped.turns], [true, undefined], JSON.stringify(stopped));
+  assert.deepEqual(stopped, { status: 200, ok: true, turns: { ...small, state: 'ended', reason: 'stopped', round: 0, waiting: [] }, limited: true });
   assert.equal((await s.turns(doc)).reason, 'stopped');
   // 원격 AI 가 이 컴퓨터의 대화 번호로 알림을 들어도 그 대화를 깨울 수 있는 것으로 보지 않는다
   const control = await s.claude(1);

@@ -222,8 +222,9 @@ test('이 컴퓨터의 참여자: 기본 참여자(human-1, ai-1)이고 이 컴�
   assert.equal(onThisComputer(HUMAN_ID, undefined), false, '주소를 모르면 원격이다');
 });
 
-test('AI 대화의 번갈아 쓰기: 원격 사람은 멈추기만 할 수 있다. 읽기와 시작, 안 하기, 빼기는 이 컴퓨터의 사람만 한다', async () => {
+test('AI 대화의 번갈아 쓰기: 원격 사람은 줄인 상태를 읽고 멈추기만 할 수 있다. 시작, 안 하기, 빼기는 이 컴퓨터의 사람만 한다', async () => {
   const doc = await work('원격의 멈추기');
+  assert.deepEqual((await api(`/api/documents/${doc}/turns`, undefined, remoteHumanKey)).body, { ok: true, turns: null, limited: true });
   const stop = await api(`/api/documents/${doc}/turns`, { action: 'stop', id: 'turn-1' }, remoteHumanKey);
   assert.equal(isLocalOnly(stop), false);
   // 토론이 없으므로 그 까닭으로 거절된다
@@ -236,7 +237,7 @@ test('HTTP: 이 컴퓨터의 경로, 폴더, 저장소, 설치한 코드에 닿�
   const project = path.join(outside, 'proj-table');
   fs.mkdirSync(project, { recursive: true });
   const routes: Array<[string, string, unknown?]> = [
-    ['GET', `/api/documents/${doc}/turns`],
+
     ...['start', 'decline', 'drop'].map((action): [string, string, unknown] => ['POST', `/api/documents/${doc}/turns`, { action, id: 'turn-1', seen: '', member: '검토' }]),
     ['GET', '/api/participants'],
     ['POST', '/api/plugins/install', { id: 'other.window' }],

@@ -473,6 +473,8 @@ export function startCoreServer(opts: {
     const more = carried.length > 0 ? `; it continues the earlier connection of the same conversation (${carried.join(', ')})` : '';
     log(`MCP: Codex conversation ${thread} of a connection from app "${appName(s.ai)}" is known ${from}${more}`);
   };
+  /** 그 번호의 Claude Code 대화가 아직 붙어 있는가. bridge 가 다시 이으면 세션은 바뀌어도 번호는 같다. */
+  const chatOpen = (chat: string) => [...sessions.values()].some((s) => s.chat?.id === chat);
   /**
    * 시작할 작업을 연 대화가 이 watch 의 대화인가(rawdev 2026-12-09). 같은 AI 키로 Codex 와 Claude Code 가 함께 붙으면 한 대화의 create_document 결과가
    * 다른 대화의 watch 를 깨우고 그 작업으로 옮겼다. thread 는 Codex 대화의 watcher(aic watch --thread)의 대화 번호이고, null 이면 --document 없이 켠
@@ -482,11 +484,13 @@ export function startCoreServer(opts: {
    *   그 대화의 것으로 둔다.
    * - aic watch: Codex 대화가 연 것은 다른 대화다. 그 밖은 전처럼 그 참여자의 것이다. aic watch 는 대화 번호를 싣지 않아 Codex 가 아닌 대화들은 가르지 못한다.
    * 어느 대화가 열었는지 모르는 시작(세션 번호가 없는 연결)은 전처럼 그 참여자의 것이다. chat 은 aic watch --chat 의 번호이고, 연 대화의 번호도 알면
-   * 같은 것만 이 대화의 것이다(turn-taking.md 4절).
+   * 같은 것이 이 대화의 것이다(turn-taking.md 4절). 번호가 다르면 연 대화가 아직 붙어 있을 때만 다른 대화다. 번호는 bridge 마다 새로 정해지므로, 연
+   * 대화창을 닫고 다시 연 대화일 수 있다.
    */
   const startOwner = (thread: string | null, chat: string | null = null): StartMine => (opener) => {
     if (!opener) return true;
-    if (chat && opener.chat) return opener.chat === chat;
+    if (chat && opener.chat === chat) return true;
+    if (chat && opener.chat && chatOpen(opener.chat)) return false;
     const live = sessions.get(opener.session);
     const openerThread = (live ? live.chat?.codexThread : null) ?? opener.thread;
     const codex = live ? isCodexChat(live) : opener.codex;
@@ -872,6 +876,7 @@ export function startCoreServer(opts: {
           chat.work = document;
         },
         sessionOpen: (id: string) => sessions.has(id),
+        chatOpen,
       },
     });
     const transport = new StreamableHTTPServerTransport({
@@ -2359,10 +2364,10 @@ export function startCoreServer(opts: {
       case 'turns': {
         // 여러 AI 대화의 번갈아 쓰기(turn-taking.md 6절, 9절). GET 은 { turns } 이고 토론이 없으면 null 이다.
         // POST { action: start | decline | stop | drop, id, rounds?, member?, seen? }. id 와 seen 은 GET 이 준 것이다. 모두 바뀐 뒤의 turns 를 답한다.
-        // 사람만 읽고 누른다. AI 의 요청은 apply_operation 의 turn 이고, AI 가 스스로 시작하지 못하게 한다. 원격 사람은 멈추기만 한다
+        // 사람만 읽고 누른다. AI 의 요청은 apply_operation 의 turn 이고, AI 가 스스로 시작하지 못하게 한다. 원격 사람은 줄인 모양(limited: true)을
+        // 읽고 멈추기만 한다
         if (await isAi(participant)) throw new AicError('PERMISSION_DENIED', 'Only the person reads and starts, declines or stops an AI discussion, on the AIC screen', 'person_only');
-        if (ctx.local === false && req.method !== 'POST') return localOnly(res);
-        const view = () => json(res, 200, { ok: true, turns: turns.view(ctx.documentId) });
+        const view = () => json(res, 200, ctx.local === false ? { ok: true, turns: turns.limitedView(ctx.documentId), limited: true } : { ok: true, turns: turns.view(ctx.documentId) });
         if (req.method === 'GET') return view();
         if (req.method !== 'POST') return json(res, 405, { error: 'GET or POST' });
         const b = (await body(req)) as { action?: unknown; id?: unknown; rounds?: unknown; member?: unknown; seen?: unknown };
@@ -2379,8 +2384,7 @@ export function startCoreServer(opts: {
           if (typeof b.member !== 'string') throw new AicError('INVALID_INPUT', 'member is the name of the member to take out');
           turns.drop(ctx.documentId, b.id, b.member);
         } else throw new AicError('INVALID_INPUT', 'action is start, decline, stop or drop');
-        // 원격 사람은 GET 을 못 하므로 멈춘 뒤의 답에도 싣지 않는다
-        return ctx.local === false ? json(res, 200, { ok: true }) : view();
+        return view();
       }
       case 'memos': {
         // 메모함은 플러그인 없이 읽는다(029 4.1절). ids 를 주면 그 메모들을, 주지 않으면 메모함 전체를 돌려준다. brief=1 이면 작업 개요도
@@ -2451,7 +2455,15 @@ export function startCoreServer(opts: {
         return json(res, 200, { ok: true, ...(await reads.readHistory(ctx, url.searchParams.get('at') ?? '')) });
       case 'operations': {
         if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
-        return json(res, 200, await engine.apply(ctx, (await body(req)) as OperationRequest));
+        const input = (await body(req)) as OperationRequest;
+        // 토론이 도는 동안에는 사람이 화면에서 한 번 고친 것으로 커서를 쥐고 있지 않는다(turn-taking.md 5절 2번). 질문에 답할 때마다 [Done] 을 누를
+        // 때까지 AI 들이 멈추면 토론이 끊긴다. [Edit] 으로 쥔 커서는 그대로다
+        let taken = false;
+        try {
+          return json(res, 200, await engine.apply({ ...ctx, onCursorTaken: () => { taken = true; } }, input));
+        } finally {
+          if (taken && turns.isRunning(ctx.documentId)) engine.cursors.giveBack(ctx.documentId, ctx.participant);
+        }
       }
       case 'restore': {
         if (req.method !== 'POST') return json(res, 405, { error: 'POST' });

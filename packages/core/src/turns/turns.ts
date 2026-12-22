@@ -1,7 +1,7 @@
 // 여러 AI 대화가 번갈아 쓰기(turn-taking.md). 사람이 시작을 허락한 토론의 횟수, 차례, 멈추기, 깨우기만 안다. 글의 내용과 플러그인은 모른다. 엔진, HTTP,
 // MCP 를 부르지 않고, 저장과 커서와 알림은 부른 쪽이 준 것으로만 한다. AI 에게 가는 글은 text.ts 에 있다.
 import { createHash, randomInt, randomUUID } from 'node:crypto';
-import { revisionSeq, type OperationFail, type OperationOk, type RevisionId, type TurnAnswer, type TurnEndReason, type TurnMemberView, type TurnPartyView, type TurnPost, type TurnRequest, type TurnsView, type WaitingTurn } from '@aic/protocol';
+import { revisionSeq, type LimitedTurnsView, type OperationFail, type OperationOk, type RevisionId, type TurnAnswer, type TurnEndReason, type TurnMemberView, type TurnPartyView, type TurnPost, type TurnRequest, type TurnsView, type WaitingTurn } from '@aic/protocol';
 import type { CallContext } from '@aic/plugin-sdk';
 import { appKind, appTitle } from '../cursor/cursor.ts';
 import { AicError } from '../engine/engine.ts';
@@ -14,6 +14,8 @@ export const TURN_REMIND_MS = 5 * 60 * 1000;
 export const TURN_SILENT_MS = 30 * 60 * 1000;
 /** 도구를 부른 때를 파일에 적는 간격. 읽을 때마다 파일을 다시 쓰지 않게 한다. 꺼졌다 켜지면 시계가 이만큼 이를 수 있다. */
 const CALL_SAVE_MS = 60 * 1000;
+/** 파일에 쓰지 못했을 때 다시 쓰는 간격. */
+const RETRY_SAVE_MS = 2 * 1000;
 export const TURN_MEMBERS_MAX = 4;
 export const TURN_ROUNDS_MAX = 10;
 export const TURN_ROUNDS_DEFAULT = 5;
@@ -100,6 +102,9 @@ const present = (e: Exchange) => e.members.filter((m) => m.dropped === null);
 const partiesOf = (e: Exchange): TurnParty[] => [e.control, ...e.members];
 const partyOf = (e: Exchange, chat: string) => partiesOf(e).find((p) => p.chat === chat) ?? null;
 const isMember = (e: Exchange, p: TurnParty): p is TurnMember => p !== e.control;
+/** 끝난 것은 작업마다 마지막 하나만 남긴다. */
+const lastEnded = (all: Exchange[]) =>
+  all.filter((e, i) => live(e) || !all.some((x, j) => !live(x) && x.document === e.document && (x.endedAt! > e.endedAt! || (x.endedAt === e.endedAt && j > i))));
 const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
 
 /** 지금 몇 회째인가. 답을 기다리는 참가자가 있으면 그 답이 몇 번째인지, 아니면 가장 많이 답한 횟수다. */
@@ -126,6 +131,8 @@ export class Turns {
   /** 토론마다 MCP 세션이 맡은 대화. 세션 하나가 두 역할을 갖지 못하게 한다. 메모리에만 둔다. */
   private readonly sessions = new Map<string, Map<string, string>>();
   private timer: (() => void) | null = null;
+  /** 메모리의 것을 아직 파일에 쓰지 못했으면 다시 쓰는 시계다. 다 쓰면 null 이다. */
+  private retry: (() => void) | null = null;
   private savedCallsAt = 0;
   private closed = false;
 
@@ -192,6 +199,11 @@ export class Turns {
   chatsOf(exchange: string): string[] {
     const e = this.all.find((x) => x.id === exchange);
     return e ? partiesOf(e).flatMap((p) => (p.chat ? [p.chat] : [])) : [];
+  }
+
+  /** 이 작업의 토론이 돌고 있는가. */
+  isRunning(documentId: string): boolean {
+    return this.liveOf(documentId)?.state === 'running';
   }
 
   /** 그 대화가 도는 토론에 들었는가. 깨어난 대화의 start_work 가 화면을 열지 않게 한다. */
@@ -284,6 +296,12 @@ export class Turns {
       startable: e.state === 'waiting' && this.notReady(e) === null,
       seen: this.seenOf(e),
     };
+  }
+
+  /** 원격 사람의 화면이 보는 줄인 모양(turn-taking.md 6절). 줄의 코드와 표, 주제, 대화창은 싣지 않는다. */
+  limitedView(documentId: string): LimitedTurnsView | null {
+    const v = this.view(documentId);
+    return v && { id: v.id, state: v.state, round: v.round, rounds: v.rounds, reason: v.reason, waiting: v.waiting };
   }
 
   /** 화면에 보인 참가자의 표. 이름, 대화, 뺀 것이 바뀌면 달라진다. */
@@ -404,6 +422,8 @@ export class Turns {
     }
     if (turn.do === 'ask') return this.ask(documentId, caller, chat, call, turn, io);
     if (turn.do === 'join') return this.join(documentId, caller, chat, call, turn.as, io);
+    // 새 요청이니 지금의 차례를 받은 대화다. 앞의 답을 되풀이한 요청은 그사이 받은 차례를 모를 수 있어 여기까지 오지 않는다. e 를 읽기 전에 한다
+    this.called(documentId, chat, this.clock.now());
     // 2. 지금 토론에서 이 대화의 몫
     const e = this.current(documentId, chat);
     const p = partyOf(e, chat);
@@ -651,10 +671,12 @@ export class Turns {
 
   // ---- 파일 ----
 
-  /** 모두 쓴 뒤에 바꾼다. 쓰지 못하면 던지고 메모리도 그대로다. 끝난 것은 작업마다 마지막 하나만 남긴다. */
+  /** 모두 쓴 뒤에 바꾼다. 쓰지 못하면 던지고 메모리도 그대로다. */
   private write(all: Exchange[]): void {
-    const kept = all.filter((e, i) => live(e) || !all.some((x, j) => !live(x) && x.document === e.document && (x.endedAt! > e.endedAt! || (x.endedAt === e.endedAt && j > i))));
+    const kept = lastEnded(all);
     this.store.write(kept);
+    this.retry?.();
+    this.retry = null;
     this.all = kept;
     this.savedCallsAt = this.clock.now();
     for (const id of this.sessions.keys()) if (!kept.some((e) => e.id === id && live(e))) this.sessions.delete(id);
@@ -676,9 +698,23 @@ export class Turns {
       this.log(`turns.json could not be written: ${(err as Error).message}`);
       const next = structuredClone(e);
       edit(next);
-      this.all = this.all.map((x) => (x.id === e.id ? next : x));
+      this.all = lastEnded(this.all.map((x) => (x.id === e.id ? next : x)));
       this.schedule();
+      this.saveLater();
     }
+  }
+
+  /** 메모리에만 남은 것을 쓸 때까지 다시 쓴다. 사람이 멈춘 토론이 다시 켠 뒤 되살아나지 않게 한다. 시계는 프로그램이 끝나는 것을 막지 않는다. */
+  private saveLater(): void {
+    if (this.closed || this.retry) return;
+    this.retry = this.clock.later(() => {
+      this.retry = null;
+      try {
+        this.write(this.all);
+      } catch {
+        this.saveLater();
+      }
+    }, RETRY_SAVE_MS);
   }
 
   private end(e: Exchange, reason: TurnEndReason, tell: boolean): void {
@@ -690,18 +726,19 @@ export class Turns {
 
   /**
    * 그 대화가 이 작업의 도구를 불렀다. startedAt 은 호출이 시작된 때다. 차례를 받기 전에 시작된 호출은 차례를 받은 것으로 보지 않는다. 답에 한 번
-   * 실을 안내(차례가 왔다, 끝났다)를 돌려준다. turn 요청이면 답이 스스로 말하므로 안내를 싣지 않는다(quiet).
+   * 실을 안내(차례가 왔다, 끝났다)를 돌려준다. quiet 는 답이 스스로 말하는 도구다. 조용하지 않은 것만 적고, 받은 것은 답을 정한 뒤에 적는다(turn
+   * 요청은 handle, read_changes 는 다시 부른다). 답에 없는 차례를 받은 것으로 하지 않으려는 것이다.
    */
   called(documentId: string, chat: string, startedAt: number, quiet = false): string | null {
     const e = this.liveOf(documentId);
     const p = e ? partyOf(e, chat) : null;
     if (e && p?.turn && startedAt >= p.turn.at) {
       const t = p.turn;
-      const received = t.seen < t.wake && startedAt >= t.wokeAt;
+      const received = !quiet && t.seen < t.wake && startedAt >= t.wokeAt;
       t.since = Math.max(t.since, this.clock.now());
       if (received) t.seen = t.wake;
       const note = !t.told && !quiet ? yourTurnNote(this.waitingTurn(e, p)) : null;
-      t.told = true;
+      if (!quiet) t.told = true;
       // 때는 메모리에 정확히 두고 파일에는 이따금 적는다. 다시 켠 뒤 처리된 차례로 또 깨우지 않게 받은 것은 바로 적는다
       if (received || this.clock.now() - this.savedCallsAt >= CALL_SAVE_MS) this.quietly(e, () => {});
       else this.schedule();
@@ -805,12 +842,14 @@ export class Turns {
       this.log(`turns.json could not be written: ${(err as Error).message}`);
       this.all = kept;
       this.schedule();
+      this.saveLater();
     }
   }
 
   /**
    * 코어를 켠 뒤 이어 간다(turn-taking.md 8절). find 는 그 작업이 지금 무엇인지다. 없거나 만든 때가 다르면 지우고, 저장소를 아직 열지 못했으면(unknown)
-   * 그대로 둔다. 차례를 받은 대화가 모두 30분 넘게 조용했으면 no_answer 로 끝낸다. 커서는 코어를 켤 때 비어 있으므로 기다리던 대화를 깨운다.
+   * 그대로 둔다. 차례를 받은 대화가 모두 30분 넘게 조용했으면 no_answer 로 끝낸다. 사람의 커서를 기다린 시간은 조용한 것이 아니다(7절). 커서는 코어를
+   * 켤 때 비어 있으므로 기다리던 대화를 깨운다.
    */
   async resume(find: (documentId: string) => Promise<{ storage: string; createdAt: string; trashed: boolean } | null | 'unknown'>): Promise<void> {
     for (const e of [...this.all]) {
@@ -825,7 +864,7 @@ export class Turns {
     const now = this.clock.now();
     for (const e of this.all.filter((x) => x.state === 'running')) {
       const turns = partiesOf(e).flatMap((p) => (p.turn ? [p.turn] : []));
-      if (turns.every((t) => now >= t.since + TURN_SILENT_MS)) this.end(e, 'no_answer', true);
+      if (turns.every((t) => t.cursor !== 'person' && now >= t.since + TURN_SILENT_MS)) this.end(e, 'no_answer', true);
       else this.cursorFree(e.document);
     }
     this.tick();
@@ -834,6 +873,14 @@ export class Turns {
   close(): void {
     this.closed = true;
     this.schedule();
+    if (!this.retry) return;
+    this.retry();
+    this.retry = null;
+    try {
+      this.store.write(this.all);
+    } catch (err) {
+      this.log(`turns.json could not be written: ${(err as Error).message}`);
+    }
   }
 }
 

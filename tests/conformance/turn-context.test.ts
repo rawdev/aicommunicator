@@ -92,6 +92,32 @@ test('turnBase: 차례를 받은 때의 revision 부터는 내 기록의 끝보�
   fail(await w.engine.apply({ ...w.ai, turnBase }, { requestId: 't-6', base: start, steps: [add('옮긴 뒤')] }), 'INVALID_STATE', 'switched_since_base');
 });
 
+test('turnBase: 같은 기준의 답이 그 뒤에 같은 AI 키의 다른 대화가 고친 record 를 다시 고치면 거절하고, 새 record 만 더하면 받는다(turn-taking.md 3절 8번)', async () => {
+  const w = await world();
+  const made = ok(await w.apply(w.ai, w.first, [{ op: 'node.add', as: '$a', input: { name: '철수', kind: '인물' } }, { op: 'node.add', as: '$b', input: { name: '영희', kind: '인물' } }]));
+  const [a, b] = [made.ids.$a, made.ids.$b];
+  const turnBase = made.revision;
+  let n = 0;
+  const answer = (base: string, steps: Parameters<typeof w.apply>[2]) => w.engine.apply({ ...w.ai, turnBase }, { requestId: `t-${(n += 1)}`, base, steps });
+  const note = (node: string, text: string) => ({ op: 'node.update', input: { node, note: text } });
+  const notes = async (node: string) => w.tx(async (t) => ((await w.engine.history.view(t, w.ai.participant)).get(node)!.content as { note: string }).note);
+  ok(await answer(turnBase, [note(a, '첫째 대화')]));
+  // 앞의 답이 아직 내 갈래에만 있을 때
+  fail(await answer(turnBase, [note(a, '둘째 대화')]), 'STALE_BASE', 'record_changed_after_base');
+  fail(await answer(turnBase, [add('함께'), { op: 'node.remove', input: { node: a } }]), 'STALE_BASE', 'record_changed_after_base');
+  assert.equal(await notes(a), '첫째 대화');
+  // 그사이 바뀌지 않은 record 를 고치거나 새 record 만 더하는 답은 앞의 기준으로도 받는다
+  ok(await answer(turnBase, [note(b, '다른 record')]));
+  ok(await answer(turnBase, [add('새 글')]));
+  // 사람이 받아들여 공통에 들어간 뒤에도 같다
+  ok(await w.apply(w.human, await w.latest(), [add('사람')]));
+  assert.ok((await w.tx((t) => t.commonChangesAfter(0, [a]))).some((c) => (c.after as { note?: string } | null)?.note === '첫째 대화'), '공통에 들어갔다');
+  fail(await answer(turnBase, [note(a, '둘째 대화')]), 'STALE_BASE', 'record_changed_after_base');
+  // 다시 읽고 보내면 된다
+  ok(await answer(await w.latest(), [note(a, '둘째 대화')]));
+  assert.equal(await notes(a), '둘째 대화');
+});
+
 test('데이터 들이기의 importData 에는 글쓴이와 차례와 때를 주지 않는다', async () => {
   const tree = exchangePlugin('tree');
   const w = await world(undefined, [tree]);

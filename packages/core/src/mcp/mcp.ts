@@ -339,6 +339,9 @@ export const START_NOTES = {
   dataFolderWarning: 'data_folder_warning: tell the person once, as it is, and do not move or delete the folders yourself.',
   aiServers:
     'ai_servers: if you do not have those tools, tell the person once, with the command and that they restart the chat app after running it, and do not run the command yourself. Until then, work with the tools you have and say what you cannot do.',
+  // 여러 대화가 번갈아 쓰는 것은 깨울 수 있는 두 앱만 한다(turn-taking.md 7절). 어느 화면인지는 플러그인의 이름 대신 list_plugins 로 찾게 한다
+  discussion:
+    'Several AI chats can discuss one topic in turns on a screen. Only when the person asks for that, find the discussion screen in list_plugins and call read_tool_guide { tools: ["apply_operation"] } for its turn field.',
 } as const;
 /**
  * start_work 의 open_on_screen.note(rawdev 2026-12-07). Codex 에서 "aic 시작" 뒤 AI 가 아무 작업도 읽지 않아 그 대화의 watch 가 따라갈 작업이 없었고,
@@ -474,6 +477,8 @@ export function buildMcpServer(
       noteWork?: (document: string) => void;
       /** 그 MCP 세션이 아직 열려 있는가. 시작할 작업을 연 대화가 닫혔으면 이 대화가 다시 이은 것일 수 있다. */
       sessionOpen?: (session: string) => boolean;
+      /** 그 번호의 Claude Code 대화가 아직 붙어 있는가. */
+      chatOpen?: (chat: string) => boolean;
       /** 이 코어의 출력이 가는 기록 파일(rawdev 2026-12-04). 주면 start_work 가 core_log 로 읽는 방법을 싣는다. aic 가 뒤에서 켠 코어만 있다. */
       coreLog?: string;
       /** 데이터 폴더가 Store 판 앱의 사본으로 갈라졌을 때 사람에게 전할 글(2026-12-08). 주면 start_work 가 data_folder_warning 으로 싣는다. */
@@ -560,6 +565,8 @@ export function buildMcpServer(
     codexThread = thread;
     opts?.session?.noteCodexThread?.(thread, 'from a tool call of Codex');
   };
+  /** 작업 도구를 부른 때 watcher 를 켠 Codex 대화 번호. 연결마다 한 번만 켠다. */
+  let codexWatched: string | null = null;
   /** 이 MCP 연결의 대화창. start_work 가 받는다. 받은 뒤의 ai_servers 는 그 대화창의 명령만 싣는다. */
   let workClient: WorkClient | null = null;
   /**
@@ -604,9 +611,10 @@ export function buildMcpServer(
   const ownStart: StartMine = (opener) => {
     const session = connection()?.session;
     if (!opener || !session || opener.session === session) return true;
-    // Claude Code 대화의 번호를 둘 다 알면 그것으로 가른다(turn-taking.md 4절). 코어나 연결이 다시 켜져도 같은 대화다
+    // Claude Code 대화의 번호가 같으면 이 대화다(turn-taking.md 4절). 다르면 연 대화가 아직 붙어 있을 때만 다른 대화다(서버의 startOwner 와 같다)
     const chat = opts?.session?.chat?.();
-    if (chat && opener.chat) return opener.chat === chat;
+    if (chat && opener.chat === chat) return true;
+    if (chat && opener.chat && opts?.session?.chatOpen?.(opener.chat)) return false;
     const thread = threadNow();
     if (thread && opener.thread) return opener.thread === thread;
     if (opts?.session?.sessionOpen?.(opener.session) !== false) return false;
@@ -859,6 +867,16 @@ export function buildMcpServer(
       opts?.session?.noteWork?.(documentId);
       const thread = threadNow();
       if (thread) opts?.session?.focus?.(thread, documentId);
+      // 코어를 다시 켰거나 AI 가 start_work 를 건너뛰었으면 이 대화의 watcher 가 없다. 번호를 아는 대화에는 watch 가 꺼졌다고 알리지 않으므로 여기서
+      // 켠다. 이미 켜졌으면 아무 일도 없고, 켜지 못해도 도구는 그대로 돈다
+      if (thread && local && thread !== codexWatched) {
+        codexWatched = thread;
+        try {
+          opts?.session?.codexWatch?.(thread);
+        } catch {
+          // 까닭은 start_work 가 말한다
+        }
+      }
       // 차례를 받은 대화가 이 작업의 도구를 불렀다(turn-taking.md 5절 5번). 차례가 왔다거나 토론이 끝났다는 안내를 한 번 붙인다
       const chat = turnChat();
       const turnNote = chat ? turns.called(documentId, chat, startedAt, call.quietTurn) : null;
@@ -973,7 +991,7 @@ export function buildMcpServer(
           }
         }
         // 그 칸이 있을 때만 하는 일은 도구 설명이 아니라 그 칸이 있는 답에 싣는다(2026-12-10). 칸이 객체면 그 안의 note 이고, 글이나 목록이면 맨 앞의 notes 다
-        const notes = [...(session?.dataFolderWarning ? [START_NOTES.dataFolderWarning] : []), ...(aiServersOnScreen.length > 0 ? [START_NOTES.aiServers] : [])];
+        const notes = [...(session?.dataFolderWarning ? [START_NOTES.dataFolderWarning] : []), ...(aiServersOnScreen.length > 0 ? [START_NOTES.aiServers] : []), ...(client === 'claude-code' || client === 'codex' ? [START_NOTES.discussion] : [])];
         return fronted({
           ok: true,
           screen,
@@ -1231,10 +1249,6 @@ export function buildMcpServer(
     async ({ document, since, doing, done }) =>
       answered(async () => {
         const c = await ctx(document, { tool: 'read_changes', doing, done, quietTurn: true });
-        // 번갈아 쓰기의 지금 상태(turn-taking.md 5절 5번). 이 답은 글이라 맨 끝에 한 줄로 싣는다. 끝난 것을 알린 뒤에는 다시 싣지 않는다
-        const chat = turnChat();
-        const turn = local ? turns.stateFor(c.documentId, chat) : null;
-        const turnLine = turn ? `\n\nturn: ${JSON.stringify(turn)}` : '';
         // since 가 없으면 새 대화다. 작업 개요가 있으면 맨 위에 싣고 그 뒤의 변경만 싣는다(draft_work_reading_note.md 4절)
         const listed = listedOf(c.documentId);
         const read = await reads.readChanges(c, since ?? null, { brief: true, listed });
@@ -1247,6 +1261,11 @@ export function buildMcpServer(
           noteForCall(BRIEF_NOTES.noBrief);
         }
         await noteChangedFiles(c);
+        // 번갈아 쓰기의 지금 상태(turn-taking.md 5절 5번). 이 답은 글이라 맨 끝에 한 줄로 싣는다. 끝난 것을 알린 뒤에는 다시 싣지 않는다. 읽는 사이에 온
+        // 차례와 끝도 말하도록 읽은 뒤에 보고, 말한 것만 받은 것으로 적는다
+        const chat = turnChat();
+        const turn = local ? turns.stateFor(c.documentId, chat) : null;
+        const turnLine = turn ? `\n\nturn: ${JSON.stringify(turn)}` : '';
         if (turn && chat) turns.called(c.documentId, chat, Date.now());
         if (!securityShown && SECURITY_SECTION) {
           securityShown = true;

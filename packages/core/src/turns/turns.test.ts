@@ -335,12 +335,17 @@ test('같은 요청을 다시 보내면 그 뒤에 차례가 움직였어도 같
   turnOf(await s.send('codex:나', { do: 'answer' }));
   turnOf(await s.send(CONTROL, { do: 'give', to: ['가'] }));
   const changes = s.changes.length;
+  // MCP 는 요청을 처리하기 전에 도구를 부른 것부터 알린다
+  assert.equal(s.turns.called(DOC, 'codex:가', s.time.clock.now(), true), null);
   assert.deepEqual(turnOf(await s.send('codex:가', { do: 'answer' }, { id: 'same' })), first);
   assert.equal(s.changes.length, changes, '다시 온 요청은 아무도 깨우지 않는다');
   assert.ok(s.turns.waitingFor(DOC, 'codex:가'), '새로 받은 차례는 그대로다');
   await refused(s.send('codex:나', { do: 'answer' }, { id: 'same' }), 'REQUEST_ID_REUSED', 'REQUEST_ID_REUSED');
   await refused(s.send('codex:가', { do: 'answer' }, { id: 'same', steps: 0 }), 'REQUEST_ID_REUSED', 'REQUEST_ID_REUSED');
   await refused(s.send('codex:가', { do: 'join', as: 'x-y' }, { id: 'same' }), 'REQUEST_ID_REUSED', 'REQUEST_ID_REUSED');
+  // 새 요청이면 거절돼도 그 대화는 깨어 있다. 다시 깨우지 않는다
+  await refused(s.send('codex:가', { do: 'answer' }, { id: 'new', steps: 0 }), 'turn_needs_write');
+  assert.equal(s.turns.waitingFor(DOC, 'codex:가'), null);
 });
 
 test('적히지 않은 요청이 다시 온 것이면 차례를 받은 뒤에 저장된 글일 때만 받아들인다', async () => {
@@ -505,6 +510,62 @@ test('다시 켜기: 상태와 깨운 횟수가 이어지고, 30분이 지난 �
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('다시 켜기: 사람의 커서를 기다리던 토론은 30분이 지났어도 이어 가고 다시 깨운다. 함께 차례를 받은 조용한 참가자만 뺀다', async () => {
+  const store = new MemoryTurnStore();
+  const clock = fakeClock();
+  const s = await running(['가', '나'], {}, { store, clock });
+  s.world.refuse = 'cursor_with_person';
+  assert.equal((await s.send('codex:가', { do: 'answer' })).ok, false);
+  s.turns.close();
+  clock.advance(TURN_SILENT_MS + MIN);
+  const n = stage({ store, clock, revision: s.world.revision });
+  await n.turns.resume(async () => ({ storage: 'Default', createdAt: '2026-12-23T00:00:00.000Z', trashed: false }));
+  const v = n.turns.view(DOC)!;
+  assert.deepEqual([v.state, v.waiting, v.members[0].cursor, v.members[1].dropped], ['running', ['가'], false, 'quiet']);
+  assert.equal(n.turns.waitingFor(DOC, 'codex:가')!.wake, 2);
+});
+
+test('파일에 쓰지 못한 끝은 쓸 때까지 다시 쓰고, 코어를 끌 때 한 번 더 쓴다. 멈춘 토론이 다시 켠 뒤 되살아나지 않는다', async () => {
+  const store = new MemoryTurnStore();
+  const s = await running(['검토'], {}, { store });
+  const write = store.write.bind(store);
+  let tries = 0;
+  const broken = () => { tries += 1; throw new Error('EPERM'); };
+  const saved = () => store.read().map((e) => e.state);
+  store.write = broken;
+  s.turns.stop(DOC, s.turns.view(DOC)!.id);
+  assert.equal(s.turns.view(DOC)!.state, 'ended');
+  assert.deepEqual(saved(), ['running']);
+  s.time.advance(10_000);
+  assert.ok(tries > 2, '짧은 간격으로 다시 쓴다');
+  assert.equal(s.logs.filter((l) => l.includes('EPERM')).length, 1, '다시 쓸 때마다 적지는 않는다');
+  store.write = write;
+  s.time.advance(10_000);
+  assert.deepEqual(saved(), ['ended']);
+  assert.equal(s.time.waiting(), 0, '쓴 뒤에는 시계가 없다');
+
+  // [안 하기] 도 같다. 끝내 쓰지 못하면 코어를 끌 때 한 번 더 쓰고 시계를 남기지 않는다
+  turnOf(await s.send(CONTROL, { do: 'ask', topic: '주제', members: ['검토'] }));
+  store.write = broken;
+  s.turns.decline(DOC, s.turns.view(DOC)!.id);
+  assert.equal(s.time.waiting(), 1);
+  assert.equal(s.turns.view(DOC)!.reason, 'declined', '쓰지 못해도 화면은 마지막으로 끝난 것을 보인다');
+  store.write = write;
+  s.turns.close();
+  assert.equal(s.time.waiting(), 0);
+  assert.deepEqual(store.read().map((e) => e.reason), ['declined']);
+  // 저장소를 빼며 지운 것도 같다
+  const g = await running(['검토'], {}, { store: new MemoryTurnStore() });
+  const gone = g.turns['store'];
+  const real = gone.write.bind(gone);
+  gone.write = broken;
+  g.turns.forgetStorage('Default');
+  g.turns.close();
+  assert.equal(g.time.waiting(), 0, '끌 때도 쓰지 못하면 그만둔다');
+  gone.write = real;
+  assert.equal(gone.read().length, 1);
 });
 
 test('휴지통과 저장소 빼기는 토론을 끝내고 아무에게도 알리지 않는다', async () => {
