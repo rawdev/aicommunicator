@@ -486,6 +486,18 @@ describe('저장소의 플러그인 목록(032 2.4절 10번)', () => {
       // 같은 버전의 다른 곳은 덮지 않는다(먼저 적은 곳이 남는다)
       await note('aic.story', story.manifest.version, placeOf('https://evil.example.test/s.json', story.manifest.version));
       assert.equal((await row('aic.story'))?.place?.address, 'https://example.test/story.json');
+      // 파일에서 설치한 곳은 같은 버전의 등록 사이트의 곳으로만 바꾼다(rawdev 2026-12-22). 다른 파일이나 주소로는 바꾸지 않고, 사이트의 곳은 덮지 않는다
+      const kindOf = (kind: string, address: string, version: string, sha256: string) => JSON.stringify({ kind, address, sha256, version });
+      await note('rawdev.dev', '0.1.0', kindOf('file', 'C:/dev/plugin', '0.1.0', SHA));
+      await note('rawdev.dev', '0.1.0', kindOf('file', 'C:/dev/other', '0.1.0', 'b'.repeat(64)));
+      await note('rawdev.dev', '0.1.0', placeOf('https://example.test/dev.json', '0.1.0', 'b'.repeat(64)));
+      assert.deepEqual((await row('rawdev.dev'))?.place, { kind: 'file', address: 'C:/dev/plugin', sha256: SHA, version: '0.1.0' });
+      await note('rawdev.dev', '0.1.0', kindOf('registry', 'https://site.test', '0.1.0', 'c'.repeat(64)));
+      const site = { kind: 'registry', address: 'https://site.test', sha256: 'c'.repeat(64), version: '0.1.0' };
+      assert.deepEqual((await row('rawdev.dev'))?.place, site);
+      await note('rawdev.dev', '0.1.0', kindOf('file', 'C:/dev/plugin', '0.1.0', SHA));
+      await note('rawdev.dev', '0.1.0', kindOf('registry', 'https://other.test', '0.1.0', 'd'.repeat(64)));
+      assert.deepEqual((await row('rawdev.dev'))?.place, site);
       // 곳 없이 적힌 줄(옛 작업)은 같은 버전의 곳으로 채운다
       await note('aic.fixture', '0.1.0', null);
       assert.equal((await row('aic.fixture'))?.place, undefined);

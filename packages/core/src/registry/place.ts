@@ -102,6 +102,16 @@ export function readStoredPlace(text: unknown): StoredPlace | null {
   return { kind: p.kind as PlaceKind, address: p.kind === 'registry' ? siteKey(p.address) : p.address, sha256: p.sha256, version: p.version };
 }
 
+/**
+ * 저장소에 적힌 곳을 이 컴퓨터의 곳으로 바꿀 것인가(rawdev 2026-12-22). 같은 버전이고, 적힌 것은 파일이나 폴더에서 설치한 것이며, 이 컴퓨터의 것은 등록
+ * 사이트의 것일 때만이다. 만드는 사람이 게시하기 전에 같은 버전을 폴더에서 설치해 시험하면 그 묶음이 먼저 적히는데, 그대로 두면 사이트에서 설치한 모두에게
+ * sha256 이 다르다고 알리고 다른 컴퓨터는 사이트에 있는 것도 받지 못한다. 등록 사이트는 게시한 버전을 바꾸지 못하므로 그 기록이 더 믿을 만하다. 그 밖의
+ * 곳은 먼저 적은 것을 덮지 않는다.
+ */
+export function siteReplacesFile(stored: StoredPlace | null | undefined, mine: StoredPlace | null | undefined): boolean {
+  return stored?.kind === 'file' && mine?.kind === 'registry' && stored.version === mine.version;
+}
+
 /** 저장소에 적는 글. 모양이 틀리면(이 컴퓨터의 기록이 손으로 고쳐졌을 때) null 이고 적지 않는다. */
 export function storedPlaceText(place: PluginPlace, sha256: string, version: string): string | null {
   const text = JSON.stringify({ kind: place.kind, address: place.address, sha256, version });

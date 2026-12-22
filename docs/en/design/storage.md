@@ -187,7 +187,7 @@ On remote PostgreSQL, the number of statements decides how long a request takes.
 
 ## 12. A store's plugin list
 
-- Each store keeps, in the `storage_plugins` table, the ids and versions of the plugins its works use. They are inserted in the same storage transaction when an instance is created or when a work is written after a plugin version goes up, and a version is changed only when it goes up.
+- Each store keeps, in the `storage_plugins` table, the ids and versions of the plugins its works use. They are inserted in the same storage transaction when an instance is created or when a work is written after a plugin version goes up, and a version is changed only when it goes up. For the same version, the place it came from and the sha256 of its package (`place`) are not overwritten once written. The one exception: a place that is a file or folder is replaced with the registry site by a computer that installed the same version from the site. Otherwise a package tested from a folder before publishing would stay recorded, the sha256 notice would never go away, and other computers could not download the plugin from the site (rawdev 2026-12-22).
 - When the core opens a store, it automatically downloads and installs any plugin in this list that the core does not have or has only in a lower version. This is because of the rule that work is never written with code of a lower version. The download source is the plugin registry site. A work whose plugin could not be downloaded still opens, but the screen and the AI are told that the instance cannot be used.
 
 ## 13. Environment variables and commands

@@ -12,7 +12,7 @@ import type { AiConnection, CodexWatchStart } from './host/start-guide.ts';
 import { advisoryAiLine, PluginAdvisories } from './registry/advisories.ts';
 import { registryClient, registryUrl } from './registry/client.ts';
 import { readInstalled, readPluginFolders, type InstalledRecord } from './registry/installed.ts';
-import { installCommand, isHomePlace, placeText, recordPlace, storedPlaceText, type StoredPlace } from './registry/place.ts';
+import { installCommand, isHomePlace, placeText, readStoredPlace, recordPlace, siteReplacesFile, storedPlaceText, type StoredPlace } from './registry/place.ts';
 import { UpdateNotice } from './registry/updates.ts';
 import { countsPlugin, UsageStats, type UsagePromptState } from './registry/usage-stats.ts';
 import type { PluginEnv } from './registry/install.ts';
@@ -316,6 +316,8 @@ export function pluginNotesFor(
     const have = o.loaded.get(p.plugin);
     const r = o.records.get(p.plugin);
     if (p.place && have?.origin === 'installed' && have.manifest.version === p.version && r?.version === p.version && r.sha256 !== p.place.sha256) {
+      // 폴더에서 설치해 시험한 것이 적혀 있고 이 컴퓨터는 사이트에서 설치했다. 곳을 바꿔 적을 것이므로(fillStoredPlaces) 알리지 않는다
+      if (siteReplacesFile(p.place, readStoredPlace(placeOfLoaded(o.loaded, o.records, p.plugin, p.version)))) continue;
       lines.push(pluginSha256Differs(p.plugin, p.version));
     }
   }
@@ -342,12 +344,15 @@ export function storedPluginHint(row: StoragePluginRow & { place: StoredPlace })
 }
 
 /**
- * 곳이 적히지 않은 줄을 채운다. 이 컴퓨터에 같은 버전이 설치되어 있고 곳을 아는 것만이다. 이 기능 앞에 만든 작업도 다른 컴퓨터가 곳을 알게 한다.
+ * 곳이 적히지 않은 줄을 채우고, 파일에서 설치한 곳을 등록 사이트의 곳으로 바꾼다(siteReplacesFile). 이 컴퓨터에 같은 버전이 설치되어 있고 곳을 아는
+ * 것만이다. 이 기능 앞에 만든 작업도 다른 컴퓨터가 곳을 알게 한다.
  * 적지 못해도(읽기만 하는 DB) 켜기를 막지 않는다.
  */
 async function fillStoredPlaces(bySlot: Array<{ slot: StorageSlot; plugins: StoragePluginRow[] }>, plugins: Map<string, LoadedPlugin>, records: Map<string, InstalledRecord>): Promise<void> {
   for (const { slot, plugins: rows } of bySlot) {
-    const fill = rows.filter((r) => !r.place).map((r) => ({ ...r, text: placeOfLoaded(plugins, records, r.plugin, r.version) })).filter((r) => r.text !== null);
+    const fill = rows
+      .map((r) => ({ ...r, text: placeOfLoaded(plugins, records, r.plugin, r.version) }))
+      .filter((r) => r.text !== null && (!r.place || siteReplacesFile(r.place, readStoredPlace(r.text))));
     if (fill.length === 0 || !slot.storage) continue;
     try {
       await slot.storage.appendTables(async (t) => {

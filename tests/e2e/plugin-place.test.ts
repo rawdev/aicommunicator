@@ -353,3 +353,54 @@ test('저장소의 목록에 있어도 작업에 남은 화면이 쓰지 않는 
     await b.close();
   }
 });
+
+test('게시 전에 폴더에서 설치해 적힌 곳은 같은 버전을 등록 사이트에서 설치하고 켜면 사이트의 곳으로 바뀌고 알림이 없다. 다시 폴더에서 설치하면 알리고 사이트의 곳은 남는다', { timeout: 120_000 }, async () => {
+  const db = `sqlite:${path.join(tmp(), 'aic.sqlite')}`;
+  const data = dataFolder();
+  const DEV = 'd'.repeat(64);
+  /** 설치 기록을 폴더에서 설치한 것이나 사이트에서 받은 것으로 바꾼다. */
+  const installed = (from: 'folder' | 'site', sha256: string) => {
+    installListed(data, sha256);
+    const file = path.join(data, 'plugins', 'installed.json');
+    const all = JSON.parse(fs.readFileSync(file, 'utf8')) as { plugins: Record<string, Record<string, unknown>> };
+    const { index: _index, ...rec } = all.plugins['rawdev.listed'];
+    all.plugins['rawdev.listed'] = from === 'site' ? { ...rec, source: `${home}/files/rawdev.listed-${V}.tgz`, registry: home } : { ...rec, source: 'C:/dev/listed' };
+    fs.writeFileSync(file, JSON.stringify(all));
+  };
+  const placeNow = async () => {
+    const s = await openStorage(db);
+    try {
+      return (await s.storagePlugins()).find((p) => p.plugin === 'rawdev.listed')?.place;
+    } finally {
+      await s.close();
+    }
+  };
+  const notes = async () => {
+    const core = await boot(data, db, [], []);
+    try {
+      return core.pluginNotes();
+    } finally {
+      await core.close();
+    }
+  };
+  installed('folder', DEV);
+  const made = await openStorage(db);
+  try {
+    await new Auth(made).ensureDefaults();
+    const listed = runner.load(path.join(data, 'plugins', 'plugin-rawdev.listed'));
+    await new Engine(made, runner, new Map([[listed.manifest.id, listed]])).createDocument({ participant: AI_ID }, { title: '게시 전의 플러그인', plugin: 'rawdev.listed' });
+  } finally {
+    await made.close();
+  }
+  assert.deepEqual(await notes(), []);
+  assert.deepEqual(await placeNow(), { kind: 'file', address: 'C:/dev/listed', sha256: DEV, version: V });
+
+  installed('site', SHA);
+  assert.deepEqual(await notes(), [], '바꿔 적을 것이므로 처음 켤 때도 알리지 않는다');
+  const site = { kind: 'registry', address: home.replace(/\/+$/, ''), sha256: SHA, version: V };
+  assert.deepEqual(await placeNow(), site);
+
+  installed('folder', DEV);
+  assert.match((await notes()).join('\n'), /the sha256 differs/);
+  assert.deepEqual(await placeNow(), site);
+});

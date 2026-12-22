@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { ContentRef, RecordId, RevisionId, Notice, Conflict } from '@aic/protocol';
 import { compareVersions } from '../../../manifest/src/index.ts';
-import { readStoredPlace } from '../registry/place.ts';
+import { readStoredPlace, siteReplacesFile } from '../registry/place.ts';
 import { listBytes as rowsBytes, MARK_ROWS_MAX_BYTES, MARK_ROWS_ONE_MAX_BYTES, markRowsBytes, type StorageCache, type VersionMark } from './cache.ts';
 import {
   COMMON,
@@ -276,14 +276,17 @@ export interface Migration {
 /**
  * 그 플러그인의 줄을 넣거나, 적힌 버전보다 높을 때만 바꾼다. place 는 그 버전을 받은 곳과 묶음의 sha256 을 담은 JSON 이다(plugin-source-updates
  * 4절, registry/place.ts 의 storedPlaceText). 버전을 올리면 place 도 바꾸고(모르면 null), 같은 버전이면 적힌 곳이 없거나 읽지 못할 때만 채운다.
- * 먼저 적은 컴퓨터의 곳을 다른 컴퓨터가 덮지 않는다.
+ * 먼저 적은 컴퓨터의 곳을 다른 컴퓨터가 덮지 않는다. 파일에서 설치한 곳만 등록 사이트의 곳으로 바꾼다(siteReplacesFile).
  */
 export async function notePlugin(c: SqlConn, plugin: string, version: string, at: string, place: string | null = null): Promise<void> {
   const row = await c.get('SELECT version, place FROM storage_plugins WHERE plugin = ?', plugin);
   if (!row) await c.run('INSERT INTO storage_plugins (plugin, version, updated_at, place) VALUES (?, ?, ?, ?)', plugin, version, at, place);
   else if (compareVersions(version, row.version as string) > 0) await c.run('UPDATE storage_plugins SET version = ?, updated_at = ?, place = ? WHERE plugin = ?', version, at, place, plugin);
   // 적힌 곳이 없거나 읽지 못하거나 다른 버전의 것(옛 AIC 가 버전만 올렸다)이면 채운다
-  else if (place !== null && version === row.version && readStoredPlace(row.place)?.version !== version) await c.run('UPDATE storage_plugins SET place = ? WHERE plugin = ?', place, plugin);
+  else if (place !== null && version === row.version) {
+    const stored = readStoredPlace(row.place);
+    if (stored?.version !== version || siteReplacesFile(stored, readStoredPlace(place))) await c.run('UPDATE storage_plugins SET place = ? WHERE plugin = ?', place, plugin);
+  }
 }
 
 /** 마이그레이션 8 의 채우기가 쓴다. place 칸(마이그레이션 14) 앞이므로 그 칸을 부르지 않는다. */
