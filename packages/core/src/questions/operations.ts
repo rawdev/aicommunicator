@@ -13,7 +13,7 @@ export const QUESTION_STEPS_MAX = 10;
 
 /** 조작마다 받는 칸. 코어가 정하는 칸(from, how, at)과 모르는 칸은 받지 않는다. */
 export const QUESTION_FIELDS: Record<string, readonly string[]> = {
-  'core.question.add': ['text', 'to', 'assumed', 'options'],
+  'core.question.add': ['text', 'to', 'assumed', 'options', 'screen'],
   'core.question.answer': ['question', 'text'],
   'core.question.accept': ['question'],
   'core.question.remove': ['question'],
@@ -34,6 +34,7 @@ export const QUESTION_OPERATION_DESCRIPTIONS: OperationDescription[] = [
         `Needed when to is "person": what you do until the answer comes, up to ${QUESTION_ASSUMED_MAX} characters. The assumption you go on with, or what you leave undone. ` +
         'Go on with an assumption only for what to write in the work, when it can be fixed later. When a tool, a refusal or a note says the person must agree or choose, wait for the answer. Never put an assumption in chosen_by_human, human_words or confirm',
       options: `Optional. Up to ${QUESTION_OPTIONS_MAX} choices of up to ${QUESTION_OPTION_MAX} characters`,
+      screen: 'Optional. Id of the screen of this work that the question is about, such as p2. The person sees the question on that screen. Left out, it is the screen you last wrote to, read or added in this chat, or the editing screen if read_changes showed you that it moved. The answer names the screen. In a discussion it is always the screen of the discussion',
     },
     summary: `Leaves a question for the person in the question box of the work, instead of asking in the chat and stopping. Send core.question. operations in a request of their own, up to ${QUESTION_STEPS_MAX} at a time, without turn or other fields; they need no cursor. Read its full form before the first use`,
   },

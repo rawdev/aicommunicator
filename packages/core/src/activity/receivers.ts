@@ -227,6 +227,14 @@ export class Receivers {
     return w?.chats.find((c) => this.keyOf(w, c.chat) === key)?.chat ?? null;
   }
 
+  /** 토론에 넣을 대화를 화면에 가리키는 값(turn-taking.md 6절). 이 작업을 쓴 적이 없는 대화에도 준다. 코어를 다시 켜도 같아, 열려 있던 창이 고른 대화를 잃지 않는다. */
+  refOf(documentId: string, storage: string, chat: string): string {
+    const known = this.works.get(documentId);
+    const w = known ?? this.work(documentId, storage);
+    if (!known) this.save();
+    return this.keyOf(w, chat);
+  }
+
   // ---- 바꾸기 ----
 
   private work(documentId: string, storage: string): ReceiverWork {

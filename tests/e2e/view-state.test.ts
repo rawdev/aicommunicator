@@ -104,6 +104,7 @@ function host(doc: string, ls: unknown) {
     frameRenders: true,
     frameReady: true,
     frameScreen: { plugin: 'aic.story', doc, instance: 'p1' },
+    localScreen: () => true,
     viewInstance: null,
   });
   vm.runInContext(code, env);

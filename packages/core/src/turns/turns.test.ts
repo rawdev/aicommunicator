@@ -10,7 +10,7 @@ import { AicError } from '../engine/engine.ts';
 import type { ShowClock } from '../show/show.ts';
 import { FileTurnStore, MemoryTurnStore, type TurnStore } from './store.ts';
 import { pasteLine, TURN_NOTES, turnWakeText, yourTurnNote } from './text.ts';
-import { TURN_REMIND_MS, TURN_SILENT_MS, Turns, type TurnCaller, type TurnFacts, type TurnReply } from './turns.ts';
+import { personRounds, TURN_REMIND_MS, TURN_SILENT_MS, Turns, type TurnCaller, type TurnFacts, type TurnReply } from './turns.ts';
 
 const DOC = 'doc-1';
 const MIN = 60_000;
@@ -835,4 +835,52 @@ test('사람이 목록에서 역할에 대화를 넣는다: 줄을 붙여 넣은
   s.start();
   assert.equal(s.turns.waitingFor(DOC, 'codex:b')!.name, '검토');
   await thrown(() => assign('codex:c', '검토'), 'turn_started');
+});
+
+test('100회: 사람만 고른다. 요청의 기록은 대화마다 마지막 것만 남아 파일이 늘지 않고, 버린 요청이 다시 와도 차례를 넘기지 않는다', async (t) => {
+  for (const ok of [1, 10, 100]) assert.equal(personRounds(ok), ok);
+  assert.equal(personRounds(undefined), undefined);
+  for (const no of [0, 11, 99, 101, 1.5, '100', null]) assert.throws(() => personRounds(no), /from 1 to 10, or 100/, String(no));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-turns-100-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'turns.json');
+  const writes = { count: 0, ms: 0 };
+  const store = new FileTurnStore(file);
+  const timed: TurnStore = {
+    read: () => store.read(),
+    write: (all) => {
+      const from = performance.now();
+      store.write(all);
+      writes.count += 1;
+      writes.ms += performance.now() - from;
+    },
+  };
+  const names = ['가', '나', '다', '라'];
+  const s = stage({ store: timed });
+  turnOf(await s.send(CONTROL, { do: 'ask', topic: '주제', members: names }));
+  for (const name of names) turnOf(await s.join(`codex:${name}`, name));
+  s.start({ rounds: 100 });
+  let early = 0;
+  for (let round = 1; round <= 100; round += 1) {
+    for (const name of names) {
+      s.time.advance(1000);
+      s.tool(`codex:${name}`);
+      turnOf(await s.send(`codex:${name}`, { do: 'answer', agree: true }, { id: `${name}-${round}` }));
+    }
+    // 방금 보낸 요청이 다시 오면 같은 답이다
+    turnOf(await s.send('codex:라', { do: 'answer', agree: true }, { id: `라-${round}` }));
+    if (round === 10) early = fs.statSync(file).size;
+    if (round === 100) break;
+    turnOf(await s.send(CONTROL, { do: 'give', to: names }));
+    if (round === 50) {
+      await refused(s.send('codex:가', { do: 'answer', agree: true }, { id: '가-1' }), 'turn_needs_write');
+      assert.equal(s.turns.view(DOC)!.waiting.length, 4);
+    }
+  }
+  await refused(s.send(CONTROL, { do: 'give', to: names }), 'turn_no_rounds');
+  assert.ok(fs.statSync(file).size < early * 1.1, `${early} -> ${fs.statSync(file).size}`);
+  const kept = store.read()[0].requests;
+  assert.ok(kept.length <= 15 && kept.some((r) => r.id === '가-100') && !kept.some((r) => r.id === '가-1'));
+  assert.equal(turnOf(await s.send(CONTROL, { do: 'finish' })).reason, 'agreed');
+  t.diagnostic(`turns.json: ${writes.count} writes, ${(writes.ms / writes.count).toFixed(2)} ms each, ${fs.statSync(file).size} bytes`);
 });

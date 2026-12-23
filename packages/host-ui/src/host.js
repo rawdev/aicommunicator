@@ -333,6 +333,11 @@ let shownInstance = null;
 // 정하므로, 작업이나 인스턴스를 옮기는 사이에 앞 화면이 늦게 부른 것이 새 화면의 것에 쓰이지 않는다
 let frameScreen = null; // { plugin, doc, instance }
 let instancesState = null; // { instances, editing, proposal, lastSwitch, latest }
+/** 그 화면을 사람에게 적는 이름과, 지금 열 수 있는 화면인가. 이름이 같은 화면이 있을 수 있어 id 를 붙인다. 목록에 없으면 id 만이다. */
+function screenPlace(id) {
+  const i = instancesState?.instances.find((x) => x.id === id);
+  return { name: i ? `${i.title}(${id})` : id, active: !instancesState || i?.active === true };
+}
 // 마지막으로 읽은 화면들의 플러그인. 바뀌면 작업 폴더를 꼭 써야 하는 화면이 더해졌는지 코어에 묻는다(askRequiredFolder)
 let instanceKinds = null; // { doc, kinds }
 let instancesSeq = 0;
@@ -2920,6 +2925,8 @@ async function showScreen() {
   const screen = await api(`/api/documents/${encodeURIComponent(doc)}/screen`);
   if (doc !== documentId || screen.ok === false) return;
   shownInstance = screen.instance;
+  // 질문의 수와 목록, 토론의 띠는 보이는 화면의 것이다(questions.md 7절)
+  renderQuestions();
   // 연결된 파일의 띠는 주 화면의 것이다. 새로 더한 화면일 수 있어 다시 읽는다
   refreshSyncBand();
   // 외부 연결 표시의 설명은 누르면 열 화면이 이미 주 화면인지에 따라 다르다
@@ -3037,6 +3044,8 @@ async function readInstances() {
   if (mine !== instancesSeq || doc !== documentId || out.ok === false) return;
   instancesState = out;
   renderInstances();
+  // 질문과 토론의 띠에 적는 화면 이름이 바뀌었을 수 있다
+  renderQuestions();
   // 띠의 [보기] 설명에 쓰는 화면 이름이 바뀌었을 수 있다
   if (aiShowing) renderAiShowBand();
   // 작업 폴더를 꼭 써야 하는 화면을 더했으면 폴더를 정하게 한다(work-folder.md 12절 32번). 화면들의 플러그인이 바뀔 때만 코어에 묻는다. 작업을 연
@@ -3983,6 +3992,7 @@ function refusalText(res) {
     question_input: () => t('글이 비었거나 너무 깁니다. 답은 4000자, 질문은 2000자까지 적을 수 있습니다'),
     question_no_assumption: () => t('가정이 없는 질문입니다. 답을 적어 주세요'),
     question_from_person: () => t('사람이 AI 에게 한 질문입니다. 덧붙일 것은 새 질문으로 남기세요'),
+    question_screen_unknown: () => t('그 화면이 없어졌습니다. 다시 보내면 지금 화면의 질문으로 남습니다'),
     question_route: () => t('플러그인 화면에서는 질문에 답할 수 없습니다. 위쪽 줄의 [질문] 에서 답하세요'),
     // 메모함의 외부 결과 메모(memo/memo.ts). 화면이 먼저 보는 것과 같은 글이다
     external_link_invalid: () => t('링크는 http 나 https 주소만 받습니다'),
@@ -9258,6 +9268,18 @@ async function refreshStart() {
   if (!chooser || chooser.id !== r.start.id) await openChooser(r.start);
 }
 
+/**
+ * AIC 가 바뀌었는데 이 탭은 앞의 화면이면 맨 위에 한 줄로 알린다. 이 탭을 읽은 때의 해시는 index.html 에 있고, now 는 지금 코어가 주는 화면의 해시다(없으면
+ * 더 옛 코어다). 적던 글을 잃을 수 있어 스스로 새로고침하지 않는다.
+ */
+function checkScreenFiles(now) {
+  const loaded = document.querySelector('meta[name="aic-screen"]')?.content;
+  const el = document.getElementById('screenNews');
+  if (!loaded || !el || el.hidden === (now === loaded)) return;
+  el.hidden = now === loaded;
+  el.replaceChildren(...(el.hidden ? [] : [h('span', null, t('AIC 가 새로 바뀌었습니다. 새로고침하면 새 화면이 나옵니다')), button(t('새로고침'), () => location.reload(), 'btn', { 'data-screen-news': 'reload' })]));
+}
+
 /** 작업에 매이지 않는 알림(시작할 작업, 저장소 목록)을 듣는다. 끊기면 다시 잇고, 이은 뒤에는 두 가지를 다시 읽는다. */
 async function listenGlobal() {
   globalStream?.abort();
@@ -9269,6 +9291,7 @@ async function listenGlobal() {
       const res = await fetch('/api/events', { headers: { authorization: `Bearer ${key}` }, signal: ctl.signal });
       if (!res.ok) throw new Error(String(res.status));
       delay = 500;
+      checkScreenFiles(res.headers.get('x-aic-screen'));
       refreshStart();
       refreshStorages();
       refreshGuide();
@@ -9333,6 +9356,7 @@ const turnBody = document.getElementById('turnBody');
 const TURN_CLOSED_NAME = 'aic-turn-closed'; // 이 브라우저에서 닫은 것. 작업마다 "<토론 id> <상태>" 하나다
 const TURN_QUIET_MS = 2 * 60 * 1000;
 const TURN_ROUNDS_MAX = 10;
+const TURN_ROUNDS_LONG = 100; // 사람만 고르는 긴 토론. 고르면 경고를 보인다
 const TURN_ROUNDS_DEFAULT = 5;
 const TURN_MEMBERS_MAX = 4;
 const TURN_NAME_MAX = 20;
@@ -9350,7 +9374,8 @@ let turnChats = turnChatsFor(null); // 토론에 넣을 수 있는, 지금 열�
 let turnSelectAt = 0; // 선택 칸을 펼친 때. 고르거나 벗어나면 0 이다
 
 function turnUiFor(id) {
-  return { id, rounds: null, open: new Set(), copied: null, error: '', busy: false };
+  // stopped 는 이 탭에서 [멈추기] 를 눌렀는가다
+  return { id, rounds: null, open: new Set(), copied: null, error: '', busy: false, stopped: false };
 }
 
 function turnChatsFor(doc) {
@@ -9507,8 +9532,10 @@ function renderTurnBand() {
   let lines = [];
   let attention = false;
   const buttons = [];
-  const asked = questionsWaiting().length;
-  if (v && homeEl.hidden && !(v.state === 'ended' && (v.reason === 'declined' || turnClosed(v)))) {
+  // 끝난 띠는 토론의 화면에만 보인다. 여기서 멈춘 사람에게는 닫을 때까지 어느 화면에서나 보여, 멈춘 것과 남은 할 일을 알린다. 도는 띠는 어느 화면에서나 멈출 수 있게 보이고, 다른 화면이면 토론의 화면을 적는다
+  const away = Boolean(v?.screen && shownInstance && v.screen !== shownInstance);
+  const asked = v ? questionsWaiting(v.screen ?? shownInstance).length : 0;
+  if (v && homeEl.hidden && !(v.state === 'ended' && ((away && !turnUi.stopped) || v.reason === 'declined' || turnClosed(v)))) {
     if (v.state === 'waiting' && v.limited) lines = [t('AI 가 토론을 요청했습니다. AIC 를 켠 컴퓨터의 화면에서 시작합니다.')];
     else if (v.state === 'waiting') {
       const all = turnPresent(v);
@@ -9526,13 +9553,16 @@ function renderTurnBand() {
         : v.openedBy === 'person' && v.round === 0
           ? t('진행하는 대화가 여는 글을 쓰는 중입니다.')
           : t('진행하는 대화가 다음 차례를 정하는 중입니다.');
-      lines = [v.state === 'running' ? now : turnEndText(v), ...(gone.length ? [t('30분 동안 조용해서 빠진 AI: {names}', { names: turnNames(gone) })] : []), ...alerts];
-      // 답하지 않은 질문이 있으면 도는 토론의 띠에서 바로 연다(questions.md 7절)
-      if (v.state === 'running' && asked) buttons.push(button(t('질문 {count}개', { count: asked }), openQuestions, 'btn', { 'data-turn': 'questions', 'data-home-field': 'turn-questions' }));
+      const place = away ? screenPlace(v.screen) : null;
+      lines = [...(place ? [place.active ? t('토론하는 화면: {screen}', { screen: place.name }) : t('토론하는 화면(지운 화면): {screen}', { screen: place.name })] : []), v.state === 'running' ? now : turnEndText(v), ...(gone.length ? [t('30분 동안 조용해서 빠진 AI: {names}', { names: turnNames(gone) })] : []), ...alerts];
+      // 이 작업에서 일하는 AI 의 기준이 바뀌지 않게, 화면을 옮기지 않고 보기로 연다
+      if (place?.active) buttons.push(button(t('그 화면 보기'), () => openView(v.screen), 'btn', { 'data-turn': 'screen', 'data-home-field': 'turn-screen' }));
+      // 토론의 화면에 답하지 않은 질문이 있으면 도는 토론의 띠에서 바로 연다(questions.md 7절)
+      if (v.state === 'running' && asked) buttons.push(button(t('질문 {count}개', { count: asked }), () => openQuestions(away), 'btn', { 'data-turn': 'questions', 'data-home-field': 'turn-questions' }));
       buttons.push(v.state === 'running' ? button(t('멈추기'), () => turnAction('stop'), 'btn', { 'data-turn': 'stop', 'data-home-field': 'turn-stop' }) : button(t('닫기'), () => { closeTurn(v); renderTurns(); }, 'btn', { 'data-turn': 'close', 'data-home-field': 'turn-close' }));
     }
   }
-  const key = lines.length ? JSON.stringify([v.id, v.state, mark, lines, attention, asked]) : null;
+  const key = lines.length ? JSON.stringify([v.id, v.state, mark, lines, attention, asked, buttons.length]) : null;
   if (key === turnBandKey) return;
   turnBandKey = key;
   turnBandEl.hidden = key === null;
@@ -9684,15 +9714,16 @@ function renderTurnDialog() {
       : '';
   // 복사한 이름의 대화가 들어왔으면 붙여 넣으라는 글을 내린다
   if (!missing.some((m) => m.name === turnUi.copied?.name)) turnUi.copied = null;
-  const pick = turnRoundsPick('rounds', turnUi.rounds ?? v.rounds, (n) => { turnUi.rounds = n; });
+  const [rounds, warn] = turnRoundsPick('rounds', turnUi.rounds ?? v.rounds, (n) => { turnUi.rounds = n; });
   keepFocus(turnBody, () => turnBody.replaceChildren(
     h('p', { class: 'turn-topic' }, h('span', { class: 'meta' }, t('주제(AI 가 쓴 글)')), h('span', { 'data-turn': 'topic' }, v.topic)),
     h('h3', null, t('1. 역할마다 맡길 대화를 고르세요.')),
     h('ul', { class: 'turn-rows' }, all.map((m) => turnRow(m, all.length > 1)), turnRow(v.control, false)),
     h('p', { id: 'turnCopied', class: 'turn-copied', role: 'status' }, turnUi.copied?.text),
     h('h3', null, t('2. 모두 준비되면 [시작] 을 누르세요.')),
-    h('label', { class: 'turn-rounds' }, t('AI 마다 답하는 횟수'), pick),
+    rounds,
     turnFoot(
+      warn,
       turnUi.error,
       why ? h('p', { id: 'turnWhy', class: 'turn-why', 'data-turn': 'why' }, why) : null,
       button(t('안 하기'), () => turnAction('decline'), 'btn', { disabled: turnUi.busy, 'data-turn': 'decline', 'data-home-field': 'turn-decline' }),
@@ -9702,12 +9733,13 @@ function renderTurnDialog() {
   ));
 }
 
-/** 창의 아래에 늘 보이는 칸. 목록이 길어도 주의할 것, 거절된 까닭, 시작할 수 없는 까닭이 버튼과 함께 보인다. */
-function turnFoot(error, why, ...buttons) {
+/** 창의 아래에 늘 보이는 칸. 목록이 길어도 주의할 것, 100회의 경고, 거절된 까닭, 시작할 수 없는 까닭이 버튼과 함께 보인다. */
+function turnFoot(warn, error, why, ...buttons) {
   return h(
     'div',
     { class: 'turn-foot' },
     h('p', { class: 'turn-note' }, t('시작하면 AI 들이 사람 없이 이어서 글을 씁니다. AIC 는 대화창이 파일을 고치거나 명령을 실행하는 것을 막지 못합니다.')),
+    warn,
     h('p', { class: 'warn-text', role: 'alert', 'data-turn': 'error' }, error),
     why,
     h('div', { class: 'actions' }, buttons),
@@ -9736,6 +9768,7 @@ async function turnAction(action, extra = {}) {
     // 누르기 전에 보낸 읽기의 답이 이 답을 덮지 않게 한다
     turnRun = null;
     turnsNow = turnsOf(out);
+    if (action === 'stop') ui.stopped = true;
     // 고른 대화가 칸에 바로 보이게 한다
     if (action === 'assign') readTurnChats(turnChats.list);
   }
@@ -9925,6 +9958,7 @@ function renderDiscussion() {
   // 주제 칸을 늘리기 전에는 창이 잠시 짧아져 보던 곳이 밀린다
   const box = turnBody.parentElement;
   const top = box.scrollTop;
+  const [rounds, warn] = turnRoundsPick('open-rounds', o.rounds, (n) => { o.rounds = n; });
   keepFocus(turnBody, () => turnBody.replaceChildren(
     h('label', { class: 'turn-topic' }, h('span', { class: 'meta' }, t('토론할 주제')), h('textarea', { rows: 1, maxlength: TURN_TOPIC_MAX, value: o.topic, disabled: o.busy, 'data-turn': 'open-topic', 'data-home-field': 'turn-open-topic', on: { ...typedOn((v) => { o.topic = v; }, false), keydown: (ev) => { if (ev.key === 'Enter' && !ev.isComposing) ev.preventDefault(); } } })),
     h('h3', null, t('1. 참가할 대화를 고르고, 그중 하나를 진행으로 정하세요.')),
@@ -9933,8 +9967,9 @@ function renderDiscussion() {
     ...turnNewChats(o),
     h('h3', null, t('2. 다 골랐으면 [시작] 을 누르세요.')),
     h('p', { class: 'meta' }, t('진행하는 대화가 여는 글을 쓰고 차례를 정합니다. 고른 대화에는 차례가 올 때 AIC 가 알립니다.')),
-    h('label', { class: 'turn-rounds' }, t('AI 마다 답하는 횟수'), turnRoundsPick('open-rounds', o.rounds, (n) => { o.rounds = n; })),
+    rounds,
     turnFoot(
+      warn,
       o.error,
       h('p', { id: 'turnWhy', class: 'turn-why', 'data-turn': 'open-why' }, why),
       button(t('닫기'), closeTurnDialog, 'btn', { disabled: o.busy, 'data-turn': 'open-close', 'data-home-field': 'turn-open-close' }),
@@ -10032,13 +10067,19 @@ async function turnAppAction(o, a, action) {
   renderTurns();
 }
 
-/** 답하는 횟수를 고르는 칸. 확인 창과 시작하는 창이 함께 쓴다. */
+/** 답하는 횟수를 고르는 칸과 100회의 경고. 확인 창과 시작하는 창이 함께 쓴다. 경고는 고르는 즉시 창 아래에 나오고, 고른 동안 [시작] 위에 그대로 있다. */
 function turnRoundsPick(field, now, choose) {
-  return h(
-    'select',
-    { 'data-turn': field, 'data-home-field': `turn-${field}`, on: { change: (ev) => choose(Number(ev.target.value)) } },
-    Array.from({ length: TURN_ROUNDS_MAX }, (_, i) => h('option', { value: String(i + 1), selected: i + 1 === now }, String(i + 1))),
-  );
+  const warning = (n) => (n === TURN_ROUNDS_LONG ? t('100회는 몇 시간이 걸릴 수 있고 AI 사용량을 많이 씁니다. 모두 합의하면 먼저 끝나고, [멈추기] 로 언제든 멈출 수 있습니다.') : '');
+  const warn = h('p', { class: 'warn-text', role: 'alert', 'data-turn': `${field}-warn` }, warning(now));
+  const option = (n) => h('option', { value: String(n), selected: n === now }, n === TURN_ROUNDS_LONG ? t('100 (오래 걸림)') : String(n));
+  return [
+    h('label', { class: 'turn-rounds' }, t('AI 마다 답하는 횟수'), h(
+      'select',
+      { 'data-turn': field, 'data-home-field': `turn-${field}`, on: { change: (ev) => { const n = Number(ev.target.value); choose(n); warn.textContent = warning(n); } } },
+      [...Array.from({ length: TURN_ROUNDS_MAX }, (_, i) => i + 1), TURN_ROUNDS_LONG].map(option),
+    )),
+    warn,
+  ];
 }
 
 for (const type of ['pointerdown', 'keydown']) turnBody.addEventListener(type, (ev) => { if (ev.target.tagName === 'SELECT') turnSelectAt = Date.now(); });
@@ -10448,7 +10489,7 @@ for (const ev of ['pointerup', 'pointercancel', 'keyup', 'blur']) {
 // ---- 받는 대화 끝 ----
 
 // ---- 질문 ----
-// 작업마다 하나인 질문함(questions.md 7절). AI 가 물은 것에 답하고 AI 에게 묻는다. 코어의 GET /questions 를 그대로 그리고, 플러그인 화면의 조작과 달리
+// 작업마다 하나인 질문함(questions.md 7절). 질문은 물은 화면의 것이라 보이는 화면의 것을 펼치고 나머지는 접는다. AI 가 물은 것에 답하고 AI 에게 묻는다. 코어의 GET /questions 를 그대로 그리고, 플러그인 화면의 조작과 달리
 // POST /questions 로 보낸다. 커서와 상관없어 플러그인 화면을 잠그지 않는다. 글은 AI 가 쓴 것이라 글자로만 넣는다. 쓰던 글(questionDrafts)은 AI 가 무엇을
 // 바꾸어도, 보내지 못해도 남는다.
 const questionsEl = document.getElementById('questions');
@@ -10473,16 +10514,18 @@ const questionDraftOf = new Map(); // 같은 키마다 그 글을 쓰던 질문.
 
 function questionUiFor() {
   // again 은 [다시 답하기] 를 누른 질문, kept 는 쓰는 사이 AI 가 답을 적은 질문, gone 은 쓰는 사이 지워진 질문,
-  // accepted 는 [가정대로] 를 누른 질문이다. 쓰던 글은 [다시 답하기] 에 남는다
-  return { again: new Set(), kept: new Set(), accepted: new Set(), gone: new Map(), busy: new Set(), errors: new Map(), opened: new Set() };
+  // accepted 는 [가정대로] 를 누른 질문이다. 쓰던 글은 [다시 답하기] 에 남는다. placed 는 질문이 보이는 화면의 목록에 있는가다
+  return { again: new Set(), kept: new Set(), accepted: new Set(), gone: new Map(), busy: new Set(), errors: new Map(), opened: new Set(), placed: new Map() };
 }
 const questionDraft = (id = '') => questionDrafts.get(`${documentId} ${id}`) ?? '';
 function setQuestionDraft(id, text) {
   if (text) questionDrafts.set(`${documentId} ${id}`, text);
   else questionDrafts.delete(`${documentId} ${id}`);
 }
-/** 사람이 답하지 않은 질문. */
-const questionsWaiting = () => (questionsNow?.questions ?? []).filter((q) => q.to === 'person' && q.answer === null);
+/** 그 화면에서 사람이 답하지 않은 질문. */
+const questionsWaiting = (screen) => (questionsNow?.questions ?? []).filter((q) => q.screen === screen && q.to === 'person' && q.answer === null);
+/** 다른 화면이나 화면을 적지 않은 질문 가운데 사람이 답하지 않은 것. */
+const questionsElsewhere = () => (questionsNow?.questions ?? []).filter((q) => q.screen !== shownInstance && q.to === 'person' && q.answer === null);
 const questionAnswer = (q) => q.answers.find((a) => a.id === q.answer) ?? null;
 
 /** 질문을 다시 읽는다. 읽는 동안의 부름은 끝난 뒤 한 번으로 모은다(refreshTurns 와 같다). */
@@ -10533,8 +10576,13 @@ function forgetQuestions() {
   renderQuestions();
 }
 
-/** 질문 탭을 연다. 이미 열려 있으면 그대로 둔다. */
-function openQuestions() {
+/** 질문 탭을 연다. 이미 열려 있으면 그대로 둔다. elsewhere 면 다른 화면의 질문을 펴서 보인다. */
+function openQuestions(elsewhere = false) {
+  if (elsewhere) {
+    questionUi.opened.add('elsewhere');
+    questionDrawn = null;
+    renderQuestions();
+  }
   if (sideClosed() || sideTab !== 'question') toggleSide('question');
 }
 
@@ -10579,9 +10627,14 @@ new ResizeObserver(([{ contentRect: { width } }]) => {
 
 /** 위쪽 줄의 버튼과 목록. 한글을 조합하는 동안과 버튼을 누르는 동안에는 목록을 그리지 않고, 끝나면 한 번 그린다. 그대로면 다시 그리지 않는다. */
 function renderQuestions() {
-  const count = questionsWaiting().length;
-  const label = count ? t('질문, 답하지 않은 것 {count}개', { count }) : t('질문');
+  const count = questionsWaiting(shownInstance).length;
+  const others = questionsElsewhere().length;
+  // 다른 화면에 온 답도 접힌 칸에 있어 여기서 알린다. 사람이 접으면 볼 것이 아니다
+  const news = (questionsNow?.questions ?? []).filter((q) => q.screen !== shownInstance && answerToSee(q)).length;
+  const label = [count ? t('질문, 답하지 않은 것 {count}개', { count }) : t('질문'), ...(others ? [t('이 작업의 다른 질문 {count}개에 아직 답하지 않았습니다', { count: others })] : []), ...(news ? [t('이 작업의 다른 질문에 온 답 {count}개를 확인하세요', { count: news })] : [])].join('. ');
   sideQuestionBtn.toggleAttribute('data-waiting', count > 0);
+  // 이 화면에는 답할 것이 없고 다른 화면에만 답하거나 볼 것이 있으면 점만 찍는다
+  sideQuestionBtn.toggleAttribute('data-elsewhere', count === 0 && others + news > 0);
   sideQuestionBtn.setAttribute('aria-label', label);
   sideQuestionBtn.title = label;
   questionCountEl.textContent = count ? String(count) : '';
@@ -10594,11 +10647,16 @@ function renderQuestions() {
   questionHold.wanted = false;
   const ui = questionUi;
   const all = questionsNow?.questions ?? [];
-  const drawn = JSON.stringify([documentId, questionsNow === null, all, foldedAnswers(), [...ui.again], [...ui.kept], [...ui.gone.keys()], [...ui.busy], [...ui.errors]]);
+  const drawn = JSON.stringify([documentId, questionsNow === null, all, foldedAnswers(), [...ui.again], [...ui.kept], [...ui.gone.keys()], [...ui.busy], [...ui.errors], shownInstance, [...new Set(all.map((q) => q.screen))].map((id) => questionPlaceText(id))]);
   if (drawn === questionDrawn) return;
   questionDrawn = drawn;
-  const shown = all.filter((q) => ui.kept.has(q.id) || answerToSee(q) || (q.answer === null && (q.to === 'person' || q.from.kind === 'human')));
-  const rest = all.filter((q) => !shown.includes(q));
+  // 답을 쓰고 있는 질문은 다른 화면으로 옮겨도 있던 곳에 둔다. 그 질문의 화면으로 왔으면 펼친 목록에 둔다. 글과 초점은 keepFocus 가 지킨다
+  for (const q of all) if (q.screen === shownInstance || !ui.placed.has(q.id) || !questionDraft(q.id)) ui.placed.set(q.id, q.screen === shownInstance);
+  const own = all.filter((q) => ui.placed.get(q.id));
+  const elsewhere = all.filter((q) => !own.includes(q));
+  const toSee = (q) => ui.kept.has(q.id) || answerToSee(q) || (q.answer === null && (q.to === 'person' || q.from.kind === 'human'));
+  const shown = own.filter(toSee);
+  const rest = own.filter((q) => !shown.includes(q));
   const done = rest.filter((q) => q.to === 'person' || q.from.kind === 'human');
   const among = rest.filter((q) => !done.includes(q));
   keepFocus(questionsEl, () => {
@@ -10608,20 +10666,29 @@ function renderQuestions() {
       ...(questionsNow && !shown.length && !ui.gone.size ? [h('p', { class: 'empty' }, t('답할 질문이 없습니다'))] : []),
       ...questionFold('done', t('답한 질문 {count}개', { count: done.length }), done),
       ...questionFold('among', t('AI 끼리 남긴 질문 {count}개', { count: among.length }), among),
+      // 볼 것이 위에 온다
+      ...questionFold('elsewhere', t('이 작업의 다른 질문 {count}개', { count: elsewhere.length }), [...elsewhere.filter((q) => !toSee(q)), ...elsewhere.filter(toSee)], elsewhere.some((q) => (q.to === 'person' && q.answer === null) || answerToSee(q))),
     );
     growQuestions();
   });
 }
 
-/** 접힌 칸. 펴 둔 것은 다시 그려도 펴져 있다. 최근 것이 위다. */
-function questionFold(name, label, list) {
+/** 접힌 칸. 펴 둔 것은 다시 그려도 펴져 있다. 최근 것이 위다. see 면 안에 답하거나 볼 것이 있다는 점을 찍는다. */
+function questionFold(name, label, list, see = false) {
   if (!list.length) return [];
   const { opened } = questionUi;
   const toggle = (ev) => {
     opened[ev.target.open ? 'add' : 'delete'](name);
     if (ev.target.open) growQuestions();
   };
-  return [h('details', { open: opened.has(name), on: { toggle } }, h('summary', { 'data-home-field': `question-fold-${name}` }, label), [...list].reverse().map((q) => questionCard(q)))];
+  return [h('details', { open: opened.has(name), on: { toggle } }, h('summary', { 'data-home-field': `question-fold-${name}`, 'data-see': see }, label), [...list].reverse().map((q) => questionCard(q)))];
+}
+
+/** 질문을 남긴 화면. 화면을 적기 전의 옛 질문이면 그렇다고 적는다. */
+function questionPlaceText(id) {
+  if (!id) return t('화면이 적혀 있지 않은 질문');
+  const place = screenPlace(id);
+  return place.active ? t('화면: {screen}', { screen: place.name }) : t('지운 화면: {screen}', { screen: place.name });
 }
 
 /** 쓴 이의 이름. 이 컴퓨터의 화면에서는 이 컴퓨터의 사람을 "나" 로 적는다. */
@@ -10644,6 +10711,7 @@ function questionCard(q, gone = false) {
     { class: 'question', 'data-question': q.id, 'data-waiting': waiting && q.to === 'person' },
     h('span', { class: 'memo-id' }, q.id),
     h('div', { class: 'who' }, questionWriter(q)),
+    q.screen === shownInstance ? null : h('div', { class: 'who', 'data-question-place': q.id }, questionPlaceText(q.screen)),
     h('p', { class: 'ask-text' }, q.text),
     q.assumed ? h('p', { class: 'assumed' }, t('답이 없으면: {text}', { text: q.assumed })) : null,
     gone ? h('p', { class: 'warn-text' }, t('이 질문은 지워졌습니다. 쓰던 글은 남겨 두었습니다.')) : q.answers.map((a) => answerView(q, a)),
@@ -10810,6 +10878,7 @@ async function postQuestion(doc, step) {
 async function askAi() {
   const text = askText.value;
   const doc = documentId;
+  const screen = shownInstance;
   const ui = questionUi;
   if (text.trim() === '' || ui.busy.has('')) return;
   const say = (error) => {
@@ -10823,7 +10892,7 @@ async function askAi() {
   // 버튼이 없어지기 전에 묻는 칸으로 돌아간다. 답이 온 뒤에 옮기면 그사이 사람이 쓰던 칸에서 초점을 빼앗는다
   askText.focus();
   askSend.disabled = true;
-  const out = await postQuestion(doc, { op: 'core.question.add', input: { text } });
+  const out = await postQuestion(doc, { op: 'core.question.add', input: { text, ...(screen ? { screen } : {}) } });
   ui.busy.delete('');
   askSend.disabled = false;
   if (out.ok !== false && questionDrafts.get(`${doc} `) === text) questionDrafts.delete(`${doc} `);

@@ -127,6 +127,8 @@ export interface RequestContext {
    * 다시 만든 작업과 구별하는 값이다.
    */
   onQuestions?: (effects: QuestionEffect[], documentCreatedAt: string) => void;
+  /** AI 가 남기는 질문의 화면(questions.md 2절 8번). discussion 은 이 대화가 든 토론의 화면, last 는 이 대화가 마지막에 일한 화면이다. MCP 가 준다. */
+  questionScreen?: { discussion?: RecordId | null; last?: RecordId | null };
   /** 이 요청의 쓰기로 사람이 빈 커서를 쥐었을 때 부른다. 전부터 쥐고 있었으면 부르지 않는다. */
   onCursorTaken?: () => void;
   /** 이 AI 의 쓰기로 사람이 쥔 커서가 넘어왔을 때 부른다. name 은 쥐고 있던 사람이다. 그 쓰기가 뒤에 거절돼도 커서는 넘어와 있다. */

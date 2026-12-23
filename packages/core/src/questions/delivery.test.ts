@@ -235,6 +235,27 @@ test('토론: 도는 동안 깨우지 않고 물은 참가자와 진행 대화�
   assert.equal(s.due.length, 2, '가져간 뒤에는 다시 알리지 않는다');
 });
 
+test('토론: 진행 대화가 먼저 읽어도 물은 참가자가 자기 답을 한 번 받는다. 토론이 끝난 뒤에 읽어도 같고, 다른 대화에는 새 것으로 보이지 않는다', () => {
+  const s = stage();
+  s.world.talk = { control: A, members: [B] };
+  for (const id of ['ask1', 'ask2']) s.ask(B, id);
+  s.answer('ask1', 'ans1');
+  // 진행 대화가 대화창의 답을 적은 것도 물은 참가자에게 간다
+  s.answer('ask2', 'ans2', { how: 'chat', by: 'ai' }, A);
+  assert.deepEqual(s.read(A), ['ask1']);
+  assert.deepEqual(s.read(A), []);
+  assert.deepEqual([...s.q.othersFor(DOC, A), ...s.q.othersFor(DOC, X)], [], '진행 대화가 받은 답을 다른 대화가 반영한다고 적지 않는다');
+  s.world.open.delete(A);
+  s.world.awake.delete(A);
+  s.time.advance(QUESTION_RETURN_MS);
+  assert.deepEqual(s.ids(X, true), [], '진행 대화가 받았으므로 임자 없는 답이 아니다');
+  s.world.talk = null;
+  s.q.turnsChanged();
+  assert.deepEqual(s.due, []);
+  assert.deepEqual(s.read(B), ['ask1', 'ask2']);
+  assert.deepEqual(s.read(B), []);
+});
+
 test('쓰는 답이 바뀌지 않는 답은 전할 것을 바꾸지 않는다: 사람이 화면에서 한 답이 그대로 깨우고, 받은 뒤에는 새 것으로 보이지 않는다', () => {
   const s = stage();
   s.ask(A, 'ask1');

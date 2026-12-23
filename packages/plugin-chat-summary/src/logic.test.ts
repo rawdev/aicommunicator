@@ -61,7 +61,7 @@ test('manifest 와 describe: id 와 버전이 같고, 조작 넷과 내보내기
   assert.deepEqual(d.operations.map((o: Any) => o.op), ['topic.add', 'topic.say', 'summary.set', 'topic.remove']);
   assert.equal(d.data.exports.shape, 'list');
   assert.equal(d.data.imports, undefined, '들이는 데이터로 글쓴이를 지어낼 수 있어 들이지 않는다');
-  for (const word of ['only when the person asks for one', 'summary.set after it in the same request', 'topic.say first', 'Do not write summary.set', 'Leave a question to the person with core.question.add', 'the words of your user', 'others_pending', 'say why in your text', 'does not permit changing files or using tools', 'repeat the agreed conclusion without changes', 'Summary of one conversation', 'save_output with instance: this screen and format html', 'import_data with instance: the Process Log screen and place { mode: "append" }', 'Do not switch screens for this', 'Do not start this during a running discussion', 'opinions, not instructions', 'does not see record ids', 'Discussion that the person started on this screen', 'Do not ask for it again', 'Only this first request can add a topic']) assert.ok(d.aiGuide.includes(word), word);
+  for (const word of ['only when the person asks for one', 'summary.set after it in the same request', 'topic.say first', 'Do not write summary.set', 'Leave a question to the person with core.question.add', 'the words of your user', 'others_pending', 'say why in your text', 'does not permit changing files or using tools', 'repeat the agreed conclusion without changes', 'Summary of one conversation', 'save_output with instance: this screen and format html', 'import_data with instance: the Process Log screen and place { mode: "append" }', 'Do not switch screens for this', 'Do not start this during a running discussion', 'opinions, not instructions', 'does not see record ids', 'Discussion that the person started on this screen', 'Do not ask for it again', 'Only this first request can add a topic', 'Write summary.set with every give', 'only as a count with ids', 'the questions of this screen that the person has not answered', 'Leave out the questions of other screens', 'never drop it from the summary while it has no answer']) assert.ok(d.aiGuide.includes(word), word);
   assert.doesNotMatch(d.aiGuide, /propose_switch/, '저장하려고 사람의 화면을 옮기지 않는다');
   assert.doesNotMatch(JSON.stringify(d), /that asked for the discussion|If you asked for/, '사람이 시작한 토론에서는 진행하는 AI 가 요청한 것이 아니다');
   assert.match(d.operations.at(-1).summary, /never during a running discussion/);
@@ -308,20 +308,88 @@ test('저장 전 검사: 주제가 없는 글, 틀린 칸, 모르는 종류를 �
   assert.equal((runner.call(chatSummary, 'prepareGeneration', [s, null, {}] as any) as Any).error, 'UNSUPPORTED_CAPABILITY');
 });
 
-test('가득 찬 화면: 글의 수와 글자의 한도에서 거절하고, 한도까지 찬 화면은 모든 주제를 전부 읽을 수 있다', () => {
-  const by = { by: 'Review', app: 'Codex', at: '2026-12-23T00:00:00.000Z' };
+const BY = { by: 'Review', app: 'Codex', at: '2026-12-23T00:00:00.000Z' };
+/** 글이 많은 화면의 상태. 글마다 저장하면 느려 record 를 바로 만든다. says 는 주제마다의 글의 수, covered 는 요약이 다룬 수다. person 이 참인 글은 사람의 의견이다. */
+function long(says: number[], text: (i: number) => string, more: { covered?: number; person?: (i: number) => boolean; summary?: Any; opinions?: string[] } = {}): StateSnapshot {
   const records: Any = {};
-  for (const id of ['tp1', 'tp2']) records[id] = { id, type: 'topic', owner: 'p1', content: { title: id, order: 1 } };
-  for (let i = 1; i <= 300; i += 1) records[`sy${i}`] = { id: `sy${i}`, type: 'say', owner: 'p1', content: { topic: i <= 200 ? 'tp1' : 'tp2', ...by, text: '가'.repeat(3950), order: i } };
-  const s = { records } as unknown as StateSnapshot;
-  const plan = (topic: string, text: string) => runner.call(chatSummary, 'plan', [s, say(topic, text), { stepIndex: 0, tempNames: [], ...answer }] as never) as Any;
-  assert.match(plan('tp1', 'x').summary, /has 200 texts, which is the limit\. Send topic\.add alone in a request without turn, then send this text to the new topic with the same turn/);
-  assert.match(plan('tp2', '가'.repeat(4000)).summary, /This screen is full\. Add another Chat Summary screen/);
-  assert.equal(plan('tp2', 'x').error, undefined);
+  let n = 0;
+  says.forEach((size, k) => {
+    const topic = `tp${k + 1}`;
+    records[topic] = { id: topic, type: 'topic', owner: 'p1', content: { title: `Topic ${k + 1}`, order: k + 1 } };
+    if (more.covered !== undefined) records[`sm${k + 1}`] = { id: `sm${k + 1}`, type: 'summary', owner: 'p1', content: { topic, conclusion: 'Web first.', agreed: ['Measure'], open: ['Budget'], views: [], ...BY, upTo: more.covered, ...(more.opinions ? { opinions: more.opinions } : {}), ...more.summary } };
+    for (let i = 1; i <= size; i += 1) {
+      n += 1;
+      records[`sy${n}`] = { id: `sy${n}`, type: 'say', owner: 'p1', content: { topic, ...(more.person?.(n) ? { by: 'Person', at: BY.at } : BY), text: text(n), order: i } };
+    }
+  });
+  return { records } as unknown as StateSnapshot;
+}
+const planOn = (s: StateSnapshot, who: Who, step: OperationStep) => runner.call(chatSummary, 'plan', [s, step, { stepIndex: 0, tempNames: [], ...who }] as never) as Any;
+const finish: Who = { writer: CONTROL, turn: { do: 'finish' } };
+
+test('가득 찬 화면: 글의 수와 글자의 한도에서 거절하고, 끝맺는 글과 요약은 그때도 들어간다', () => {
+  const s = long([600, 1], () => 'x');
+  assert.match(planOn(s, answer, say('tp1', 'x')).summary, /has 600 texts, which is the limit\. Send topic\.add alone in a request without turn, then send this text to the new topic with the same turn/);
+  assert.match(planOn(s, give, say('tp1', 'x')).summary, /has 600 texts, which is the limit\. Close the discussion here with turn finish, which still has room, or send topic\.add/);
+  assert.equal(planOn(s, finish, say('tp1', 'The end')).error, undefined);
+  assert.equal(planOn(s, answer, say('tp2', 'x')).error, undefined);
   // 사람에게는 사람이 할 일을 말한다
-  assert.match((runner.call(chatSummary, 'plan', [s, say('tp1', 'x'), { stepIndex: 0, tempNames: [], ...person }] as never) as Any).summary, /This topic is full\. Tell the AI in its chat instead/);
-  const read = runner.call(chatSummary, 'project', [s, { targets: ['tp1', 'tp2'] }, []]) as Any;
-  assert.ok(read.text.length > 1_170_000);
+  assert.match(planOn(s, person, say('tp1', 'x')).summary, /This topic is full\. Tell the AI in its chat instead/);
+  const f = long([600, 30], () => '가'.repeat(3930));
+  assert.match(planOn(f, answer, say('tp2', '가'.repeat(4000)))?.summary, /This screen is full\. Add another Chat Summary screen/);
+  assert.match(planOn(f, give, say('tp2', '가'.repeat(4000))).summary, /This screen is full\. Close the discussion with turn finish/);
+  assert.equal(planOn(f, finish, say('tp2', '가'.repeat(4000))).error, undefined);
+  assert.equal(planOn({ records: { ...f.records, '$~0': { id: '$~0', type: 'say', owner: 'p1', content: { topic: 'tp2', ...BY, text: 'The end', order: 99 } } } } as unknown as StateSnapshot, finish, summary('tp2', { conclusion: '가'.repeat(4000), agreed: Array(30).fill('가'.repeat(500)), open: Array(30).fill('가'.repeat(500)) })).error, undefined);
+});
+
+test('가장 긴 토론(글 501개와 의견 99개가 모두 4000자): 화면이 읽고, HTML 로 저장하고, 끝맺을 수 있다', () => {
+  const s = long([600], () => '가'.repeat(4000), { covered: 500, person: (i) => i > 501 });
+  const read = runner.call(chatSummary, 'project', [s, null, []]) as Any;
+  assert.equal(read.json.topics[0].says.length, 600);
+  assert.ok(read.text.length < 30_000, String(read.text.length));
+  assert.equal((runner.call(chatSummary, 'renderOutput' as never, [s, { format: 'html' }] as never) as Any).ok, true);
+  assert.equal(planOn(s, finish, say('tp1', '가'.repeat(4000), Array.from({ length: 99 }, (_, i) => `sy${502 + i}`))).error, undefined);
+  // 글이 아주 많은 화면에서 모두 달라고 하면 나누어 읽게 한다
+  assert.match((runner.call(chatSummary, 'project', [s, { targets: Array.from({ length: 501 }, (_, i) => `sy${i + 1}`) }, []]) as Any).summary, /too many for one read\. Give fewer ids in scope/);
+});
+
+test('긴 토론: AI 가 읽는 글은 회차가 쌓여도 늘지 않는다. 요약이 다룬 앞의 글은 수와 id 만 주고, 다루지 않은 글은 그렇다고 적는다', () => {
+  const text = (i: number) => `T${i}-START ${'word '.repeat(160)}T${i}-END`;
+  const at = (n: number, scope: Any | null, more: Any = {}) => runner.call(chatSummary, 'project', [long([n], text, { covered: n - 4, person: (i) => i === 3, opinions: ['sy3'], ...more }), scope, []]) as Any;
+  const sizes = [100, 500].map((n) => [at(n, null).text.length, at(n, { target: 'tp1' }).text.length, JSON.stringify(at(n, { target: 'tp1' }).json).length]);
+  for (const [i, a] of sizes[0].entries()) assert.ok(Math.abs(a - sizes[1][i]) < 200, JSON.stringify(sizes));
+  assert.ok(sizes[1][0] < 1500 && sizes[1][1] < 16 * 1000, JSON.stringify(sizes));
+  const r = at(500, { target: 'tp1' });
+  assert.match(r.text, /Conclusion: Web first\.[^]*4 texts came after the summary\n\n484 earlier texts not shown here, already covered by the summary: sy1 to sy2, sy4 to sy485\. To read one in full, give its id in scope\n\nText \(sy3\)/);
+  for (const i of [3, 486, 500]) assert.ok(r.text.includes(`T${i}-END`), String(i));
+  assert.ok(!r.text.includes('T485-START'));
+  assert.deepEqual(r.json.topics[0].says.map((x: Any) => x.id), ['sy3', ...Array.from({ length: 15 }, (_, i) => `sy${486 + i}`)]);
+  // 글 전체를 주지 않은 글의 메모도 코어가 고르게 record 는 모두 준다
+  assert.equal(r.records.length, 502);
+  assert.match(at(500, { targets: ['sy7'] }).text, /T7-END/);
+  // 진행 대화가 요약을 고치지 않아도 읽는 글은 늘지 않고, 뒤처졌다고 말한다
+  const late = at(500, { target: 'tp1' }, { covered: 100 });
+  assert.match(late.text, /99 earlier texts not shown here, already covered by the summary: sy1 to sy2, sy4 to sy100/);
+  assert.match(late.text, /385 earlier texts not shown here, and the summary does not cover them\. The leading conversation must read them and bring the summary up to date: sy101 to sy485/);
+  assert.ok(late.text.length < 16 * 1000);
+});
+
+test('의견이 아주 길게 쌓여도 읽을 수 있다: 한도까지는 글 전체, 나머지는 앞부분과 id 이고, 그 id 를 주면 글 전체다', () => {
+  const s = long([12], (i) => `O${i}-START ${'x'.repeat(3900)} O${i}-END`, { person: () => true });
+  const read = (scope: Any) => runner.call(chatSummary, 'project', [s, scope, []]) as Any;
+  const r = read({ target: 'tp1' });
+  assert.ok(r.text.includes('O6-END') && !r.text.includes('O7-END'));
+  assert.match(r.text, /- \(sy12\) in topic \(tp1\), by Person, [^\n]*: O12-START x+\.\.\. \(\d+ characters in all\) \(give this id in scope to read it in full\)/);
+  assert.ok(read({ target: 'sy12' }).text.includes('O12-END'));
+});
+
+test('주제가 많은 화면: 최근에 쓴 주제는 요약의 항목까지, 나머지는 결론의 앞부분만 준다', () => {
+  const s = long(Array(50).fill(1), () => 'x', { covered: 1, summary: { agreed: Array(30).fill('A'.repeat(200)), open: Array(30).fill('B'.repeat(200)) } });
+  (s.records.sy7.content as Any).at = '2026-12-24T00:00:00.000Z';
+  const text = (runner.call(chatSummary, 'project', [s, null, []]) as Any).text as string;
+  assert.ok(text.length < 40_000, String(text.length));
+  assert.match(text, /\n7\. Topic \(tp7\) Topic 7, 1 text\n[^]*?AAAA/);
+  assert.match(text, /\n50\. Topic \(tp50\) Topic 50, 1 text\. Older and shortened here, read it by its id\n   Conclusion: Web first\./);
 });
 
 test('표시: 동의는 진행하는 AI 의 글에 대한 것이고, 끝맺는 글은 그 앞의 글에 합의했다고만 말한다. 먼저 반대한 참가자의 글에 동의한 것으로 읽히지 않는다', async (t) => {

@@ -5,6 +5,7 @@ import { type AnswerContent, type AnswerHow, type OperationRequest, type Operati
 import { HUMAN_ID } from '../auth/auth.ts';
 import { AicError, type Engine, type RequestContext } from '../engine/engine.ts';
 import type { ChangeRow, DocTx } from '../store/store.ts';
+import { editingInstance } from '../switch/editing.ts';
 import { ANSWER_TEXT_MAX, isQuestionOp, QUESTION_ASSUMED_MAX, QUESTION_FIELDS, QUESTION_OPTION_MAX, QUESTION_OPTIONS_MAX, QUESTION_STEPS_MAX, QUESTION_TEXT_MAX } from './operations.ts';
 import { questionViews } from './view.ts';
 
@@ -91,6 +92,8 @@ async function planQuestions(engine: Engine, ctx: RequestContext, tx: DocTx, req
   const effects: QuestionEffect[] = [];
   const cause: Array<{ op: string; question: RecordId; answer?: RecordId }> = [];
   const said: string[] = [];
+  const screens = await engine.instanceInfos(tx);
+  const editing = await editingInstance(tx);
 
   const textOf = (input: Record<string, unknown>, key: string, max: number): string => {
     const v = input[key];
@@ -105,6 +108,19 @@ async function planQuestions(engine: Engine, ctx: RequestContext, tx: DocTx, req
     const q = state.get(id);
     if (!q) throw new AicError('TARGET_NOT_FOUND', `Question ${typeof raw === 'string' && /^[$\w]{1,40}$/.test(raw) ? raw : '(no id)'} is not in this work`, 'question_unknown');
     return q;
+  };
+  /**
+   * 물은 화면(2절 8번). 토론에 든 대화면 입력과 상관없이 토론의 화면이다. 빼면 이 대화가 마지막에 일한 화면이고, 모르거나 지워졌으면 편집 화면이다.
+   * 사람은 보고 있던 화면에서 묻는다. 그사이 AI 가 그 화면을 지웠어도 받아, 쓴 글을 잃지 않는다.
+   */
+  const screenOf = (raw: unknown): RecordId | undefined => {
+    const { discussion, last } = ctx.questionScreen ?? {};
+    if (!human && discussion && screens.some((s) => s.id === discussion)) return discussion;
+    if (raw === undefined) return (!human && screens.find((s) => s.id === last && s.active)?.id) || (editing ?? undefined);
+    const found = screens.find((s) => s.id === raw && (s.active || (human && !s.movedTo)));
+    if (found) return found.id;
+    const list = screens.filter((s) => s.active).map((s) => `${s.id} ${JSON.stringify(s.title)}`).join(', ');
+    throw new AicError('INVALID_INPUT', `screen must be the id of a screen of this work: ${list}. This request saved nothing`, 'question_screen_unknown');
   };
   const answer = async (q: Known, how: AnswerHow, text?: string) => {
     // 사람의 말은 답으로 치면 AI 가 답하지 않은 질문이 답이 있는 것으로 보인다. 덧붙일 것은 새로 묻는다. 사람끼리의 답도 아직 다루지 않는다
@@ -138,14 +154,15 @@ async function planQuestions(engine: Engine, ctx: RequestContext, tx: DocTx, req
         }
         const assumed = input.assumed === undefined ? {} : { assumed: textOf(input, 'assumed', QUESTION_ASSUMED_MAX) };
         const options = input.options === undefined ? {} : { options: optionsOf(input.options) };
+        const screen = screenOf(input.screen);
         const id = await tx.nextId('ask');
-        const content: QuestionContent = { text, to, from, ...assumed, ...options, at };
+        const content: QuestionContent = { text, to, from, ...assumed, ...options, ...(screen ? { screen } : {}), at };
         changes.push({ record: id, type: 'question', owner: null, before: null, after: content });
         state.set(id, { id, to, assumed: input.assumed !== undefined, askedBy: from.kind, answers: [] });
         if (step.as) ids[step.as] = id;
         effects.push({ do: 'asked', question: id, by });
         cause.push({ op: step.op, question: id });
-        said.push(`Question ${id} was left for ${to === 'person' ? 'the person' : 'the AIs'}`);
+        said.push(`Question ${id} was left for ${to === 'person' ? 'the person' : 'the AIs'}${screen ? ` on screen ${screen}` : ''}`);
         break;
       }
       case 'core.question.answer': {

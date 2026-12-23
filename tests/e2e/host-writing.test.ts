@@ -47,7 +47,7 @@ function host(language: 'ko' | 'en' = 'ko') {
   const code = ['async function readInstances() {', 'function renderBand() {', 'function aiHoldsCursor() {', 'function cursorLabel(cursor) {', 'function aiWorkingText(cursor) {', 'function cursorPersonName(cursor) {', 'function iHoldCursor() {', 'function othersHoldCursor() {', 'const CURSOR_ACTION_TEXT = () => ({', 'async function sendCursorAction(action, request) {', 'function personBandParts(cursor) {'].map((head) => (head.startsWith('const') ? HOST.slice(HOST.indexOf(head), HOST.indexOf('\n});\n', HOST.indexOf(head)) + 5) : fn(head)));
   const a = HOST.indexOf('function noteFrameUse() {');
   code.push(HOST.slice(a, HOST.indexOf('\n}\n', HOST.indexOf('function keepsWriting() {', a)) + 3));
-  code.push('const renderInstances = () => renderBand(); const refreshInstances = () => readInstances();');
+  code.push('const renderInstances = () => renderBand(); const renderQuestions = () => {}; const refreshInstances = () => readInstances();');
   vm.runInContext(code.join('\n'), env);
   const run = (js: string) => vm.runInContext(js, env);
   return {

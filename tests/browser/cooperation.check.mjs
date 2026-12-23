@@ -360,7 +360,10 @@ try {
     await sleep(500);
     await shot('06-답한-뒤');
     await woke(doc, mark, [], 13000);
-    assert.ok(!said(await chats[3]('read_changes', { document: doc })).includes('다음 달부터'), '묻지 않은 참가자에게는 싣지 않는다');
+    // 차례를 쥔 참가자의 read_changes 는 토론의 화면 전체를 싣고, 그 안의 질문 칸에는 새 답도 있다(turn-taking.md 5절). 그 참가자에게 온 답으로 전하지는 않는다
+    const other = said(await chats[3]('read_changes', { document: doc }));
+    assert.ok(!other.includes('New in the question box'), `묻지 않은 참가자에게는 전하지 않는다: ${other.slice(0, 800)}`);
+    assert.ok(other.includes('The conversation that asked, or the one that leads its discussion, applies the answer'), '물은 대화가 반영한다고 적는다');
     const got = said(await chats[2]('read_changes', { document: doc }));
     assert.ok(got.includes('없다. 다음 달부터 한 명이 할 수 있다') && got.includes('New in the question box'), got.slice(0, 800));
   });
@@ -404,7 +407,9 @@ try {
     const took = (wakes[mark].at - at) / 1000;
     console.log(`      답한 뒤 ${took.toFixed(1)}초에 깨어났다`);
     assert.ok(took > 8 && took < 25, `${took}초`);
-    assert.ok(!wakes[mark].line.includes('한 쪽짜리') && !wakes[mark].line.includes('회의 자료'), '깨우는 글에 질문과 답의 글이 없다');
+    // 이 컴퓨터의 사람이 쓴 말은 id 와 함께 싣고, AI 가 쓴 질문의 글은 싣지 않는다(questions.md 4절)
+    assert.ok(wakes[mark].line.includes('ask2') && wakes[mark].line.includes('한 쪽짜리로 만들어 주세요'), wakes[mark].line);
+    assert.ok(!wakes[mark].line.includes('회의 자료') && !wakes[mark].line.includes('만들지 않는다'), '깨우는 글에 AI 가 쓴 질문과 가정이 없다');
     // 다시 켠 watch 가 아직 읽지 않은 같은 답으로 또 끝나지 않는다
     await woke(doc, mark, ['진행 질문'], 13000);
     assert.ok(said(await chats[1]('read_changes', { document: doc })).includes('한 쪽짜리로 만들어 주세요'));

@@ -70,7 +70,7 @@ class FakeNode {
 const AT = '2026-12-23T10:00:00Z';
 const codex = { kind: 'ai' as const, name: 'Codex', app: 'Codex' };
 const me = { kind: 'human' as const, name: '하늘' };
-const ask = (n: number, o: Partial<QuestionView> = {}): QuestionView => ({ id: `ask${n}`, text: `질문 글 ${n}`, to: 'person', from: codex, assumed: `가정 ${n}`, at: AT, by: 'ai', revision: 'h2', answers: [], answer: null, ...o });
+const ask = (n: number, o: Partial<QuestionView> = {}): QuestionView => ({ id: `ask${n}`, text: `질문 글 ${n}`, to: 'person', from: codex, assumed: `가정 ${n}`, screen: 'p1', at: AT, by: 'ai', revision: 'h2', answers: [], answer: null, ...o });
 const ans = (n: number, how: AnswerView['how'], o: Partial<AnswerView> = {}): AnswerView => ({ id: `ans${n}`, question: 'ask1', ...(how === 'assumed' ? {} : { text: `답 글 ${n}` }), from: how === 'screen' || how === 'assumed' ? me : codex, how, at: AT, by: how === 'screen' || how === 'assumed' ? 'person' : 'ai', revision: 'h3', ...o });
 const answered = (n: number, a: AnswerView, o: Partial<QuestionView> = {}) => ask(n, { answers: [{ ...a, question: `ask${n}` }], answer: a.id, ...o });
 
@@ -93,6 +93,8 @@ function host(language: 'ko' | 'en' = 'ko', opts: { local?: boolean } = {}) {
     ...lang,
     lang: language,
     documentId: 'doc-1',
+    shownInstance: 'p1',
+    instancesState: { instances: [{ id: 'p1', title: '대화 요약', active: true }, { id: 'p2', title: '대화 요약', active: true }, { id: 'p3', title: '옛 계획', active: false }] },
     sideQuestionBtn: top,
     renderTurnBand: () => void (s.band += 1),
     turnName: (p: { name: string; app?: string }) => (p.app && p.app !== p.name ? `${p.name}(${p.app})` : p.name),
@@ -128,7 +130,7 @@ function host(language: 'ko' | 'en' = 'ko', opts: { local?: boolean } = {}) {
       return { ok: true, base: s.base, questions: structuredClone(s.questions) };
     },
   });
-  vm.runInContext(`${slice('function refusalText(res) {', '\n/** 저장소의 알림(StorageView')}\n${slice('// ---- 질문 ----', '// ---- 질문 끝 ----')}`, env);
+  vm.runInContext(`${slice('function screenPlace(', '// 마지막으로 읽은 화면들의 플러그인')}\n${slice('function refusalText(res) {', '\n/** 저장소의 알림(StorageView')}\n${slice('// ---- 질문 ----', '// ---- 질문 끝 ----')}`, env);
   const run = (code: string) => vm.runInContext(code, env);
   const show = async (questions: QuestionView[]) => {
     s.questions = questions;
@@ -360,7 +362,7 @@ test('[AI 에게 묻기] 는 글을 쓰면 버튼이 나오고, 보낸 글만 �
   a.s.replies = [{ ok: true, delivery: 'will_wake', reader: 'Claude Code' }];
   text.fire('keydown', { key: 'Enter', ctrlKey: true, preventDefault: () => undefined });
   await a.settle();
-  assert.deepEqual(a.posts[1].steps, [{ op: 'core.question.add', input: { text: '언제 끝나?' } }]);
+  assert.deepEqual(a.posts[1].steps, [{ op: 'core.question.add', input: { text: '언제 끝나?', screen: 'p1' } }]);
   assert.deepEqual([text.value, send.hidden, error.hidden], ['', true, true]);
   assert.deepEqual(a.statuses, ['질문을 보냈습니다. Claude Code 가 곧 읽습니다']);
 });
@@ -440,4 +442,64 @@ test('[AI 에게 묻기] 의 답이 늦게 와도 그사이 옮긴 초점을 빼
   await a.settle();
   assert.equal(FakeNode.focused, a.at('text'));
   assert.equal(text.value, '');
+});
+
+test('보이는 화면의 질문만 펼치고 센다. 다른 화면과 화면이 없는 옛 질문은 화면 이름과 함께 접힌 칸에 있고 거기서 답한다. 이름이 같은 화면은 id 로 가린다', async () => {
+  const a = host();
+  const all = [ask(1), ask(2, { screen: 'p2' }), ask(3, { screen: 'p3' }), ask(4, { screen: undefined }), answered(5, ans(1, 'screen'), { screen: 'p2' })];
+  await a.show(all);
+  assert.deepEqual(a.open(), ['ask1']);
+  assert.deepEqual(a.folds(), ['이 작업의 다른 질문 4개']);
+  assert.deepEqual([a.elements.get('questionCount')!.text, a.top.props['data-elsewhere'], a.top.title], ['1', false, '질문, 답하지 않은 것 1개. 이 작업의 다른 질문 3개에 아직 답하지 않았습니다']);
+  const fold = a.list.querySelectorAll('details')[0];
+  assert.equal(fold.props.open, false);
+  assert.deepEqual(fold.all((n) => n.props['data-question'] !== undefined).map((n) => n.props['data-question']), ['ask4', 'ask3', 'ask2', 'ask5'], '답할 것이 위다');
+  assert.deepEqual(['ask1', 'ask2', 'ask3', 'ask4'].map((id) => a.at('place', id)?.text), [undefined, '화면: 대화 요약(p2)', '지운 화면: 옛 계획(p3)', '화면이 적혀 있지 않은 질문']);
+  a.write('다른 화면의 답', 'ask2');
+  await a.press(a.at('send', 'ask2'));
+  assert.deepEqual(a.posts[0].steps, [{ op: 'core.question.answer', input: { question: 'ask2', text: '다른 화면의 답' } }]);
+  // 새 화면으로 옮기면 앞 화면의 질문은 펼치지 않고, 점과 설명이 남은 것을 알린다
+  a.run("shownInstance = 'p9'; renderQuestions()");
+  assert.deepEqual([a.open(), a.elements.get('questionCount')!.hidden, a.top.props['data-waiting'], a.top.props['data-elsewhere'], a.top.title], [[], true, false, true, '질문. 이 작업의 다른 질문 4개에 아직 답하지 않았습니다']);
+  assert.match(a.list.text, /^답할 질문이 없습니다/);
+  a.run("shownInstance = 'p2'; renderQuestions()");
+  assert.deepEqual(a.open(), ['ask2']);
+});
+
+test('답을 쓰고 있는 질문은 다른 화면으로 옮겨도 있던 곳에 남고, 제 화면으로 오면 펼친 목록에 있다', async () => {
+  const a = host();
+  await a.show([ask(1), ask(2, { screen: 'p2' }), ask(3, { screen: 'p2' }), answered(4, ans(1, 'screen'))]);
+  a.write('쓰던 답');
+  a.write('접힌 칸에서 쓰던 답', 'ask2');
+  a.run("shownInstance = 'p2'; renderQuestions()");
+  assert.deepEqual(a.open(), ['ask1', 'ask2', 'ask3'], 'ask1 은 그대로 펼쳐져 있고 ask2 는 제 화면에 왔다');
+  assert.deepEqual([a.top.title.includes('다른 질문 1개'), a.list.querySelectorAll('summary')[0].props['data-see']], [true, false], '접힌 칸에는 답할 것이 없다');
+  assert.deepEqual([a.at('text')!.value, a.at('text', 'ask2')!.value, a.at('place')!.text], ['쓰던 답', '접힌 칸에서 쓰던 답', '화면: 대화 요약(p1)']);
+  assert.equal(a.elements.get('questionCount')!.text, '2', '수는 화면의 것이다');
+  a.write('');
+  a.write('', 'ask2');
+  a.run('questionDrawn = null; renderQuestions()');
+  assert.deepEqual(a.open(), ['ask2', 'ask3']);
+});
+
+test('다른 화면에서 사람이 물은 것에 AI 가 답하면 점과 설명이 알리고, 접으면 없어진다', async () => {
+  const a = host();
+  const mine = { to: 'ai' as const, by: 'person' as const, from: { kind: 'human' as const, name: '홍길동' }, assumed: undefined, screen: 'p2' };
+  await a.show([ask(1, mine)]);
+  const mark = () => [a.top.props['data-elsewhere'], a.top.title, a.list.querySelectorAll('summary')[0].props['data-see']];
+  assert.deepEqual(mark(), [false, '질문', false]);
+  await a.show([answered(1, ans(1, 'ai', { by: 'ai' }), mine)]);
+  assert.deepEqual(mark(), [true, '질문. 이 작업의 다른 질문에 온 답 1개를 확인하세요', true]);
+  await a.press(a.at('fold'));
+  assert.deepEqual(mark(), [false, '질문', false]);
+});
+
+test('화면을 지우거나 이름을 바꾸면 적힌 화면이 바뀐다. 영어 화면에도 빠진 글이 없다', async () => {
+  const a = host('en');
+  await a.show([ask(1, { screen: 'p2' }), ask(2, { screen: undefined }), ask(3, { screen: 'p3' })]);
+  assert.deepEqual(['ask1', 'ask2', 'ask3'].map((id) => a.at('place', id)!.text), ['Screen: 대화 요약(p2)', 'A question without a screen', 'Removed screen: 옛 계획(p3)']);
+  assert.equal(a.top.title, 'Questions. Other questions in this work without an answer: 3');
+  a.run("instancesState.instances[1].title = 'Meeting'; renderQuestions()");
+  assert.equal(a.at('place')!.text, 'Screen: Meeting(p2)');
+  assert.deepEqual(a.warnings, []);
 });

@@ -19,6 +19,8 @@ const CALL_SAVE_MS = 60 * 1000;
 const RETRY_SAVE_MS = 2 * 1000;
 export const TURN_MEMBERS_MAX = 4;
 export const TURN_ROUNDS_MAX = 10;
+/** 사람만 고를 수 있는 긴 토론의 횟수(rawdev 2026-12-24). 11 부터 99 까지는 없다. AI 의 ask 는 TURN_ROUNDS_MAX 까지다. */
+export const TURN_ROUNDS_LONG = 100;
 export const TURN_ROUNDS_DEFAULT = 5;
 export const TURN_NAME_MAX = 20;
 export const TURN_TOPIC_MAX = 200;
@@ -29,6 +31,11 @@ const POST_RECORDS_MAX = 20;
 /** 줄의 코드에 쓰는 글자. 헷갈리는 0, 1, i, l, o 는 뺐다. */
 const CODE_LETTERS = 'abcdefghjkmnpqrstuvwxyz23456789';
 const CODE_LENGTH = 6;
+/**
+ * 대화마다 적어 두는 받아들인 요청의 수. 다시 온 요청에 같은 답을 주는 데만 쓰고, 대화는 답을 받지 못한 마지막 요청을 다시 보낸다. 모두 두면 긴 토론에서
+ * 차례마다 쓰는 파일이 끝없이 커진다. 버린 요청이 다시 와도 엔진이 앞서 저장한 revision 을 주어 옛 요청으로 거절된다.
+ */
+const REQUESTS_KEPT = 3;
 
 /** turn 요청을 보낸 대화. chat 은 모르면 null, session 은 MCP 세션, app 은 initialize 의 앱 이름, watch 는 이 작업을 지켜볼 aic watch 명령이다. */
 export interface TurnCaller {
@@ -86,6 +93,12 @@ export function turnRequest(raw: { do: TurnRequest['do']; topic?: string; member
     default:
       return { do: 'finish' };
   }
+}
+
+/** 사람이 화면에서 고른 횟수. 고르지 않았으면 undefined 다. */
+export function personRounds(raw: unknown): number | undefined {
+  if (raw === undefined || raw === TURN_ROUNDS_LONG || (Number.isInteger(raw) && (raw as number) >= 1 && (raw as number) <= TURN_ROUNDS_MAX)) return raw as number | undefined;
+  throw invalid(`rounds is a whole number from 1 to ${TURN_ROUNDS_MAX}, or ${TURN_ROUNDS_LONG}`);
 }
 
 /** 사람이 화면에서 고른 대화 하나. app 은 대화창의 이름이다(Claude Code, Codex). */
@@ -283,6 +296,11 @@ export class Turns {
     return this.liveOf(documentId)?.control.chat ?? null;
   }
 
+  /** 이 대화가 든, 기다리거나 도는 토론의 화면. 토론에서 남긴 질문은 그 화면의 것이다(questions.md 2절 8번). */
+  screenFor(documentId: string, chat: string): string | null {
+    return this.partOf(documentId, chat) ? this.liveOf(documentId)!.post?.instance || null : null;
+  }
+
   /** 기다리거나 도는 토론에서 이 대화의 몫(chat-receiver.md 5절). role 은 참가자의 이름이다. 토론에 들지 않았거나 빠졌으면 null 이다. */
   partOf(documentId: string, chat: string): { leads: boolean; role: string | null } | null {
     const e = this.liveOf(documentId);
@@ -393,6 +411,7 @@ export class Turns {
       id: e.id,
       state: e.state,
       topic: e.topic,
+      screen: e.post?.instance || null,
       openedBy: e.openedBy ?? 'ai',
       rounds: e.rounds,
       round: roundOf(e),
@@ -409,7 +428,7 @@ export class Turns {
   /** 원격 사람의 화면이 보는 줄인 모양(turn-taking.md 6절). 줄의 코드와 표, 주제, 대화창은 싣지 않는다. */
   limitedView(documentId: string): LimitedTurnsView | null {
     const v = this.view(documentId);
-    return v && { id: v.id, state: v.state, round: v.round, rounds: v.rounds, reason: v.reason, waiting: v.waiting };
+    return v && { id: v.id, state: v.state, screen: v.screen, round: v.round, rounds: v.rounds, reason: v.reason, waiting: v.waiting };
   }
 
   /** 화면에 보인 참가자의 표. 이름, 대화, 뺀 것이 바뀌면 달라진다. */
@@ -642,7 +661,7 @@ export class Turns {
     const mine = now ? partyOf(now, chat) : null;
     if (!now || !live(now) || (held ? mine?.turn?.at !== held.at || now.give !== e.give : false)) {
       const answer = now ? this.answerOf(now, TURN_NOTES.kept(now.reason)) : { state: 'ended' as const, rounds: e.rounds, reason: 'work_gone' as const, note: TURN_NOTES.kept('work_gone') };
-      if (now) this.quietly(now, (n) => { n.lastRevision = out.revision; n.requests.push({ chat, id: call.requestId, do: turn.do, saved: true, answer }); });
+      if (now) this.quietly(now, (n) => { n.lastRevision = out.revision; keepRequest(n, { chat, id: call.requestId, do: turn.do, saved: true, answer }); });
       return { out: { ...out, turn: answer }, changed: null };
     }
     const post = postOf(out);
@@ -670,7 +689,7 @@ export class Turns {
         }
         const note = turn.do === 'answer' ? TURN_NOTES.answered : turn.do === 'give' ? TURN_NOTES.gave(this.watchFor(n, chat, caller)) : TURN_NOTES.finished;
         const a = this.answerOf(n, note);
-        n.requests.push({ chat, id: call.requestId, do: turn.do, saved: true, answer: a });
+        keepRequest(n, { chat, id: call.requestId, do: turn.do, saved: true, answer: a });
         return a;
       });
     } catch (e2) {
@@ -769,7 +788,7 @@ export class Turns {
         me.joinedBy = by;
         me.app = appTitle(caller.app);
         const a = this.answerOf(n, TURN_NOTES.joined(me.name, this.watchFor(n, chat, caller)));
-        n.requests.push({ chat, id: call.requestId, do: 'join', saved: false, answer: a });
+        keepRequest(n, { chat, id: call.requestId, do: 'join', saved: false, answer: a });
         return a;
       });
     } catch (err) {
@@ -1072,6 +1091,12 @@ export class Turns {
       this.log(`turns.json could not be written: ${(err as Error).message}`);
     }
   }
+}
+
+/** 받아들인 요청을 적고 그 대화의 오래된 것을 버린다. */
+function keepRequest(n: Exchange, r: TurnRecord): void {
+  const mine = [...n.requests.filter((x) => x.chat === r.chat), r].slice(-REQUESTS_KEPT);
+  n.requests = [...n.requests.filter((x) => x.chat !== r.chat), ...mine];
 }
 
 /** 요청이 쓴 화면과 만든 record. 편집 화면이 아닌 곳을 고쳤으면 edited 에 그 화면이 있다. */

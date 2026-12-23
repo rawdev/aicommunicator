@@ -7,7 +7,7 @@ import vm from 'node:vm';
 import { world } from '../../../tests/conformance/helpers.ts';
 import { ConceptScreens } from '../../core/src/concept/concept.ts';
 // @ts-expect-error 형이 없는 확인용 파일이다
-import { discuss } from '../check/discussion.mjs';
+import { discuss, long } from '../check/discussion.mjs';
 import { chatSummary } from './load.ts';
 
 const html = fs.readFileSync(new URL('../ui/index.html', import.meta.url), 'utf8');
@@ -148,7 +148,7 @@ test('위에는 요약과 의견 칸이 보이고 원문은 접혀 있다. 다 �
   assert.equal(s.field().getAttribute('rows'), 1);
   assert.doesNotMatch(all, /I do not agree yet|There is no budget for|after the summary|not in the summary/);
   await s.press('Original texts (9)');
-  assert.match(text(s.stage), /Review \(AI, Codex\)[^]*I do not agree yet[^]*Person, [^(]*There is no budget for[^]*Agrees with the AI that leads the discussion[^]*Closed\. Everyone who answered agreed to the text this AI wrote before this one/);
+  assert.match(text(s.stage), /Newest first[^]*Closed\. Everyone who answered agreed to the text this AI wrote before this one[^]*Agrees with the AI that leads the discussion[^]*Person, [^(]*There is no budget for[^]*Review \(AI, Codex\)[^]*I do not agree yet/);
   await s.press('Original texts (9)');
   assert.doesNotMatch(text(s.stage), /I do not agree yet/);
 });
@@ -252,6 +252,28 @@ test('AI 가 보인 곳(show): 접힌 글이면 펴고 칠하며 한 번 스크�
   assert.doesNotMatch(s.box('sy4').className, /ai-show/);
   s.send({ event: 'focus', targets: ['sm1'] });
   assert.match(s.box('tp1').className, /focus/, '요약은 주제로 본다');
+});
+
+test('글이 많은 토론: 새 글 30개부터 보이고 버튼으로 더 펴며, 새 글이 와도 펴 둔 글은 남는다. AI 가 앞의 글을 보이면 거기까지 편다', async (t) => {
+  const s = await setup(t, { build: (w) => long({ engine: w.engine, storage: w.storage, documentId: w.documentId, ai: w.ai.participant, texts: 100 }) });
+  const ids = () => findAll(s.stage, (e) => /^sy/.test(e.dataset.target ?? '')).map((e) => e.dataset.target);
+  await s.press('Original texts (100)');
+  assert.deepEqual([ids().length, ids()[0], ids().at(-1)], [30, 'sy100', 'sy71']);
+  await s.press('Show 50 earlier texts');
+  assert.deepEqual([ids().length, ids().at(-1)], [80, 'sy21']);
+  await long({ engine: s.w.engine, storage: s.w.storage, documentId: s.w.documentId, ai: s.w.ai.participant, texts: 5, topic: 'tp1', from: 101 });
+  s.send({ event: 'change', rev: null });
+  await s.settle();
+  assert.deepEqual([ids().length, ids()[0], ids().at(-1)], [85, 'sy105', 'sy21']);
+  await s.press('Show 20 earlier texts');
+  assert.deepEqual([ids().length, s.button('Show 20 earlier texts')], [105, undefined]);
+  // 접으면 처음으로 돌아가고, AI 가 보인 앞의 글까지 편다
+  await s.press('Original texts (105)');
+  await s.press('Original texts (105)');
+  assert.equal(ids().length, 30);
+  s.send({ event: 'show', id: 's1', targets: ['sy10'] });
+  assert.equal(ids().at(-1), 'sy10');
+  assert.match(s.box('sy10').className, /ai-show/);
 });
 
 test('language 가 ko 이면 화면 글이 한국어이고 AI 의 글은 그대로다. 글은 글자로만 넣는다', async (t) => {

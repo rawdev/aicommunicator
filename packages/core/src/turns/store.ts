@@ -84,6 +84,7 @@ export interface Exchange {
   openedBy?: 'person';
   control: TurnParty;
   members: TurnMember[];
+  /** 대화마다 받아들인 마지막 몇 개. 다시 온 요청에 같은 답을 준다. */
   requests: TurnRecord[];
 }
 

@@ -107,6 +107,11 @@ export class BridgeWatches {
     return this.fresh(this.chats.get(chat)?.all);
   }
 
+  /** 연결이 살아 있는 대화들. bridge 는 대화가 AIC 의 도구를 처음 부른 뒤에 연결하므로 모두 AIC 를 쓴 대화다. */
+  living(): string[] {
+    return [...this.chats.keys()].filter((chat) => this.alive(chat));
+  }
+
   /** 지금 열린 연결이 있는가. */
   connected(chat: string): boolean {
     return (this.chats.get(chat)?.all.open.size ?? 0) > 0;

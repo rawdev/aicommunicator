@@ -394,6 +394,8 @@ export interface QuestionContent {
   /** 답이 올 때까지 무엇을 하는지. 쓰는 가정이나 남겨 두는 것이다. */
   assumed?: string;
   options?: string[];
+  /** 물은 화면(인스턴스)의 id 다(questions.md 2절 8번). 코어가 정한다. 칸이 생기기 전의 질문에는 없다. */
+  screen?: RecordId;
   at: string;
 }
 
@@ -507,6 +509,8 @@ export interface TurnsView {
   state: 'waiting' | 'running' | 'ended';
   /** AI 가 요청한 토론이면 AI 가 쓴 글이고, 화면이 그렇게 밝힌다. */
   topic: string;
+  /** 토론의 화면(인스턴스)의 id. 모르면 null 이다. */
+  screen: RecordId | null;
   /** 누가 시작했는가. person 은 사람이 화면에서 대화를 골라 바로 시작한 것, ai 는 진행 대화가 요청한 것이다. */
   openedBy: 'person' | 'ai';
   rounds: number;
@@ -525,7 +529,7 @@ export interface TurnsView {
 }
 
 /** 원격 사람의 화면이 보는 줄인 모양. 띠와 [멈추기] 에 드는 것만이다. 답은 { ok, turns, limited: true } 다. */
-export type LimitedTurnsView = Pick<TurnsView, 'id' | 'state' | 'round' | 'rounds' | 'reason' | 'waiting'>;
+export type LimitedTurnsView = Pick<TurnsView, 'id' | 'state' | 'screen' | 'round' | 'rounds' | 'reason' | 'waiting'>;
 
 /**
  * 토론의 대화 하나. app 은 대화창의 이름이고 아직 들어오지 않았으면 null 이다. wakeable 은 지금 깨울 수 있는가, note 는 깨울 수 없는 까닭이다
@@ -562,7 +566,7 @@ export interface TurnMemberView extends TurnPartyView {
  * 않는다. name 과 number 는 그 대화가 쓰는 작업의 받는 대화 목록과 같다.
  */
 export interface TurnChatView {
-  /** 고를 때 보내는 무작위 값. 코어를 다시 켜면 바뀐다. */
+  /** 고를 때 보내는 값. 작업마다 다르고, 대화의 번호를 되짚을 수 없으며, 코어를 다시 켜도 같다. */
   ref: string;
   app: string;
   name: string | null;

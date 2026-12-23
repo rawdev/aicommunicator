@@ -285,6 +285,7 @@ test('호스트 화면: 그런 화면이 있는 작업은 플러그인 화면을
       dialogs.push({ extra: opts.extra, cancel: opts.cancel });
       return inDialog(opts.focus);
     },
+    renderQuestions: () => {},
     setStatus: (text: string, bad = false) => statuses.push([text, bad]),
     refusalText: (r: { summary?: string }) => r.summary,
     workTitleOf: (id: string) => id,
@@ -450,6 +451,7 @@ test('호스트 화면: 화면들의 플러그인이 바뀌면(화면을 더함)
     api: async () => ({ ok: true, instances, editing: { id: 'p1' } }),
     setStatus: () => {},
     renderInstances: () => {},
+    renderQuestions: () => {},
     // AI 가 보인 곳의 띠(화면 제목을 쓴다)는 보이는 것이 없다. tests/e2e/host-show.test.ts 가 본다
     aiShowing: null,
     renderAiShowBand: () => {},

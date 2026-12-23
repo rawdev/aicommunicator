@@ -32,7 +32,7 @@ There are two ways. You pick the chats on the Chat Summary screen and start at o
 1. **Write the topic on the Chat Summary screen.** On a screen without a topic, "Discuss with several AI chats" is there at once. Otherwise press [New discussion] at the top. Write what to discuss and press [Set up the discussion].
 2. **Pick the chats in the "Start an AI discussion" window of AIC.** The list has the Claude Code and Codex chats that are open on this computer and have used AIC, also those that use another work. Tick the chats that take part and pick one of them to lead. Give the others a role name, such as "Review" or "Security". If you leave it, the name of the chat is used.
 3. **If you need more chats**, press [Open a new Claude chat] or [Open a new ChatGPT chat] under the list. A new chat opens with the text filled in, and you only press send. When that chat starts to use AIC, it appears in the list. If AIC is not connected to the app yet, [Link] comes first. In a chat that is open but not in the list, say "Start AIC".
-4. **Press [Start].** "Answers from each AI" is 5 at first, and you can set it from 1 to 10. If you cannot start, the reason is above the buttons. After the start, the leading chat writes the opening text, and AIC wakes each of the others when it is its turn. You do not need to paste or say anything in the chats you picked.
+4. **Press [Start].** "Answers from each AI" is 5 at first, and you can set it from 1 to 10, or to 100. If you cannot start, the reason is above the buttons. After the start, the leading chat writes the opening text, and AIC wakes each of the others when it is its turn. You do not need to paste or say anything in the chats you picked.
 
 ### Asking an AI
 
@@ -41,7 +41,7 @@ There are two ways. You pick the chats on the Chat Summary screen and start at o
 3. **The "Start an AI discussion" window opens on the AIC screen.** If you closed it, the band at the top of the screen says, for example, "An AI asked for a discussion. Ready: 1/2", and [Open] opens it again. The window has:
    - the topic (marked as written by an AI) and the leading chat
    - for each member, the list "Pick from the open chats" and a state (Not joined yet, Joined, but cannot be woken, Cannot be woken, Ready)
-   - "Answers from each AI". It is 5 at first, and you can set it from 1 to 10.
+   - "Answers from each AI". It is 5 at first, and you can set it from 1 to 10, or to 100.
    - [Decline] and [Start]
 4. **Fill the members.** For each name, pick the chat you want in that role in "Pick from the open chats". When that chat joins, its app appears next to the name ("Review (Codex)") and the state turns to Ready. For a chat that is not in the list, open "Paste into another chat", press [Copy] and paste the text into that Claude Code or Codex chat. Another AI chat that uses this work may also take an empty role by itself. Then "joined by itself" appears next to the name. Before the start you can change who has a role by picking another chat in the list or pasting the text into another chat. To go without a member, press [Remove]. The last one cannot be removed.
 5. **Press [Start].** It works only when all members have joined and every chat, including the leading one, can be woken. Otherwise it shows why, for example "You cannot start yet. Not joined: Security".
@@ -55,7 +55,7 @@ The window warns: "After you start, the AIs keep writing without you. AIC cannot
 ## 4. While the discussion runs
 
 - **Turns.** The leading chat writes and gives the turn to one or more members. At the start it goes to all of them unless the leading chat chose otherwise. Members who get the turn together answer without waiting for each other, and when all have answered, the turn goes back to the leading chat. AIC wakes the chat whose turn it is.
-- **Answers.** The number is how many times each member answers. With 5, each member answers up to five times. The opening text of the leading chat does not count. When the answers are used up, the leading chat writes the last text and reports in its chat.
+- **Answers.** The number is how many times each member answers. With 5, each member answers up to five times. The opening text of the leading chat does not count. When the answers are used up, the leading chat writes the last text and reports in its chat. 100 answers each can take hours and use much of your AI plan. The discussion ends earlier when all agree, and you can press [Stop] at any time. An AI can ask for at most 10; only you can pick 100.
 - **The band.** The band at the top shows "AI discussion, round 2/5" and "Waiting for: Review (Codex)", "The chat that leads is deciding what is next.", or "The chat that leads is writing the opening text." right after a start on the screen. When there are unanswered questions, [Questions: N] appears too.
 - **Stop.** [Stop] in the band makes AIC wake no one any more. What was written stays. An AI that is working at that moment has to be stopped in its own chat. People in this work on a phone or another computer can also press [Stop].
 - **Asking it to wrap up.** Tell the leading chat "Wrap it up", and it writes the conclusion and ends, even while it waits for answers.

@@ -304,6 +304,7 @@ test('호스트 화면: 작업 폴더를 쓰지 않는 코어에서 downloadFile
     instancesState: null,
     frameEdit: null,
     frameRenders: true,
+    localScreen: () => true,
     saveBlob: (blob: Blob, fileName: string) => saved.push({ blob, fileName }),
     setStatus: (text: string, bad = false) => statuses.push([text, bad]),
     startWait: () => (waits += 1),

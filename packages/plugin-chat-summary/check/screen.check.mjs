@@ -1,5 +1,5 @@
 // 실제 코어와 실제 호스트 화면으로 대화 요약 화면을 연다. 지어낸 토론(discussion.mjs)을 영어와 한국어, 밝은 화면과 어두운 화면, 넓은 창과 좁은 창으로
-// 보고, 토론 준비하기를 누르고, 의견을 남기고, 원문을 펴고, 골라서 AI 에게 보내고, [저장] 의 부탁을 보내고, 저장한 HTML 을 연다. npm test 에는 넣지 않는다.
+// 보고, 글이 500개인 토론을 그리는 시간을 재고, 토론 준비하기를 누르고, 의견을 남기고, 원문을 펴고, 골라서 AI 에게 보내고, [저장] 의 부탁을 보내고, 저장한 HTML 을 연다. npm test 에는 넣지 않는다.
 //   node --import tsx packages/plugin-chat-summary/check/screen.check.mjs
 // 카메라의 check/core.check.mjs 와 같은 틀이다. 코어는 이 프로세스 안에서 메모리 안의 SQLite 와 포트 0 으로 켠다(4320 서버와 data/ 는 쓰지 않는다).
 // Edge 나 Chrome 이 필요하다(AIC_BROWSER). AIC_SHOTS 에 폴더를 주면 화면을 찍어 둔다.
@@ -13,7 +13,7 @@ import { AI_ID, Auth, Engine, HUMAN_ID, openStorage, PluginRunner, Reads } from 
 import { startCoreServer } from '../../core/src/host/server.ts';
 import { ConceptScreens } from '../../core/src/concept/concept.ts';
 import { Generations } from '../../core/src/generation/generation.ts';
-import { discuss } from './discussion.mjs';
+import { discuss, long } from './discussion.mjs';
 
 const pluginDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const shots = process.env.AIC_SHOTS ?? null;
@@ -22,12 +22,12 @@ const tmp = fs.mkdtempSync(path.join(process.env.AIC_CHECK_TMP ?? os.tmpdir(), '
 const browserPath = [process.env.AIC_BROWSER, 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/usr/bin/chromium', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].filter(Boolean).find((p) => fs.existsSync(p));
 if (!browserPath) { console.error('Edge 나 Chrome 을 찾지 못했다. AIC_BROWSER 에 경로를 적는다'); process.exit(2); }
 
-// ---- 코어. 말마다 서버 하나와 작업 하나. blank 는 주제가 없는 첫 화면이다 ----
+// ---- 코어. 말마다 서버 하나와 작업 하나. blank 는 주제가 없는 첫 화면이고, long 은 100회 토론만큼 글이 많은 작업이다 ----
 const runner = await PluginRunner.create();
 const plugin = runner.load(pluginDir);
 const plugins = new Map([[plugin.manifest.id, plugin]]);
 const cores = {};
-for (const [name, language] of [['en', 'en'], ['ko', 'ko'], ['blank', 'ko']]) {
+for (const [name, language] of [['en', 'en'], ['ko', 'ko'], ['blank', 'ko'], ['long', 'ko']]) {
   const storage = await openStorage('sqlite::memory:');
   const auth = new Auth(storage);
   await auth.ensureDefaults();
@@ -37,7 +37,8 @@ for (const [name, language] of [['en', 'en'], ['ko', 'ko'], ['blank', 'ko']]) {
   const server = await startCoreServer({ engine, auth, plugins, port: 0, language });
   const { documentId } = await engine.createDocument({ documentId: '', participant: AI_ID, tool: { name: 'check' } }, { title: language === 'ko' ? '모바일 앱 계획' : 'Mobile app plan', plugin: 'aic.chat-summary' });
   const ai = { documentId, participant: AI_ID, tool: { name: 'check' } };
-  if (name !== 'blank') await discuss({ engine, storage, documentId, ai: AI_ID, human: HUMAN_ID, language, extra: language === 'ko' });
+  if (name === 'long') await long({ engine, storage, documentId, ai: AI_ID, texts: 500 });
+  else if (name !== 'blank') await discuss({ engine, storage, documentId, ai: AI_ID, human: HUMAN_ID, language, extra: language === 'ko' });
   cores[name] = { storage, server, key, engine, reads, ai, screens: new ConceptScreens(engine, reads), generations: new Generations(engine, reads) };
 }
 
@@ -136,16 +137,17 @@ await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
       e.source.postMessage({ aic: 1, id: e.data.id, result: { ok: true, opened: true } }, '*');
     }, true);
   })()` });
-async function withDiscussion() {
-  // 화면의 변수는 그 화면의 스크립트가 도는 곳에만 있다. sandbox 화면은 따로 붙은 세션이다
-  await waitFor(async () => {
-    for (const s of sessions) {
-      const r = await send('Runtime.evaluate', { expression: `typeof caps === 'object' && 'edit' in caps && typeof discussView === 'function' ? (caps.discussion = true, render(), true) : false`, returnByValue: true }, s).catch(() => null);
-      if (r?.result?.value === true) return true;
-    }
-    return false;
-  }, '토론을 준비할 수 있는 화면');
-}
+/** 화면의 스크립트가 도는 곳에서 식을 셈한다. 화면의 변수는 거기에만 있다. sandbox 화면은 따로 붙은 세션이다. 식이 참이 될 때까지 기다린다. */
+const inScreen = (expression, what) => waitFor(async () => {
+  for (const s of sessions) {
+    const r = await send('Runtime.evaluate', { expression: `typeof caps === 'object' && 'edit' in caps && typeof discussView === 'function' ? (${expression}) : false`, returnByValue: true }, s).catch(() => null);
+    if (r?.result?.value) return r.result.value;
+  }
+  return false;
+}, what);
+const withDiscussion = () => inScreen('caps.discussion = true, render(), true', '토론을 준비할 수 있는 화면');
+/** 화면을 다시 그리고 자리를 잡는 데 걸리는 시간(밀리초). 다섯 번 가운데 가운데 값이다. */
+const drawTime = () => inScreen(`[1, 2, 3, 4, 5].map(() => { const a = performance.now(); render(); document.body.offsetHeight; return performance.now() - a; }).sort((a, b) => a - b)[2] || 0.01`, '그리는 시간');
 const text = () => frame(`document.getElementById('stage').innerText`);
 const shows = (re) => waitFor(async () => re.test(await text()), String(re));
 /** 요소의 가운데를 실제 마우스로 누른다. */
@@ -183,7 +185,7 @@ async function step(name, fn) {
 }
 
 try {
-  const { en, ko, blank } = cores;
+  const { en, ko, blank, long: many } = cores;
   await size(1400, 1000);
   await send('Page.navigate', { url: `${en.server.url}/#key=${en.key}` });
 
@@ -214,7 +216,7 @@ try {
   });
   await step('원문을 편다. 사람의 의견도 사람의 이름으로 있다', async () => {
     await click(button('Original texts (9)'));
-    assert.match(await text(), /Review \(AI, Codex\)[\s\S]*There is no budget for an app[\s\S]*Closed\. Everyone who answered agreed/);
+    assert.match(await text(), /Newest first[\s\S]*Closed\. Everyone who answered agreed[\s\S]*There is no budget for an app[\s\S]*Review \(AI, Codex\)/);
     await frame(`(document.querySelector('[data-target="sy2"]').scrollIntoView(), true)`);
     await shot('03-en-texts');
   });
@@ -305,6 +307,36 @@ try {
     await setTheme('light');
     await click(button('토론 준비하기'));
     assert.deepEqual(await waitFor(() => main('window.asked.length ? window.asked : null'), '토론 창을 여는 부름'), [{ topic: '두 번째 가게를 열까' }]);
+  });
+
+  await size(1400, 1000);
+  await send('Page.navigate', { url: `${many.server.url}/#key=${many.key}` });
+  await step('글이 500개인 토론: 요약이 먼저 보이고, 펴면 새 글 30개가 새것부터 나오며, 모두 펴도 빨리 그린다', async () => {
+    await shows(/500번째 글까지의 결론[\s\S]*원문 500개/);
+    const folded = await drawTime();
+    await click(button('원문 500개'));
+    assert.equal(await frame(`document.querySelectorAll('.say').length`), 30);
+    assert.match(await frame(`document.querySelector('.say').textContent`), /500번째 글/);
+    const first = await drawTime();
+    await frame(`(document.querySelector('.fold').scrollIntoView(), true)`);
+    assert.ok(await frame(`document.querySelector('.say').getBoundingClientRect().bottom < innerHeight`), '펴면 가장 새 글이 바로 보인다');
+    await fits();
+    await shot('14-ko-long');
+    const more = `[...document.querySelectorAll('button')].find((b) => /^앞의 글 \\d+개 더 보기$/.test(b.textContent))`;
+    await click(more);
+    assert.equal(await frame(`document.querySelectorAll('.say').length`), 80);
+    await click(`document.querySelector('[data-target="sy440"] .text')`);
+    // 읽는 사이에 새 글이 와도 읽던 글은 제자리에 있다. 새 글은 위에 더해진다
+    const at = () => frame(`Math.round(document.querySelector('[data-target="sy440"]').getBoundingClientRect().top)`);
+    const before = await at();
+    await long({ engine: many.engine, storage: many.storage, documentId: many.ai.documentId, ai: AI_ID, texts: 5, topic: 'tp1', from: 501 });
+    await waitFor(() => frame(`Boolean(document.querySelector('[data-target="sy505"]'))`), '새 글');
+    assert.ok(Math.abs((await at()) - before) <= 2, `${before} 에서 ${await at()} 로 밀렸다`);
+    for (let i = 0; i < 10 && await frame(`Boolean(${more})`); i += 1) await click(more);
+    assert.equal(await frame(`document.querySelectorAll('.say').length`), 505);
+    const all = await drawTime();
+    results.push(`  그리는 시간: 접은 때 ${folded.toFixed(1)}ms, 30개 ${first.toFixed(1)}ms, 505개 ${all.toFixed(1)}ms`);
+    assert.ok(folded < 100 && first < 100 && all < 500, '그리는 시간');
   });
   assert.equal(problems.length, 0, `브라우저 오류: ${problems.join(' / ')}`);
 } catch (e) {

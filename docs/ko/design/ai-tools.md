@@ -261,6 +261,7 @@ AI 가 처음 쓰는 사람에게도 설명 없이 작업을 만들고, 돌아�
     2. `since` 를 준 `read_changes` 는 "My changes left from before" 에 이 연결에서 아직 보이지 않은 것만 싣고, 나머지는 다시 만들지 말라는 말과 `since: "h1"` 을 그대로 둔 한 줄로 수만 적는다(`earlierPendingListed`). `since` 뒤의 새 변경은 늘 모두 싣고, `since: "h1"` 은 모두 보려는 것이므로 거르지 않는다.
     3. 새 연결은 아무것도 보이지 않은 데서 시작하므로 다시 모두 싣는다. 화면의 읽기와 `listed` 없이 reads.ts 를 부르는 곳은 그대로다.
     4. 작업 개요 때문에 한 줄의 수로 적은 내 변경(8번의 1과 4)도 그 연결에서 보인 것으로 기억한다(`countedPending`, rawdev 2026-12-10). 그래서 그 뒤 `since` 를 준 첫 `read_changes` 는 그것을 목록에 싣지 않고, 수의 줄은 "shown or counted earlier in this conversation" 이라고 적는다. `since: "h1"` 은 그대로 모두 싣는다. AI 가 받는 JSON 모양에는 `countedPending` 이 없다.
+    5. 토론에서 차례인 대화에는 `since` 없는 `read_changes` 와 `read_concept` 가 내 변경의 마지막 20개만 목록으로 싣고 앞의 것은 수로 적는다([turn-taking.md](turn-taking.md) 5절, 2026-12-24).
 10. **링크로 읽기(rawdev 2026-12-11).** 다른 화면의 일부 내용을 가리키는 링크([메모, 결과물, 작업의 파일](memos-and-files.md) 1절 9번)가 있으면, AI 는 화면 전체를 읽지 않고 링크가 가리키는 record 만 한 번에 읽는다. 토큰을 낭비하지 않고 빨리 읽게 하려는 것이다.
     1. **입력.** `read_concept { link: "lnk1", instance? }`. `instance` 를 주면 그 화면의 대상만 읽는다. `scope` 나 `memos` 와 함께 주면 `INVALID_INPUT` 이고 거절 글은 "link reads the records of a link, so do not give scope or memos with it. Give instance to read one screen of the link" 다. 상태는 링크 없는 `read_concept` 와 같은 AI 의 상태다.
     2. **읽는 방법.** 대상을 화면마다 묶는다. 화면의 차례는 대상 목록에서 그 화면이 처음 나온 차례다. 화면마다 그 화면 플러그인의 좁혀 읽기(`scope` 에 대상 목록을 준 것과 같다)로 읽으므로, 트리, 마인드맵, 작업 트리는 노드 아래도 함께 싣는다. 화면 하나를 읽지 못해도 다른 화면은 읽고, 그 화면에는 까닭을 적은 한 줄("This screen could not read them: ...")을 둔다. 지운 화면의 대상이면 머리 줄에 `(removed screen)` 이 붙는다.

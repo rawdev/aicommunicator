@@ -423,6 +423,7 @@ test('호스트 화면: setPick 은 화면이 그렸다고 알린 기준만 받�
     instancesState: null,
     frameEdit: null,
     frameRenders: true,
+    localScreen: () => true,
     renderedRevs: new Set([base]),
     pendingSelection: null,
     // 고른 record 의 링크 칸은 DOM 을 쓴다. 링크 칸은 tests/e2e/record-links.test.ts 와 브라우저 확인이 본다

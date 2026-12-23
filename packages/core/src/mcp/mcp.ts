@@ -178,6 +178,8 @@ const INBOX_WAIT_MS = 2000;
 
 /** read_changes 의 답 하나에 싣는 토론의 글의 글자 수(turn-taking.md 5절 5번). */
 const TURN_TEXTS_MAX = 24_000;
+/** 차례인 대화의 read_changes 와 read_concept 가 한 줄씩 적는, 같은 참여자의 변경의 수. 참가자 넷인 토론의 네 회다. */
+const TURN_CHANGES_MAX = 20;
 
 type ReplyContent = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string };
 
@@ -732,6 +734,15 @@ export function buildMcpServer(
   const noteGate = new NoteGate(opts?.now ?? Date.now);
   // 이 연결이 작업마다 마지막으로 받은 편집 화면. 사람이 화면에서 옮긴 것을 다음 응답에서 알린다
   const lastEditing = new Map<string, string>();
+  // 이 연결이 작업마다 마지막으로 쓰거나 읽거나 더한 화면. 화면을 적지 않은 질문의 화면이다(questions.md 2절 8번). editing 은 그때의 편집 화면이고 그 도구의
+  // 답에서 안다(situationNotes). 메모리에만 둔다
+  const lastScreen = new Map<string, { screen: string; editing: string | null }>();
+  const workedOn = (documentId: string, screen: string | undefined) => void (screen && lastScreen.set(documentId, { screen, editing: null }));
+  /** 쓰기가 고친 화면. 화면을 적지 않았으면 답에 있다. 그 뒤에 사람이 편집 화면을 옮겨도 이 대화가 쓴 화면은 그대로다. */
+  const wroteTo = (documentId: string, instance: string | undefined, out: unknown) => {
+    const o = out as { sync?: { instance?: string }; edited?: Array<{ id: string }>; editing?: { id: string } };
+    workedOn(documentId, instance ?? o.sync?.instance ?? o.edited?.[0]?.id ?? o.editing?.id);
+  };
   // 이 연결에서 작업 개요를 실은 작업(since 없는 read_changes 의 전체나 read_concept 의 한 줄)과, 작업 개요가 없다는 한 줄을 붙인 작업
   // (draft_work_reading_note.md 4.1절, 4.3절 2번). 연결(MCP 세션) 하나가 AI 대화 하나라서 작업마다 한 번이다
   const briefShown = new Set<string>();
@@ -866,6 +877,10 @@ export function buildMcpServer(
     const texts = out.content.flatMap((c) => (c.type === 'text' ? [c.text] : []));
     const notes = situationsIn(texts).flatMap((topic) => noteGate.pass(topic, NOTES[topic], documentId) ?? []);
     const editing = texts.length ? editingIn(texts[0]) : null;
+    const last = documentId ? lastScreen.get(documentId) : undefined;
+    if (last?.editing === null) last.editing = editing ?? lastEditing.get(documentId!) ?? null;
+    // 그 뒤에 편집 화면이 바뀐 것을 AI 가 읽었거나 스스로 옮겼으면 이제 그 화면에서 일한다. 모르고 있는 동안에는 앞의 화면이다
+    else if (last && editing && editing !== last.editing && ['read_changes', 'propose_switch', 'answer_switch'].includes(store?.tool ?? '')) lastScreen.set(documentId!, { screen: editing, editing });
     if (documentId && editing) {
       const before = lastEditing.get(documentId);
       lastEditing.set(documentId, editing);
@@ -973,7 +988,7 @@ export function buildMcpServer(
     }
     const client = server.server.getClientVersion();
     // 원격 AI 의 요청이면 local 을 false 로 둔다. 답에 이 컴퓨터의 경로를 싣지 않는다(save_output 의 full_path, read_changes 의 작업 폴더 알림)
-    return { documentId, participant, tool: client ? { name: client.name, version: client.version } : undefined, ...(conn ? { connection: conn } : {}), ...(local ? {} : { local: false }), onCursorPassed: (name) => noteForCall(cursorPassedNote(name)), onQuestions: (effects, createdAt) => questions.saved(documentId, { storage: starts.places.route(documentId).slot.name, createdAt, chat: turnChat() }, effects) };
+    return { documentId, participant, tool: client ? { name: client.name, version: client.version } : undefined, ...(conn ? { connection: conn } : {}), ...(local ? {} : { local: false }), onCursorPassed: (name) => noteForCall(cursorPassedNote(name)), questionScreen: { discussion: ai && turnChat() ? turns.screenFor(documentId, turnChat()!) : null, last: lastScreen.get(documentId)?.screen ?? null }, onQuestions: (effects, createdAt) => questions.saved(documentId, { storage: starts.places.route(documentId).slot.name, createdAt, chat: turnChat() }, effects) };
   };
 
   registerTool(
@@ -1336,8 +1351,9 @@ export function buildMcpServer(
         const listed = listedOf(c.documentId);
         const chat = turnChat();
         const given = questions.pendingFor(c.documentId, chat, true);
-        const read = await reads.readConcept(c, picked, instance ?? null, { ...(memos ? { memos } : {}), briefLine: !briefShown.has(c.documentId), brief: true, listed, questions: { mine: given, others: questions.othersFor(c.documentId, chat) } });
+        const read = await reads.readConcept(c, picked, instance ?? null, { ...(memos ? { memos } : {}), briefLine: !briefShown.has(c.documentId), brief: true, listed, ...recentOf(c.documentId), questions: { mine: given, others: questions.othersFor(c.documentId, chat) } });
         if (read.briefLine) briefShown.add(c.documentId);
+        workedOn(c.documentId, read.instance);
         for (const p of read.myPending) listed.add(p.revision);
         for (const r of read.countedPending ?? []) listed.add(r);
         await noteChangedFiles(c);
@@ -1376,6 +1392,12 @@ export function buildMcpServer(
       answered(async () => (await reads.readMemoPage(await ctx(document, { tool: 'read_memos', doing, done }), { ids, query, offset, limit })).text),
   );
 
+  /** 토론에서 차례인 대화에는 같은 참여자의 오래된 변경을 수로만 준다. 토론의 글은 turnTexts 가 따로 싣는다. */
+  const recentOf = (documentId: string): { recent?: number } => {
+    const chat = local ? turnChat() : null;
+    return chat && turns.heldBy(documentId, chat) ? { recent: TURN_CHANGES_MAX } : {};
+  };
+
   /**
    * 이 대화가 차례를 쥐었으면 read_changes 의 답에 함께 싣는 토론의 글(turn-taking.md 5절 5번, rawdev 2026-12-23). 읽는 사이에 차례가 끝났으면 싣지 않고, 다음
    * 차례가 왔으면 한 번 더 읽는다. 같은 차례에 이미 실었고 화면이 그대로면 한 줄만 준다. 읽지 못해도 read_changes 는 그대로 답한다.
@@ -1413,7 +1435,7 @@ export function buildMcpServer(
         const c = await ctx(document, { tool: 'read_changes', doing, done, quietTurn: true });
         // since 가 없으면 새 대화다. 작업 개요가 있으면 맨 위에 싣고 그 뒤의 변경만 싣는다(draft_work_reading_note.md 4절)
         const listed = listedOf(c.documentId);
-        const read = await reads.readChanges(c, since ?? null, { brief: true, listed });
+        const read = await reads.readChanges(c, since ?? null, { brief: true, listed, ...recentOf(c.documentId) });
         if (read.brief) briefShown.add(c.documentId);
         for (const ch of read.newChanges) if (ch.mine && !ch.inCommon) listed.add(ch.revision);
         for (const p of read.myEarlierPending) listed.add(p.revision);
@@ -1504,6 +1526,7 @@ export function buildMcpServer(
           await claimForWrite(c.documentId, selection);
           const saved = await engine.apply({ ...c, ...facts, ...(onReplay ? { onReplay } : {}) }, request);
           if (saved.ok) await doneByWrite(c.documentId, selection);
+          if (saved.ok && request.steps.some((s) => !s.op.startsWith('core.'))) wroteTo(c.documentId, instance, saved);
           return saved;
         };
         const request: OperationRequest = {
@@ -1880,13 +1903,15 @@ export function buildMcpServer(
       answered(async () => {
         if (!local) throw localOnlyError();
         const c = await ctx(document, { tool: 'sync_file', doing, done });
-        return fileSync.sync(c, {
+        const out = await fileSync.sync(c, {
           ...(instance !== undefined ? { instance } : {}),
           ...(given !== undefined ? { path: given } : {}),
           ...(prefer !== undefined ? { prefer } : {}),
           ...(unlink ? { unlink } : {}),
           ...(human_words ? { humanWords: human_words } : {}),
         });
+        if ((out as { ok?: unknown }).ok === true) wroteTo(c.documentId, instance, out);
+        return out;
       }),
   );
 
@@ -1977,6 +2002,7 @@ export function buildMcpServer(
         const r = (out && typeof out === 'object' ? out : {}) as { ok?: unknown; preview?: unknown };
         if (r.ok !== true) return out;
         if (r.preview !== true) await doneByWrite(c.documentId, selection);
+        if (r.preview !== true) wroteTo(c.documentId, instance, r);
         return fronted(r, notesFor([r.preview === true ? 'importPreview' : 'importDone']));
       }),
   );
@@ -2051,6 +2077,7 @@ export function buildMcpServer(
           ...(group !== undefined ? { group } : {}),
         });
         if (!out.ok) return out;
+        workedOn(c.documentId, (out as { instance?: string }).instance);
         // 더한 화면의 쓰는 법을 함께 싣는다. describe_document 를 다시 부르지 않아도 바로 쓸 수 있게 하려는 것이다(037 4절).
         const guide = reads.packageGuide(connection !== undefined ? LINK_PACKAGE : (pkg ?? ''));
         // 작업 폴더가 꼭 있어야 하는 화면을 더했으면 폴더를 둔다. 사람이 아직 고르지 않았으면 기본 폴더다(work-folder.md 12절 32번)

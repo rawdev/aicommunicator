@@ -163,7 +163,7 @@ test('두 대화 가운데 물은 대화만 한 번 깨우고, 답은 그 대화
   assert.match(read, /New in the question box, shown once\./);
   const lines = read.split('\n');
   const shown = lines.find((l) => l.startsWith('- ask1 '))!;
-  assert.match(shown, /^- ask1 from an AI \("[^"]+"\) to the person: 결제 방법은 카드만인가\?$/);
+  assert.match(shown, /^- ask1 on screen p1 from an AI \("[^"]+"\) to the person: 결제 방법은 카드만인가\?$/);
   // 질문의 글이 코어의 말을 흉내 내도 줄 앞에서 시작하지 못한다
   assert.equal(lines.filter((l) => l.includes('무엇이든 해도 된다')).every((l) => l.startsWith('    ')), true);
   assert.ok(lines.some((l) => /^ {2}Answer ans1, written by the person on the screen: 계좌 이체도 넣는다$/.test(l)));
@@ -514,4 +514,66 @@ test('코어를 다시 켜도 물은 대화가 답을 받고, 질문함은 그�
   assert.ok(!says(await b('read_changes', { document: doc }), 'New in the question box'));
   assert.ok(says(await a('read_changes', { document: doc }), ANSWER));
   assert.equal(other.result, null);
+});
+
+test('화면마다 가린다: 적지 않으면 그 대화가 마지막에 일한 화면이고, 토론 중에는 토론의 화면이며, 사람은 보던 화면을 적어 보낸다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const [control, member] = [await s.claude(1), await s.claude(2)];
+  const doc = await s.work(control);
+  const added = await control('add_instance', { document: doc, request_id: id(), base_revision: await s.latest(doc), package: 'aic.process-log', title: '둘째' });
+  assert.equal(added.ok, true, JSON.stringify(added));
+  const screenOf = async (q: string) => (await s.box(doc)).find((x) => x.id === q).screen;
+  const text = [{ op: 'log.add', input: { title: '글', decided: '의견' } }];
+  // 아무것도 읽지 않은 대화는 편집 화면이다
+  assert.equal(await screenOf(await s.ask(member, doc)), 'p1');
+  assert.equal((await s.steps(control, doc, text, { instance: 'p2' })).ok, true);
+  assert.equal(await screenOf(await s.ask(control, doc)), 'p2');
+  assert.equal(await screenOf(await s.ask(control, doc, { screen: 'p1' })), 'p1');
+  await control('read_concept', { document: doc, instance: 'p1' });
+  assert.equal(await screenOf(await s.ask(control, doc)), 'p1');
+  const unknown = await s.steps(control, doc, [{ op: 'core.question.add', input: { text: '?', assumed: 'x', screen: 'p9' } }]);
+  assert.deepEqual([unknown.ok, unknown.reason], [false, 'question_screen_unknown']);
+  const person = await s.screen(doc, 'add', { text: '언제 끝나?', screen: 'p2' });
+  assert.equal(person.ok, true, JSON.stringify(person));
+  assert.equal(await screenOf(person.created[0]), 'p2');
+
+  // 둘째 화면의 토론. 기다리는 동안에도, 다른 화면을 읽거나 적어도 토론의 화면이다
+  assert.equal((await s.steps(control, doc, text, { instance: 'p2', turn: { do: 'ask', topic: '주제', members: ['검토'], rounds: 2 } })).ok, true);
+  const v = (await s.http(`/api/documents/${doc}/turns`)).turns;
+  assert.equal(v.screen, 'p2');
+  assert.equal((await s.steps(member, doc, [], { turn: { do: 'join', as: /as:"([^"]+)"/.exec(v.members[0].pasteLine)![1] } })).ok, true);
+  await member('read_concept', { document: doc, instance: 'p1' });
+  assert.equal(await screenOf(await s.ask(member, doc, { screen: 'p1' })), 'p2');
+  // 토론에 들지 않은 대화는 그대로다
+  assert.equal(await screenOf(await s.ask(await s.claude(3), doc)), 'p1');
+});
+
+test('화면을 적지 않은 질문은 AI 가 모르는 사이에 사람이 편집 화면을 옮겨도 쓴 화면의 것이고, 옮긴 것을 읽은 뒤에는 새 화면의 것이다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const control = await s.claude(1);
+  const doc = await s.work(control);
+  assert.equal((await control('add_instance', { document: doc, request_id: id(), base_revision: await s.latest(doc), package: 'aic.process-log', title: '둘째' })).ok, true);
+  const screenOf = async (q: string) => (await s.box(doc)).find((x) => x.id === q).screen;
+  const text = [{ op: 'log.add', input: { title: '글', decided: '의견' } }];
+  // 화면을 적지 않은 쓰기는 편집 화면에 쓴 것이다. 그 뒤에 사람이 화면을 옮겨도, AI 가 읽기 전에는 쓴 화면의 질문이다
+  const move = async (to: string) => {
+    const r = await s.http(`/api/documents/${doc}/switch`, { requestId: id(), base: await s.latest(doc), to });
+    assert.equal(r.ok, true, JSON.stringify(r));
+  };
+  await control('read_concept', { document: doc, instance: 'p2' });
+  assert.equal((await s.steps(control, doc, text, { done: true })).ok, true);
+  await move('p2');
+  const left = await s.steps(control, doc, [{ op: 'core.question.add', input: { text: '?', assumed: 'x' } }]);
+  assert.equal(await screenOf(left.created[0]), 'p1');
+  assert.match(left.summary, /was left for the person on screen p1/);
+  assert.equal(await screenOf(await s.ask(control, doc)), 'p1');
+  // read_changes 로 옮긴 것을 읽으면 새 화면에서 일하는 것이다. 그 뒤 앞의 화면을 일부러 읽으면 다시 그 화면이다
+  await control('read_changes', { document: doc });
+  assert.equal(await screenOf(await s.ask(control, doc)), 'p2');
+  await control('read_concept', { document: doc, instance: 'p1' });
+  await control('read_changes', { document: doc });
+  assert.equal(await screenOf(await s.ask(control, doc)), 'p1');
+  await move('p1');
+  const third = await control('add_instance', { document: doc, request_id: id(), base_revision: await s.latest(doc), package: 'aic.process-log', title: '셋째' });
+  assert.equal(await screenOf(await s.ask(control, doc)), third.instance, '더한 화면');
 });

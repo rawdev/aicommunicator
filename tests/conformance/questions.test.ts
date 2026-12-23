@@ -441,3 +441,75 @@ test('파일로 옮긴 질문과 답은 가져오기 전의 것으로 적고, �
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+/** 같은 플러그인의 둘째 화면(p2)을 더한 작업. 편집 화면은 p1 이다. */
+async function twoScreens() {
+  const w = await world();
+  ok(await w.engine.addInstance(w.ai, { requestId: 'add', base: await w.latest(), package: 'aic.story', title: '1화' }));
+  return w;
+}
+const inScreen = (w: World, discussion: string | null, last: string | null): Who => ({ ...w.ai, questionScreen: { discussion, last } }) as Who;
+const screens = async (w: World) => Object.fromEntries((await views(w)).map((q) => [q.id, q.screen]));
+
+test('질문의 화면: 토론에 든 대화는 입력과 상관없이 토론의 화면, 아니면 적은 화면, 빼면 마지막에 쓰거나 읽은 화면, 그것도 모르면 편집 화면이다', async () => {
+  const w = await twoScreens();
+  ok(await at(w, w.ai, [ask()]));
+  ok(await at(w, w.ai, [ask({ screen: 'p2' })]));
+  ok(await at(w, inScreen(w, null, 'p2'), [ask(), ask({ screen: 'p1' })]));
+  ok(await at(w, inScreen(w, 'p1', 'p2'), [ask({ screen: 'p2' }), ask({ screen: 'p77' })]));
+  ok(await at(w, w.human, [{ op: 'core.question.add', input: { text: '언제?', screen: 'p2' } }]));
+  assert.deepEqual(await screens(w), { ask1: 'p1', ask2: 'p2', ask3: 'p2', ask4: 'p1', ask5: 'p1', ask6: 'p1', ask7: 'p2' });
+  const before = await w.latest();
+  for (const screen of ['p77', 'ask1', 3, null]) {
+    const r = fail(await at(w, w.ai, [ask({ screen })]), 'INVALID_INPUT', 'question_screen_unknown');
+    assert.match(r.summary, /p1 ".+", p2 "1화"/);
+  }
+  assert.equal(await w.latest(), before);
+  // 지운 화면: AI 의 마지막 화면이었으면 편집 화면으로 가고, AI 는 고르지 못한다. 보고 있던 사람의 글은 잃지 않는다
+  ok(await w.engine.setInstanceActive(w.human, { requestId: 'rm', base: await w.latest(), instance: 'p2', active: false }));
+  ok(await at(w, inScreen(w, null, 'p2'), [ask()]));
+  assert.equal((await view(w, 'ask8')).screen, 'p1');
+  fail(await at(w, w.ai, [ask({ screen: 'p2' })]), 'INVALID_INPUT', 'question_screen_unknown');
+  ok(await at(w, w.human, [{ op: 'core.question.add', input: { text: '왜?', screen: 'p2' } }]));
+  assert.equal((await view(w, 'ask9')).screen, 'p2');
+  assert.equal((await view(w, 'ask2')).screen, 'p2', '지운 화면의 질문은 그대로 남는다');
+  // 화면이 없어진 토론은 입력을 본다
+  ok(await at(w, inScreen(w, 'p99', null), [ask()]));
+  assert.equal((await view(w, 'ask10')).screen, 'p1');
+});
+
+test('read_concept 는 그 화면의 질문만 글로 싣고 나머지는 수와 화면 이름만 적는다. 이 대화가 받지 않은 답은 어느 화면의 것이든 글로 싣는다', async () => {
+  const w = await twoScreens();
+  ok(await at(w, w.ai, [ask({ text: '첫 화면의 것' }), ask({ text: '둘째 화면의 것', screen: 'p2' }), ask({ text: '둘째 화면의 답한 것', screen: 'p2' })]));
+  ok(await at(w, w.human, [answer('ask3')]));
+  const read = async (instance: string, mine: string[] = [], others: string[] = []) => (await w.reads.readConcept(w.ai, null, instance, { questions: { mine: new Set(mine), others: new Set(others) } })).text;
+  const one = await read('p1');
+  assert.ok(one.includes('첫 화면의 것') && !one.includes('둘째 화면의'), one);
+  assert.match(one, /Question box of screen p1 \(1 question not answered\)/);
+  assert.match(one, /Questions of other screens of this work: 1 not answered, 1 answered \(not answered on p2 "1화": 1\)\. .*such as ids: \["ask2"\]/);
+  const two = await read('p2');
+  assert.ok(!two.includes('첫 화면의 것') && two.includes('둘째 화면의 것') && !two.includes(ANSWER), two);
+  assert.match(two, /1 question not answered, 1 other question answered; read one with read_memos, such as ids: \["ask3"\]/);
+  const due = await read('p1', ['ask3']);
+  assert.match(due, /- ask3 on screen p2 from an AI.*둘째 화면의 답한 것/);
+  assert.ok(due.includes(ANSWER) && !due.includes('둘째 화면의 것'), due);
+  assert.ok(!(await read('p1', [], ['ask3'])).includes(ANSWER), '다른 대화가 받을 다른 화면의 답은 싣지 않는다');
+  assert.ok((await read('p2', [], ['ask3'])).includes(ANSWER));
+  assert.match((await w.reads.readMemoPage(w.ai, { ids: ['ask2'] })).text, /- ask2 on screen p2 from .*둘째 화면의 것/);
+  ok(await w.engine.setInstanceActive(w.human, { requestId: 'rm', base: await w.latest(), instance: 'p2', active: false }));
+  assert.match(await read('p1'), /not answered on p2 "1화" \(removed\): 1/);
+});
+
+test('파일로 옮겨도 질문의 화면이 맞고, 화면이 없던 옛 질문과 이 작업에 없는 화면을 적은 질문은 화면이 없는 것으로 읽는다', async () => {
+  const w = await twoScreens();
+  ok(await at(w, w.ai, [ask({ screen: 'p2' }), ask(), ask()]));
+  const old = { text: '옛 질문', to: 'person', from: { kind: 'ai', name: 'AI' }, assumed: '가정', at: '2026-12-23T00:00:00.000Z' };
+  await moved(w, (db) => {
+    rewrite(db, 'ask2', old);
+    rewrite(db, 'ask3', { ...old, screen: 'ans1' });
+  }, async ({ reads, ai, human, engine }) => {
+    assert.deepEqual((await reads.readQuestions(human)).questions.map((q) => q.screen), ['p2', undefined, undefined]);
+    assert.match((await reads.readConcept(ai, null, 'p1')).text, /3 not answered, 0 answered \(not answered on p2 "1화": 1, no screen: 2\)/);
+    ok(await engine.apply(human, { requestId: 'a', base: (await reads.readQuestions(human)).base, steps: [answer('ask2')] }));
+  });
+});

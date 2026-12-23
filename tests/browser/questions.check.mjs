@@ -553,6 +553,77 @@ try {
     await send('Emulation.clearDeviceMetricsOverride');
   });
 
+  await step('화면을 옮기면 그 화면의 질문만 펼쳐지고, 앞 화면의 질문은 접힌 칸에서 답한다. 쓰던 답은 옮겨도 있던 곳에 남는다', async () => {
+    const s = await ai('create_document', { title: '두 화면', plugin: 'aic.story' });
+    const two = (await http(`/api/starts/${encodeURIComponent(s.start)}/choose`, { title: s.title })).start.document;
+    const added = await ai('add_instance', { document: two, request_id: `c-${(seq += 1)}`, base_revision: await base(two), package: 'aic.story', title: '둘째 화면' });
+    assert.equal(added.ok, true, JSON.stringify(added));
+    const move = async (to) => {
+      const r = await http(`/api/documents/${two}/switch`, { requestId: `c-${(seq += 1)}`, base: await base(two), to });
+      assert.equal(r.ok, true, JSON.stringify(r));
+      await waitFor(() => hostEval(`shownInstance === '${to}'`), '화면 옮김');
+    };
+    await hostEval(`openDocument(${JSON.stringify(two)})`);
+    await waitFor(() => hostEval(`documentId === ${JSON.stringify(two)} && shownInstance === 'p1'`), '작업이 열림');
+    await ask(ai, two, { text: '첫 화면의 질문', assumed: '가정', screen: 'p1' });
+    await ask(ai, two, { text: '쓰는 중인 질문', assumed: '가정', screen: 'p1' });
+    await waitFor(async () => (await button()).text === '2', '수');
+    if ((await text('#questionPane')) === '') await click('#sideQuestion');
+    await type(field('ask2'), '쓰던 답');
+    await move('p2');
+    assert.deepEqual([await cards(), await value(field('ask2'))], [['ask2'], '쓰던 답']);
+    assert.match(await text(card('ask2')), /화면: .+\(p1\)/);
+    assert.deepEqual([(await button()).text, (await button()).waiting, (await button()).name], ['', false, '질문. 이 작업의 다른 질문 2개에 아직 답하지 않았습니다']);
+    assert.equal(await hostEval(`getComputedStyle(document.getElementById('sideQuestion'), '::after').width`), '7px', '점');
+    const fold = '#questions details > summary';
+    assert.equal(await text(fold), '이 작업의 다른 질문 1개');
+    assert.equal(await text(card('ask1')), '');
+    await shot('16-다른-화면');
+    await click(fold);
+    await type(field('ask1'), '접힌 칸에서 답함');
+    await click('[data-question-send="ask1"]');
+    await waitFor(async () => (await question(two, 'ask1')).answers[0]?.text === '접힌 칸에서 답함', '저장됨');
+    // 사람이 이 화면에서 물은 것은 이 화면의 것이다
+    await type('#askText', '이 화면은 언제 끝나?');
+    await click('#askSend');
+    await waitFor(async () => (await question(two, 'ask3'))?.screen === 'p2', '묻기');
+    assert.ok(await fits());
+    await shot('17-접힌-칸에서-답한-뒤');
+    await move('p1');
+    await waitFor(async () => (await button()).text === '1', '첫 화면의 수');
+    assert.equal(await value(field('ask2')), '쓰던 답');
+
+    // 토론은 첫 화면의 것이다. 다른 화면에서도 띠가 화면을 적고 멈출 수 있다
+    const review = await chat('claude-code', { 'x-aic-chat': uuid(3) });
+    for (const n of [1, 3]) await watch(two, n);
+    const asked = await ops(ai, two, [], { turn: { do: 'ask', topic: '둘째 토론', members: ['검토'], rounds: 2 } });
+    assert.equal(asked.ok, true);
+    const line = (await http(`/api/documents/${two}/turns`)).turns.members[0].pasteLine;
+    await ops(review, two, [], { turn: { do: 'join', as: /as:"([^"]+)"/.exec(line)[1] } });
+    await click('[data-turn="start"]:not(:disabled)');
+    await waitFor(async () => /답을 기다리는 AI: 검토/.test(await text('#turnBand')), '도는 토론');
+    assert.ok(!/토론하는 화면/.test(await text('#turnBand')));
+    await move('p2');
+    await waitFor(async () => /토론하는 화면: .+\(p1\)/.test(await text('#turnBand')), '띠의 화면');
+    await shot('18-다른-화면의-띠');
+    await click('[data-turn="screen"]');
+    await waitFor(() => hostEval(`viewInstance?.id === 'p1' && shownInstance === 'p2'`), '보기');
+    await click('[data-turn="questions"]');
+    await waitFor(async () => (await text(card('ask2'))) !== '', '질문');
+    await click('[data-turn="stop"]');
+    await waitFor(async () => /토론하는 화면: .+\(p1\).*멈췄습니다/.test(await text('#turnBand')), '누른 곳에서 멈춘 것을 안다');
+    await shot('19-다른-화면에서-멈춤');
+    // 접힌 칸에서 답을 쓰다가 그 질문의 화면으로 오면 펼친 목록에 있다
+    await ask(ai, two, { text: '둘째 화면의 질문', assumed: '가정', screen: 'p2' });
+    await waitFor(async () => (await button()).text === '1', '둘째 화면의 수');
+    await move('p1');
+    await waitFor(async () => /멈췄습니다/.test(await text('#turnBand')), '토론의 화면');
+    if ((await text(card('ask4'))) === '') await click(fold);
+    await type(field('ask4'), '옮기기 전에 쓴 답');
+    await move('p2');
+    assert.deepEqual([await hostEval(`document.querySelector('[data-question="ask4"]').closest('details') === null`), await value(field('ask4')), await hostEval('document.activeElement.dataset.questionText')], [true, '옮기기 전에 쓴 답', 'ask4']);
+  });
+
   await step('화면에 스크립트 오류가 없다', async () => assert.deepEqual(problems, []));
 } catch (e) {
   exitCode = 1;

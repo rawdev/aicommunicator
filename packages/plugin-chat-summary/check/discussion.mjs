@@ -77,3 +77,28 @@ export async function discuss({ engine, storage, documentId, ai, human, language
   await apply(ai, control, [say(t, x.end), summary(t, x.final)], { turn: { do: 'finish', agreed: true } });
   return { topic: t };
 }
+
+/**
+ * 글이 많은 토론. 100회 토론처럼 진행 대화와 참가자 넷이 번갈아 쓰고, 진행 대화가 쓸 때마다 요약을 고친다. 빨리 만들려고 한 요청에 글 다섯을 넣고 글쓴이는
+ * 요청마다 바꾼다. topic 과 from 을 주면 그 주제에 이어 쓴다.
+ */
+export async function long({ engine, storage, documentId, ai, texts, topic = null, from = 1 }) {
+  let at = topic;
+  for (let k = from; k < from + texts; k += 5) {
+    const i = (k - 1) / 5;
+    const ids = [0, 1, 2, 3, 4].map((d) => k + d);
+    const says = ids.map((n) => ({ op: 'topic.say', input: { topic: at ?? '$t', text: `${n}번째 글입니다. ${'지금 숫자로는 아직 정할 수 없고, 가입 화면의 칸을 먼저 줄여야 합니다. '.repeat(12)}` } }));
+    const last = ids.at(-1);
+    const summary = { op: 'summary.set', input: { topic: at ?? '$t', conclusion: `${last}번째 글까지의 결론: 가입 화면을 먼저 고칩니다.`, agreed: ['가입 화면의 칸을 줄인다'], open: ['얼마 동안 잴지'], views: ['가', '나', '다', '라'].map((who) => ({ who, view: '가입 화면이 먼저입니다.' })) } };
+    const base = await storage.transaction(documentId, async (tx) => tx.latestRevision());
+    const lead = i % 5 === 0 || last === from + texts - 1;
+    const writer = lead ? { kind: 'ai', name: 'Claude Code', app: 'Claude Code' } : { kind: 'ai', name: ['가', '나', '다', '라'][(i % 5) - 1], app: 'Codex' };
+    const r = await engine.apply(
+      { documentId, participant: ai, tool: { name: 'check' }, writer, turn: { do: at ? (lead ? 'give' : 'answer') : 'ask' } },
+      { requestId: `long-${k}`, base, steps: [...(at ? [] : [{ op: 'topic.add', as: '$t', input: { title: '긴 토론' } }]), ...says, ...(lead ? [summary] : [])] },
+    );
+    assert.equal(r.ok, true, JSON.stringify(r));
+    at ??= r.ids.$t;
+  }
+  return { topic: at };
+}

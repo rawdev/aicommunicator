@@ -1,6 +1,6 @@
 // 코어 프로그램의 HTTP 입구. MCP 와 호스트 화면이 같은 auth 와 engine 경로를 지난다(017 5.2절).
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import type { Socket } from 'node:net';
@@ -93,7 +93,7 @@ import { QuestionDeliveries } from '../questions/delivery.ts';
 import { Launch, type LaunchHooks } from '../launch/launch.ts';
 import { isQuestionOp } from '../questions/operations.ts';
 import { screenAnswerLog } from '../questions/questions.ts';
-import { TURN_ROUNDS_MAX, Turns, type PickedChat } from '../turns/turns.ts';
+import { personRounds, Turns, type PickedChat } from '../turns/turns.ts';
 import { Undos } from '../undo/undo.ts';
 import { WorkStarts, type StartMine, type StartView } from '../workstart/workstart.ts';
 
@@ -1050,13 +1050,6 @@ export function startCoreServer(opts: {
 
   // ---- 토론에 넣을 대화(turn-taking.md 6절) ----
 
-  /** 화면에 대화의 번호 대신 주는 무작위 값. 메모리에만 둔다. */
-  const chatRefs = new Map<string, string>();
-  const refOf = (chat: string): string => {
-    const ref = chatRefs.get(chat) ?? randomUUID();
-    chatRefs.set(chat, ref);
-    return ref;
-  };
   /** 작업의 이름. 화면이 2초마다 묻고 저장소는 원격 DB 일 수 있어, 모르는 작업이 있거나 오래되었을 때만 다시 읽는다. 읽어도 없는 작업은 null 로 적는다. */
   let workTitles: { at: number; of: Map<string, string | null> } = { at: 0, of: new Map() };
   const titlesOf = async (documents: string[]): Promise<Map<string, string | null>> => {
@@ -1072,10 +1065,12 @@ export function startCoreServer(opts: {
   };
   /**
    * 지금 이 컴퓨터에 열려 있고 AIC 를 쓴 Claude Code 와 Codex 대화. 어느 작업을 쓰든 싣고, 대화마다 하나이며 나중에 쓴 것이 앞이다. 코어를 다시 켠 뒤 쉬는
-   * Claude Code 대화는 세션이 없으므로, 앞서 도구를 부른 대화이고 bridge 의 연결이 살아 있으면 싣는다.
+   * 대화는 세션이 없다. 그 대화의 지켜보기(aic bridge, aic watch --chat, Codex 의 watcher)가 스스로 다시 붙었으면 싣는다. 사람이 그 대화창에 아무 말도
+   * 하지 않아도 목록에 나온다.
    */
   const turnChats = async (documentId: string): Promise<Array<{ chat: string; view: TurnChatView }>> => {
     const uses = receivers.uses();
+    const storage = starts.places.route(documentId).slot.name;
     const open = new Map<string, { work: string | null; at: number }>();
     const add = (chat: string, work: string | null, at: number) => {
       const last = uses.find((u) => u.chat === chat);
@@ -1088,7 +1083,13 @@ export function startCoreServer(opts: {
       if (s.chat!.client === null && s.chat!.work === null && !uses.some((u) => u.chat === chat)) continue;
       add(chat, s.chat!.work, s.lastAt);
     }
-    for (const u of uses) if (!open.has(u.chat) && u.chat.startsWith('claude:') && bridges.alive(u.chat.slice('claude:'.length))) add(u.chat, u.document, u.lastAt);
+    const watched = (u: { chat: string; document: string }) => {
+      const id = u.chat.slice(u.chat.indexOf(':') + 1);
+      return u.chat.startsWith('codex:') ? activity.watchKinds(u.document, AI_ID).codex.includes(id) : bridges.alive(id) || activity.chatWatch(u.document, id).watching;
+    };
+    for (const u of uses) if (!open.has(u.chat) && watched(u)) add(u.chat, u.document, u.lastAt);
+    // 작업을 쓴 적 없이 start_work 만 부른 대화는 적어 둔 것이 없다. bridge 의 연결만으로 싣는다
+    for (const id of bridges.living()) if (!open.has(`claude:${id}`)) add(`claude:${id}`, null, 0);
     const titles = await titlesOf([...new Set([...open.values()].flatMap((o) => (o.work === null ? [] : [o.work])))]);
     const views = new Map<string, ReceiverView>();
     const labelOf = (work: string | null, chat: string) => {
@@ -1104,7 +1105,7 @@ export function startCoreServer(opts: {
         const busy = turns.busyElsewhere(documentId, chat);
         const note = busy ? null : turns.unpickable(documentId, chat);
         const view: TurnChatView = {
-          ref: refOf(chat),
+          ref: receivers.refOf(documentId, storage, chat),
           app: receiverApp(chat),
           name: label?.name ?? null,
           number: label?.number ?? null,
@@ -1119,7 +1120,7 @@ export function startCoreServer(opts: {
       })
       .sort((a, b) => (b.view.lastAt ?? '').localeCompare(a.view.lastAt ?? ''));
   };
-  /** 화면이 고른 대화. 목록에 없으면(닫혔거나 코어를 다시 켰으면) 거절한다. */
+  /** 화면이 고른 대화. 목록에 없으면(닫혔으면) 거절한다. */
   const pickedChat = (chats: Array<{ chat: string; view: TurnChatView }>, ref: unknown): PickedChat => {
     const row = chats.find((c) => c.view.ref === ref);
     if (!row) throw new AicError('TARGET_NOT_FOUND', 'A chosen chat is not in the list of open chats any more. Nothing changed', 'turn_chat_gone');
@@ -1390,6 +1391,29 @@ export function startCoreServer(opts: {
       'cache-control': 'no-cache',
     });
     res.end(fs.readFileSync(file));
+    return undefined;
+  };
+
+  /**
+   * 화면 파일의 짧은 해시. index.html 에 적어 보내고 알림 연결의 답에도 실어, AIC 가 바뀐 뒤에도 옛 화면이 열린 탭이 그것을 안다(host-screen.md 2절).
+   * 이 컴퓨터에서 설치한 것은 버전 번호가 같을 수 있어 내용으로 견준다. 파일은 코어가 도는 동안에도 바뀔 수 있어 그때그때 읽는다.
+   */
+  const SCREEN_FILES = ['index.html', 'lang-en.js', 'qr.js', 'host.js'];
+  const screenHash = () => {
+    const hash = createHash('sha256');
+    for (const name of SCREEN_FILES) {
+      const file = path.join(hostUiDir, name);
+      hash.update(`${name}\n`);
+      if (fs.existsSync(file)) hash.update(fs.readFileSync(file));
+    }
+    return hash.digest('hex').slice(0, 16);
+  };
+  const sendIndex = (res: http.ServerResponse) => {
+    const file = path.join(hostUiDir, 'index.html');
+    if (!fs.existsSync(file)) return json(res, 404, { error: 'not found' });
+    const html = fs.readFileSync(file, 'utf8').replace('<meta name="aic-screen" content="">', `<meta name="aic-screen" content="${screenHash()}">`);
+    res.writeHead(200, { 'content-type': CONTENT_TYPES['.html'], 'content-security-policy': HOST_CSP, 'x-content-type-options': 'nosniff', 'cache-control': 'no-cache' });
+    res.end(html);
     return undefined;
   };
 
@@ -1947,7 +1971,7 @@ export function startCoreServer(opts: {
   const handleGlobalEvents = async (req: http.IncomingMessage, res: http.ServerResponse, url: URL, participant: ParticipantId) => {
     const human = !(await isAi(participant).catch(() => true));
     if (req.socket.destroyed) return undefined;
-    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive', ...(human ? { 'x-aic-screen': screenHash() } : {}) });
     res.write(': connected\n\n');
     globalListeners.add(res);
     keepStream(participant, res);
@@ -3067,8 +3091,8 @@ export function startCoreServer(opts: {
         const b = (await body(req)) as { action?: unknown; id?: unknown; rounds?: unknown; member?: unknown; seen?: unknown; chat?: unknown; instance?: unknown; topic?: unknown; lead?: unknown; members?: unknown };
         if (ctx.local === false && b.action !== 'stop') return localOnly(res);
         const goodRounds = () => {
-          if (b.rounds !== undefined && !(Number.isInteger(b.rounds) && (b.rounds as number) >= 1 && (b.rounds as number) <= TURN_ROUNDS_MAX)) throw new AicError('INVALID_INPUT', `rounds is a whole number from 1 to ${TURN_ROUNDS_MAX}`);
-          return b.rounds === undefined ? {} : { rounds: b.rounds as number };
+          const rounds = personRounds(b.rounds);
+          return rounds === undefined ? {} : { rounds };
         };
         if (b.action === 'open') {
           const { instance, topic, lead, members } = b;
@@ -3406,7 +3430,7 @@ export function startCoreServer(opts: {
     if (refused) return json(res, 403, { error: refused });
 
     // 화면 파일에는 작업의 내용이 없다. 내용은 키를 단 API 로만 나간다.
-    if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) return sendFile(res, path.join(hostUiDir, 'index.html'), HOST_CSP);
+    if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) return sendIndex(res);
     if (req.method === 'GET' && url.pathname === '/host.js') return sendFile(res, path.join(hostUiDir, 'host.js'), HOST_CSP);
     // 영어 화면의 사전. 한국어 원문을 열쇠로 한 글 묶음이고 host.js 앞에 읽는다
     if (req.method === 'GET' && url.pathname === '/lang-en.js') return sendFile(res, path.join(hostUiDir, 'lang-en.js'), HOST_CSP);

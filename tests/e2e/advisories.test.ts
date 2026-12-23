@@ -494,6 +494,7 @@ test('화면: 막은 플러그인의 화면 읽기를 받으면 플러그인 화
     // AI 가 보인 곳의 띠(draft_ai_show_on_screen.md 5절)도 DOM 을 쓴다. tests/e2e/host-show.test.ts 가 본다
     renderAiShowBand: () => {},
     resendShow: () => {},
+    renderQuestions: () => {},
     setStatus: (t: string) => statuses.push(t),
     setTimeout: () => 0,
     post: () => {},

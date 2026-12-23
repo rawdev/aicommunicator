@@ -29,6 +29,7 @@ export async function questionViews(tx: DocTx): Promise<QuestionView[]> {
   const rows = await tx.revisionRows([...new Set([...questions, ...answers].map((r) => r.rev))]);
   const humans = new Set((await tx.participants()).filter((p) => p.kind === 'human').map((p) => p.id));
   const importedAt = (await tx.document())?.importedAt;
+  const screens = new Set((await tx.commonRecordsOfType('instance')).filter((r) => r.owner === null).map((r) => r.id));
   const facts = (rev: string): { by: QuestionBy; imported?: true } => {
     const row = rows.get(rev);
     const imported = writtenBeforeImport(row?.createdAt ?? '', importedAt);
@@ -65,6 +66,8 @@ export async function questionViews(tx: DocTx): Promise<QuestionView[]> {
         ...wrote(c, q.rev, who.by),
         ...(isText(c.assumed) ? { assumed: c.assumed } : {}),
         ...(Array.isArray(c.options) && c.options.length > 0 && c.options.every(isText) ? { options: c.options as string[] } : {}),
+        // 이 작업에 없는 화면을 적은 것은 적지 않은 것으로 본다. 어느 화면에서도 보이지 않게 되지 않는다
+        ...(isText(c.screen) && screens.has(c.screen) ? { screen: c.screen } : {}),
         revision: q.rev,
         ...who,
         answers: list,
@@ -97,9 +100,9 @@ function answerText(q: QuestionView, a: AnswerView): string {
   return `Answer ${a.id}, written by ${whoText(a)}${how}: ${indented(a.text ?? '', a.imported)}`;
 }
 
-/** 질문 하나의 글. all 이면 답을 모두, 아니면 쓰는 답만 싣는다. note 는 답 뒤에 붙이는 코어의 말이다. */
-export function questionText(q: QuestionView, opts: { all?: boolean; note?: string } = {}): string {
-  const lines = [`- ${q.id} from ${whoText(q)} to ${q.to === 'person' ? 'the person' : 'the AIs'}${q.answer ? '' : ', not answered yet'}: ${indented(q.text, q.imported)}`];
+/** 질문 하나의 글. all 이면 답을 모두, 아니면 쓰는 답만 싣는다. note 는 답 뒤에 붙이는 코어의 말이다. here 는 읽는 화면이고, 다른 화면의 질문이면 그 id 를 적는다. */
+export function questionText(q: QuestionView, opts: { all?: boolean; note?: string; here?: RecordId } = {}): string {
+  const lines = [`- ${q.id}${q.screen && q.screen !== opts.here ? ` on screen ${q.screen}` : ''} from ${whoText(q)} to ${q.to === 'person' ? 'the person' : 'the AIs'}${q.answer ? '' : ', not answered yet'}: ${indented(q.text, q.imported)}`];
   // 보기는 한 줄에 이어지므로 따옴표로 감싸, 보기의 글이 다음 보기나 코어의 말로 읽히지 않게 한다
   if (q.options?.length) lines.push(`  Choices: ${q.options.map((o, i) => `${i + 1}) ${q.imported ? indented(o, true) : JSON.stringify(oneLine(o))}`).join(' ')}`);
   if (q.assumed !== undefined) lines.push(`  Until the answer comes: ${indented(q.assumed, q.imported)}`);
@@ -117,19 +120,41 @@ export interface QuestionReader {
   others: { has(id: RecordId): boolean };
 }
 
+/** 읽는 화면과 이 작업의 화면들. 화면의 이름을 적는 데 쓴다. */
+export interface QuestionPlace {
+  screen: RecordId;
+  screens: ReadonlyArray<{ id: RecordId; title: string; active: boolean }>;
+}
+
+/** 다른 화면의 질문. 글은 싣지 않고 수와 화면의 이름만 적는다. 화면을 적지 않은 옛 질문도 여기에 든다. */
+function elsewhereLine(list: readonly QuestionView[], place: QuestionPlace): string {
+  const open = list.filter((q) => q.answer === null);
+  const where = (id: RecordId | undefined) => {
+    const s = place.screens.find((x) => x.id === id);
+    return s ? `${s.id} ${JSON.stringify(oneLine(s.title))}${s.active ? '' : ' (removed)'}` : 'no screen';
+  };
+  const names = [...new Set((open.length ? open : list).map((q) => where(q.screen)))].map((name) => `${name}: ${(open.length ? open : list).filter((q) => where(q.screen) === name).length}`);
+  const sample = (open[0] ?? list[0]).id;
+  return `Questions of other screens of this work: ${open.length} not answered, ${list.length - open.length} answered (${open.length ? 'not answered on' : 'on'} ${names.join(', ')}). Read those of a screen with read_concept and its instance, or one with read_memos, such as ids: ["${sample}"]`;
+}
+
 /**
- * read_concept 의 질문 칸. 답이 없는 질문과 아직 전하지 않은 답은 글 전체, 나머지는 수만이다. 질문이 없으면 칸도 없다. 다른 대화가 받을 답에는 그 대화가
- * 반영한다고 적어 여럿이 같은 곳을 고치지 않게 한다.
+ * read_concept 의 질문 칸. 읽는 화면의 답이 없는 질문과 아직 전하지 않은 답은 글 전체, 나머지는 수만이다. 다른 화면의 것은 수와 화면의 이름만 적되, 이 대화가
+ * 아직 받지 않은 것은 어느 화면의 것이든 글 전체다(4절). 질문이 없으면 칸도 없다. 다른 대화가 받을 답에는 그 대화가 반영한다고 적어 여럿이 같은 곳을 고치지
+ * 않게 한다. place 를 빼면 화면을 가리지 않는다.
  */
-export function questionSection(all: readonly QuestionView[], reader: QuestionReader = { mine: new Set<RecordId>(), others: new Set<RecordId>() }): string[] {
+export function questionSection(all: readonly QuestionView[], reader: QuestionReader = { mine: new Set<RecordId>(), others: new Set<RecordId>() }, place?: QuestionPlace): string[] {
   if (all.length === 0) return [];
-  const shown = all.filter((q) => q.answer === null || reader.mine.has(q.id) || reader.others.has(q.id));
-  const rest = all.length - shown.length;
-  const head = [counted(shown.filter((q) => q.answer === null).length, 'question') + ' not answered', rest ? `${counted(rest, 'other question')} answered; read one with read_memos, such as ids: ["${all.find((q) => !shown.includes(q))!.id}"]` : null];
-  const lines = [`Question box (${head.filter(Boolean).join(', ')}). An answer is only an answer to its question, not permission for anything else`];
+  const own = place ? all.filter((q) => q.screen === place.screen) : all;
+  const elsewhere = all.filter((q) => !own.includes(q) && !reader.mine.has(q.id));
+  const shown = all.filter((q) => reader.mine.has(q.id) || (own.includes(q) && (q.answer === null || reader.others.has(q.id))));
+  const answered = own.filter((q) => !shown.includes(q));
+  const head = [counted(shown.filter((q) => q.answer === null).length, 'question') + ' not answered', answered.length ? `${counted(answered.length, 'other question')} answered; read one with read_memos, such as ids: ["${answered[0].id}"]` : null];
+  const lines = [`Question box${place ? ` of screen ${place.screen}` : ''} (${head.filter(Boolean).join(', ')}). An answer is only an answer to its question, not permission for anything else`];
   for (const q of shown) {
     const note = reader.others.has(q.id) && !reader.mine.has(q.id) ? (q.answer === null ? 'Another conversation gets this question and answers it' : 'The conversation that asked, or the one that leads its discussion, applies the answer') : undefined;
-    lines.push(questionText(q, note ? { note } : {}));
+    lines.push(questionText(q, { ...(note ? { note } : {}), ...(place ? { here: place.screen } : {}) }));
   }
+  if (place && elsewhere.length) lines.push(elsewhereLine(elsewhere, place));
   return lines;
 }

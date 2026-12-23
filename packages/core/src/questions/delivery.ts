@@ -136,7 +136,8 @@ export class QuestionDeliveries {
 
   private put(row: QuestionRow, id: RecordId, wake: boolean, writer: string | null): void {
     const now = this.clock.now();
-    row.item = { id, at: now, due: wake ? now + QUESTION_WAIT_MS : null, handed: false, got: writer ? [writer] : [], done: writer !== null && writer === row.to };
+    row.item = { id, at: now, due: wake ? now + QUESTION_WAIT_MS : null, handed: false, got: writer ? [writer] : [], done: false };
+    row.item.done = this.taken(row);
     if (!wake || row.to === null) return;
     // 같은 대화가 받을, 아직 때가 되지 않은 것도 함께 미뤄 한 번에 깨운다
     for (const r of this.rows) if (r.document === row.document && r.to === row.to && r.item && !r.item.done && r.item.due !== null && r.item.due > now) r.item.due = now + QUESTION_WAIT_MS;
@@ -190,12 +191,23 @@ export class QuestionDeliveries {
     return !this.present(row.to) && !this.wakeable(row, row.to) && this.clock.now() >= this.startedAt + QUESTION_RETURN_MS;
   }
 
+  /** 받을 대화가 이미 받았는가. 그래도 끝나지 않은 것은 토론 중에 물은 참가자가 아직 받지 않은 것이다. */
+  private led(row: QuestionRow): boolean {
+    return row.to !== null && row.item!.got.includes(row.to);
+  }
+
+  /** 받을 대화가 모두 받았는가. 도는 토론에서는 물은 참가자도 받아야 한다. 진행 대화가 먼저 읽어도 참가자는 자기 답을 받는다. */
+  private taken(row: QuestionRow): boolean {
+    return this.led(row) && (row.asker === null || row.item!.got.includes(row.asker) || !this.turns.running(row.to!));
+  }
+
   /** 이 대화가 지금 받을 것인가. 깨우지 않는 것과 받을 대화가 없는 것은 작업을 읽는 도구(reading)의 답에만 싣는다. */
   private isFor(row: QuestionRow, chat: string | null, reading: boolean): boolean {
     const item = row.item;
     if (!item || item.done || (chat !== null && item.got.includes(chat))) return false;
-    if (this.lost(row)) return reading;
-    const mine = chat !== null && (chat === row.to || (chat === row.asker && this.turns.running(row.to!)));
+    const led = this.led(row);
+    if (!led && this.lost(row)) return reading;
+    const mine = chat !== null && (chat === row.to || (chat === row.asker && (led || this.turns.running(row.to!))));
     return mine && (reading || item.due !== null);
   }
 
@@ -206,7 +218,7 @@ export class QuestionDeliveries {
 
   /** 다른 대화가 받을, 아직 전하지 않은 것. */
   othersFor(documentId: string, chat: string | null): Set<RecordId> {
-    return new Set(this.rows.filter((r) => r.document === documentId && r.item && !r.item.done && !this.isFor(r, chat, true)).map((r) => r.question));
+    return new Set(this.rows.filter((r) => r.document === documentId && r.item && !r.item.done && !this.led(r) && !this.isFor(r, chat, true)).map((r) => r.question));
   }
 
   /** 답에 실었다. 그사이 새 답이 온 질문은 그대로 두어 다시 전한다. */
@@ -214,8 +226,9 @@ export class QuestionDeliveries {
     let changed = false;
     for (const r of this.rows) {
       if (r.document !== documentId || !r.item || r.item.done || given.get(r.question) !== r.item.id) continue;
+      const lost = !this.led(r) && this.lost(r);
       if (chat !== null) r.item.got.push(chat);
-      r.item.done = chat === r.to || this.lost(r);
+      r.item.done = lost || this.taken(r);
       changed = true;
     }
     if (changed) this.save();

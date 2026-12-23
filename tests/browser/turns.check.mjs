@@ -216,6 +216,19 @@ try {
     await waitFor(async () => (await hostEval(`document.querySelector('[data-turn-row="검토"]').dataset.state`)) === 'stuck', '검토가 들어옴');
     assert.match(await text('[data-turn-row="검토"]'), /검토\(Claude Code\).*들어왔지만 깨울 수 없음.*aic watch 를 켜 줘/);
     assert.deepEqual(await hostEval(`[document.querySelector('[data-turn="rounds"]').value, document.activeElement.dataset.turn]`), ['2', 'rounds']);
+    // 100회를 고르면 경고가 바로 나오고, 창 안에 보인다
+    const rounds = (n) => hostEval(`(() => { const s = document.querySelector('[data-turn="rounds"]'); s.value = '${n}'; s.dispatchEvent(new Event('change')); })()`);
+    assert.equal(await text('[data-turn="rounds-warn"]'), '');
+    await rounds(100);
+    assert.equal(await text('[data-turn="rounds-warn"]'), '100회는 몇 시간이 걸릴 수 있고 AI 사용량을 많이 씁니다. 모두 합의하면 먼저 끝나고, [멈추기] 로 언제든 멈출 수 있습니다.');
+    await shot('02-100회-경고');
+    await size(NARROW);
+    await sleep(200);
+    assert.equal(await fits(), true, '경고가 좁은 창에서 넘치지 않는다');
+    await shot('02-100회-경고-좁은-창');
+    await size(WIDE);
+    await rounds(2);
+    assert.equal(await text('[data-turn="rounds-warn"]'), '');
     await shot('02-깨울-수-없음');
     await scheme('dark');
     await shot('02-깨울-수-없음-어두운-화면');

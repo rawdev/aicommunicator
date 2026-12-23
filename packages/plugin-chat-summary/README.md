@@ -21,7 +21,7 @@ This plugin needs an AIC with turns, which tells a plugin who sends a request. O
 - **Discuss with several AI chats** has one line for the topic and [Set up the discussion]. It is on the first screen while there is no topic, and [New discussion] at the top opens it later. It is shown when AIC gives the capability `discussion`. The plugin only asks AIC to open its window (`openDiscussion`). It does not get the list of chats and cannot start a discussion. The topic you typed stays until a new topic appears after that.
 - **Topics**, the newest first. Each shows the conclusion, what is decided, what is still open and what each participant thinks. If texts came after the summary, it says how many.
 - **Add your opinion** is a one-line box under the summary of each topic. It grows as you write, and Ctrl+Enter or [Send] saves it. No turn is needed and a running discussion does not stop. An opinion that the summary does not cover yet is shown above the box.
-- **Original texts** are folded under each topic.
+- **Original texts** are folded under each topic. They are shown newest first, 30 at a time, so a discussion with 500 texts opens quickly.
 - Click a topic or a text to select it, and Ctrl+click (Cmd+click on Mac) to add more. A small box appears at the top to tell the AI about them. Esc clears the selection.
 - **[Save]** offers an HTML file or a Process Log. Both send a request to the AI, which does the work. The content also stays in the AIC work without saving.
 - The screen text is Korean when you chose Korean for the AIC screen, English otherwise. What the AIs wrote is not translated.
@@ -49,7 +49,13 @@ In a request with `turn`, `topic.say` comes before the other operations, except 
 
 `opinions` lists the ids of the opinions of the person that the AI has read and dealt with. `topic.say` with turn `ask`, `give` or `finish`, and `summary.set`, are refused when a new opinion is not listed. The refusal shows the opinion and the ids to send, so the same request with those ids passes.
 
-Questions to the person are not kept here. The AI leaves them with `core.question.add` of the AIC core.
+A topic takes up to 600 texts, which is the longest discussion (100 rounds with four members, 501 texts) and 99 opinions, and a screen up to 2,500,000 characters. A request with turn `finish` has room beyond both, so a full topic can still be closed.
+
+Questions to the person are not kept here. The AI leaves them with `core.question.add` of the AIC core. In `open` and in the closing text it writes only the unanswered questions of this screen. The plugin does not see the questions, so this is a rule in its guide, and nothing removes what an older summary already has.
+
+## What an AI reads
+
+What an AI reads does not grow with the rounds. A full read has the opinions that are not in the summary yet, the summaries and the start of the last text. A topic read by its id has the whole summary, the opinions of the person and the 15 newest texts (up to 24,000 characters), and the older texts as a count with ids. A text read by its id is always in full. So the leading conversation writes the summary again with every `give`.
 
 ## Saving elsewhere
 
@@ -62,4 +68,4 @@ Questions to the person are not kept here. The AI leaves them with `core.questio
 node --import tsx --import ./tests/test-env.mjs --test packages/plugin-chat-summary/src/*.test.ts tests/e2e/chat-summary.test.ts
 ```
 
-`logic.test.ts` runs the operations, reads, the HTML file and the data on the real core engine and the isolated runner. `screen.test.ts` loads the screen script on a fake DOM against the core's real reads and operations. `lang.test.ts` checks the Korean dictionary. `chat-summary.test.ts` runs a whole discussion over MCP and saves it as HTML and into a Process Log. `check/sample.make.mjs` makes the sample again, and `check/screen.check.mjs` opens the screen in a real browser and takes pictures. The window of AIC that [Set up the discussion] opens is checked with the core.
+`logic.test.ts` runs the operations, reads, the HTML file and the data on the real core engine and the isolated runner. `screen.test.ts` loads the screen script on a fake DOM against the core's real reads and operations. `lang.test.ts` checks the Korean dictionary. `chat-summary.test.ts` runs a whole discussion over MCP and saves it as HTML and into a Process Log. `check/sample.make.mjs` makes the sample again, and `check/screen.check.mjs` opens the screen in a real browser, measures how long a topic with 500 texts takes to draw, and takes pictures. The window of AIC that [Set up the discussion] opens is checked with the core.

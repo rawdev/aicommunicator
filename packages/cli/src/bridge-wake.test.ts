@@ -410,6 +410,22 @@ test('쉬는 동안 코어를 다시 켜도 도구 호출 없이 다시 이어 �
   assert.equal((await chat.call('read_changes', { document: doc })).watch_off, undefined);
 });
 
+test('코어를 다시 켜도 열려 있는 대화는 사람이 그 창에 말하지 않아도 토론에 고르는 목록에 다시 나온다', { timeout: 120_000 }, async (t) => {
+  const s = await stage(t);
+  const { doc } = await chatWithWork(s, t, '회의');
+  const only = await s.bridge({ inbox: await fakeInbox(t) });
+  await only.call('start_work', { client: 'claude-code' });
+  const shut = await s.bridge({ inbox: await fakeInbox(t) });
+  await shut.call('read_changes', { document: doc });
+  const rows = async () => (await s.http(`/api/documents/${doc}/turn-chats`)).chats.map((c: any) => [c.work, c.state]).sort() as unknown[];
+  await eventually('세 대화', async () => (await rows()).length === 3);
+  await s.core.close();
+  await shut.close();
+  await s.boot();
+  await eventually('두 대화가 돌아온다', async () => (await rows()).length === 2);
+  await eventually('깨울 수 있다', async () => JSON.stringify(await rows()) === JSON.stringify([[null, 'ready'], ['회의', 'ready']]), 10_000).catch(async () => assert.fail(JSON.stringify(await rows())));
+});
+
 test('넣지 못하면 한 번 더 해 본 뒤 그만두고, 다음 도구의 답에 aic watch 명령 전체를 준다. 메시지 옮기기는 그대로다', { timeout: 90_000 }, async (t) => {
   const s = await stage(t);
   const { inbox, chat, doc } = await chatWithWork(s, t);

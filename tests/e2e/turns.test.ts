@@ -795,7 +795,7 @@ test('원격: AI 는 turn 을 쓰지 못하고 번호도 믿지 않는다. 사�
   assert.equal((await s.http(`/api/documents/${doc}/waiting?chat=${uuid(2)}`, undefined, aiKey)).turn, undefined);
   const id = (await s.turns(doc)).id;
   // 휴대폰의 띠와 [멈추기] 에 드는 것만 준다. 줄의 코드, 화면의 표, 주제와 대화창은 없다
-  const small = { id, state: 'running', round: 1, rounds: 3, reason: null, waiting: ['검토'] };
+  const small = { id, state: 'running', screen: 'p1', round: 1, rounds: 3, reason: null, waiting: ['검토'] };
   assert.deepEqual(await s.http(`/api/documents/${doc}/turns`, undefined, humanKey), { status: 200, ok: true, turns: small, limited: true });
   for (const action of ['start', 'decline', 'drop']) assert.equal((await s.http(`/api/documents/${doc}/turns`, { action, id, seen: '', member: '검토' }, humanKey)).reason, 'local_only', action);
   // 들이지 않은 작업이면 다른 작업 API 처럼 거절한다
@@ -910,7 +910,7 @@ test('사람이 화면에서 대화를 골라 시작한다: 목록에 대화의 
   await no({ members: [{ ref: by(listed, null).ref, name: 'Pia' }] }, 'turn_name_person');
   await no({ members: 'x' }, 'INVALID_INPUT');
   await no({ members: [null] }, 'INVALID_INPUT');
-  await no({ rounds: 11 }, 'INVALID_INPUT');
+  for (const rounds of [0, 11, 99, 101, '100']) await no({ rounds }, 'INVALID_INPUT');
   await no({ instance: 'p-none' }, 'TARGET_NOT_FOUND');
   await no({ instance: 3 }, 'INVALID_INPUT');
 
@@ -960,6 +960,41 @@ test('AI 가 요청한 토론의 역할에 사람이 목록에서 대화를 넣�
   assert.equal((await s.act(doc, 'assign', { member: '검토', chat: free[1] })).turns.state, 'waiting');
   assert.deepEqual((await rows()).find((c) => c.ref === free[1]).discussion, { leads: false, role: '검토' });
   await eventually('시작할 수 있다', async () => (await s.turns(doc)).startable);
-  assert.equal((await s.act(doc, 'start')).turns.state, 'running');
+  // 100회는 사람만 고른다. AI 의 요청은 10회까지다
+  for (const rounds of [11, 99]) assert.equal((await s.act(doc, 'start', { rounds })).error, 'INVALID_INPUT');
+  assert.deepEqual([(await s.act(doc, 'start', { rounds: 100 })).turns.rounds, (await s.turns(doc)).state], [100, 'running']);
   assert.equal((await s.act(doc, 'assign', { member: '검토', chat: free[0] })).reason, 'turn_started');
+  const alone = await s.work(control, '긴 요청');
+  const long = await send(s, control, alone, { do: 'ask', topic: TOPIC, members: ['검토'], rounds: 100 });
+  assert.ok(/rounds/.test(JSON.stringify(long)) && long.ok !== true, JSON.stringify(long).slice(0, 300));
+  assert.equal(await s.turns(alone), null);
+});
+
+test('코어를 다시 켜면 스스로 다시 붙은 대화가 아무 도구도 부르지 않아도 고르는 목록에 나온다. 다시 붙지 않은 대화는 나오지 않는다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const doc = await s.work(await s.claude(1), '회의');
+  // 1 은 aic watch, 2 는 bridge(편지함), 3 은 start_work 만 부른 bridge, 4 는 다시 붙지 않는 대화, 5 는 watcher 가 붙은 Codex 다
+  for (const n of [1, 2, 4]) await (await s.claude(n)).call('read_changes', { document: doc });
+  await (await s.claude(3)).call('start_work', { client: 'claude-code' });
+  const codex = await s.ai('codex-mcp-client', { 'x-aic-codex-thread': uuid(5) });
+  await codex.call('read_changes', { document: doc });
+  const rows = async () => (await s.http(`/api/documents/${doc}/turn-chats`)).chats as any[];
+  const before = await rows();
+  assert.equal(before.length, 5);
+  await s.down();
+  await s.boot();
+  assert.deepEqual(await rows(), []);
+  await s.watch(doc, `?chat=${uuid(1)}`);
+  await s.watch(doc, `?watch=codex&thread=${uuid(5)}`);
+  const stop = new AbortController();
+  t.after(() => stop.abort());
+  for (const n of [2, 3]) void (await fetch(`${s.core.url}/api/events?chat=${uuid(n)}&wake=inbox`, { headers: { authorization: `Bearer ${s.core.keys.ai}` }, signal: stop.signal })).body!.pipeTo(new WritableStream()).catch(() => undefined);
+  const now = await rows();
+  assert.deepEqual(now.map((c) => [c.app, c.work, c.state]), [['Codex', '회의', 'ready'], ['Claude Code', '회의', 'ready'], ['Claude Code', '회의', 'ready'], ['Claude Code', null, 'ready']], JSON.stringify(now));
+  // 열려 있던 창에서 고른 대화가 그대로 고른 것이다
+  assert.ok(now.every((c) => before.some((b) => b.ref === c.ref && b.app === c.app && b.work === c.work)), '다시 켜도 같은 값이다');
+  assert.ok(![1, 2, 3, 5].some((n) => JSON.stringify(now).includes(uuid(n))), '대화의 번호는 싣지 않는다');
+  const instance = (await s.http(`/api/documents/${doc}/instances`)).editing.id;
+  const started = await s.http(`/api/documents/${doc}/turns`, { action: 'open', instance, topic: TOPIC, lead: now[3].ref, members: [{ ref: now[1].ref, name: '검토' }] });
+  assert.equal(started.turns?.state, 'running', JSON.stringify(started));
 });

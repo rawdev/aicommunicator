@@ -190,6 +190,9 @@ const SELECTION_FORMAT = 'aic.chat-summary/selection-1';
 const OPINION_MAX = 4000;
 // 토론할 주제의 글자 한도. 논리의 LIMITS.title 과 같다
 const TOPIC_MAX = 200;
+// 편 원문에서 처음 보이는 글의 수와 [앞의 글 더 보기] 마다 느는 수. 100회 토론은 글이 500개라 모두 그리면 느리고 읽기 어렵다
+const TEXTS_FIRST = 30;
+const TEXTS_MORE = 50;
 
 // ---- 화면 글의 언어(plugin-guide 3.7절과 4.4절) ----
 // 영어 글이 원문이다. t() 에는 글자 그대로의 영어 원문만 준다(src/lang.test.ts 가 사전과 맞춰 본다).
@@ -226,6 +229,8 @@ const KO = {
   '1 text after the summary': '요약 뒤에 글 1개',
   '{n} texts after the summary': '요약 뒤에 글 {n}개',
   'Original texts ({n})': '원문 {n}개',
+  'Newest first': '새 글이 위에 있습니다',
+  'Show {n} earlier texts': '앞의 글 {n}개 더 보기',
   'Agrees with the AI that leads the discussion': '진행하는 AI 의 글에 동의함',
   'Closed. Everyone who answered agreed to the text this AI wrote before this one': '끝냄. 답한 AI 가 모두 이 AI 의 바로 앞 글에 동의함',
   'Closed': '끝냄',
@@ -280,6 +285,7 @@ let focused = new Set();
 let aiShow = null;            // AI 가 보인 곳. { id, targets, placed }
 const showSeen = [];
 const opened = new Set();     // 펼친 칸. 'says-tp1'
+const textsFrom = new Map();  // 편 원문에서 보이는 가장 오래된 글. 주제 id 에서 글 id 로. 수로 두면 새 글이 올 때 읽던 글이 밀려 없어진다
 const drafts = new Map();     // 쓰는 중인 의견. 주제 id 에서 글로
 let canDiscuss = false;       // AIC 의 토론 창을 열 수 있는지(capabilities().discussion)
 let discussOpen = false;      // 주제가 있을 때 [새 토론] 으로 편 칸
@@ -306,6 +312,9 @@ const topicsOf = () => (concept ? ((concept.withOthers ?? concept.body)?.topics 
 const isPerson = (s) => s.app === undefined;
 const freshOf = (x) => x.says.filter((s) => isPerson(s) && !(x.summary?.opinions ?? []).includes(s.id));
 const isLate = (x, s) => isPerson(s) && ['agreed', 'finish'].includes(x.says.slice(0, x.says.indexOf(s)).filter((y) => !isPerson(y)).at(-1)?.mark);
+/** 원문 칸에 보일 글. 새 글이 먼저다. 요약에 없는 의견은 위에 따로 보이므로 뺀다 */
+const textsOf = (x) => { const fresh = new Set(freshOf(x)); return x.says.filter((s) => !fresh.has(s)).reverse(); };
+const textsCount = (x, all) => Math.max(TEXTS_FIRST, all.findIndex((s) => s.id === textsFrom.get(x.id)) + 1);
 /** 그 record 가 보이는 곳. 요약은 주제로 본다. fold 는 그것을 담은 접힌 칸이다. 없으면 null */
 function placeOf(id) {
   for (const x of topicsOf()) {
@@ -317,7 +326,14 @@ function placeOf(id) {
 /** 가리킨 것이 있는 접힌 칸을 펴고 그 id 들을 돌려준다 */
 function unfold(ids) {
   const at = ids.map(placeOf).filter(Boolean);
-  for (const x of at) if (x.fold) opened.add(x.fold);
+  for (const p of at) {
+    if (!p.fold) continue;
+    opened.add(p.fold);
+    // 앞의 글이면 그 글까지 보이게 늘린다
+    const x = topicsOf().find((y) => `says-${y.id}` === p.fold);
+    const all = textsOf(x);
+    if (all.findIndex((s) => s.id === p.id) >= textsCount(x, all)) textsFrom.set(x.id, p.id);
+  }
   return at.map((x) => x.id);
 }
 
@@ -638,8 +654,21 @@ let shownNow = new Set();
 function fold(key, label, content) {
   const open = opened.has(key);
   return el('div', {},
-    btn(label, () => { if (open) opened.delete(key); else opened.add(key); render(); }, 'fold', { 'aria-expanded': open ? 'true' : 'false' }),
+    btn(label, () => { if (open) { opened.delete(key); textsFrom.delete(key.replace('says-', '')); } else opened.add(key); render(); }, 'fold', { 'aria-expanded': open ? 'true' : 'false' }),
     open ? content() : null);
+}
+
+/** 편 원문. 새 글부터 보이고 앞의 글은 버튼으로 더 편다 */
+function textsView(x, sayView) {
+  const all = textsOf(x);
+  const n = textsCount(x, all);
+  if (all.length) textsFrom.set(x.id, all[Math.min(n, all.length) - 1].id);
+  const more = Math.min(TEXTS_MORE, all.length - n);
+  return [
+    all.length > 1 ? el('div', { class: 'meta' }, t('Newest first')) : null,
+    ...all.slice(0, n).map(sayView),
+    more > 0 ? btn(t('Show {n} earlier texts', { n: more }), () => { textsFrom.set(x.id, all[n + more - 1].id); render(); }) : null,
+  ];
 }
 
 function topicView(x) {
@@ -668,7 +697,7 @@ function topicView(x) {
     fresh.length ? el('div', { class: 'fresh' }, el('h3', {}, t('Opinions not in the summary yet')), fresh.map(sayView)) : null,
     canWrite ? opinionForm(x) : null,
     x.says.length
-      ? fold(`says-${x.id}`, t('Original texts ({n})', { n: x.says.length }), () => x.says.map((y) => (fresh.includes(y) ? null : sayView(y))))
+      ? fold(`says-${x.id}`, t('Original texts ({n})', { n: x.says.length }), () => textsView(x, sayView))
       : null);
 }
 
@@ -703,6 +732,18 @@ function conflictView(group) {
       }))));
 }
 
+/** 지금 창의 위쪽 끝에 걸친 칸과 그 높이. 새 글이 위에 더해져도 읽던 글이 밀려 내려가지 않게 다시 그린 뒤 제자리로 맞춘다. 맨 위를 보고 있으면 없다 */
+function readingAt() {
+  if (!(window.scrollY > 0)) return null;
+  let at = null;
+  for (const n of stage.querySelectorAll('[data-target]')) {
+    const r = n.getBoundingClientRect();
+    if (r.top > 0 && at) break;
+    if (r.bottom > 0) at = { id: n.dataset.target, top: r.top };
+  }
+  return at;
+}
+
 function render() {
   if (!concept) return;
   if (composing || pressing) { renderWanted = true; return; }
@@ -733,6 +774,7 @@ function render() {
 
   const pickedTopics = topics.filter((x) => [x, ...x.says].some((r) => picked.includes(r.id))).map((x) => x.id);
   const all = topics.map((x) => x.id);
+  const reading = readingAt();
   // replaceChildren 은 null 을 "null" 글로 넣으므로 빈 칸을 걸러 낸다
   stage.replaceChildren(...[
     readOnly && canEdit ? el('div', { class: 'readonly' }, t('This is not the screen being edited, so you can only read it. To add an opinion, switch to this screen from the row at the top.')) : null,
@@ -751,6 +793,8 @@ function render() {
     ...c.notices.map((x) => el('div', { class: 'meta' }, x.message ?? x.kind)),
   ].filter(Boolean));
   for (const box of stage.querySelectorAll('textarea')) grow(box);
+  const same = reading && !placing ? stage.querySelector(`[data-target="${CSS.escape(reading.id)}"]`) : null;
+  if (same) window.scrollBy(0, same.getBoundingClientRect().top - reading.top);
   if (placing) {
     aiShow.placed = true;
     const [first] = shownNow;
