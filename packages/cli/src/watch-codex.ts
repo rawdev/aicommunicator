@@ -680,7 +680,8 @@ export async function queueCodexWake(o: CodexConnection, wake: WatchWake, log?: 
     for (;;) {
       if (!await whenIdle.isCurrent()) return;
       const { threadStatus } = await inspectCodexConnection(probe, true);
-      if (threadStatus === 'idle' || threadStatus === 'notLoaded') {
+      // systemError 는 앞 턴이 오류로 끝난 것이다. 도는 턴이 없고 다음 턴이 시작되면 풀린다
+      if (threadStatus === 'idle' || threadStatus === 'notLoaded' || threadStatus === 'systemError') {
         if (!await whenIdle.isCurrent()) return;
         break;
       }

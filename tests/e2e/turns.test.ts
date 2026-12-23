@@ -15,6 +15,7 @@ import { newAiConnection } from '../../packages/core/src/host/start-guide.ts';
 import { Reads } from '../../packages/core/src/reads/reads.ts';
 import { PluginRunner } from '../../packages/core/src/runner/runner.ts';
 import { startCore, type RunningCore } from '../../packages/core/src/start.ts';
+import { turnWakeText } from '../../packages/core/src/turns/text.ts';
 import { choose } from './start-helper.ts';
 
 process.env.AIC_NO_BROWSER = '1';
@@ -377,6 +378,108 @@ test('토론이 도는 동안 사람이 화면에서 고친 것은 커서를 쥐
   assert.equal((await human()).ok, true);
   assert.equal(await s.holder(doc), 'human', '토론이 끝난 뒤에는 전과 같다');
   screen.stop();
+});
+
+test('사람이 화면에서 한 번 쓴 것은 토론이 기다리거나 도는 동안 커서를 쥐지 않는다. 시작 전에 써도 첫 답이 막히지 않고, [고치기] 로 쥔 것은 그대로다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const [control, a] = [await s.claude(1), await s.claude(2)];
+  const doc = await s.work(control);
+  await s.watch(doc, '', s.core.keys.human);
+  await s.watch(doc, `?chat=${CONTROL}`);
+  let n = 0;
+  const person = async (what: string, body: Record<string, unknown>) => {
+    const r = await s.http(`/api/documents/${doc}/${what}`, { requestId: `h-${(n += 1)}`, base: await s.latest(doc), ...body });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    return r;
+  };
+  const cursor = async (action: string) => assert.equal((await s.http(`/api/documents/${doc}/cursor`, { action })).ok, true);
+  const free = (what: string) => eventually(what, async () => (await s.holder(doc)) === null);
+  assert.equal((await send(s, control, doc, { do: 'ask', topic: TOPIC, members: ['검토'], rounds: 2 })).ok, true);
+  await person('operations', { steps: text('사람의 답') });
+  await free('쓰기');
+  await person('undo', { instance: 'p1' });
+  await free('되돌리기');
+  await person('redo', { instance: 'p1' });
+  await free('다시 하기');
+  const p2 = (await control.call('add_instance', { document: doc, request_id: 'p2', base_revision: await s.latest(doc), package: 'aic.process-log' })).instance as string;
+  await person('switch', { to: p2 });
+  await free('화면 옮기기');
+  await person('switch', { to: 'p1' });
+  await free('돌아오기');
+  await cursor('edit');
+  await person('operations', { steps: text('쥐고 쓰기') });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(await s.holder(doc), 'human');
+  await cursor('done');
+  assert.equal((await send(s, a, doc, { do: 'join', as: asOf((await s.turns(doc)).members[0].pasteLine) }, { steps: [] })).ok, true);
+  await s.watch(doc, `?chat=${uuid(2)}`);
+  await eventually('시작할 수 있다', async () => (await s.turns(doc)).startable);
+  await person('operations', { steps: text('시작 바로 앞의 답') });
+  assert.equal((await s.act(doc, 'start')).turns.state, 'running');
+  const answered = await send(s, a, doc, { do: 'answer' });
+  assert.equal(answered.ok, true, JSON.stringify(answered));
+  await person('undo', { instance: 'p1' });
+  await free('도는 동안의 되돌리기');
+  // 토론이 없으면 전처럼 [Done] 을 누를 때까지 쥔다
+  assert.equal((await s.act(doc, 'stop')).ok, true);
+  await person('operations', { steps: text('끝난 뒤') });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(await s.holder(doc), 'human');
+});
+
+test('부딪힘을 풀며 함께 보낸 조작의 plan 에도 글쓴이와 차례와 때를 준다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const control = await s.claude(1);
+  const doc = await s.work(control);
+  const log = (await send(s, control, doc, null)).created[0] as string;
+  await control.call('read_changes', { document: doc, done: true });
+  const base = await s.latest(doc);
+  const update = (decided: string) => [{ op: 'log.update', input: { log, decided } }];
+  assert.equal((await control.call('apply_operation', { document: doc, request_id: 'c-1', base_revision: base, steps: update('AI 의 말'), done: true })).ok, true);
+  assert.equal((await s.http(`/api/documents/${doc}/operations`, { requestId: 'c-2', base, steps: update('사람의 말') })).ok, true);
+  assert.equal((await s.http(`/api/documents/${doc}/cursor`, { action: 'done' })).ok, true);
+  const merged = await send(s, control, doc, null, { steps: [] });
+  assert.equal(merged.conflicts.length, 1, JSON.stringify(merged));
+  const seen: CallContext[] = [];
+  const real = PluginRunner.prototype.call;
+  PluginRunner.prototype.call = function (this: PluginRunner, ...args: Parameters<typeof real>) {
+    if (args[1] === 'plan') seen.push((args[2] as unknown[]).at(-1) as CallContext);
+    return real.apply(this, args);
+  } as typeof real;
+  t.after(() => { PluginRunner.prototype.call = real; });
+  const fixed = await control.call('apply_operation', { document: doc, request_id: 'c-3', base_revision: await s.latest(doc), steps: update('둘을 합친 말'), resolves: [merged.conflicts[0].id], chosen_by_human: '합쳐 줘' });
+  assert.equal(fixed.ok, true, JSON.stringify(fixed));
+  assert.deepEqual(seen.map((c) => [c.writer, typeof c.at]), [[{ kind: 'ai', name: 'Claude Code', app: 'Claude Code' }, 'string']]);
+});
+
+test('토론의 화면이 편집 화면이 아니면 깨우는 글이 그 화면을 말하고, 글 없이 다시 요청할 때는 준 화면을 적는다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const [control, a] = [await s.claude(1), await s.claude(2)];
+  const doc = await s.work(control);
+  await s.watch(doc, `?chat=${CONTROL}`);
+  await s.watch(doc, `?chat=${uuid(2)}`);
+  const p2 = (await control.call('add_instance', { document: doc, request_id: 'p2', base_revision: await s.latest(doc), package: 'aic.process-log' })).instance as string;
+  const ask = async (more: Record<string, unknown>) =>
+    control.call('apply_operation', { document: doc, request_id: `a-${(seq += 1)}`, base_revision: await s.latest(doc), steps: [], turn: { do: 'ask', topic: TOPIC, members: ['검토'], rounds: 1 }, ...more });
+  assert.equal((await ask({ instance: p2, steps: text() })).ok, true);
+  assert.equal((await s.act(doc, 'decline')).ok, true);
+  const missing = await ask({ instance: 'p9' });
+  assert.equal(missing.error, 'TARGET_NOT_FOUND', JSON.stringify(missing));
+  assert.equal((await s.turns(doc)).state, 'ended', '거절된 요청은 토론을 만들지 않는다');
+  const run = async (more: Record<string, unknown>) => {
+    assert.equal((await ask(more)).ok, true);
+    assert.equal((await send(s, a, doc, { do: 'join', as: asOf((await s.turns(doc)).members[0].pasteLine) }, { steps: [] })).ok, true);
+    assert.equal((await s.act(doc, 'start')).ok, true);
+    return (await s.waiting(doc, `?chat=${uuid(2)}`)).turn;
+  };
+  const turn = await run({ instance: p2 });
+  assert.deepEqual(turn.posts, [{ instance: p2, records: [] }]);
+  assert.match(turnWakeText(doc, turn), new RegExp(`apply_operation on work ${doc}, instance "${p2}", and turn`));
+  const answered = await a.call('apply_operation', { document: doc, request_id: 'ans', base_revision: await s.latest(doc), instance: p2, steps: text(), turn: { do: 'answer' } });
+  assert.equal(answered.ok, true, JSON.stringify(answered));
+  assert.equal((await s.waiting(doc, `?chat=${CONTROL}`)).turn.posts[0].instance, p2);
+  assert.equal((await s.act(doc, 'stop')).ok, true);
+  assert.equal((await run({})).posts[0].instance, 'p1', '화면을 주지 않으면 편집 화면이다');
 });
 
 test('토론이 도는 동안 사람의 선택은 진행 대화의 watch 에만 주고, 참가자의 start_work 는 화면을 열지 않는다', { timeout: 60_000 }, async (t) => {

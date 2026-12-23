@@ -446,6 +446,10 @@ test('30분: 조용한 참가자는 빼고 진행 대화를 깨운다. 진행 �
   assert.deepEqual([v.state, v.members.map((m) => m.dropped), v.waiting], ['running', [null, 'quiet'], []]);
   const w = s.turns.waitingFor(DOC, CONTROL)!;
   assert.deepEqual([w.wake, w.dropped], [1, ['나']]);
+  // 맡긴 참가자가 답 없이 빠졌으면 읽을 답이 없다. 진행 대화가 마지막에 쓴 글로 화면을 안다
+  const alone = await running(['가', '나'], { to: ['나'] });
+  alone.time.advance(TURN_SILENT_MS);
+  assert.deepEqual(alone.turns.waitingFor(DOC, CONTROL)!.posts, [{ instance: 'p1', records: ['say-11'] }]);
   assert.match(turnWakeText(DOC, w), /Taken out after 30 quiet minutes: "나"/);
   assert.match((await refused(s.send('codex:나', { do: 'answer' }), 'turn_not_member')).message, /30 quiet minutes/);
   await refused(s.send(CONTROL, { do: 'give', to: ['나'] }), 'turn_name');
@@ -596,7 +600,17 @@ test('사람의 화면에 가는 모양과 깨우는 글에 대화 번호, 주�
   const lines = text.split('\n');
   assert.match(lines[0], /^AIC: it is your turn .*doc-1\. If read_changes says it is not your turn now, do nothing\.$/);
   assert.match(lines[1], /start_work .*"T-1"/);
-  assert.match(text, /say-11/);
+  // 고른 record 만 읽으면 사람의 새 답과 여는 글을 놓친다. 화면 전체를 먼저 읽히고, 쓸 화면도 말한다. 편집 화면은 다른 화면일 수 있다
+  assert.match(text, /Read first: read_changes for work doc-1, then read_concept of the whole screen, without scope \(instance "p1"\)\. It also has your user's new answers\. .*in full: read_concept with scope set to the records say-11\./);
+  assert.match(text, /write your answer with apply_operation on work doc-1, instance "p1", and turn \{ do: "answer" \}/);
+  assert.match(s.tool('codex:thread-1')!, /Read the whole screen with read_concept \(instance "p1"\).*apply_operation with instance "p1" and turn \{ do: "answer" \}/);
+  turnOf(await s.send('codex:thread-1', { do: 'answer' }));
+  const back = turnWakeText(DOC, s.turns.waitingFor(DOC, CONTROL)!);
+  assert.match(back, /\(instance "p1"\).*scope set to the records say-12\./);
+  assert.match(back, /apply_operation on work doc-1, instance "p1": turn \{ do: "give", to: \[names\] \}/);
+  // 답이 여럿이어도 화면은 한 번만 적는다. 글이 없는 차례면 읽을 record 를 적지 않는다
+  assert.match(turnWakeText(DOC, { ...w, role: 'control', posts: [{ instance: 'p2', records: ['a1'] }, { instance: 'p2', records: ['a2', 'a3'] }] }), /\(instance "p2"\).*scope set to the records a1, a2, a3\./);
+  assert.doesNotMatch(turnWakeText(DOC, { ...w, posts: [{ instance: 'p2', records: [] }] }), /scope set to/);
   const second = turnWakeText(DOC, { ...w, wake: 2 });
   assert.ok(!/reminder/.test(text) && /reminder.*do not wait: write the question on the AIC screen, state your assumption, and answer now/.test(second));
   // 질문으로 토론이 멈추지 않게 하는 규칙은 AI 에게 가는 글마다 있다. 가정은 허락이 아니다
@@ -604,7 +618,7 @@ test('사람의 화면에 가는 모양과 깨우는 글에 대화 번호, 주�
   assert.match(pasteLine(DOC, '검토', 'abc'), /Do not ask me questions in this chat or wait for me/);
   for (const note of [TURN_NOTES.asked(null), TURN_NOTES.joined('검토', null)]) assert.match(note, /do not ask your user in the chat or wait for an answer/);
   assert.match(TURN_NOTES.finished, /each question they have not answered with the assumption/);
-  assert.match(turnWakeText(DOC, w, { restart: 'aic watch --chat c' }), /^This command has ended\. First start it again .*aic watch --chat c/);
+  assert.match(turnWakeText(DOC, w, { restart: 'aic watch --chat c' }), /^This command has ended\. First start it again in the background \(in PowerShell, put & at the very front\), or the next turn cannot reach you: aic watch --chat c/);
   assert.ok(!/[—·]/.test(text));
 });
 
@@ -615,6 +629,16 @@ test('참가자의 watch 에는 진행 대화를 깨울 수 있는 동안 사람
   assert.deepEqual([s.turns.heldBack(DOC, 'codex:검토'), s.turns.heldBack(DOC, CONTROL), s.turns.heldBack(DOC, 'codex:x')], [true, false, false]);
   control = 'watch_missing';
   assert.equal(s.turns.heldBack(DOC, 'codex:검토'), false);
+  // 진행 대화의 watch 에 건넨 것은 그 watch 가 그것으로 끝난 뒤에도 진행 대화가 붙어 있는 동안 감춘다. 그 뒤에 온 것은 감추지 않는다
+  let open = true;
+  s.turns.connected = (chat) => chat === CONTROL && open;
+  assert.equal(s.turns.heldBack(DOC, 'codex:검토', 's1'), false, '건네지 않은 것');
+  assert.equal(s.turns.heldBack(DOC, CONTROL, 's1'), false);
+  assert.deepEqual(['s1', 's2', null].map((n) => s.turns.heldBack(DOC, 'codex:검토', n)), [true, false, false]);
+  open = false;
+  assert.equal(s.turns.heldBack(DOC, 'codex:검토', 's1'), false);
+  open = true;
+  assert.equal(s.turns.heldBack(DOC, 'codex:검토', 's1'), false, '진행 대화가 닫히면 잊는다');
   assert.deepEqual(s.turns.writerOf(DOC, 'codex:검토'), { kind: 'ai', name: '검토', app: 'Codex' });
   assert.equal(s.turns.writerOf(DOC, CONTROL), undefined);
   assert.equal(s.turns.running('codex:검토'), true);

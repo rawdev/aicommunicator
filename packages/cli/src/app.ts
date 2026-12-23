@@ -18,6 +18,7 @@ import { DEFAULT_PORT, defaultDataDir, isNpxCache, version, type Layout } from '
 import { readKeys, removeRun, startBackground, status, writeRun, type RunInfo } from './run.ts';
 import { runCommand, setup, which, type Client, type SetupEnv, type SetupResult } from './setup.ts';
 import { watchCommand } from './watch.ts';
+import { dropInboxEnv } from './claude-inbox.ts';
 import { manageCodexServer } from './codex-server.ts';
 
 export interface AppOptions {
@@ -30,6 +31,8 @@ export interface AppOptions {
   onStopRequest?: () => void;
   /** aic start에서만 Codex 공유 서버를 함께 관리한다. Codex가 없어도 코어는 켜진다. */
   codexServer?: boolean;
+  /** 시험이 바꿔 넣는 WATCHER_SETTLED_MS. */
+  watcherSettledMs?: number;
   /** 이 프로세스의 출력이 가는 기록 파일(core.log). 뒤에서 켠 코어만 준다. AI 의 start_work 가 core_log 로 알린다(rawdev 2026-12-04). */
   coreLog?: string;
 }
@@ -88,14 +91,16 @@ export interface StartedCore {
   stop(): Promise<void>;
 }
 
+/** watcher 가 이만큼 붙어 있었으면 다음 실패에 다시 한 번 켜 본다. */
+const WATCHER_SETTLED_MS = 60_000;
+
 /** Codex 를 깨우지 못하는 watcher 의 상태. 이 상태의 글에는 다음 할 일을 붙인다. */
 const WATCH_TROUBLE: readonly CodexWatchState['status'][] = ['failed', 'uncertain', 'stopped'];
 
 /** 이 프로세스 안에서 코어를 켜고 run.json 을 쓴다. 이미 켜져 있는지는 부르는 쪽이 runningCore 로 먼저 본다. */
 export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore> {
-  // 코어를 켠 Claude Code 대화의 메시지 소켓과 토큰을 지운다(turn-taking.md 9절 7번). 코어가 띄우는 Codex 서버, watcher, 중개기, 바깥 MCP 서버가 환경을
-  // 물려받으면 그 프로그램이 그 대화에 글을 넣을 수 있다. 자기 대화를 깨우는 aic watch 는 대화창이 따로 켜므로 그대로 가진다
-  for (const name of Object.keys(process.env)) if (name.startsWith('CLAUDE_CODE_MESSAGING_')) delete process.env[name];
+  // 자기 대화를 깨우는 aic watch 는 대화창이 따로 켜므로 편지함을 그대로 가진다
+  dropInboxEnv();
   // 다른 일(Codex 공유 서버, 표시 파일)보다 먼저 데이터 폴더에 쓸 수 있는지 본다. Codex 의 샌드박스 안이면 밖에서 켜는 방법을 적은 글로 멈춘다(2026-12-08)
   assertDataWritable(o.data);
   let core!: RunningCore;
@@ -131,7 +136,8 @@ export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore
   /**
    * aic watch --thread 를 이 코어의 자식으로 켠다. Codex 에 닿지 못한 실패(failed, 아무것도 보내지 않은 실패)는 알리기 전에 공유 서버를 한 번
    * 확인하고(없으면 켠다) watcher 를 다시 켠다(rawdev 2026-12-08). 코어가 켠 공유 서버가 멈추면 aic start 를 다시 하기 전에는 돌아오지 않았다.
-   * 다시 켠 watcher 가 또 실패하면 그대로 알린다. 연결된 뒤(ready, waiting)의 실패는 다시 한 번 그렇게 한다.
+   * 다시 켠 watcher 가 또 실패하면 그대로 알린다. 한동안 붙어 있던 watcher 의 실패는 다시 한 번 그렇게 한다. 붙자마자 되돌리면, 붙기는
+   * 하지만 알림을 늘 넣지 못하는 watcher 를 끝없이 다시 켠다.
    */
   const spawnWatcher = (thread: string, port: number, retry: boolean) => {
     watchState(thread, 'connecting', 'Checking the Codex connection. Automatic notification delivery is not ready yet. Call start_work again to check; until then, tell the AI to read_selection in chat.');
@@ -140,15 +146,17 @@ export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore
     fs.closeSync(out);
     let canRetry = retry && sharedServer !== undefined;
     let retrying = false;
+    let connectedAt: number | null = null;
     child.on('message', (message) => {
       const m = message as { type?: string; status?: CodexWatchState['status']; note?: string };
       if (watchers.get(thread) !== child || m?.type !== 'aic-codex-watch' || !['connecting', 'ready', 'waiting', 'failed', 'uncertain'].includes(m.status ?? '') || typeof m.note !== 'string') return;
+      if (connectedAt !== null && Date.now() - connectedAt >= (o.watcherSettledMs ?? WATCHER_SETTLED_MS)) canRetry = sharedServer !== undefined;
+      if (m.status === 'ready' || m.status === 'waiting') connectedAt ??= Date.now();
       if (m.status === 'failed' && canRetry) {
         retrying = true;
         watchState(thread, 'connecting', 'The Codex connection failed. AIC is checking the Codex shared server and will try once more.');
         return;
       }
-      if (m.status === 'ready' || m.status === 'waiting') canRetry = sharedServer !== undefined;
       watchState(thread, m.status!, m.note);
     });
     child.on('error', (e) => {

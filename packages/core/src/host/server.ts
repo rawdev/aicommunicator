@@ -56,6 +56,7 @@ import type { PluginManager } from '../registry/manager.ts';
 import type { UpdateNotice } from '../registry/updates.ts';
 import type { UsageStats } from '../registry/usage-stats.ts';
 import type { LoadedPlugin } from '../runner/runner.ts';
+import { CursorSetting } from '../settings/cursor.ts';
 import { isLanguage, LANGUAGES, LanguageSetting, type Language } from '../settings/language.ts';
 import { FolderListError, listFolders } from '../store/folders.ts';
 import type { PickFolder } from './pick-folder.ts';
@@ -358,6 +359,9 @@ export function startCoreServer(opts: {
    */
   // 화면의 언어(settings.json). 화면이 처음 그리기 전에 읽고, 사람이 바꾸면 열린 화면들이 settings 알림을 받고 다시 연다
   const languages = new LanguageSetting({ data: opts.data, fallback: opts.language });
+  // 사람이 쥔 커서를 AI 가 쓰려 할 때 바로 넘기는가(cursor.md 6절 8번)
+  const cursorSetting = new CursorSetting({ data: opts.data });
+  engine.cursorToAi = () => cursorSetting.toAi;
   // 사람이 화면에서 마지막으로 연 작업이 바뀐 것을 알리는 focus 알림의 data. 대화 번호(UUID)와 겹치지 않는다
   const SCREEN_FOCUS = 'screen';
   /**
@@ -690,6 +694,7 @@ export function startCoreServer(opts: {
     const status = aiConnection.codexWatches?.find((w) => w.thread === thread)?.status;
     return status === 'ready' || status === 'waiting' ? null : `codex_${status ?? 'missing'}`;
   };
+  turns.connected = (chat) => chat.startsWith('claude:') && chatOpen(chat.slice('claude:'.length));
   /** 그 토론에 든 Codex 대화의 watcher 를 켜고(이미 켜져 있으면 그대로다) 볼 작업을 다시 읽게 한다. 끝난 토론이면 다시 읽게만 한다. */
   const turnCodex = (exchange: string) => {
     const open = new Set(turns.chats().map((c) => c.chat));
@@ -1738,10 +1743,23 @@ export function startCoreServer(opts: {
       const row = await engine.storage.participant(participant);
       return json(res, 200, row ? { ...row, local: localCaller(req, participant) } : row);
     }
-    // 화면의 언어(settings.json). 읽기는 키가 있으면 되고, 바꾸기는 사람 키로만 받는다. 바꾸면 열린 화면들에 settings 알림을 보낸다
+    // 화면의 언어와 커서를 바로 넘기는 설정(settings.json). 읽기는 키가 있으면 되고, 바꾸기는 사람 키로만 받는다. 바꾸면 열린 화면들에 settings 알림을 보낸다
     if (url.pathname === '/api/settings' && req.method === 'GET') {
       const { language, chosen } = languages.current();
-      return json(res, 200, { ok: true, language, chosen, languages: [...LANGUAGES] });
+      return json(res, 200, { ok: true, language, chosen, languages: [...LANGUAGES], cursorToAi: cursorSetting.toAi });
+    }
+    // 커서를 바로 넘기는 설정(cursor.md 6절 8번). 이 컴퓨터의 사람만 바꾼다. 화면은 settings 알림을 받고 설정을 다시 읽는다. 언어가 그대로면 화면을
+    // 다시 열지 않는다
+    if (url.pathname === '/api/settings/cursor') {
+      if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+      if (await isAi(participant)) throw new AicError('PERMISSION_DENIED', 'Only the person chooses whether the cursor passes to the AI, in the settings on the AIC screen', 'person_only');
+      if (!localCaller(req, participant)) return localOnly(res);
+      const b = (await body(req)) as { toAi?: unknown };
+      if (typeof b.toAi !== 'boolean') return json(res, 400, { ok: false, error: 'INVALID_INPUT', summary: 'toAi is true or false' });
+      cursorSetting.set(b.toAi);
+      if (b.toAi) engine.passWaitingCursors();
+      broadcast('settings', 'cursor');
+      return json(res, 200, { ok: true, cursorToAi: b.toAi });
     }
     if (url.pathname === '/api/settings/language') {
       if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
@@ -2098,6 +2116,18 @@ export function startCoreServer(opts: {
       if (b.kind === 'copy' && b.action === 'leave') return json(res, 200, { ok: true, ...(await concepts.leaveCopy(fctx, id)) });
       throw new AicError('INVALID_INPUT', 'kind is file, output or copy, and action is accept or restore for a file, accept or remake for an output, rewrite or leave for a copy');
     }
+    /**
+     * 토론이 기다리거나 도는 동안에는 사람이 화면에서 한 번 쓴 것으로 커서를 쥐고 있지 않는다(turn-taking.md 5절 2번). 질문에 답할 때마다 [Done] 을
+     * 누를 때까지 AI 들이 멈추면 토론이 끊긴다. [Edit] 으로 쥔 커서는 그대로다.
+     */
+    const wrote = async <T>(ctx: RequestContext, write: (c: RequestContext) => Promise<T>): Promise<T> => {
+      let taken = false;
+      try {
+        return await write({ ...ctx, onCursorTaken: () => { taken = true; } });
+      } finally {
+        if (taken && turns.isLive(ctx.documentId)) engine.cursors.giveBack(ctx.documentId, ctx.participant);
+      }
+    };
     // 화면과 연결된 파일 맞추기(draft_file_sync.md 2절 3번). 이 컴퓨터의 파일이라 이 컴퓨터의 사람만 다룬다. AI 는 sync_file 을 쓴다
     // - GET .../sync: 이 작업의 연결과 파일 쪽 상태(same, changed, missing, unknown), 파일과 맞출 수 있는 화면(screens). 작업을 열 때와 창으로 돌아올 때
     //   화면이 읽는다(6절 2번)
@@ -2117,12 +2147,12 @@ export function startCoreServer(opts: {
       return json(
         res,
         200,
-        await fileSync.sync(sctx, {
+        await wrote(sctx, (c) => fileSync.sync(c, {
           ...(typeof b.instance === 'string' && b.instance ? { instance: b.instance } : {}),
           ...(typeof b.path === 'string' ? { path: b.path } : {}),
           ...(b.prefer === 'file' || b.prefer === 'screen' ? { prefer: b.prefer } : {}),
           ...(b.unlink === true ? { unlink: true } : {}),
-        }),
+        })),
       );
     }
     // 작업의 파일(rawdev 2026-11-25). 사람 키로만 받는다. AI 는 파일을 직접 읽지 않고 플러그인을 거친다
@@ -2347,8 +2377,9 @@ export function startCoreServer(opts: {
         if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
         const b = (await body(req)) as { requestId?: string; base?: string; to?: string; reason?: string; proposal?: string; action?: SwitchAction };
         const requestId = typeof b.requestId === 'string' && b.requestId !== '' ? b.requestId : randomUUID();
-        if (b.to !== undefined) return json(res, 200, await switches.propose(ctx, { requestId, base: b.base as string, to: b.to, ...(b.reason ? { reason: b.reason } : {}) }));
-        return json(res, 200, await switches.act(ctx, { requestId, base: b.base as string, proposal: b.proposal as string, action: b.action as SwitchAction }));
+        const to = b.to;
+        if (to !== undefined) return json(res, 200, await wrote(ctx, (c) => switches.propose(c, { requestId, base: b.base as string, to, ...(b.reason ? { reason: b.reason } : {}) })));
+        return json(res, 200, await wrote(ctx, (c) => switches.act(c, { requestId, base: b.base as string, proposal: b.proposal as string, action: b.action as SwitchAction })));
       }
       case 'cursor': {
         // 화면의 커서 버튼(032 33절, 47절). take 는 [Force take back], edit 는 [Edit], done 은 [Done], allow 와 decline 은 쥔 사람의 답이고
@@ -2421,10 +2452,11 @@ export function startCoreServer(opts: {
           const { thread, chat, turn: turnChat } = watcherOf(req, url, participant);
           const mine = startOwner(thread, chat);
           // 이 대화의 차례(turn-taking.md 5절). 한 번에 하나만 깨우므로, 차례가 있으면 한 번만 주는 것(시작의 결과, 넘어온 커서)은 가져가지 않고 다음에 준다.
-          // 토론에서 진행 대화를 깨울 수 있는 동안 사람의 선택과 옮기기 제안은 진행 대화의 watch 에만 준다(5절 8번)
+          // 토론에서 진행 대화를 깨울 수 있는 동안과 진행 대화가 이미 받은 뒤에는 사람의 선택과 옮기기 제안을 진행 대화의 watch 에만 준다(5절 8번)
           const turn = turnChat ? turns.waitingFor(ctx.documentId, turnChat) : null;
-          const held = turnChat !== null && turns.heldBack(ctx.documentId, turnChat);
-          const given = { ...waiting, ...(held ? { proposal: null } : {}), selection: held ? null : fresh, ...(turnChat ? { turn } : {}) };
+          const held = (notice: string | null) => turnChat !== null && turns.heldBack(ctx.documentId, turnChat, notice);
+          const p = waiting.proposal;
+          const given = { ...waiting, ...(held(p ? `switch ${p.id} ${p.humanBase}` : null) ? { proposal: null } : {}), selection: held(fresh ? `selection ${fresh.id}` : null) ? null : fresh, ...(turnChat ? { turn } : {}) };
           if (turn) return json(res, 200, { ok: true, ...given, start: null, cursor: null });
           // [Allow] 로 이 watch 의 대화에 넘어온 커서(rawdev 2026-12-09). aic watch(/waiting)는 한 번만 가져가고, Codex 의 watcher(/watch-waiting)는
           // 그 대화가 이 작업에 요청을 보내 사라질 때까지 본다
@@ -2456,18 +2488,12 @@ export function startCoreServer(opts: {
       case 'operations': {
         if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
         const input = (await body(req)) as OperationRequest;
-        // 토론이 도는 동안에는 사람이 화면에서 한 번 고친 것으로 커서를 쥐고 있지 않는다(turn-taking.md 5절 2번). 질문에 답할 때마다 [Done] 을 누를
-        // 때까지 AI 들이 멈추면 토론이 끊긴다. [Edit] 으로 쥔 커서는 그대로다
-        let taken = false;
-        try {
-          return json(res, 200, await engine.apply({ ...ctx, onCursorTaken: () => { taken = true; } }, input));
-        } finally {
-          if (taken && turns.isRunning(ctx.documentId)) engine.cursors.giveBack(ctx.documentId, ctx.participant);
-        }
+        return json(res, 200, await wrote(ctx, (c) => engine.apply(c, input)));
       }
       case 'restore': {
         if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
-        return json(res, 200, await engine.restore(ctx, (await body(req)) as { requestId: string; base: string; to: string }));
+        const input = (await body(req)) as { requestId: string; base: string; to: string };
+        return json(res, 200, await wrote(ctx, (c) => engine.restore(c, input)));
       }
       case 'undo':
       case 'redo': {
@@ -2478,7 +2504,7 @@ export function startCoreServer(opts: {
         const b = (await body(req)) as { requestId?: string; base?: string; instance?: string };
         const requestId = typeof b.requestId === 'string' && b.requestId !== '' ? b.requestId : randomUUID();
         const input = { requestId, base: b.base as string, instance: b.instance as string };
-        return json(res, 200, m[2] === 'undo' ? await undos.undo(ctx, input) : await undos.redo(ctx, input));
+        return json(res, 200, await wrote(ctx, (c) => (m[2] === 'undo' ? undos.undo(c, input) : undos.redo(c, input))));
       }
       case 'undo-state': {
         // 그 화면에서 되돌리거나 다시 할 수 있는지와 다음 단계의 요약(032 42.4절 4번). instance 를 빼면 편집 인스턴스다. 사람 키만 받는다

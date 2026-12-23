@@ -96,6 +96,21 @@ export function wakeLine(documentId: string, p: SwitchProposalView, waiting?: Wa
  */
 const runAgain = (documentId: string) => `run this command again with --document ${documentId}.`;
 
+/** 코어의 답에서 온 작업, 화면, record 의 id. 다른 저장소의 작업에는 앞 글자와 ~ 가 붙는다. */
+const plainId = (v: unknown): v is string => typeof v === 'string' && /^[\p{L}\p{N}_.~-]{1,100}$/u.test(v);
+/** 참가자 이름. 규칙은 코어의 memberName(turns.ts)과 같다. */
+const plainName = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= 20 && !/[\p{C}\u2028\u2029"'`“”‘’]/u.test(v);
+const count = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0;
+/** 깨우는 글(turnWakeText)로 만들어도 되는 차례인가. 진행 대화의 이름은 앱의 이름이고 글에 싣지 않으므로 보지 않는다. */
+function isWaitingTurn(t: WaitingTurn): boolean {
+  return (
+    /^turn-[\w-]{1,40}$/.test(String(t.exchange)) && [t.give, t.wake, t.round, t.rounds].every(count) &&
+    (t.role === 'control' || (t.role === 'member' && plainName(t.name))) &&
+    Array.isArray(t.posts) && t.posts.every((p) => (p?.instance === '' || plainId(p?.instance)) && Array.isArray(p.records) && p.records.every(plainId)) &&
+    (t.dropped === undefined || (Array.isArray(t.dropped) && t.dropped.every(plainName)))
+  );
+}
+
 /** 한 줄로 모은다. */
 const oneLine = (s: string) => s.replace(/\s*\n\s*/g, ' ');
 
@@ -137,10 +152,14 @@ export interface StartOutcome {
 /**
  * 시작할 작업의 결과로 깨우는 글(032 2.4절 5번). 새로 만든 작업이면 describe_document 부터, 이어서 하는 작업이면 read_changes 와
  * read_concept 부터 하라고 한다. 다시 켤 명령에는 그 작업 id 를 붙이라고 한다. 작업이 없는 결과(취소, 다른 요청으로 닫힘)는 지켜보던 작업
- * (watched)이 있으면 그 작업을 붙이라고 한다(rawdev 2026-12-09).
+ * (watched)이 있으면 그 작업을 붙이라고 한다(rawdev 2026-12-09). inChat 은 --chat 의 watch 다. 지켜보던 작업에 그 대화의 토론이 있을 수 있어, 새 작업만
+ * 지켜보다가 차례를 놓치지 않게 두 작업의 watch 를 켜라고 한다.
  */
-export function startWakeLine(s: StartOutcome, watched?: string): string {
-  const again = s.document ? ` When you run this command again, add --document ${s.document}.` : watched ? ` Run this command again with --document ${watched}.` : ' Run this command again.';
+export function startWakeLine(s: StartOutcome, watched?: string, inChat = false): string {
+  const both = inChat && s.document && watched && s.document !== watched;
+  const again = both
+    ? ` Start this command again in the background with --document ${s.document}. It was watching work ${watched}; if you are in an AI discussion there, start another one with --document ${watched} as well.`
+    : s.document ? ` When you run this command again, add --document ${s.document}.` : watched ? ` Run this command again with --document ${watched}.` : ' Run this command again.';
   const where = s.document ? `work ${s.document} "${oneLine(s.documentTitle ?? '')}", storage ${s.storage ?? ''}` : '';
   if (s.status === 'created') return `The person created a new work in the chooser (work to start ${s.id}, ${where}). Call describe_document with document ${s.document} and start working.${again}`;
   if (s.status === 'resumed') {
@@ -364,7 +383,10 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
   const waitingOf = async (documentId: string): Promise<(WaitingRead & { start?: StartOutcome | null }) | null> => {
     try {
       const w = (await getJson(`/api/documents/${encodeURIComponent(documentId)}/${waitingPath}`)) as (WaitingRead & { ok: true; start?: StartOutcome | null }) | { ok: false };
-      return w.ok && typeof w.latest === 'string' && Array.isArray(w.pending) ? w : null;
+      if (!w.ok || typeof w.latest !== 'string' || !Array.isArray(w.pending)) return null;
+      // 차례는 대화창에 그대로 들어가는 글이 되므로 모양이 다르면 버린다
+      if (w.turn && !(plainId(documentId) && isWaitingTurn(w.turn))) delete w.turn;
+      return w;
     } catch (e) {
       if (observe || signal.aborted) throw e;
       return null;
@@ -415,11 +437,12 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
       if (!sent) return { code: 0, line: turnWakeText(documentId, turn, { restart: restartCommand(documentId, key) }) };
       toldTurn = key;
     }
-    recheck = !!turn;
+    // 읽지 못한 것은 다음 알림(없으면 5분 뒤의 새 연결)까지 두지 않고 곧 다시 읽는다. 그사이 온 차례를 놓치지 않게 한다
+    recheck = !!turn || (o.chat !== undefined && waiting === null);
     // /waiting 이 커서의 깨우기를 이미 가져갔으므로 다른 것보다 먼저 알린다(rawdev 2026-12-09). 커서를 켠 코어에는 AI 의 답을 기다리는 제안이 없다
     if (waiting?.cursor) return { code: 0, line: cursorWakeLine(documentId, waiting.cursor) };
     if (needsAiAnswer(r.proposal)) return { code: 0, line: wakeLine(documentId, r.proposal!, waiting) };
-    if (waiting?.start) return { code: 0, line: startWakeLine(waiting.start, documentId) };
+    if (waiting?.start) return { code: 0, line: startWakeLine(waiting.start, documentId, o.chat !== undefined) };
     if (waiting?.selection) return { code: 0, line: selectionWakeLine(documentId, waiting.selection, waiting) };
     return null;
   };

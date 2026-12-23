@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { claudeInbox, inboxPath } from './claude-inbox.ts';
+import { claudeInbox, dropInboxEnv, inboxPath } from './claude-inbox.ts';
 
 const freeAddress = () =>
   process.platform === 'win32' ? `\\\\.\\pipe\\aic-test-${randomUUID()}` : path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'aic-inbox-')), 'inbox.sock');
@@ -65,4 +65,10 @@ test('주소와 토큰 가운데 하나라도 없거나, 이 컴퓨터의 편지
   for (const bad of ['\\\\other\\pipe\\cc-1', '\\\\.\\pipe\\a\\b', '\\\\.\\pipe\\a/b', '\\\\.\\pipe\\', '\\\\.\\C:', 'C:\\cc.sock', '4321', '/tmp/cc.sock']) assert.equal(inboxPath(bad, 'win32'), null, bad);
   assert.equal(inboxPath('uds:/tmp/cc-socks-1/a.sock', 'linux'), '/tmp/cc-socks-1/a.sock');
   for (const bad of ['cc.sock', './cc.sock', '4321', pipe, '']) assert.equal(inboxPath(bad, 'linux'), null, bad);
+});
+
+test('편지함의 주소와 토큰을 지우고 다른 환경 변수는 그대로 둔다', () => {
+  const vars: NodeJS.ProcessEnv = { ...env(freeAddress()), CLAUDE_CODE_MESSAGING_OTHER: 'x', AIC_KEY: 'k' };
+  dropInboxEnv(vars);
+  assert.deepEqual(vars, { AIC_KEY: 'k' });
 });

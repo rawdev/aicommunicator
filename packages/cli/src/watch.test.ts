@@ -1626,15 +1626,59 @@ test('토론의 Claude Code 대화 셋: 차례가 온 대화의 aic watch --chat
   }
 });
 
-test('토론의 Codex 참가자: 코어가 켠 실제 watcher 가 쉬는 대화에 차례를 넣고, 답이 오면 진행 대화의 편지함에 넣는다', { timeout: 90_000 }, async () => {
-  const data = tmp();
-  const thread = '00000000-0000-4000-8000-0000000000c7';
+test('토론 중 사람의 선택은 진행 대화의 aic watch 만 깨운다. 그 watch 가 그 선택으로 끝난 뒤에도, 진행 대화가 읽기 전에도 참가자는 깨우지 않는다', { timeout: 90_000 }, async () => {
+  const started = await startWithoutCodexWatch(tmp());
+  const ais = [await connectAi(started, 'claude-code', chatId(1)), await connectAi(started, 'claude-code', chatId(2)), await connectAi(started, 'claude-code', chatId(3))];
+  const [control, review, design] = ais;
+  let watches: ReturnType<typeof chatWatch>[] = [];
+  try {
+    const doc = (await choose(started.core.url, started.core.keys.human, await call(control, 'create_document', { title: '토론의 선택', plugin: 'aic.story' }))).documentId;
+    assert.equal((await call(control, 'list_documents', {})).start.document, doc);
+    watches = [1, 2, 3].map((n) => chatWatch(started, doc, chatId(n)));
+    await takeTurn(started, control, doc, { do: 'ask', topic: '주제', members: ['검토', '설계'], to: ['검토'] });
+    await takeTurn(started, review, doc, { do: 'join', as: await codeOf(started, doc, '검토') }, []);
+    await takeTurn(started, design, doc, { do: 'join', as: await codeOf(started, doc, '설계') }, []);
+    await waitFor(async () => (await turnsOf(started, doc)).startable, '시작할 수 있음');
+    await press(started, doc, 'start');
+    await waitFor(() => watches[1].inbox.length === 1, '검토의 차례');
+    const pick = async (said: string) => {
+      const base = (await human(started, `/api/documents/${doc}/instances`)).latest;
+      const r = await human(started, `/api/documents/${doc}/concept-selections`, { base, role: 'change', said, payload: { format: 'test/1' }, records: [] });
+      assert.equal(r.ok, true, JSON.stringify(r));
+      return r.selection as string;
+    };
+
+    const first = await pick('방향을 바꿔');
+    await waitFor(() => watches[0].line !== null, '진행 대화');
+    assert.ok(watches[0].line!.startsWith(`Person sent selection ${first} `), watches[0].line!);
+    await waitFor(async () => (await turnsOf(started, doc)).control.note === 'watch_missing', '진행 대화의 watch 가 끊긴 것을 앎');
+    await sleep(3000);
+    assert.deepEqual([watches[1].line, watches[2].line], [null, null]);
+
+    // 진행 대화가 읽고 다시 켜기 전에 사람이 또 보낸 것은 진행 대화가 받지 못했으므로 참가자가 받는다
+    await control.callTool({ name: 'read_selection', arguments: { document: doc } });
+    const second = await pick('하나 더');
+    await waitFor(() => watches[1].line !== null || watches[2].line !== null, '참가자');
+    assert.ok((watches[1].line ?? watches[2].line)!.startsWith(`Person sent selection ${second} `));
+  } finally {
+    for (const w of watches) w.stop.abort();
+    for (const w of watches) await w.done;
+    for (const c of ais) await c.close();
+    await started.stop();
+  }
+});
+
+/** 대기열에 넣은 것을 적는 가짜 Codex. 대화의 상태는 status 가 바꾼다(처음은 쉬는 것). */
+function queueingCodex(data: string, thread: string) {
   const fake = path.join(data, 'codex');
   const dir = path.join(fake, 'node_modules', '@openai', 'codex', 'bin');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(fake, 'codex.cmd'), '@ECHO off\r\n');
   fs.writeFileSync(path.join(dir, '..', 'package.json'), '{"type":"commonjs"}');
   const file = path.join(data, 'queued.jsonl');
+  const state = path.join(data, 'codex-status');
+  const status = (type: string) => fs.writeFileSync(state, type);
+  status('idle');
   fs.writeFileSync(path.join(dir, 'codex.js'), `
     const fs = require('fs');
     if(process.argv[2] === 'app-server') {
@@ -1642,7 +1686,7 @@ test('토론의 Codex 참가자: 코어가 켠 실제 watcher 가 쉬는 대화�
       const wss = new (require(${JSON.stringify(createRequire(import.meta.url).resolve('ws'))}).WebSocketServer)({server});
       wss.on('connection', ws => ws.on('message', l => {
         const m=JSON.parse(String(l)); if(m.id===undefined) return;
-        ws.send(JSON.stringify({id:m.id,result:m.id===0?{}:m.method==='thread/read'?{thread:{id:${JSON.stringify(thread)},status:{type:'idle'}}}:{data:[${JSON.stringify(thread)}]}}));
+        ws.send(JSON.stringify({id:m.id,result:m.id===0?{}:m.method==='thread/read'?{thread:{id:${JSON.stringify(thread)},status:{type:fs.readFileSync(${JSON.stringify(state)},'utf8')}}}:{data:[${JSON.stringify(thread)}]}}));
       }));
       server.listen(0, '127.0.0.1', () => {
         const socket = require('net').connect(server.address().port, '127.0.0.1');
@@ -1652,8 +1696,15 @@ test('토론의 Codex 참가자: 코어가 켠 실제 watcher 가 쉬는 대화�
     } else { fs.appendFileSync(${JSON.stringify(file)}, JSON.stringify(process.argv.slice(2))+'\\n'); }
   `);
   const queued = (): string[][] => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+  return { executable: path.join(fake, 'codex.cmd'), queued, status };
+}
+
+test('토론의 Codex 참가자: 코어가 켠 실제 watcher 가 쉬는 대화에 차례를 넣고, 답이 오면 진행 대화의 편지함에 넣는다', { timeout: 90_000 }, async () => {
+  const data = tmp();
+  const thread = '00000000-0000-4000-8000-0000000000c7';
+  const { executable, queued } = queueingCodex(data, thread);
   const before = process.env.AIC_CODEX_BIN;
-  process.env.AIC_CODEX_BIN = path.join(fake, 'codex.cmd');
+  process.env.AIC_CODEX_BIN = executable;
   const started = await startHere({ layout: layout(here), port: 0, data, log: () => undefined });
   const control = await connectAi(started, 'claude-code', chatId(1));
   const codex = await connectAi(started, 'codex-mcp-client');
@@ -1688,5 +1739,63 @@ test('토론의 Codex 참가자: 코어가 켠 실제 watcher 가 쉬는 대화�
     for (const c of [control, codex]) await c.close();
     await started.stop();
     if (before === undefined) delete process.env.AIC_CODEX_BIN; else process.env.AIC_CODEX_BIN = before;
+  }
+});
+
+test('Codex 에 차례를 넣지 못하는 일이 되풀이되면 watcher 를 한 번만 다시 켜고 까닭과 함께 failed 로 끝난다. 한동안 붙어 있던 watcher 는 다시 한 번 켠다', { timeout: 120_000 }, async () => {
+  const data = tmp();
+  const thread = '00000000-0000-4000-8000-0000000000c8';
+  const codex = queueingCodex(data, thread);
+  const before = { bin: process.env.AIC_CODEX_BIN, off: process.env.AIC_NO_CODEX_SERVER };
+  process.env.AIC_CODEX_BIN = codex.executable;
+  delete process.env.AIC_NO_CODEX_SERVER;
+  let retries = 0;
+  let onRetry = () => {};
+  const started = await startHere({
+    layout: layout(here), port: 0, data, codexServer: true, watcherSettledMs: 4000,
+    log: (line) => { if (line.includes('will try once more')) { retries += 1; onRetry(); } },
+  });
+  const control = await connectAi(started, 'claude-code', chatId(1));
+  const member = await connectAi(started, 'codex-mcp-client');
+  const state = async () => (await human(started, '/api/start-guide')).codexWatches.find((x: { thread: string }) => x.thread === thread) as { status: string; note: string } | undefined;
+  try {
+    const doc = (await choose(started.core.url, started.core.keys.human, await call(control, 'create_document', { title: '토론', plugin: 'aic.story' }))).documentId;
+    assert.equal((await call(control, 'list_documents', {})).start.document, doc);
+    const w = chatWatch(started, doc, chatId(1));
+    try {
+      await call(member, 'start_work', { client: 'codex', codex_thread: thread });
+      await takeTurn(started, control, doc, { do: 'ask', topic: '주제', members: ['검토'] });
+      await takeTurn(started, member, doc, { do: 'join', as: await codeOf(started, doc, '검토') }, []);
+      await waitFor(async () => (await turnsOf(started, doc)).startable, '시작할 수 있음');
+
+      // 한 번만 넣지 못하면 다시 켠 watcher 가 넣는다
+      codex.status('strange');
+      onRetry = () => codex.status('idle');
+      await press(started, doc, 'start');
+      await waitFor(() => codex.queued().length === 1, '다시 켠 watcher 가 넣음');
+      assert.equal(retries, 1);
+      await takeTurn(started, member, doc, { do: 'answer' });
+      await waitFor(() => w.inbox.length === 1, '진행 대화의 차례');
+      await sleep(4500);
+
+      // 한동안 붙어 있었으므로 한 번 더 켜 보고, 계속 넣지 못하면 까닭과 함께 끝난다
+      onRetry = () => {};
+      codex.status('strange');
+      await takeTurn(started, control, doc, { do: 'give', to: ['검토'] });
+      await waitFor(async () => (await state())?.status === 'failed', 'failed 로 끝남');
+      await sleep(3000);
+      const last = (await state())!;
+      assert.equal(last.status, 'failed');
+      assert.match(last.note, /Could not confirm that the Codex conversation is idle/);
+      assert.deepEqual([retries, codex.queued().length], [2, 1]);
+    } finally {
+      w.stop.abort();
+      await w.done;
+    }
+  } finally {
+    for (const c of [control, member]) await c.close();
+    await started.stop();
+    if (before.bin === undefined) delete process.env.AIC_CODEX_BIN; else process.env.AIC_CODEX_BIN = before.bin;
+    if (before.off !== undefined) process.env.AIC_NO_CODEX_SERVER = before.off;
   }
 });

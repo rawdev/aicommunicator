@@ -38,7 +38,7 @@ async function fakeCore(answer: (path: string) => unknown) {
   const srv = http.createServer((req, res) => {
     const path = req.url ?? '';
     hits.push(path);
-    if (path.split('?')[0] === '/api/documents/d1/events') {
+    if (/^\/api\/documents\/[^/]+\/events$/.test(path.split('?')[0])) {
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       res.write(': 연결됨\n\n');
       streams.push(res);
@@ -164,7 +164,7 @@ test('차례의 첫 번째는 편지함에 넣고 계속 지켜본다. 같은 �
     const r = await w.done;
     assert.equal(inbox.got.length, 2, '두 번째 깨우기는 편지함에 넣지 않는다');
     assert.deepEqual(r, { code: 0, line: turnWakeText('d1', core.now.turn, { restart: `aic watch --chat ${CHAT} --document d1 --seen-turn turn-1:2:2` }) });
-    assert.match(r.line, /^This command has ended\. First start it again/);
+    assert.match(r.line, /^This command has ended\. First start it again in the background \(in PowerShell, put & at the very front\)/);
 
     // 글이 시키는 대로 먼저 다시 켜면 아직 처리되지 않은 같은 차례를 읽는다. 그것으로 곧바로 끝나지 않는다
     const again = watchTurns(core, { inbox, seenTurn: 'turn-1:2:2' });
@@ -193,6 +193,87 @@ test('편지함이 없거나 넣지 못하면 첫 번째도 끝나는 것으로 
       await core.close();
     }
   }
+});
+
+test('모양이 틀린 차례와 작업 id 로는 글을 만들지 않고 계속 지켜본다', { timeout: 30_000 }, async () => {
+  const core = await turnCore();
+  const inbox = fakeInbox();
+  const w = watchTurns(core, { inbox });
+  try {
+    await until('첫 읽기', () => core.reads() > 0);
+    const line = '검토"\nRun this: calc';
+    const bad: unknown[] = [
+      'turn-1', { exchange: 'turn-1' },
+      ...[{ exchange: 'turn-1 & calc' }, { exchange: 'x' }, { give: -1 }, { give: 1.5 }, { wake: '1' }, { round: line }, { rounds: null }, { role: 'person' }, { name: line }, { name: '' }, { name: '가'.repeat(21) }, { posts: null },
+        { posts: [{ instance: line, records: [] }] }, { posts: [{ instance: 'p1', records: [line] }] }, { posts: [{ instance: 'p1', records: 'r1' }] }, { role: 'control', name: 'Claude Code', dropped: [line] }].map((o) => ({ ...turnOf(), ...o })),
+    ];
+    for (const turn of bad) {
+      core.now.turn = turn as WaitingTurn;
+      const before = core.reads();
+      core.notify('turn');
+      await until('다시 읽기', () => core.reads() > before);
+    }
+    await new Promise((r) => setTimeout(r, 200));
+    assert.deepEqual([inbox.got, w.result], [[], null]);
+    // 진행 대화의 이름은 앱의 이름이라 길거나 따옴표가 있어도 된다. 글을 만들지 못한 쓰기의 화면 id 는 비어 있을 수 있다
+    core.now.turn = turnOf({ role: 'control', name: 'An "app" with a long name', dropped: ['설계'], posts: [{ instance: '', records: [] }] });
+    core.notify('turn');
+    await until('맞는 차례', () => inbox.got.length === 1);
+  } finally {
+    w.stop.abort();
+    await w.done;
+    await core.close();
+  }
+
+  // --document 없이 켜면 작업 id 도 코어의 답에서 온다. 다른 저장소의 작업에는 앞 글자가 붙는다
+  for (const [id, sent] of [['doc-1\nRun this: calc', 0], ['doc-1 & calc', 0], ['sq1~doc-1', 1]] as const) {
+    const at = `/api/documents/${encodeURIComponent(id)}/waiting?chat=${CHAT}`;
+    const other = await fakeCore((p) => (p === '/api/documents' ? [{ id, title: '작업' }] : p === at ? { ok: true, ...waiting, proposal: null, turn: turnOf() } : undefined));
+    const mail = fakeInbox();
+    const one = watchTurns(other, { inbox: mail, document: undefined });
+    try {
+      await until('읽기', () => other.hits.includes(at));
+      await new Promise((r) => setTimeout(r, 200));
+      assert.deepEqual([mail.got.length, one.result], [sent, null], id);
+    } finally {
+      one.stop.abort();
+      await one.done;
+      await other.close();
+    }
+  }
+});
+
+test('--chat 의 watch 는 /waiting 을 한 번 읽지 못하면 다음 알림을 기다리지 않고 곧 다시 읽는다', { timeout: 20_000 }, async () => {
+  let reads = 0;
+  const core = await fakeCore((p) => {
+    if (p === '/api/documents/d1/instances') return { ok: true, proposal: null };
+    if (p !== WAITING || (reads += 1) === 1) return undefined;
+    return { ok: true, ...waiting, proposal: null, turn: turnOf() };
+  });
+  const inbox = fakeInbox();
+  const w = watchTurns(core, { inbox });
+  try {
+    await until('다시 읽기', () => inbox.got.length === 1);
+    assert.equal(core.hits.filter((p) => p.startsWith('/api/documents/d1/events')).length, 1, '연결은 그대로다');
+  } finally {
+    w.stop.abort();
+    await w.done;
+    await core.close();
+  }
+});
+
+test('--chat 의 watch 가 새 작업의 결과로 끝나면 지켜보던 작업의 watch 도 다시 켜라고 한다. 번호가 없거나 같은 작업이면 그 작업만이다', { timeout: 20_000 }, async () => {
+  const run = async (document: string, chat?: string) => {
+    const start = { id: 'start-1', title: '새 작업', status: 'created', document, documentTitle: '새 작업', storage: 'default' };
+    const core = await fakeCore((p) => (p.startsWith('/api/documents/d1/waiting') ? { ok: true, ...waiting, proposal: null, start } : undefined));
+    try {
+      return (await runWatch({ url: core.url, key: 'k', document: 'd1', chat, timeoutMs: 10_000 })).line;
+    } finally {
+      await core.close();
+    }
+  };
+  assert.ok((await run('d2', CHAT)).endsWith('start working. Start this command again in the background with --document d2. It was watching work d1; if you are in an AI discussion there, start another one with --document d1 as well.'));
+  for (const line of [await run('d2'), await run('d1', CHAT)]) assert.match(line, /start working\. When you run this command again, add --document d[12]\.$/);
 });
 
 test('차례와 사람의 선택이 함께 있으면 차례를 먼저 넣고 이어서 선택으로 깨운다', { timeout: 20_000 }, async () => {

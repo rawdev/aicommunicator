@@ -54,7 +54,7 @@ export interface TurnFacts {
 /** 이 요청을 처리하는 데 드는 바깥일. save 의 replayed 는 다시 온 요청이라 앞의 답을 돌려줄 때 그 revision 이다. */
 export interface TurnIo {
   save(facts: TurnFacts): Promise<{ out: OperationOk | OperationFail; replayed: RevisionId | null }>;
-  /** 저장하지 않는 요청(join, 빈 ask)의 답에 쓸 지금의 작업. people 은 이 작업에 든 사람의 이름이다. */
+  /** 저장하지 않는 요청(join, 빈 ask)의 답에 쓸 지금의 작업. editing 은 빈 ask 가 화면을 주었으면 그 화면이다. people 은 이 작업에 든 사람의 이름이다. */
   work(): Promise<{ latest: RevisionId; editing: string; storage: string; createdAt: string; people: string[] }>;
   /** 이 대화의 커서를 돌려준다. */
   release(): void;
@@ -130,6 +130,8 @@ export class Turns {
   private readonly queues = new Map<string, Promise<unknown>>();
   /** 토론마다 MCP 세션이 맡은 대화. 세션 하나가 두 역할을 갖지 못하게 한다. 메모리에만 둔다. */
   private readonly sessions = new Map<string, Map<string, string>>();
+  /** 토론마다 진행 대화의 watch 에 건넨 선택과 제안. 메모리에만 둔다. */
+  private readonly handed = new Map<string, Set<string>>();
   private timer: (() => void) | null = null;
   /** 메모리의 것을 아직 파일에 쓰지 못했으면 다시 쓰는 시계다. 다 쓰면 null 이다. */
   private retry: (() => void) | null = null;
@@ -140,6 +142,8 @@ export class Turns {
   onChange: (documentId: string, exchange: string) => void = () => {};
   /** 그 대화를 이 작업에서 지금 깨울 수 있으면 null, 아니면 까닭(watch_missing, codex_...). 서버가 정한다. */
   unreachable: (documentId: string, chat: string) => string | null = () => null;
+  /** 그 대화가 지금 붙어 있는가. watch 가 끝나 깨울 수 없는 동안에도 참이다. 서버가 정한다. */
+  connected: (chat: string) => boolean = () => false;
 
   constructor(o: { store?: TurnStore; clock?: ShowClock; log?: (line: string) => void } = {}) {
     this.store = o.store ?? new MemoryTurnStore();
@@ -176,7 +180,8 @@ export class Turns {
       rounds: e.rounds,
       role: control ? 'control' : 'member',
       name: p.name,
-      posts: control ? e.answers : e.post ? [e.post] : [],
+      // 맡긴 참가자가 모두 답 없이 빠졌으면 읽을 답이 없다. 진행 대화가 마지막에 쓴 글을 주어 토론의 화면을 알게 한다
+      posts: control && e.answers.length ? e.answers : e.post ? [e.post] : [],
       ...(control && dropped.length ? { dropped } : {}),
     };
   }
@@ -201,9 +206,9 @@ export class Turns {
     return e ? partiesOf(e).flatMap((p) => (p.chat ? [p.chat] : [])) : [];
   }
 
-  /** 이 작업의 토론이 돌고 있는가. */
-  isRunning(documentId: string): boolean {
-    return this.liveOf(documentId)?.state === 'running';
+  /** 이 작업에 기다리거나 도는 토론이 있는가. */
+  isLive(documentId: string): boolean {
+    return this.liveOf(documentId) !== null;
   }
 
   /** 그 대화가 도는 토론에 들었는가. 깨어난 대화의 start_work 가 화면을 열지 않게 한다. */
@@ -213,12 +218,21 @@ export class Turns {
 
   /**
    * 사람이 보낸 선택과 화면 옮기기 제안을 이 대화의 watch 에 줄 것인가(turn-taking.md 5절 8번). 토론이 기다리거나 도는 동안 진행 대화를 깨울 수
-   * 있으면 참가자에게는 주지 않는다. 모두가 깨어 먼저 읽은 참가자가 사람의 지시를 가져가지 않게 한다.
+   * 있으면 참가자에게는 주지 않는다. 모두가 깨어 먼저 읽은 참가자가 사람의 지시를 가져가지 않게 한다. notice 는 그 선택이나 제안의 열쇠다. 진행 대화의
+   * aic watch 는 그것을 받으면 끝나므로, 건넨 것을 적어 두고 진행 대화가 붙어 있는 동안 참가자에게 주지 않는다.
    */
-  heldBack(documentId: string, chat: string): boolean {
+  heldBack(documentId: string, chat: string, notice: string | null = null): boolean {
     const e = this.liveOf(documentId);
     const p = e ? partyOf(e, chat) : null;
-    return !!e && !!p && isMember(e, p) && p.dropped === null && e.control.chat !== null && this.unreachable(documentId, e.control.chat) === null;
+    if (!e || !p || e.control.chat === null) return false;
+    if (!isMember(e, p)) {
+      if (notice) this.handed.set(e.id, (this.handed.get(e.id) ?? new Set()).add(notice));
+      return false;
+    }
+    if (p.dropped !== null) return false;
+    if (this.unreachable(documentId, e.control.chat) === null) return true;
+    if (!this.connected(e.control.chat)) this.handed.delete(e.id);
+    return notice !== null && !!this.handed.get(e.id)?.has(notice);
   }
 
   /** 도는 토론의 참가자가 쓰는 글의 글쓴이. turn 칸이 없는 쓰기에도 같은 이름을 쓴다. 참가자가 아니면 undefined 다. */
@@ -679,7 +693,7 @@ export class Turns {
     this.retry = null;
     this.all = kept;
     this.savedCallsAt = this.clock.now();
-    for (const id of this.sessions.keys()) if (!kept.some((e) => e.id === id && live(e))) this.sessions.delete(id);
+    for (const map of [this.sessions, this.handed]) for (const id of map.keys()) if (!kept.some((e) => e.id === id && live(e))) map.delete(id);
     this.schedule();
   }
 

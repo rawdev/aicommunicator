@@ -30,7 +30,7 @@ import {
   importViaCore,
 } from './transfer.ts';
 import { toolUsageSummary, usageLines } from './usage.ts';
-import { claudeInbox } from './claude-inbox.ts';
+import { claudeInbox, dropInboxEnv } from './claude-inbox.ts';
 import { runWatch, WATCH_RETRY_MS, watchCommand } from './watch.ts';
 import { askCoreForCodexWatch, inspectCodexConnection, queueCodexWake, resolveCodex, runCodexWatch } from './watch-codex.ts';
 import { codexSandboxAccount, codexShellNextSteps, codexThreadId } from '../../core/src/data-folder.ts';
@@ -582,6 +582,7 @@ async function watchFromCodex(url: string, key: string, thread: string): Promise
 const CODEX_WATCH_OPTION = /^--(?:thread|remote|remote-auth-token-env|retry-pending|check-codex)(?:=|$)/;
 
 async function cmdWatchCodex(args: string[]) {
+  dropInboxEnv();
   const { values } = parseArgs({ args, options: {
     ...COMMON, thread: { type: 'string' }, document: { type: 'string' }, remote: { type: 'string' },
     'remote-auth-token-env': { type: 'string' }, 'retry-pending': { type: 'boolean' },

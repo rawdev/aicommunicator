@@ -12,7 +12,7 @@ export const isLanguage = (v: unknown): v is Language => typeof v === 'string' &
 export const settingsFile = (data: string) => path.join(data, 'settings.json');
 
 /** settings.json 전체. 없거나 읽지 못하면 빈 것이다(켜기를 막지 않는다). */
-function readSettings(data: string): Record<string, unknown> {
+export function readSettings(data: string): Record<string, unknown> {
   try {
     const parsed = JSON.parse(fs.readFileSync(settingsFile(data), 'utf8')) as unknown;
     return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
@@ -27,14 +27,19 @@ export function readLanguage(data: string): Language | null {
   return isLanguage(v) ? v : null;
 }
 
-/** 고른 언어를 적는다. 다른 칸은 그대로 두고, 임시 파일에 쓴 뒤 이름을 바꾼다(저장소 목록 파일과 같다). */
-export function writeLanguage(data: string, language: Language): void {
-  if (!isLanguage(language)) throw new Error(`The language is one of ${LANGUAGES.join(', ')}: ${String(language)}`);
+/** 칸을 적는다. 다른 칸은 그대로 두고, 임시 파일에 쓴 뒤 이름을 바꾼다(저장소 목록 파일과 같다). */
+export function writeSettings(data: string, values: Record<string, unknown>): void {
   fs.mkdirSync(data, { recursive: true });
   const file = settingsFile(data);
   const tmp = `${file}.${randomBytes(4).toString('hex')}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify({ ...readSettings(data), language }, null, 2)}\n`);
+  fs.writeFileSync(tmp, `${JSON.stringify({ ...readSettings(data), ...values }, null, 2)}\n`);
   fs.renameSync(tmp, file);
+}
+
+/** 고른 언어를 적는다. */
+export function writeLanguage(data: string, language: Language): void {
+  if (!isLanguage(language)) throw new Error(`The language is one of ${LANGUAGES.join(', ')}: ${String(language)}`);
+  writeSettings(data, { language });
 }
 
 /** 이 컴퓨터의 언어. ko 로 시작하면 한국어이고 아니면 영어다. */

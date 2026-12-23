@@ -574,6 +574,21 @@ export class Cursors {
   }
 
   /**
+   * 사람이 쥔 작업마다 기다리는 AI 의 요청 가운데 먼저 온 것 하나를 [Allow] 처럼 수락한다. 사람의 요청은 건너뛴다. 커서를 바로 넘기는 설정을 켤 때
+   * 부른다(cursor.md 6절 8번). 요청하고 턴을 끝낸 AI 는 다시 쓰지 않으므로, 그대로 두면 설정을 켜도 깨어나지 않는다.
+   */
+  allowWaitingAi(): Array<{ documentId: string; from: string; to: string }> {
+    const out: Array<{ documentId: string; from: string; to: string }> = [];
+    for (const [documentId, e] of this.docs) {
+      const from = e.holder;
+      const r = from?.kind === 'human' ? e.requests.find((x) => x.kind === 'ai') : undefined;
+      if (!from || !r || !this.allow(documentId, from.participant, r.id)) continue;
+      out.push({ documentId, from: from.name ?? from.participant, to: r.label ?? r.participant });
+    }
+    return out;
+  }
+
+  /**
    * [Allow] 로 커서를 받은 AI 대화를 깨울 것(rawdev 2026-12-09). 그 대화가 아직 이 작업에 요청을 보내지 않았고 아직 쥐고 있을 때만 있다.
    * mine 은 읽는 watch 가 그 대화(MCP 세션)의 것인가이고, 서버가 Codex 대화 번호와 세션으로 가른다. 가르지 못하면 null 이다. take 면 한 번만
    * 준다(aic watch 는 깨우고 끝난다). Codex 의 watcher 는 take 하지 않고, 그 대화가 요청을 보내 이것이 사라지면 처리된 것으로 본다.

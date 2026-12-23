@@ -399,10 +399,14 @@ test('aic watch --check-codex는 AIC 키 없이 진단만 하고 감시·바인�
   const noData = path.join(dir, 'unused-aic-data');
   const cli = fileURLToPath(new URL('./aic.ts', import.meta.url));
   const exec = promisify(execFile);
-  const options = { env: { ...process.env, AIC_CODEX_BIN: bin, AIC_KEY: '', AIC_HOME: noData }, windowsHide: true };
+  // 이 명령을 켠 Claude Code 대화의 편지함은 Codex 에 물려주지 않는다
+  const seen = path.join(dir, 'inherited');
+  fs.appendFileSync(js, `\nif (Object.keys(process.env).some((n) => n.startsWith('CLAUDE_CODE_MESSAGING_'))) require('fs').writeFileSync(${JSON.stringify(seen)}, '');\n`);
+  const options = { env: { ...process.env, AIC_CODEX_BIN: bin, AIC_KEY: '', AIC_HOME: noData, CLAUDE_CODE_MESSAGING_SOCKET: 'test-only', CLAUDE_CODE_MESSAGING_TOKEN: 'test-only' }, windowsHide: true };
   const a = await exec(process.execPath, ['--import', 'tsx', cli, 'watch', '--check-codex'], options);
   assert.match(a.stdout, /Codex shared server: reachable/);
   assert.match(a.stdout, /No watcher was started and no notification was queued/);
+  assert.equal(fs.existsSync(seen), false);
   const b = await exec(process.execPath, ['--import', 'tsx', cli, 'watch', '--check-codex', '--thread', THREAD], options);
   assert.match(b.stdout, /stored, but not loaded on this server/);
   assert.equal(fs.existsSync(noData), false);
@@ -550,6 +554,10 @@ test('차례는 대화가 쉴 때까지 기다렸다가 아직 유효할 때만 
     give(core, 'A', turnOf({ give: 3 }));
     await until('다음 맡기기', () => queued().length === 3);
     assert.ok(queued()[1][4].includes('This is a reminder.'));
+    // 앞 턴이 오류로 끝난 대화도 도는 턴이 없으므로 쉬는 것이다
+    status = 'systemError';
+    give(core, 'A', turnOf({ give: 4 }));
+    await until('오류로 끝난 대화', () => queued().length === 4);
   } finally {
     w.stop.abort();
     stop.abort();

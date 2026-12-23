@@ -122,6 +122,8 @@ export interface RequestContext {
   onReplay?: (revision: RevisionId) => void;
   /** 이 요청의 쓰기로 사람이 빈 커서를 쥐었을 때 부른다. 전부터 쥐고 있었으면 부르지 않는다. */
   onCursorTaken?: () => void;
+  /** 이 AI 의 쓰기로 사람이 쥔 커서가 넘어왔을 때 부른다. name 은 쥐고 있던 사람이다. 그 쓰기가 뒤에 거절돼도 커서는 넘어와 있다. */
+  onCursorPassed?: (name: string) => void;
 }
 
 export class AicError extends Error {
@@ -557,7 +559,9 @@ export class Engine {
     else this.cursors.screensClosed(documentId, participant);
     this.onNotice(documentId, 'presence', '-');
   });
-  /** 커서의 기록 한 줄(누가 [Force take back] 을 눌렀는지). 켠 코어(start.ts)가 코어의 출력으로 보낸다. 엔진만 쓰는 곳은 버린다. 키와 주소는 쓰지 않는다. */
+  /** 사람이 쥔 커서를 AI 가 쓰려 할 때 바로 넘기는가(cursor.md 6절 8번). 서버가 설정(settings/cursor.ts)으로 정한다. */
+  cursorToAi: () => boolean = () => false;
+  /** 커서의 기록 한 줄(누가 [Force take back] 을 눌렀는지, 설정으로 사람의 커서가 AI 에게 넘어갔는지). 켠 코어(start.ts)가 코어의 출력으로 보낸다. 엔진만 쓰는 곳은 버린다. 키와 주소는 쓰지 않는다. */
   cursorLog: (line: string) => void = () => {};
   /** 원격 참여자가 처음 요청한 작업에 갈래를 만든 것(joinWork). 작업마다 참여자다. 코어의 메모리에만 둔다. */
   private readonly joined = new Map<string, Set<ParticipantId>>();
@@ -1243,6 +1247,7 @@ export class Engine {
    *   요청을 접수하지 않는다(지금과 같다).
    * - 다른 사람이 쥐고 있으면 AI 는 cursor_with_person, 사람은 cursor_with_other_person 으로 거절하고 쥔 사람에게 요청을 접수한다. 쥔 사람이 그
    *   쪽의 요청을 거절했으면 이번 한 번은 cursor_request_declined 이고 요청을 접수하지 않는다.
+   * - 커서를 바로 넘기는 설정(cursorToAi)이 켜져 있으면, 사람이 쥔 커서는 AI 의 쓰기를 막지 않는다. 앞의 거절 표시는 넘어갈 때 지워진다.
    * 거절에는 cursor(그 쪽에서 본 모양)와 접수한 요청(cursorRequest)을 싣는다.
    */
   private async cursorGate(ctx: RequestContext, party: CursorParty, extra: (more?: object) => Promise<object>): Promise<void> {
@@ -1280,6 +1285,11 @@ export class Engine {
     }
     const person = c.heldByOtherPerson(doc, party.participant);
     if (!person) return;
+    if (party.kind === 'ai' && this.cursorToAi()) {
+      this.logPassed(doc, person.name, party.connection ? c.label(party.connection) : party.participant);
+      ctx.onCursorPassed?.(person.name);
+      return;
+    }
     if (c.takeDeclined(doc, party.participant, party.connection)) {
       throw await refuse(
         party.kind === 'ai'
@@ -1308,6 +1318,16 @@ export class Engine {
       'cursor_with_other_person',
       request,
     );
+  }
+
+  private logPassed(documentId: string, from: string, to: string): void {
+    this.cursorLog(`Cursor: work ${documentId} passed from ${from} to ${to} without [Done], because the setting "Pass the cursor when an AI asks" is on`);
+  }
+
+  /** 커서를 바로 넘기는 설정을 켰다. 이미 허락을 기다리는 AI 의 요청을 작업마다 하나씩 수락한다. */
+  passWaitingCursors(): void {
+    if (!this.cursorOn) return;
+    for (const p of this.cursors.allowWaitingAi()) this.logPassed(p.documentId, p.from, p.to);
   }
 
   /** 화면의 커서 버튼을 누른 사람. 그 작업의 사람 참여자만 된다. */
@@ -2903,7 +2923,7 @@ export class Engine {
       conflicts.push({ ...c, sides });
     }
     const view = await this.history.view(tx, ctx.participant);
-    const planned = await this.planned(tx, plugin, view, req, ctx.participant, instance);
+    const planned = await this.planned(tx, plugin, view, req, ctx.participant, instance, undefined, undefined, await this.writeFacts(tx, ctx), ctx.turnBase !== undefined);
     made?.push(...planned.madeFiles);
     const afterOps: StateView = new Map(view);
     for (const c of planned.changes) {

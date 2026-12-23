@@ -33,7 +33,7 @@ import type { PluginManager } from '../registry/manager.ts';
 import { updateLines, type UpdateResult } from '../registry/updates.ts';
 import { toolCallRecord, toolCallWireOf, type ToolUsageRecorder } from './tool-usage.ts';
 import { TOOL_GUIDE, toolGuideLine } from './tool-guide.ts';
-import { BRIEF_NOTES, editingChangedNote, editingIn, leadingJson, NOTES, NoteGate, situationsIn, startNext } from './notes.ts';
+import { BRIEF_NOTES, cursorPassedNote, editingChangedNote, editingIn, leadingJson, NOTES, NoteGate, situationsIn, startNext } from './notes.ts';
 import { WorkStarts, type StartMine, type StartView } from '../workstart/workstart.ts';
 import { CODEX_THREAD, codexThreadOf, coreLogFor, WORK_CLIENTS, wakeFor, type CodexWatchStart, type WorkClient } from '../host/start-guide.ts';
 
@@ -884,7 +884,7 @@ export function buildMcpServer(
     }
     const client = server.server.getClientVersion();
     // 원격 AI 의 요청이면 local 을 false 로 둔다. 답에 이 컴퓨터의 경로를 싣지 않는다(save_output 의 full_path, read_changes 의 작업 폴더 알림)
-    return { documentId, participant, tool: client ? { name: client.name, version: client.version } : undefined, ...(conn ? { connection: conn } : {}), ...(local ? {} : { local: false }) };
+    return { documentId, participant, tool: client ? { name: client.name, version: client.version } : undefined, ...(conn ? { connection: conn } : {}), ...(local ? {} : { local: false }), onCursorPassed: (name) => noteForCall(cursorPassedNote(name)) };
   };
 
   registerTool(
@@ -1392,7 +1392,8 @@ export function buildMcpServer(
                 c.documentId,
                 async (tx) => ({
                   latest: (await tx.latestRevision())!,
-                  editing: (await editingInstance(tx)) ?? '',
+                  // 글 없이 요청한 ask 의 instance 는 여는 글이 있는 화면이다. 엔진을 거치지 않으므로 쓸 수 있는 화면인지 여기서 본다
+                  editing: (asked.do === 'ask' && !steps.length && instance ? await engine.writeTarget(tx, instance) : await editingInstance(tx)) ?? '',
                   storage: starts.places.route(c.documentId).slot.name,
                   createdAt: (await tx.document())!.createdAt,
                   people: (await tx.participants()).filter((p) => p.kind === 'human').map((p) => p.name),

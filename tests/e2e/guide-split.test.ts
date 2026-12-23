@@ -69,6 +69,8 @@ test('read_tool_guide: 번갈아 쓰기의 다섯 가지 요청과 규칙이 app
   for (const rule of [...TURN_RULES.all, ...TURN_RULES.member, ...TURN_RULES.control]) assert.ok(section.includes(rule), rule);
   // 글에 적은 한도는 코어의 것이다
   assert.ok(section.includes(`up to ${TURN_TOPIC_MAX} characters`) && section.includes(`1 to ${TURN_MEMBERS_MAX} names of up to ${TURN_NAME_MAX}`) && section.includes(`default ${TURN_ROUNDS_DEFAULT}, at most ${TURN_ROUNDS_MAX}`));
+  assert.match(TURN_GUIDE, /steps may be \[\]; then give instance, the id of the screen that has it/);
+  assert.match(TURN_GUIDE, /Give instance, the id of the discussion screen/);
   assert.doesNotMatch(TURN_GUIDE, /[—·]/);
   assert.ok(!GUIDE.includes('discussion between AI'));
 });

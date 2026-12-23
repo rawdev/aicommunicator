@@ -23,6 +23,14 @@ export function inboxPath(address: string, platform: NodeJS.Platform = process.p
   return path.posix.isAbsolute(p) ? p : null;
 }
 
+/**
+ * 이 명령을 켠 대화의 편지함 주소와 토큰을 이 프로세스에서 지운다(turn-taking.md 9절 7번). 이 뒤에 켜는 Codex 서버, watcher, 중개기, 바깥 MCP 서버가
+ * 환경을 물려받으면 그 프로그램이 그 대화에 글을 넣을 수 있다.
+ */
+export function dropInboxEnv(env: NodeJS.ProcessEnv = process.env): void {
+  for (const name of Object.keys(env)) if (name.startsWith('CLAUDE_CODE_MESSAGING_')) delete env[name];
+}
+
 /** 이 명령을 켠 대화의 편지함. Claude Code 의 셸이 아니거나 주소의 모양이 다르면 null 이다. settleMs 는 시험이 바꿔 넣는다. */
 export function claudeInbox(env: NodeJS.ProcessEnv = process.env, settleMs = SETTLE_MS): ClaudeInbox | null {
   const address = env.CLAUDE_CODE_MESSAGING_SOCKET;
