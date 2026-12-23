@@ -29,7 +29,13 @@ class FakeNode {
     this.value = String(props.value ?? '');
     this.replaceChildren(...(children.flat(Infinity) as unknown[]).filter((c) => c !== null && c !== undefined && c !== false));
   }
-  addEventListener() {}
+  listeners: Array<[string, (ev: unknown) => void]> = [];
+  addEventListener(type: string, fn: (ev: unknown) => void) {
+    this.listeners.push([type, fn]);
+  }
+  fire(type: string, ev: unknown = {}) {
+    for (const [t, fn] of this.listeners) if (t === type) fn(ev);
+  }
   /** 브라우저처럼 null 도 글자로 넣는다. 빈 것을 빼 주는 것은 h() 다. */
   replaceChildren(...kids: unknown[]) {
     this.children = kids.map((c) => (c instanceof FakeNode ? c : String(c)));
@@ -81,6 +87,8 @@ function host(o: { language?: 'ko' | 'en'; stored?: Map<string, string>; local?:
   const posts: Array<Record<string, unknown>> = [];
   const copied: string[] = [];
   const intervals = new Set<() => void>();
+  const timeouts = new Set<() => void>();
+  const win = new FakeNode('window');
   const s = { turns: null as TurnsView | null, now: NOW, reads: 0, asked: [] as string[], opened: 0, clipboard: true, reply: null as Record<string, unknown> | null, read: null as (() => Promise<unknown>) | null };
   FakeNode.focused = null;
   const env = vm.createContext({
@@ -94,6 +102,9 @@ function host(o: { language?: 'ko' | 'en'; stored?: Map<string, string>; local?:
     Date: class extends Date { static now() { return s.now; } },
     setInterval: (fn: () => void) => (intervals.add(fn), fn),
     clearInterval: (fn: () => void) => intervals.delete(fn),
+    setTimeout: (fn: () => void) => (timeouts.add(fn), fn),
+    clearTimeout: (fn: () => void) => timeouts.delete(fn),
+    window: win,
     storageGet: (k: string) => stored.get(k) ?? null,
     storageSet: (k: string, v: string) => stored.set(k, v),
     localStorage: { getItem: (k: string) => local.get(k) ?? null, setItem: (k: string, v: string) => void local.set(k, v) },
@@ -129,7 +140,7 @@ function host(o: { language?: 'ko' | 'en'; stored?: Map<string, string>; local?:
     await n.click();
     await new Promise((r) => setImmediate(r));
   };
-  return { s, env, run, show, at, press, band, dialog, body, elements, stored, local, statuses, posts, copied, intervals, warnings: lang.warnings, row: (name: string) => body.find('data-turn-row', name), bandButton: (name: string) => band.find('data-turn', name) };
+  return { s, env, run, show, at, press, band, dialog, body, elements, stored, local, statuses, posts, copied, intervals, timeouts, win, warnings: lang.warnings, row: (name: string) => body.find('data-turn-row', name), bandButton: (name: string) => band.find('data-turn', name) };
 }
 
 test('새 요청에 확인 창이 한 번 스스로 열리고 처음 초점은 제목이다. 닫으면 다시 열리지 않고 띠의 [열기] 로 연다', async () => {
@@ -433,4 +444,36 @@ test('답하지 않은 질문이 있으면 도는 토론의 띠에서 질문 탭
   assert.equal(a.s.opened, 1);
   await a.show(running({ state: 'ended', reason: 'agreed' }));
   assert.equal(a.bandButton('questions'), undefined);
+});
+
+test('버튼을 누르는 사이에 AI 가 들어와도 창과 띠를 다시 그리지 않는다. 손을 떼거나 누르기가 끝나면 한 번 그린다', async () => {
+  const a = host();
+  await a.show(view());
+  const inButton = { button: 0, target: { closest: () => ({}) } };
+  const copy = a.body.find('data-turn-copy', '설계')!;
+  const band = a.band.text;
+  a.dialog.fire('pointerdown', inButton);
+  await a.show(view({ members: [ready('검토'), member('설계')], seen: 'seen-2' }));
+  assert.equal(a.body.find('data-turn-copy', '설계'), copy, '누르던 버튼이 그대로 있다');
+  assert.equal(a.band.text, band);
+  // 브라우저는 창이 먼저 받는 click(capture), 버튼, 창의 click 차례로 부른다
+  a.dialog.fire('click');
+  assert.notEqual(a.body.find('data-turn-copy', '설계'), copy);
+  assert.match(a.band.text, /준비된 AI 1\/2/);
+
+  // 버튼 밖에서 손을 떼 click 이 오지 않아도 멈춰 있지 않는다
+  a.band.fire('pointerdown', inButton);
+  await a.show(view({ members: [ready('검토'), ready('설계')], startable: true, seen: 'seen-3' }));
+  assert.match(a.band.text, /준비된 AI 1\/2/);
+  a.win.fire('pointerup');
+  for (const f of [...a.timeouts]) f();
+  assert.doesNotMatch(a.band.text, /준비된 AI 1\/2/);
+
+  // 횟수를 고르는 칸을 눌러도 막히지 않고, 작업을 바꾸면 누르는 중이어도 바로 내린다
+  a.dialog.fire('pointerdown', { button: 0, target: { closest: () => null } });
+  await a.show(view({ members: [ready('검토'), member('설계')], seen: 'seen-4' }));
+  assert.match(a.band.text, /준비된 AI 1\/2/);
+  a.dialog.fire('pointerdown', inButton);
+  a.run('forgetTurns()');
+  assert.deepEqual([a.band.hidden, a.dialog.hidden], [true, true]);
 });

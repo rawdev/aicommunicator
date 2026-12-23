@@ -9299,6 +9299,7 @@ let turnsNow = null; // GET /turns 의 turns. 원격 사람의 답이면 limited
 let turnRun = null; // 진행 중인 읽기 { doc, again, done }. 한 번에 하나만 보낸다
 let turnTimer = null;
 let turnBandKey = null;
+const turnPress = { on: false, wanted: false, timer: null }; // 창이나 띠의 버튼을 누르는 중. 그동안은 다시 그리지 않는다
 let turnUi = turnUiFor(null); // 확인 창에서 고르는 중인 것. 알림으로 다시 그려도 남는다
 
 function turnUiFor(id) {
@@ -9342,6 +9343,7 @@ async function readTurns(run) {
 function forgetTurns() {
   turnRun = null;
   turnsNow = null;
+  turnPress.on = false;
   renderTurns();
 }
 
@@ -9387,6 +9389,11 @@ function turnWakeHelp(note) {
 
 /** 새 요청이면 확인 창을 한 번 스스로 연다. 닫은 요청은 띠의 [열기] 로 연다. 시작했거나 없어졌으면 창을 닫는다. */
 function renderTurns() {
+  if (turnPress.on) {
+    turnPress.wanted = true;
+    return;
+  }
+  turnPress.wanted = false;
   const v = turnsNow;
   if (turnUi.id !== (v?.id ?? null)) turnUi = turnUiFor(v?.id ?? null);
   if (turnUi.errorAt && turnUi.errorAt !== turnStateKey(v)) {
@@ -9432,6 +9439,10 @@ function turnAlerts(v) {
 
 /** 띠. 사람이 할 일이 있을 때만 노란색이다. 글이 그대로면 다시 그리지 않아 누르던 버튼의 초점을 잃지 않는다. */
 function renderTurnBand() {
+  if (turnPress.on) {
+    turnPress.wanted = true;
+    return;
+  }
   const v = turnsNow;
   let mark = t('AI 토론');
   let lines = [];
@@ -9596,6 +9607,31 @@ async function turnAction(action, extra = {}) {
 }
 
 closeOnBackdrop(turnDialog, closeTurnDialog);
+/** 누르기가 끝났다. 미룬 그리기가 있으면 한 번 그린다. */
+function turnReleased() {
+  turnPress.on = false;
+  if (turnPress.wanted) renderTurns();
+}
+// 누르는 사이에 AI 가 들어와 다시 그리면 누르던 버튼이 없어져 click 이 오지 않는다. [복사] 가 되지 않은 줄 모르고 앞에 복사한 줄을 붙여 넣게 된다.
+// 질문 탭과 같은 방식이다. 횟수를 고르는 칸은 손을 뗀 알림이 오지 않을 수 있어 버튼만 본다
+for (const el of [turnDialog, turnBandEl]) {
+  const pressed = (ev) => {
+    if (!ev.target.closest?.('button')) return;
+    clearTimeout(turnPress.timer);
+    turnPress.on = true;
+  };
+  el.addEventListener('pointerdown', (ev) => { if (ev.button === 0) pressed(ev); });
+  el.addEventListener('keydown', (ev) => { if (ev.key === ' ') pressed(ev); });
+  el.addEventListener('click', () => { turnPress.on = false; }, true);
+  el.addEventListener('click', turnReleased);
+}
+for (const ev of ['pointerup', 'pointercancel', 'keyup', 'blur']) {
+  window.addEventListener(ev, () => {
+    if (!turnPress.on) return;
+    clearTimeout(turnPress.timer);
+    turnPress.timer = setTimeout(turnReleased, 400);
+  });
+}
 document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape' && !turnDialog.hidden) closeTurnDialog();
 });

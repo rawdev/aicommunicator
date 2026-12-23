@@ -141,7 +141,8 @@ async function chat(name, extra) {
 async function watch(doc, n) {
   const stop = new AbortController();
   watches.push(stop);
-  await fetch(`${core.url}/api/documents/${doc}/events?chat=${uuid(n)}`, { headers: { authorization: `Bearer ${core.keys.ai}` }, signal: stop.signal });
+  // 응답을 붙잡아 둔다. 놓으면 메모리를 정리할 때 연결이 닫혀 깨울 수 없는 대화가 된다
+  stop.response = await fetch(`${core.url}/api/documents/${doc}/events?chat=${uuid(n)}`, { headers: { authorization: `Bearer ${core.keys.ai}` }, signal: stop.signal });
   return stop;
 }
 let seq = 0;
@@ -230,12 +231,25 @@ try {
   });
 
   let reviewWatch;
+  await step('[복사] 를 누르고 있는 동안 다른 AI 의 상태가 바뀌어도 손을 떼면 복사된다', async () => {
+    await hostEval(`navigator.clipboard.writeText('')`);
+    const p = await hostEval(`(() => { const b = document.querySelector('[data-turn-copy="보안"]'); b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    const mouse = (type) => send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', clickCount: 1 });
+    await mouse('mousePressed');
+    reviewWatch = await watch(doc, 2);
+    await waitFor(async () => (await turns(doc)).members[0].wakeable, '코어에서 검토를 깨울 수 있음');
+    await sleep(800);
+    assert.equal(await hostEval(`document.querySelector('[data-turn-row="검토"]').dataset.state`), 'stuck', '누르는 동안에는 그대로다');
+    await mouse('mouseReleased');
+    await waitFor(async () => (await copiedLine())?.includes('보안-'), '복사');
+    await waitFor(async () => (await hostEval(`document.querySelector('[data-turn-row="검토"]').dataset.state`)) === 'ready', '손을 뗀 뒤 그림');
+  });
+
   await step('Codex 대화가 들어오고 모두 깨울 수 있으면 [시작] 이 눌린다', async () => {
     await click('[data-turn-copy="보안"]');
     await waitFor(async () => (await copiedLine()).includes('보안-'), '복사');
     await say(security, doc, { do: 'join', as: asOf(await copiedLine()) }, []);
     await watch(doc, 1);
-    reviewWatch = await watch(doc, 2);
     await waitFor(() => hostEval(`!document.querySelector('[data-turn="start"]').disabled`), '모두 준비됨');
     assert.equal(await text('[data-turn="why"]'), '');
     await shot('04-준비됨');
