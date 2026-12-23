@@ -38,14 +38,14 @@ export class QuestionDeliveries {
   private readonly fired = new WeakSet<QuestionItem>();
   /** 작업마다 도구를 부른 대화. 마지막에 부른 것이 끝이다. 사람의 질문을 받을 대화를 고른다. 코어를 다시 켜도 지켜보는 대화가 받도록 파일에도 둔다. */
   private readonly callers: Map<string, string[]>;
-  /** Codex 대화마다 마지막에 알린 workFor 의 결과. */
+  /** 대화마다 마지막에 알린 workFor 의 결과. */
   private readonly works = new Map<string, string | null>();
   private timer: (() => void) | null = null;
   private closed = false;
 
   /** 전할 때가 됐다. 서버가 watch 와 Codex 의 watcher 에 알린다. */
   onDue: (documentId: string, question: RecordId, chat: string) => void = () => {};
-  /** 그 Codex 대화가 볼 작업(workFor)이 바뀌었다. 서버가 watcher 에 다시 읽게 한다. 알리지 않으면 앞의 작업에 머물러 다른 작업의 선택을 놓친다. */
+  /** 그 대화가 볼 작업(workFor)이 바뀌었다. 서버가 Codex 의 watcher 와 aic bridge 에 다시 읽게 한다. 알리지 않으면 앞의 작업에 머물러 다른 작업의 선택을 놓친다. */
   onWork: (chat: string) => void = () => {};
   /** 그 대화를 이 작업에서 지금 깨울 수 있는가. 서버가 정한다. */
   reachable: (documentId: string, chat: string) => boolean = () => false;
@@ -75,6 +75,16 @@ export class QuestionDeliveries {
     this.callers.set(documentId, [...list.filter((c) => c !== chat), chat].slice(-CALLERS_MAX));
     if (this.callers.size > CALLER_WORKS_MAX) this.callers.delete(this.callers.keys().next().value!);
     this.save();
+  }
+
+  /** 이 작업의 도구를 부른 대화. 가장 나중 것이 앞이다. 사람의 선택을 받을 대화를 고른다(activity/bridges.ts). */
+  callersOf(documentId: string): string[] {
+    return [...(this.callers.get(documentId) ?? [])].reverse();
+  }
+
+  /** 이 대화가 도구를 부른 작업. 마지막에 부른 대화가 바뀐 차례로 두므로 나중 것이 앞이다. aic bridge 가 코어를 다시 켠 뒤 지켜볼 작업을 안다. */
+  worksOf(chat: string): string[] {
+    return [...this.callers].filter(([, list]) => list.includes(chat)).map(([document]) => document).reverse();
   }
 
   /** 질문함이 바뀌었다. */
@@ -200,7 +210,12 @@ export class QuestionDeliveries {
 
   /** 그 대화를 깨울 것이 있는 작업. 여럿이면 먼저 때가 된 것이다. Codex 의 watcher 가 이 작업으로 옮겨 온다. */
   workFor(chat: string): string | null {
-    return this.rows.filter((r) => this.ready(r, chat)).sort((a, b) => a.item!.due! - b.item!.due!)[0]?.document ?? null;
+    return this.dueWorks(chat)[0] ?? null;
+  }
+
+  /** 그 대화를 깨울 것이 있는 작업 모두. 먼저 때가 된 것이 앞이다. aic bridge 는 이 작업들을 함께 지켜본다. */
+  dueWorks(chat: string): string[] {
+    return [...new Set(this.rows.filter((r) => this.ready(r, chat)).sort((a, b) => a.item!.due! - b.item!.due!).map((r) => r.document))];
   }
 
   /** 어느 작업의 토론이 바뀌었다. 끝났으면 도는 동안 깨우지 않은 것을 전한다. 도는 토론에 든 대화는 다른 작업의 답으로도 깨우지 않았으므로 작업을 가리지 않는다. */
@@ -209,9 +224,9 @@ export class QuestionDeliveries {
     this.tellWorks();
   }
 
-  /** 볼 작업이 바뀐 Codex 대화를 알린다. Claude Code 의 aic watch 는 작업마다 따로 있어 알릴 것이 없다. */
+  /** 볼 작업이 바뀐 대화를 알린다. Codex 의 watcher 와 aic bridge 가 그 작업을 지켜본다. */
   private tellWorks(): void {
-    for (const chat of new Set([...this.works.keys(), ...this.rows.flatMap((r) => (r.to?.startsWith('codex:') ? [r.to] : []))])) {
+    for (const chat of new Set([...this.works.keys(), ...this.rows.flatMap((r) => (r.to ? [r.to] : []))])) {
       const work = this.workFor(chat);
       if (work === (this.works.get(chat) ?? null)) continue;
       if (work === null) this.works.delete(chat);

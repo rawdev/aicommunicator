@@ -106,7 +106,7 @@ AIC 의 작업 하나에는 화면이 여럿 있을 수 있다. 화면 하나는
 - `read_concept`, `read_changes` 의 첫 줄에 지금 편집 인스턴스를 적는다. `describe_document` 는 앞쪽의 `editing` 칸에 적고, 같은 내용의 글 줄(`editingText`)은 2026-12-10 부터 AI 가 받는 모양에서 뺐다([ai-tools.md](ai-tools.md) 1절 10번). 모든 쓰기 응답에 `editing` 칸이, 열린 제안이 있으면 `switch_proposal` 칸이 붙는다.
 - `read_changes` 는 `switch` revision 을 `Switch: from p1 to p2 (switched by the person, h40)` 처럼 적는다. 괄호 안은 방식에 따라 `switched by the person`, `switched by the AI`, `agreed by the person`, `switched without AI confirmation`, 그리고 옛 기록의 `proposed by the person, agreed by the AI` 다. 남은 사람의 변경이 있으면 `Changes by the person the AI has not seen yet: ...` 을 붙인다.
 - 옮긴 뒤 도착한 AI 의 요청은 `switched_since_base` 로 거절된다. AI 는 `read_changes` 로 옮김을 읽고 `read_concept` 로 새 기준을 얻어 다시 보낸다. 지난 응답 뒤 편집 인스턴스가 바뀌었으면 응답의 안내 글이 `instance` 를 뺀 플러그인 조작은 이제 새 편집 인스턴스로 간다고 적는다.
-- `aic watch` 는 사람의 옮기기로 AI 를 깨우지 않는다. AI 의 답이 필요한 `waiting_ai` 제안만 깨운다.
+- `aic bridge` 와 `aic watch` 는 사람의 옮기기로 AI 를 깨우지 않는다. AI 의 답이 필요한 `waiting_ai` 제안만 깨운다.
 
 ### 5.7 화면의 띠와 기다림 표시
 
@@ -174,7 +174,7 @@ AIC 의 작업 하나에는 화면이 여럿 있을 수 있다. 화면 하나는
    - **되살리지 않는 경우.** 지운 화면이 아니면 `INVALID_INPUT`, 보관 작업으로 옮긴 화면이면 `moved`, 사람이 목록에서 뺀 화면이면 `unlisted`(8번), 그 화면의 플러그인이 코어에 없거나 데이터 버전이 다르면 `INCOMPATIBLE_VERSION` 이다. 사람과 AI 가 같다.
    - **커서와 기준.** 커서는 보지 않는다([cursor.md](cursor.md) 4절). AI 의 요청은 다른 요청처럼 기준까지 사람의 변경을 먼저 합친다. 그래서 기준 앞에 사람이 그 화면에서 고친 것은 지운 화면에 함께 남고, 기준 뒤에 고친 것이 있으면 `pending_changes` 로 거절한다.
    - **AI 가 방금 고친 화면.** AI 의 변경은 보통 사람의 다음 요청에서 공통에 든다. 지울 화면에 그 AI 의 아직 합치지 않은 변경이 있으면 지우기가 AI 의 변경을 먼저 공통에 합치고 지운다(`mergeOwnOf`). 사람이 화면에서 지울 때 그 요청이 AI 의 변경을 합치는 것과 같다. 합치기는 순서대로 하므로 그 AI 가 다른 화면에서 고친 것도 함께 공통에 든다. 부딪히면 `open_conflicts` 로 거절하고 합치기도 남기지 않는다.
-3. **revision.** 지우기와 되살리기는 kind `instance` revision 하나다. cause 는 `deactivateInstance`(여러 화면이면 `deactivateInstances`)와 `activateInstance` 다. AI 는 다른 변경처럼 `read_changes` 와 알림으로 안다. 화면의 변경 요약은 누가 했든 같은 글이고 참여자로 구별한다. `aic watch` 는 이것으로 깨우지 않는다.
+3. **revision.** 지우기와 되살리기는 kind `instance` revision 하나다. cause 는 `deactivateInstance`(여러 화면이면 `deactivateInstances`)와 `activateInstance` 다. AI 는 다른 변경처럼 `read_changes` 와 알림으로 안다. 화면의 변경 요약은 누가 했든 같은 글이고 참여자로 구별한다. `aic bridge` 와 `aic watch` 는 이것으로 깨우지 않는다.
 4. **지우지 않는 경우.** `INVALID_STATE` 와 아래 이유로 거절한다. `last_instance` 를 `editing_instance` 보다 먼저 보고, 나머지는 표의 차례다.
 
    | 이유 | 경우 |

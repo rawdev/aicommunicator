@@ -62,7 +62,10 @@ test('주소와 토큰 가운데 하나라도 없거나, 이 컴퓨터의 편지
   const pipe = '\\\\.\\pipe\\cc-1';
   assert.equal(inboxPath(pipe, 'win32'), pipe);
   assert.equal(inboxPath(`uds:${pipe}`, 'win32'), pipe);
-  for (const bad of ['\\\\other\\pipe\\cc-1', '\\\\.\\pipe\\a\\b', '\\\\.\\pipe\\a/b', '\\\\.\\pipe\\', '\\\\.\\C:', 'C:\\cc.sock', '4321', '/tmp/cc.sock']) assert.equal(inboxPath(bad, 'win32'), null, bad);
+  // Claude Code 2.1.355 의 주소는 이름이 두 단계다
+  const deep = '\\\\.\\pipe\\cc\\msg-1..a';
+  assert.equal(inboxPath(deep, 'win32'), deep);
+  for (const bad of ['\\\\other\\pipe\\cc-1', '\\\\.\\pipe\\..\\C:\\a', '\\\\.\\pipe\\a\\..\\..\\C:', '\\\\.\\pipe\\. .\\a', '\\\\.\\pipe\\a\\..', '\\\\.\\pipe\\a\\\\b', '\\\\.\\pipe\\a\\', '\\\\.\\pipe\\a/b', '\\\\.\\pipe\\', '\\\\.\\C:', 'C:\\cc.sock', '4321', '/tmp/cc.sock']) assert.equal(inboxPath(bad, 'win32'), null, bad);
   assert.equal(inboxPath('uds:/tmp/cc-socks-1/a.sock', 'linux'), '/tmp/cc-socks-1/a.sock');
   for (const bad of ['cc.sock', './cc.sock', '4321', pipe, '']) assert.equal(inboxPath(bad, 'linux'), null, bad);
 });

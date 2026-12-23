@@ -19,6 +19,7 @@ import {
   type WaitingSelection,
 } from '@aic/protocol';
 import type { GenerationPrep } from '@aic/plugin-sdk';
+import { HUMAN_ID } from '../auth/auth.ts';
 import { AicError, closedGeneration, pluginPending, pluginSnapshot, type Engine, type PluginGetter, type RequestContext } from '../engine/engine.ts';
 import { toPendingChange, type StateView } from '../history/history.ts';
 import type { Reads } from '../reads/reads.ts';
@@ -109,6 +110,9 @@ export interface GenerationChanges {
   scenes: Array<{ key: string; label: string; state: 'same' | 'changed' | 'deleted' }>;
   materialChanged: boolean;
 }
+
+/** 이 컴퓨터의 사람이 아닌 참여자가 보낸 선택이라는 표시. aic bridge 의 깨우는 글이 그 말을 사용자의 지시로 다루지 않게 한다. */
+const sentByOther = (participant: string): { remote?: true } => (participant === HUMAN_ID ? {} : { remote: true });
 
 export class Generations {
   constructor(
@@ -562,12 +566,12 @@ export class Generations {
     const c = await humanConceptSelection(tx, people);
     if (c) {
       const who = await tx.participant(c.participant);
-      return { id: c.id, kind: 'concept' as const, name: who?.name ?? c.participant, where: c.instance, said: c.said, at: c.createdAt };
+      return { id: c.id, kind: 'concept' as const, name: who?.name ?? c.participant, where: c.instance, said: c.said, at: c.createdAt, ...sentByOther(c.participant) };
     }
     const s = await this.humanSelection(tx, people);
     if (!s) return null;
     const who = await tx.participant(s.participant);
-    return { id: s.id, kind: 'artifact' as const, name: who?.name ?? s.participant, where: s.artifact, said: s.words, at: s.createdAt };
+    return { id: s.id, kind: 'artifact' as const, name: who?.name ?? s.participant, where: s.artifact, said: s.words, at: s.createdAt, ...sentByOther(s.participant) };
   }
 
   /**

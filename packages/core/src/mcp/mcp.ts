@@ -40,7 +40,7 @@ import { toolCallRecord, toolCallWireOf, type ToolUsageRecorder } from './tool-u
 import { TOOL_GUIDE, toolGuideLine } from './tool-guide.ts';
 import { BRIEF_NOTES, cursorPassedNote, editingChangedNote, editingIn, leadingJson, NOTES, NoteGate, situationsIn, startNext } from './notes.ts';
 import { WorkStarts, type StartMine, type StartView } from '../workstart/workstart.ts';
-import { CODEX_THREAD, codexThreadOf, coreLogFor, WORK_CLIENTS, wakeFor, type CodexWatchStart, type WorkClient } from '../host/start-guide.ts';
+import { CODEX_THREAD, codexThreadOf, coreLogFor, WORK_CLIENTS, wakeFor, type CodexWatchStart, type InboxState, type WorkClient } from '../host/start-guide.ts';
 
 // 0단계(021 5절)와 비교 실험(023 6.5절)에서 얻은 규칙을 함께 적었다. 어느 응답보다 먼저 알아야 하는 규칙만 둔다(draft_guide_split.md, rawdev 2026-12-09).
 // 그 상황에서만 필요한 규칙은 그 상황을 알리는 응답(notes.ts), 도구 설명, 거절 글, 외부 연결의 화면 사용법(reads.ts 의 LINK_GUIDE)에 있다.
@@ -168,6 +168,13 @@ export function watchGuideText(command: string): string {
 - Command (not for Codex): ${command}
   In PowerShell, put & at the very front.`;
 }
+
+/** aic bridge 가 스스로 깨우는 대화의 안내문. watchGuideText 대신 싣는다(turn-taking.md 5절). */
+export const INBOX_GUIDE = `Waking you
+- AIC wakes this chat by itself. Do not start aic watch. When a notice from AIC comes, do what it says; if you already did it, do nothing. If a tool answer later says that AIC can no longer wake this chat, follow that answer instead.`;
+
+/** start_work 가 aic bridge 의 지켜보기 연결을 기다리는 시간. bridge 는 첫 도구 호출을 보내기 바로 앞에 잇기 시작한다. */
+const INBOX_WAIT_MS = 2000;
 
 type ReplyContent = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string };
 
@@ -478,6 +485,10 @@ export function buildMcpServer(
       noteCodexThread?: (thread: string, from: string) => void;
       /** 번갈아 쓰기가 쓰는 이 대화의 번호(turn-taking.md 4절). 모르면 null 이다. */
       turnChat?: () => string | null;
+      /** 이 대화의 aic bridge 가 스스로 깨우는가(turn-taking.md 5절). 마지막 요청의 머리글과 지켜보기 연결로 서버가 정한다. */
+      inbox?: () => InboxState;
+      /** 이 연결을 열 때 그 머리글이 있었는가. 안내문의 지켜보기 글을 고른다. */
+      inboxAtStart?: boolean;
       /** 이 Claude Code 대화의 번호. watch 명령의 --chat 과 같다. 없으면 null 이다. */
       chat?: () => string | null;
       /** AI 가 작업 도구를 부른 작업. 서버가 이 연결의 마지막 작업으로 적어 두고, 나중에 watcher 를 이 연결에 이을 때 그 작업을 따르게 한다. */
@@ -511,7 +522,10 @@ export function buildMcpServer(
    */
   const local = onThisComputer(participant, opts?.ip);
   // watch 명령에는 이 컴퓨터의 경로가 든다. 원격 AI 의 지침에는 넣지 않는다
-  const watch = opts?.watchCommand && local ? [watchGuideText(opts.watchCommand)] : [];
+  const inboxNow = (): InboxState => opts?.session?.inbox?.() ?? 'off';
+  /** 스스로 깨우는 대화면 켤 aic watch 명령이 없다. 그 연결이 없어졌으면 다시 있다. */
+  const watchCommandNow = () => (['on', 'connecting'].includes(inboxNow()) ? undefined : opts?.watchCommand);
+  const watch = !local ? [] : opts?.session?.inboxAtStart ? [INBOX_GUIDE] : opts?.watchCommand ? [watchGuideText(opts.watchCommand)] : [];
   // 플러그인의 요약본과 화면 사용법은 싣지 않는다(037 3절, 4절). 그 작업에 있는 화면의 사용법은 describe_document 가 준다.
   const guide = [GUIDE, ...watch, PLUGINS_LINE].join('\n\n');
   const server = new McpServer({ name: 'aic-core', version: '0.0.1' }, { instructions: guide });
@@ -712,6 +726,8 @@ export function buildMcpServer(
   // 한 번도 켜지 않은 watch 를 이 연결에서 이미 알린 작업. MCP 서버는 연결(MCP 세션)마다 따로 만든다. aic watch 는 작업 하나를 지켜보므로
   // 작업마다 한 번 알린다(rawdev 2026-12-07). 둘째 작업으로 옮긴 AI 가 그 작업의 watch 를 켜지 않은 것을 모르기 때문이다
   const neverWatchedNoted = new Set<string>();
+  // aic bridge 가 스스로 깨우다가 그만둔 것을 이 연결에서 이미 알린 작업. 다시 이으면 비운다
+  const lostNoted = new Set<string>();
 
   /**
    * AI 가 이 코어에서 aic watch 를 켠 적이 있는데 지금 꺼져 있으면 응답 끝에 알린다(032 26절 7번). 한 번도 켜지 않았으면 연결과 작업마다 한 번 알린다. watch 는 끝나는 것으로 AI 를
@@ -722,10 +738,19 @@ export function buildMcpServer(
     // 원격 AI 는 이 컴퓨터의 aic watch 를 켜지 못한다(명령에 이 컴퓨터의 경로가 든다, draft_participant_cursor.md 2.3절).
     // start_work 로 대화 번호를 알린 Codex 대화는 코어가 켠 watch 가 작업을 따라가므로 AI 가 켜라는 알림이 맞지 않는다
     if (!local || threadNow() || !documentId || !opts?.activity || !(await aiKind)) return null;
+    const inbox = inboxNow();
+    if (inbox === 'on') lostNoted.clear();
+    if (inbox === 'on' || inbox === 'connecting') return null;
     // 대화의 번호를 알면 그 대화가 켠 watch 만 본다. 다른 Claude Code 대화의 watch 는 이 대화를 깨우지 않는다(turn-taking.md 5절 7번)
     const chat = opts.session?.chat?.();
-    const v = chat ? opts.activity.chatWatch(documentId, chat) : opts.activity.view(documentId, participant);
+    const v = chat ? opts.activity.chatWatch(documentId, chat) : opts.activity.commandWatch(documentId, participant);
     if (v.watching) return null;
+    if (inbox === 'lost') {
+      // 안내문에 명령이 없는 대화이므로 명령 전체를 싣고, 앞의 안내를 대신한다고 적는다. 켜지 않은 동안은 작업마다 한 번이고, 켠 watch 가 끝났으면 매번이다
+      if (!opts.watchCommand || (v.watchEndedAt === null && lostNoted.has(documentId))) return null;
+      lostNoted.add(documentId);
+      return `AIC can no longer wake this chat by itself. This replaces the earlier instruction not to start aic watch: start this command in the background after this step, and again each time it ends (in PowerShell, put & at the very front): ${opts.watchCommand} --document ${documentId} While it is not running, you cannot know when it is your turn, or when the person answers, picks a switch or sends a selection.`;
+    }
     if (v.watchEndedAt === null) {
       // 한 번도 켜지 않았다(rawdev 2026-11-18). 지침의 글을 놓쳤을 수 있으므로 이 연결에서 작업마다 한 번만 알린다. 백그라운드 명령이 없는
       // 대화창(Claude Desktop)에서는 켤 수 없으니 되풀이하지 않는다. 지침에 명령을 넣은 코어(aic 로 켠 코어)만 알린다.
@@ -996,7 +1021,8 @@ export function buildMcpServer(
         session?.noteClient?.(client);
         // codex_thread 를 넘기지 않았어도 코어가 Codex 의 셸에서 켠 watcher 를 이 연결에 이었으면 그 대화 번호를 쓴다(rawdev 2026-12-09)
         const thread = codex_thread ?? (client === 'codex' ? threadNow() : null);
-        const wake = wakeFor({ client, watchCommand: opts?.watchCommand ?? null, ...(thread ? { codexThread: thread } : {}), ...(session?.codexWatch ? { codexWatch: session.codexWatch } : {}) });
+        for (const until = Date.now() + INBOX_WAIT_MS; inboxNow() === 'connecting' && Date.now() < until; ) await new Promise((r) => setTimeout(r, 50));
+        const wake = wakeFor({ client, inbox: inboxNow(), watchCommand: opts?.watchCommand ?? null, ...(thread ? { codexThread: thread } : {}), ...(session?.codexWatch ? { codexWatch: session.codexWatch } : {}) });
         // 자기 브라우저 도구로 열어도 된다는 말은 안내문(When you start)에 있어 뺐다(2026-12-10)
         const screenNote =
           screen === 'opened'
@@ -1126,7 +1152,7 @@ export function buildMcpServer(
           status: opened.status,
           title: opened.title,
           plugin: opened.plugin,
-          next: `Opened a dialog on the person's screen. The work starts when the person chooses the storage place and the work name (pending start ${opened.id}). Ask the person to choose on the screen. If aic watch is running, it wakes you when they choose and reports whether it is a newly created work or a continued one, and the work id. If not, after the person says they chose, look at start in list_documents.`,
+          next: `Opened a dialog on the person's screen. The work starts when the person chooses the storage place and the work name (pending start ${opened.id}). Ask the person to choose on the screen. ${['on', 'connecting'].includes(inboxNow()) ? 'AIC wakes this chat when they choose' : 'If aic watch is running, it wakes you when they choose'} and reports whether it is a newly created work or a continued one, and the work id. If not, after the person says they chose, look at start in list_documents.`,
         };
       });
     },
@@ -1434,7 +1460,7 @@ export function buildMcpServer(
           release();
           throw e;
         }
-        const watchCommand = opts?.watchCommand;
+        const watchCommand = watchCommandNow();
         const out = await turns.request(
           c.documentId,
           { chat, session: connection()?.session ?? null, app: appName(server.server.getClientVersion()?.name), local, watch: watchCommand ? `${watchCommand} --document ${c.documentId}` : null },

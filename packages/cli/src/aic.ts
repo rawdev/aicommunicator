@@ -505,6 +505,9 @@ async function cmdSetup(l: Layout, args: string[]) {
 }
 
 async function cmdBridge(l: Layout, args: string[]) {
+  // 이 대화의 받은 편지함은 맨 먼저 읽고 환경에서 지운다. 아래에서 켜는 코어가 물려받지 않게 한다. AIC_WAKE=watch 면 쓰지 않는다
+  const inbox = process.env.AIC_WAKE === 'watch' ? null : claudeInbox();
+  dropInboxEnv();
   const { values } = parseArgs({ args, options: { ...COMMON, 'no-start': { type: 'boolean' } } });
   const { port, data } = common(values);
   // 빈 환경 변수는 주지 않은 것으로 본다. 코어가 다시 켜지면 bridge 가 이 함수로 주소를 다시 구해 다시 붙는다(032 35절). 꺼져 있으면
@@ -522,7 +525,12 @@ async function cmdBridge(l: Layout, args: string[]) {
     const t = first ?? (await resolve());
     first = null;
     return t;
-  });
+  }, undefined, inbox ? {
+    inbox,
+    // 메시지를 옮기는 코어와 같은 차례로 찾는다. 코어를 켜지는 않는다. 두 주소는 대화창이 도구를 부른 뒤에 읽으므로 그때는 코어가 켜져 있다
+    address: () => fixed?.replace(/\/mcp\/?$/, '') ?? readRun(data)?.url ?? `http://127.0.0.1:${port}`,
+    key: () => process.env.AIC_KEY || readKeys(data)?.ai || null,
+  } : undefined);
 }
 
 async function cmdWatch(l: Layout, args: string[]) {

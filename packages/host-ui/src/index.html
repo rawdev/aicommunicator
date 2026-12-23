@@ -44,7 +44,7 @@
      내려가고 안내가 한 줄을 다 쓴다. 전에는 중간 너비 창에서 상태 줄이 60px 남짓까지 좁아져 안내가 열 줄 넘게 늘어났다 */
   #status.has-notice { flex-basis: 320px; color: var(--text); font-weight: 600; }
   #status .status-notice { display: inline-block; max-width: 100%; padding: 1px 6px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 16%, transparent); }
-  /* aic watch 표시. 켜짐은 강조색, 꺼짐은 경고색이고 잠시 꺼짐은 흐린 색이다. 꺼짐은 작은 아이콘 색만으로는 눈에 띄지 않아(rawdev 2026-12-04)
+  /* AI 에게 알림(aic bridge, aic watch) 표시. 켜짐은 강조색, 꺼짐은 경고색이고 잠시 꺼짐은 흐린 색이다. 꺼짐은 작은 아이콘 색만으로는 눈에 띄지 않아(rawdev 2026-12-04)
      경고색 테두리와 옅은 경고색 바탕, 굵은 선, 조금 큰 아이콘으로 보인다. 계속 움직이는 효과는 두지 않는다 */
   #watchState[data-watch="on"] { color: var(--accent); }
   #watchState[data-watch="off"] { color: var(--warn); border-color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
@@ -597,7 +597,7 @@
   #updateLine .update-body a { color: var(--accent); }
   /* 사이트의 글 가운데 공지 앞에 붙는 표시(rawdev 2026-12-16) */
   #updateLine .update-notice-mark { font-weight: 600; color: var(--warn); }
-  /* aic watch 가 꺼졌을 때 흐르는 글 맨 앞의 경고(rawdev 2026-12-17). 위쪽 줄의 눈 표시의 title 과 같은 글이다 */
+  /* AI 에게 알림이 꺼졌을 때 흐르는 글 맨 앞의 경고(rawdev 2026-12-17). 위쪽 줄의 눈 표시의 title 과 같은 글이다 */
   #updateLine .update-watch-off { font-weight: 600; color: var(--warn); }
   /* 보일 소식이 있으면 알림 줄의 글이 늘 오른쪽에서 왼쪽으로 흐른다(rawdev 2026-12-16 "main 화면 상단에 marquee로 보여야해"). 글은 한 번만 있고, 앞에
      줄 너비만큼 빈칸을 두어 왼쪽으로 다 나가면 오른쪽에서 다시 들어온다. 걸리는 시간과 처음 위치(글이 왼쪽 끝에서 시작)는 host.js 가 글 너비로 정해

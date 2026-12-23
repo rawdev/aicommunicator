@@ -6,6 +6,7 @@
 // 세션으로 다시 붙은 것을 하나로 묶는다. 그 번호가 없으면 켜질 때 만든 이 bridge 의 번호를 싣는다(turn-taking.md 4절).
 // aic setup 은 네 대화창을 모두 이 명령으로 등록한다(032 35절). 그래서 코어가 다시 켜져도(플러그인 설치, aic stop 뒤의 다시 켜기) 대화창이
 // 다시 연결하지 않고 이어 쓰도록, 코어가 세션을 모른다고 하거나 연결을 받지 않으면 스스로 다시 붙는다.
+// Claude Code 의 받은 편지함이 있으면 그 대화를 스스로 깨운다(bridge-wake.ts, turn-taking.md 5절).
 import { randomUUID } from 'node:crypto';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -14,7 +15,9 @@ import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from '@modelcontextprotocol/sdk/shared/stdio.js';
 import { toolCallWires, WIRE_META_KEY, type ToolCallWire } from '../../core/src/mcp/tool-usage.ts';
 import { codexThreadId } from '../../core/src/data-folder.ts';
-import { CHAT_HEADER, CODEX_THREAD_HEADER, codexThreadOf } from '../../core/src/host/start-guide.ts';
+import { CHAT_HEADER, CODEX_THREAD_HEADER, codexThreadOf, WAKE_ENDED, WAKE_HEADER, WAKE_INBOX } from '../../core/src/host/start-guide.ts';
+import { BridgeWake, wakesByInbox, type BridgeWakeOptions } from './bridge-wake.ts';
+import { dropInboxEnv } from './claude-inbox.ts';
 
 type Id = string | number;
 const requestId = (m: JSONRPCMessage): Id | undefined => ('method' in m && 'id' in m ? (m.id as Id) : undefined);
@@ -126,9 +129,9 @@ export function notDelivered(e: unknown): boolean {
  *
  * reopen 을 주면 코어가 요청을 받지 않았을 때(notDelivered) 새 연결을 열어 대화창이 처음에 보낸 initialize 와 initialized 알림을 다시
  * 보내고, 그 요청을 한 번 더 보낸다. 다시 보낸 initialize 의 답은 대화창에 넘기지 않는다.
- * tap 을 주면 코어로 보내는 메시지에 그 잰 값을 싣는다(WireTap.mark).
+ * tap 을 주면 코어로 보내는 메시지에 그 잰 값을 싣는다(WireTap.mark). seen 은 대화창의 메시지를 코어로 보내기 바로 앞에 본다. 던져도 옮기기는 그대로다.
  */
-export function relay(local: Transport, first: Transport, log: (line: string) => void = (l) => console.error(l), reopen?: () => Promise<Transport>, tap?: WireTap): void {
+export function relay(local: Transport, first: Transport, log: (line: string) => void = (l) => console.error(l), reopen?: () => Promise<Transport>, tap?: WireTap, seen?: (m: JSONRPCMessage) => void): void {
   let remote = first;
   let initId: Id | undefined;
   let initMessage: JSONRPCMessage | undefined;
@@ -206,6 +209,11 @@ export function relay(local: Transport, first: Transport, log: (line: string) =>
       if ('method' in m && m.method === 'notifications/initialized') initializedMessage = m;
       if (!ready) await gate;
     }
+    try {
+      seen?.(m);
+    } catch {
+      // 본 것이 잘못돼도 메시지는 그대로 옮긴다
+    }
     const target = remote;
     try {
       await target.send(m);
@@ -246,29 +254,53 @@ export function bridgeHeaders(env: NodeJS.ProcessEnv = process.env, chat?: strin
   return chat ? { [CHAT_HEADER]: chat } : {};
 }
 
+/** 이 대화를 스스로 깨우는 데 쓰는 것. 편지함과, 코어를 켜지 않고 읽는 주소와 키다. aic bridge 만 준다. */
+export type BridgeInbox = Pick<BridgeWakeOptions, 'inbox' | 'address' | 'key' | 'timing'>;
+
 /**
  * 표준 입출력과 코어 사이를 잇고 대화창이 닫을 때까지 돈다. source 가 함수면 코어가 요청을 받지 않았을 때 그 함수로 주소를 다시 구해 다시
- * 붙는다(aic bridge 는 그 함수에서 꺼진 코어를 뒤에서 켠다). 주소와 키를 그대로 주면 다시 붙을 때 같은 주소를 쓴다.
+ * 붙는다(aic bridge 는 그 함수에서 꺼진 코어를 뒤에서 켠다). 주소와 키를 그대로 주면 다시 붙을 때 같은 주소를 쓴다. wake 를 주면 Claude Code 대화를
+ * 스스로 깨운다. 편지함은 환경에서 읽지 않고, 코어를 켜는 함수를 부르기 전에 환경에 남은 것을 지운다. 그 코어가 물려받지 않게 하려는 것이다.
  */
-export async function runBridge(source: string | BridgeTarget, key?: string): Promise<void> {
+export async function runBridge(source: string | BridgeTarget, key?: string, wake?: BridgeInbox): Promise<void> {
+  dropInboxEnv();
   const target: BridgeTarget = typeof source === 'function' ? source : async () => ({ url: source, key: key ?? '' });
   // 번호는 한 번만 만든다. 코어가 다시 켜져 다시 붙어도 같은 대화다
   const extra = bridgeHeaders(process.env, randomUUID());
+  // 머리글은 요청마다 이 객체에서 새로 읽는다. 스스로 깨우지 못하게 되면 그 뒤의 요청부터 그만두었다고 싣는다
+  const headers: Record<string, string> = { ...extra };
+  let waker: BridgeWake | null = null;
+  const seen = (m: JSONRPCMessage) => {
+    if (!('method' in m)) return;
+    if (m.method === 'tools/call') waker?.called();
+    const chat = extra[CHAT_HEADER];
+    if (m.method !== 'initialize' || waker || !wake || !chat || !wakesByInbox((m.params as { clientInfo?: unknown } | undefined)?.clientInfo)) return;
+    headers[WAKE_HEADER] = WAKE_INBOX;
+    waker = new BridgeWake({ ...wake, chat, onEnd: () => (headers[WAKE_HEADER] = WAKE_ENDED), log: (l) => console.error(l) });
+  };
   const connect = async (): Promise<Transport> => {
     const t = await target();
-    const remote = new StreamableHTTPClientTransport(new URL(t.url), { requestInit: { headers: { Authorization: `Bearer ${t.key}`, ...extra } } });
+    // 전송이 요청마다 머리글을 새로 펼치므로, 지금의 값을 읽는 객체를 준다
+    const requestInit = {
+      get headers() {
+        return { Authorization: `Bearer ${t.key}`, ...headers };
+      },
+    };
+    const remote = new StreamableHTTPClientTransport(new URL(t.url), { requestInit });
     await remote.start();
     return remote;
   };
   const tap = new WireTap();
   const local = new StdioServerTransport();
   let current = await connect();
-  relay(local, current, undefined, async () => (current = await connect()), tap);
+  relay(local, current, undefined, async () => (current = await connect()), tap, seen);
   let ending = false;
   // 코어의 MCP 세션을 닫은 뒤 끝낸다. 그래야 이 대화가 쥔 커서가 바로 사람에게 돌아간다(032 33절 12번)
   const shutdown = () => {
     if (ending) return;
     ending = true;
+    waker?.stop();
+    delete headers[WAKE_HEADER];
     Promise.allSettled([endSession(current), local.close()]).then(() => process.exit());
   };
   local.onclose = shutdown;

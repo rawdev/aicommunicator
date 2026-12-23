@@ -17,7 +17,7 @@ AIC 는 npm 패키지 `aicommunicator` 하나로 설치하고, 그 안의 `aic` 
 
 AI 와 AIC 의 통신은 MCP 하나다. CLI 는 AI 가 쓰는 통로가 아니라 사람의 컴퓨터에서 코어를 켜고, 화면을 열고, AI 대화창에 MCP 서버를 등록하는 도구다. MCP 를 고른 것은 셸이 없는 AI 대화창(Claude Desktop)에서도 쓸 수 있어야 하고, 코어가 이미 MCP 로 만들어져 있으며, 도구 설명이 커진 문제는 통로가 아니라 안내 글을 도구 설명 밖으로 빼는 일이기 때문이다([999 4.1절](../history/999_decisions.md)).
 
-예외는 `aic watch` 하나다. MCP 서버는 쉬고 있는 AI 를 다시 부를 수 없고 그 일은 AI 를 돌리는 대화창만 할 수 있어서, AI 가 이 명령을 백그라운드로 켜 두면 명령이 끝날 때 대화창이 AI 를 다시 부른다. 이 명령은 읽기만 하고, AI 의 요청과 답은 여전히 MCP 로만 간다(6절).
+예외는 AI 를 깨우는 일이다. MCP 서버는 쉬고 있는 AI 를 다시 부를 수 없고 그 일은 AI 를 돌리는 대화창만 할 수 있다. 그래서 Claude Code 2.1.327 부터는 `aic bridge` 가 그 대화의 받은 편지함에 글을 넣고, 그럴 수 없으면 AI 가 `aic watch` 명령을 백그라운드로 켜 두면 명령이 끝날 때 대화창이 AI 를 다시 부른다. 두 방법 모두 코어에서 읽기만 하고, AI 의 요청과 답은 여전히 MCP 로만 간다(6절).
 
 ## 3. 데이터 폴더와 포트
 
@@ -71,8 +71,8 @@ AI 와 AIC 의 통신은 MCP 하나다. CLI 는 AI 가 쓰는 통로가 아니�
 | `aic open [--print]` | 화면을 브라우저로 연다. 코어가 꺼져 있으면 뒤에서 켠다. `--print` 면 주소만 낸다 |
 | `aic status [--json]` | 켜져 있는지, 주소, 데이터 폴더, 올린 플러그인과 버전(사람이 설치한 것은 `[installed]`)을 보인다. 답해야 할 플러그인 알림이 있으면 끝에 적는다 |
 | `aic setup <대화창>` | AI 대화창에 MCP 서버 `aic` 를 등록한다(5절) |
-| `aic bridge` | 표준 입출력 대화창을 코어의 HTTP MCP 에 잇는다. 대화창이 부르는 명령이다(6절) |
-| `aic watch [--document <id>] [--timeout <초>]` | AI 가 백그라운드로 켜는 명령이다(6.3절). AIC 가 AI 에게 주는 명령에는 `--chat <번호>` 가, 토론의 차례를 알리고 끝나며 적는 명령에는 `--seen-turn` 도 들어 있다. AIC 가 쓰는 값이라 지어내지 않는다 |
+| `aic bridge` | 표준 입출력 대화창을 코어의 HTTP MCP 에 잇는다. 대화창이 부르는 명령이다(6절). Claude Code 대화는 스스로 깨우기도 한다(6.3절) |
+| `aic watch [--document <id>] [--timeout <초>]` | AI 가 백그라운드로 켜는 명령이다(6.3절). bridge 가 스스로 깨우는 대화에서는 켜지 않는다. AIC 가 AI 에게 주는 명령에는 `--chat <번호>` 가, 토론의 차례를 알리고 끝나며 적는 명령에는 `--seen-turn` 도 들어 있다. AIC 가 쓰는 값이라 지어내지 않는다 |
 | `aic watch --thread <UUID>` | Codex 대화에 AIC 알림을 넣고 계속 기다린다. 보통은 코어가 켠다 |
 | `aic watch --check-codex [--thread <UUID>]` | Codex 공유 서버와 대화를 읽기만 하는 점검. AIC 데이터와 접속 구분자가 필요 없다 |
 | `aic check-link <연결> [--yes]` | 외부 연결의 서버가 aic-link 규칙을 따르는지 점검한다(제조사용, [external-links.md](external-links.md)) |
@@ -126,7 +126,7 @@ AI 와 AIC 의 통신은 MCP 하나다. CLI 는 AI 가 쓰는 통로가 아니�
 2. **bridge 는 스스로 다시 붙는다.** 코어가 다시 켜지면(플러그인 설치, `aic stop` 뒤) 예전 MCP 세션을 모른다(404). 코어가 꺼져 있으면 연결을 받지 않는다. bridge 는 이 둘일 때만 주소를 다시 구하고(꺼져 있으면 뒤에서 켠다), 대화창이 처음 보낸 initialize 와 initialized 를 다시 보낸 뒤 그 요청을 한 번 더 보낸다. 보내는 도중에 끊긴 요청은 코어가 이미 처리했을 수 있어 다시 보내지 않는다. `run.json` 이 없어도 그 포트가 이 데이터 폴더의 접속 구분자로 답하면(소스로 켠 코어) 그 코어에 붙는다. 그 코어가 이 데이터 폴더의 접속 구분자를 거절하면 새 코어를 켜지 않는다(3.1절 4번).
 3. **대화창이 닫히면 bridge 가 세션을 닫는다.** 표준 입력이 끝나거나 신호를 받으면 코어의 MCP 세션을 닫고(DELETE, 1.5초 한도) 끝난다. 코어는 세션이 닫히면 그 대화가 쥔 커서를 사람에게 돌려준다. 닫지 않으면 다른 대화가 5분이나 사람의 [가져오기] 를 기다리기 때문이다([cursor.md](cursor.md)). 1.5초는 대화창이 표준 입력을 닫고 2초 뒤 프로세스를 끄기 전에 끝나게 하려는 값이다.
 4. **사람이 AIC 로 일하자고 하면 AI 가 `start_work` 를 부른다.** MCP 안내문의 "시작할 때" 첫 줄이다. 사람이 AIC 를 말하지 않은 대화에서는 부르지 않는다. 화면이 갑자기 열리면 사람이 놀라기 때문이다. 코어는 사람의 접속 구분자의 알림 연결(`/api/events`)이 하나도 없을 때만 화면을 브라우저로 연다(`screen`: `opened`, `already_open`, `not_opened`). `aic watch` 의 연결은 AI 의 접속 구분자라 화면으로 보지 않는다. 환경 변수 `AIC_NO_BROWSER` 가 있으면 화면을 열지 않는다.
-5. **깨우는 방법은 `start_work` 의 응답(`wake`)이 준다.** 대화창마다 다르기 때문이다. Claude Code 는 백그라운드로 켤 `aic watch` 명령을 받는다. 명령에는 이 대화를 가리키는 `--chat <번호>` 가 들어 있다. Codex 는 셸의 `CODEX_THREAD_ID` 를 `codex_thread` 로 넘겨 `start_work` 를 다시 부르고, 코어가 `aic watch --thread` 를 자식 프로세스로 켠다(대화마다 하나).
+5. **깨우는 방법은 `start_work` 의 응답(`wake`)이 준다.** 대화창마다 다르기 때문이다. `aic bridge` 가 스스로 깨우는 Claude Code 대화는 켤 것이 없다는 말(`how: "inbox"`)을 받는다. 그 밖의 Claude Code 는 백그라운드로 켤 `aic watch` 명령을 받는다. 명령에는 이 대화를 가리키는 `--chat <번호>` 가 들어 있다. Codex 는 셸의 `CODEX_THREAD_ID` 를 `codex_thread` 로 넘겨 `start_work` 를 다시 부르고, 코어가 `aic watch --thread` 를 자식 프로세스로 켠다(대화마다 하나).
 6. **사람이 AI 에게 보낼 글은 한 줄이다.** 화면은 AI 가 연결하지 않았을 때만 "AIC 작업을 시작해 주세요. MCP 서버 aic 의 start_work 를 먼저 불러 주세요." 에 해당하는 영어 한 줄을 보인다. 위쪽 줄의 말풍선 버튼이 AI 가 연결했는지를 보인다.
 7. **한 데이터 폴더에 코어 하나.** 한 PC 의 한 데이터 폴더에 코어 하나가 돌고 대화창들은 그 코어에 붙는다. 코어가 대화창의 수를 막지는 않는다. 여러 대화가 같은 작업을 고칠 때의 순서는 커서가 정한다.
 
@@ -134,17 +134,21 @@ AI 와 AIC 의 통신은 MCP 하나다. CLI 는 AI 가 쓰는 통로가 아니�
 
 `aic start` 와 소스의 `main.ts` 는 같은 `startCore` 를 부른다. `aic start` 는 터미널에 화면 주소와 짧은 시작 안내를 적는다. Codex 가 설치되어 있으면 Codex 공유 서버도 확인한다. 닿는 서버가 있으면 그대로 쓰고, 없으면 `codex app-server --listen unix://` 를 AIC 의 자식으로 켠다. `aic stop` 은 이 AIC 가 켠 서버만 끈다. Codex 가 없거나 켜지 못해도 AIC 는 그대로 켜지고, `AIC_NO_CODEX_SERVER=1` 이면 이 일을 하지 않는다. Codex 쪽의 자세한 운영 방법은 `packages/cli/README.md` 에 있다([032 35.7절](../history/032_common_protocol_detail_design.md)).
 
-### 6.3 `aic watch`
+### 6.3 깨우기: `aic bridge` 와 `aic watch`
+
+**Claude Code 대화는 `aic bridge` 가 스스로 깨운다(2026-12-23).** Claude Code 가 bridge 에 준 받은 편지함에 짧은 글을 넣으면 쉬는 대화에 새 턴이 시작된다. Claude Code 2.1.327 이상이고 bridge 와 코어가 같은 컴퓨터에 있을 때이고, 환경 변수 `AIC_WAKE=watch` 로 끈다. bridge 는 편지함의 주소와 토큰을 맨 먼저 읽고 환경에서 지운 뒤 코어를 켜며, 코어에 보내거나 출력하지 않는다. 편지함이 듣지 않으면 그만두고, 코어가 AI 에게 `aic watch` 를 켜라고 알린다. 자세한 것은 [번갈아 쓰기](turn-taking.md) 5절 10번부터 12번이다. 데스크톱 앱의 대화창 안에서 깨어나는 것은 확인하지 않았다.
+
+이 방법을 쓸 수 없는 대화와 Codex 는 `aic watch` 를 쓴다. 아래는 그 이야기다.
 
 `aic watch` 는 AI 가 AIC 의 변화를 알아채는 장치다. 옮기기 전용이 아니다([999 4절](../history/999_decisions.md)).
 
 - **언제 끝나나.** 아래 가운데 하나가 생기면 알리는 글을 내고 끝난다. 함께 있으면 이 차례로 하나를 고른다. 여러 AI 의 토론에서 이 대화의 차례, 질문함에서 이 대화가 받을 답이나 사람의 질문, 사람이 [허락] 으로 넘긴 커서, AI 의 답이 필요한 옮기기 제안, AI 가 `create_document` 로 연 시작할 작업의 결과(사람이 고르거나 취소함), AI 가 아직 읽지 않은 사람의 선택(사람이 화면에서 가리키고 말을 보낸 것)이다. 앞의 둘은 `--chat` 이 붙은 명령과 Codex 대화의 watch 만 받는다. 토론의 차례만은 첫 번째로 깨울 때 Claude Code 의 받은 편지함에 글을 넣고 끝나지 않는다([번갈아 쓰기](turn-taking.md) 5절). 사람이 고르기만 하고 보내지 않은 것으로는 끝나지 않는다. AI 가 이미 읽은 선택으로도 다시 끝나지 않는다.
-- **끝나는 코드.** 0 은 위의 깨울 일이 있음, 2 는 작업을 고르지 못함, 3 은 코어에 닿지 않거나 코어가 AI 의 접속 구분자를 받지 않음, 4 는 시간이 지났거나 멈춤이다([035 4절](../history/035_install_design.md)). 코어에 닿지 않으면 바로 끝나지 않고 약 3분 동안 다시 이어 보며, 그때마다 코어의 주소를 다시 읽는다. 코어를 다시 켜거나 새 버전으로 바꾸는 동안 watch 가 꺼지지 않게 하려는 것이다. Codex 대화의 watch 는 약 10초다. 접속 구분자가 틀리면 바로 끝난다(2026-12-23).
+- **끝나는 코드.** 0 은 위의 깨울 일이 있음(bridge 가 이미 깨우는 대화면 `AIC already wakes this chat, so you do not need this command` 를 내고 역시 0), 2 는 작업을 고르지 못함, 3 은 코어에 닿지 않거나 코어가 AI 의 접속 구분자를 받지 않음, 4 는 시간이 지났거나 멈춤이다([035 4절](../history/035_install_design.md)). 코어에 닿지 않으면 바로 끝나지 않고 약 3분 동안 다시 이어 보며, 그때마다 코어의 주소를 다시 읽는다. 코어를 다시 켜거나 새 버전으로 바꾸는 동안 watch 가 꺼지지 않게 하려는 것이다. Codex 대화의 watch 는 약 10초다. 접속 구분자가 틀리면 바로 끝난다(2026-12-23).
 - **작업 하나를 지켜본다(2026-12-07).** 명령 하나는 작업 하나를 지켜보므로 AI 는 일하는 작업마다 `--document <작업 id>` 를 붙여 하나씩 켜 둔다. 다른 작업에서 일을 시작하면 그 작업의 명령도 켠다. `--document` 없이 켜면 작업이 하나일 때는 그 작업을, 여럿일 때는 사람이 화면에서 마지막으로 연 작업을 지켜보고, 지켜보는 동안 사람이 다른 작업을 열어도 그 작업에 머문다(2026-12-09). 끝나며 내는 줄은 그 작업을 적고 `--document` 와 그 작업 id 로 다시 켜라고 한다. 화면에서 연 작업이 하나도 없을 때만 코드 2 와 고를 목록으로 끝난다. `--document` 로 정한 명령은 옮기지 않는다.
-- **코어가 대신 켜지 않는다.** watch 는 AI 의 대화창이 켠 명령이 끝나는 것으로 AI 를 깨우므로, 서버가 켠 명령은 아무도 깨우지 않는다. 대신 AI 가 그 작업에서 한 번도 watch 를 켜지 않았으면 코어가 연결과 작업마다 작업 도구의 첫 응답에 한 번, 그 작업의 id 를 넣은 명령을 켜라고 알린다(2026-12-07 전에는 연결마다 한 번이었다). 켰다가 꺼진 AI 에게는 응답마다 `--document` 를 붙여 다시 켜라고 알린다. `start_work` 로 대화 번호를 알린 Codex 대화에는 이 알림을 붙이지 않는다. Codex 는 예외로, 코어가 켠 `aic watch --thread` 가 Codex 의 대화 대기열에 알림을 넣는다.
+- **코어가 대신 켜지 않는다.** watch 는 AI 의 대화창이 켠 명령이 끝나는 것으로 AI 를 깨우므로, 서버가 켠 명령은 아무도 깨우지 않는다. 대신 AI 가 그 작업에서 한 번도 watch 를 켜지 않았으면 코어가 연결과 작업마다 작업 도구의 첫 응답에 한 번, 그 작업의 id 를 넣은 명령을 켜라고 알린다(2026-12-07 전에는 연결마다 한 번이었다). 켰다가 꺼진 AI 에게는 응답마다 `--document` 를 붙여 다시 켜라고 알린다. `start_work` 로 대화 번호를 알린 Codex 대화와 bridge 가 스스로 깨우는 대화에는 이 알림을 붙이지 않는다. Codex 는 예외로, 코어가 켠 `aic watch --thread` 가 Codex 의 대화 대기열에 알림을 넣는다.
 - **Codex 의 watch.** 그 대화의 AI 가 일하는 작업을 따라간다. 같은 대화에서 다른 작업으로 옮기면 프로세스는 그대로 두고 지켜볼 작업만 바꾼다. 그 대화의 AI 가 아직 작업 도구를 부르지 않았으면 사람이 화면에서 마지막으로 연 작업을 지켜본다. 다른 AI 대화가 `create_document` 로 연 작업은 건너뛴다. AI 가 작업 도구를 부르면 그 작업이 먼저이고, 그 뒤로는 사람이 화면에서 다른 작업을 열어도 옮기지 않는다(2026-12-07). 화면에서 작업을 고른 watch 도 옮기지 않고, AI 가 작업 도구를 부를 때만 옮긴다(2026-12-09). 예외로, 그 대화에 토론의 차례가 왔거나 질문함에서 받을 것이 있으면 그 작업으로 먼저 옮긴다(2026-12-23). AI 의 작업은 메모리에만 두므로 코어를 다시 켜면 watch 는 마지막에 지켜본 작업을 그대로 지켜본다. 연결을 점검하기 전에는 알림을 대기열에 넣지 않고, 결과를 모르는 알림은 저절로 다시 보내지 않는다(`--retry-pending` 으로 사람이 다시 보낸다). 옛 이름 `aic watch-codex` 는 같은 일을 하도록 남겼다.
 - **자기 코어로 보낸 선택에만 깨운다(rawdev 2026-12-14).** 선택은 DB 에 저장되므로 코어 둘이 같은 DB 를 쓰면 서로의 선택이 읽힌다. 코어는 자기에게 들어온 마지막 선택의 id 를 작업마다 메모리에 두고, 그 선택일 때만 watch 를 깨운다. 그래서 다른 코어로 보낸 선택과 코어를 다시 켜기 전의 선택으로는 깨우지 않는다. AI 의 답을 기다리는 옮기기 제안은 가르지 않는다.
-- **사람이 알 수 있게.** 화면 위쪽 줄의 눈 아이콘이 watch 가 지금 작업을 지켜보는지를 켜짐, 다른 작업을 지켜보는 중(그 작업의 이름과 함께), 잠시 꺼짐(AI 가 일하는 중), 꺼짐으로 보인다. 꺼짐은 그 AI 의 watch 가 어느 작업에서도 돌지 않는다는 뜻이다(2026-12-07). 선택을 보낸 뒤 상태 줄에는 "AI 가 반응하지 않으면 aic watch 가 켜져 있는지 AI 에게 물어보세요" 가 줄이지 않고 보인다.
+- **사람이 알 수 있게.** 화면 위쪽 줄의 눈 아이콘이 AI 가 지금 작업의 알림을 받는지(bridge 나 watch 가 지켜보는지)를 켜짐, 다른 작업을 지켜보는 중(그 작업의 이름과 함께), 잠시 꺼짐(AI 가 일하는 중), 꺼짐으로 보인다. 꺼짐은 그 AI 의 bridge 나 watch 가 어느 작업도 지켜보지 않는다는 뜻이다(2026-12-07). 선택을 보낸 뒤 상태 줄에는 "반응이 없으면 대화창에서 "화면에서 보낸 것 읽어 줘" 라고 말하세요" 가 줄이지 않고 보인다.
 
 ## 7. 새 버전 알림
 
@@ -177,6 +181,7 @@ AI 와 AIC 의 통신은 MCP 하나다. CLI 는 AI 가 쓰는 통로가 아니�
 | --- | --- |
 | `AIC_HOME` | 데이터 폴더 |
 | `AIC_KEY`, `AIC_URL` | `bridge`, `watch`, `export-sample` 이 쓰는 AI 의 접속 구분자와 코어 주소. 없으면 데이터 폴더에서 읽는다 |
+| `AIC_WAKE` | `watch` 면 `aic bridge` 가 Claude Code 의 받은 편지함을 쓰지 않고, AI 가 `aic watch` 를 켜는 방식으로 돌아간다. 대화창이 `aic bridge` 를 켜는 환경에 넣는다 |
 | `AIC_REGISTRY` | 등록 사이트 주소 |
 | `AIC_NO_UPDATE_CHECK` | 새 버전 확인과 등록 사이트 소식과 사이트의 글 끄기(비어 있지 않고 `0` 이 아니면) |
 | `AIC_UPDATE_REGISTRY` | 새 버전 확인에 쓰는 npm 주소(시험용) |
@@ -202,7 +207,7 @@ AI 와 AIC 의 통신은 MCP 하나다. CLI 는 AI 가 쓰는 통로가 아니�
 | 켜기와 등록 논리 | `packages/cli/src/app.ts`, `run.ts`, `paths.ts` |
 | AppData 사본 알리기(3.1절) | `packages/cli/src/appdata.ts` |
 | 대화창 등록 | `packages/cli/src/setup.ts` |
-| 표준 입출력 연결 | `packages/cli/src/bridge.ts`(`packages/stdio-bridge` 와 같은 일) |
+| 표준 입출력 연결 | `packages/cli/src/bridge.ts`(`packages/stdio-bridge` 와 같은 일). 스스로 깨우기는 `packages/cli/src/bridge-wake.ts` 이고 `packages/stdio-bridge` 에는 없다 |
 | 지켜보기 | `packages/cli/src/watch.ts`, `watch-codex.ts`, `codex-server.ts`, `claude-inbox.ts`(Claude Code 의 받은 편지함) |
 | 플러그인 명령 | `packages/cli/src/plugins.ts` |
 | 내보내기와 가져오기 | `packages/cli/src/transfer.ts` |
@@ -222,7 +227,7 @@ rawdev 2026-12-02: "aic를 시작하면 로컬만 접속가능하게 했어. 이
 4. **알리는 글.** 켤 때 이 컴퓨터의 `192.168` 주소마다 화면 주소(`http://192.168.a.b:<포트>/#key=...`)를 보이고, "이 망에서 접속 구분자를 본 사람은 작업을 읽고 고칠 수 있다, 믿을 수 있는 망에서만 쓴다" 를 한 줄로 알린다. 다른 컴퓨터의 AI 는 그 컴퓨터에서 `AIC_URL=http://192.168.a.b:<포트>/mcp`(bridge 는 이 주소를 MCP 주소로 그대로 쓴다) 와 `AIC_KEY`(이 컴퓨터 `keys.json` 의 AI 의 접속 구분자)를 주고 `aic bridge` 로 붙는다고 알린다. AI 의 접속 구분자 값은 출력하지 않는다. 처음 켤 때 Windows 방화벽이 node.exe 의 연결 허용을 묻고, 개인 네트워크만 허용하면 된다.
 5. **상태.** `run.json` 에 `lan: true` 를 적고 `aic status` 가 "Network: this computer and 192.168.x.x" 를 보인다. 이 컴퓨터의 도구가 쓰는 주소(`run.json` 의 `url`)는 그대로 `127.0.0.1` 이다. 이미 `--lan` 없이 켜져 있으면 `aic start --lan` 은 끄고 다시 켜라고 알린다.
 6. **바꾸지 않는 것.** 접속 구분자와 참여자(같은 사람의 접속 구분자를 가진 기기는 모두 사람, AI 의 접속 구분자는 모두 AI), 커서(다른 컴퓨터의 AI 대화는 화면 띠에 IP 가 붙는다, [커서](cursor.md)), bridge 가 뒤에서 켜는 코어(늘 이 컴퓨터만).
-7. **다른 컴퓨터의 AI 를 깨우는 일은 아직 되지 않는다(rawdev 2026-12-08).** 다른 컴퓨터의 AI 는 도구를 부를 수 있지만, 쉬고 있을 때 코어가 깨우지 못한다. Codex 는 코어가 자기 컴퓨터에서 `aic watch --thread` 를 켜고, 그것은 코어 컴퓨터의 Codex 공유 서버에 접속한다. Codex 연결 파일(`~/.codex/app-server-control/app-server-control.sock`)은 같은 컴퓨터 안에서만 쓰기 때문이다. Claude Code 는 `start_work` 가 주는 `aic watch` 명령에 코어 컴퓨터의 경로가 들어 있고 코어 주소가 없다. 다른 컴퓨터의 대화창에서 사람이 말을 걸면 AI 가 `read_selection` 으로 고른 것을 읽고 이어서 일한다. 살펴본 고치는 방법은 AI 쪽 컴퓨터의 `aic bridge` 가 그곳에서 깨우는 프로세스를 켜고 코어는 연결을 받기만 하는 것이다. 아직 쓰는 사람이 없는 경우를 위해 모든 대화창이 거치는 bridge 를 바꾸게 되므로 미뤘다. Codex 는 `aic bridge` 같은 stdio MCP 서버를 Windows 샌드박스 밖에서 사람의 계정으로 켜고, `CODEX_THREAD_ID` 와 `CODEX_HOME` 은 넘기지 않는다(openai/codex c4bb39d, `codex-rs/rmcp-client/src/stdio_server_launcher.rs`, `codex-rs/rmcp-client/src/utils.rs`). 그래서 대화창이 등록한 bridge 는 대화 번호를 모르고, 코어는 대화 번호를 `start_work` 의 `codex_thread` 로 받는다. Codex 의 셸에서 사람이나 Codex 가 손으로 켠 `aic bridge` 는 셸의 `CODEX_THREAD_ID` 를 가지므로, bridge 는 그 값을 코어로 가는 요청의 머리글 `x-aic-codex-thread` 로 싣는다(2026-12-11). 코어는 같은 Codex 대화가 새 MCP 세션으로 다시 붙은 것을 이 번호로 하나로 묶는다([cursor.md](cursor.md) 12.8절). 이 머리글은 이 컴퓨터(loopback)의 연결일 때만 믿으므로, 다른 컴퓨터의 bridge 가 보낸 번호는 쓰지 않는다.
+7. **다른 컴퓨터의 AI 를 깨우는 일은 아직 되지 않는다(rawdev 2026-12-08).** 다른 컴퓨터의 AI 는 도구를 부를 수 있지만, 쉬고 있을 때 코어가 깨우지 못한다. Codex 는 코어가 자기 컴퓨터에서 `aic watch --thread` 를 켜고, 그것은 코어 컴퓨터의 Codex 공유 서버에 접속한다. Codex 연결 파일(`~/.codex/app-server-control/app-server-control.sock`)은 같은 컴퓨터 안에서만 쓰기 때문이다. `aic bridge` 의 스스로 깨우기도 bridge 와 코어가 같은 컴퓨터에 있을 때만 된다(2026-12-23). Claude Code 는 `start_work` 가 주는 `aic watch` 명령에 코어 컴퓨터의 경로가 들어 있고 코어 주소가 없다. 다른 컴퓨터의 대화창에서 사람이 말을 걸면 AI 가 `read_selection` 으로 고른 것을 읽고 이어서 일한다. 살펴본 고치는 방법은 AI 쪽 컴퓨터의 `aic bridge` 가 그곳에서 깨우는 프로세스를 켜고 코어는 연결을 받기만 하는 것이다. 아직 쓰는 사람이 없는 경우를 위해 모든 대화창이 거치는 bridge 를 바꾸게 되므로 미뤘다. Codex 는 `aic bridge` 같은 stdio MCP 서버를 Windows 샌드박스 밖에서 사람의 계정으로 켜고, `CODEX_THREAD_ID` 와 `CODEX_HOME` 은 넘기지 않는다(openai/codex c4bb39d, `codex-rs/rmcp-client/src/stdio_server_launcher.rs`, `codex-rs/rmcp-client/src/utils.rs`). 그래서 대화창이 등록한 bridge 는 대화 번호를 모르고, 코어는 대화 번호를 `start_work` 의 `codex_thread` 로 받는다. Codex 의 셸에서 사람이나 Codex 가 손으로 켠 `aic bridge` 는 셸의 `CODEX_THREAD_ID` 를 가지므로, bridge 는 그 값을 코어로 가는 요청의 머리글 `x-aic-codex-thread` 로 싣는다(2026-12-11). 코어는 같은 Codex 대화가 새 MCP 세션으로 다시 붙은 것을 이 번호로 하나로 묶는다([cursor.md](cursor.md) 12.8절). 이 머리글은 이 컴퓨터(loopback)의 연결일 때만 믿으므로, 다른 컴퓨터의 bridge 가 보낸 번호는 쓰지 않는다.
 8. **휴대폰에서 접속하기(rawdev 2026-12-21).** 화면의 위쪽 줄에 휴대폰 버튼(`phoneOpen`)을 두고, 누르면 작은 창이 열린다. 휴대폰은 화면 주소를 손으로 치기 어렵기 때문이다. 브라우저는 이 컴퓨터의 내부망 주소를 알 수 없으므로 코어가 `GET /api/network` 로 `{ lan, port, addresses }` 를 알린다. 이 컴퓨터의 사람 키로만 읽고(AI 키는 403, 원격 참여자는 `local_only`), `--lan` 으로 켠 코어만 `addresses` 에 `192.168` 주소를 싣는다(4번과 같은 `lanAddresses`). 키는 싣지 않는다. `--lan` 으로 켰고 주소가 있으면 창은 `http://192.168.a.b:<포트>/#key=<사람의 접속 구분자>` 의 QR 코드, 같은 주소의 글과 [복사], 주소가 여럿이면 고르는 칸, 1번의 경고를 보인다. QR 코드는 화면 파일 `qr.js` 가 브라우저 안에서 만든다. 주소에 접속 구분자가 들어 있어 바깥의 QR 서비스에 보내지 않기 때문이다. 창이 열린 동안만 보이고 아무 데도 적지 않는다. `--lan` 없이 켰으면 지금은 이 컴퓨터만 접속할 수 있다고 알리고 `aic stop`, `aic start --lan` 을 [복사] 와 함께 보인다. `--lan` 으로 켰는데 `192.168` 주소가 없으면 4번의 안내와 같은 글을 보인다. 원격 화면에서는 버튼을 숨긴다.
 
 ## 13. 코어 프로세스의 메모리
@@ -241,4 +246,4 @@ rawdev 2026-12-02: "aic를 시작하면 로컬만 접속가능하게 했어. 이
 - [032 35.1절, 35.5절, 35.7절](../history/032_common_protocol_detail_design.md): 시작하는 차례, 동기화 폴더 없앰, Codex 전달 연결
 - [032 33절 12번](../history/032_common_protocol_detail_design.md): 대화창이 닫힐 때 세션 닫기
 - [036 6절, 20절](../history/036_plugin_registry_design.md): `aic plugin` 명령, 내린 플러그인 알림의 처리
-- [번갈아 쓰기](turn-taking.md) 5절, [질문함](questions.md) 4절: `aic watch` 가 토론의 차례와 질문함의 답으로도 깨움(2026-12-23)
+- [번갈아 쓰기](turn-taking.md) 5절, [질문함](questions.md) 4절: `aic watch` 가 토론의 차례와 질문함의 답으로도 깨움, `aic bridge` 가 Claude Code 대화를 스스로 깨움(2026-12-23)

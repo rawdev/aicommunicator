@@ -264,8 +264,10 @@ test('다른 작업의 토론이 도는 동안 미룬 답은 그 토론이 끝�
   assert.deepEqual(s.due, [`${DOC} ask1 ${A}`]);
 });
 
-test('Codex 가 볼 작업이 바뀔 때마다 한 번 알린다: 때가 됨, 받음, 토론, 새 답, 지움', () => {
+test('대화가 볼 작업이 바뀔 때마다 한 번 알린다: 때가 됨, 받음, 토론, 새 답, 지움. Claude Code 대화도 알린다', () => {
   const s = stage();
+  /** 그사이 X(Codex)에 알린 것. */
+  const movedX = () => s.moved.splice(0).filter((m) => m.startsWith(X));
   s.ask(X, 'ask1');
   s.ask(X, 'ask1', 'doc-2');
   s.ask(A, 'ask2');
@@ -275,20 +277,22 @@ test('Codex 가 볼 작업이 바뀔 때마다 한 번 알린다: 때가 됨, �
   s.answer('ask2', 'ans2');
   assert.deepEqual(s.moved, []);
   s.time.advance(QUESTION_WAIT_MS);
-  assert.deepEqual(s.moved, [`${X} ${DOC}`]);
+  assert.deepEqual([...s.moved].sort(), [`${A} ${DOC}`, `${X} ${DOC}`]);
+  assert.deepEqual([s.q.dueWorks(X), s.q.dueWorks(A)], [[DOC, 'doc-2'], [DOC]]);
+  s.moved.length = 0;
   s.read(X);
-  assert.deepEqual(s.moved.splice(0), [`${X} ${DOC}`, `${X} doc-2`]);
+  assert.deepEqual(movedX(), [`${X} doc-2`]);
   s.world.talk = { control: X, members: [] };
   s.q.turnsChanged();
   s.world.talk = null;
   s.q.turnsChanged();
-  assert.deepEqual(s.moved.splice(0), [`${X} null`, `${X} doc-2`]);
+  assert.deepEqual(movedX(), [`${X} null`, `${X} doc-2`]);
   s.answer('ask1', 'ans2', { how: 'assumed' }, null, 'doc-2');
-  assert.deepEqual(s.moved.splice(0), [`${X} null`]);
+  assert.deepEqual(movedX(), [`${X} null`]);
   s.answer('ask1', 'ans3');
   s.time.advance(QUESTION_WAIT_MS);
   s.q.workGone(DOC);
-  assert.deepEqual(s.moved, [`${X} ${DOC}`, `${X} null`]);
+  assert.deepEqual(movedX(), [`${X} ${DOC}`, `${X} null`]);
 });
 
 test('코어가 watcher 를 켤 수 있는 쉬는 Codex 대화는 없어진 것이 아니다. 켜지 못했으면 먼저 읽는 대화가 받는다', () => {

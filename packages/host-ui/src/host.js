@@ -2548,9 +2548,9 @@ const METHODS = {
     // 보낸 선택이 이 화면에서 고르기만 한 것을 대신한다. 코어가 지웠다
     if (out?.ok) {
       screenPickAt = null;
-      // AI 는 aic watch 가 켜져 있어야 깨어난다. 꺼져 있으면 아무 반응이 없으므로 무엇을 확인할지 알린다(rawdev 2026-11-29). 흐린 글로는
+      // AI 는 bridge 나 aic watch 가 깨워야 깨어난다. 깨우지 못하면 아무 반응이 없으므로 무엇을 할지 알린다(rawdev 2026-11-29). 흐린 글로는
       // 지나치기 쉬워 눈에 띄는 안내로 보인다(rawdev 2026-12-04)
-      setStatus(t('선택 {selection} 을 AI 에게 보냈습니다. AI 가 반응하지 않으면 aic watch 가 켜져 있는지 AI 에게 물어보세요', { selection: out.selection }), false, true, null, true);
+      setStatus(t('선택 {selection} 을 AI 에게 보냈습니다. 반응이 없으면 대화창에서 "화면에서 보낸 것 읽어 줘" 라고 말하세요', { selection: out.selection }), false, true, null, true);
     }
     return out;
   },
@@ -5084,7 +5084,7 @@ function closeWaitBox() {
 }
 
 /**
- * AI 의 활동을 읽어 위쪽 줄의 aic watch 표시와, 열려 있으면 기다림 상자를 다시 그린다. 작업을 바꿨거나 더 나중의 읽기가 있으면
+ * AI 의 활동을 읽어 위쪽 줄의 알림 표시(눈)와, 열려 있으면 기다림 상자를 다시 그린다. 작업을 바꿨거나 더 나중의 읽기가 있으면
  * 늦게 온 응답은 버린다.
  */
 async function refreshActivity() {
@@ -5103,13 +5103,15 @@ async function refreshActivity() {
   if (waitBoxTimer) renderWaitBox();
 }
 
-// ---- aic watch 표시(rawdev 2026-11-29 "aic watch가 켜져 있는지 사용자가 명확히 인지할 필요가 있어"). AI 는 aic watch 가 이 작업을
+// ---- 알림 표시(rawdev 2026-11-29 "aic watch가 켜져 있는지 사용자가 명확히 인지할 필요가 있어"). AI 는 aic bridge 나 aic watch 가 이 작업을
 // 지켜보고 있어야 화면에서 보낸 것으로 깨어난다. 코어는 AI 키의 알림 연결이 열려 있는 동안을 지켜보는 것으로 본다(032 22절 2번).
 // Claude Code 의 aic watch 는 AI 를 깨우면 끝나고 AI 가 일을 마친 뒤 다시 켜므로, 그 사이는 꺼짐과 따로 보인다.
 // 이 AI 의 aic watch 가 돌고 있지만 다른 작업을 지켜보면 그 작업의 이름과 함께 따로 보인다(rawdev 2026-12-07). 꺼짐은 이 AI 의 aic watch 가
 // 어느 작업에서도 돌지 않을 때다.
 // 연결은 열려 있지만 대화창을 깨우지 못하면 따로 보인다(stuck, rawdev 2026-12-08). Codex 에서 AI 가 끝나면서 깨우는 aic watch 를 돌렸는데 화면은
 // 켜짐이라 사람이 알 수 없었다. 코어가 실은 wakes(연결의 종류, Codex watcher 의 상태, 그 AI 의 대화가 Codex 인지)로 가른다.
+// Claude Code 대화는 aic bridge 가 스스로 깨우기도 한다(wakes.inbox, turn-taking.md 5절). 그 지켜보기는 AI 가 일하는 동안에도 켜져 있다. 그래서 글은 aic watch
+// 가 아니라 알림이 켜졌는지를 말하고, aic watch 는 켜야 할 때만 말한다.
 
 /** 코어가 켠 Codex watcher 의 상태 가운데 그 대화를 깨운다고 볼 수 없는 것. 시작 칸의 WATCH_PROBLEMS 와 같다. */
 const WATCH_STUCK = ['failed', 'uncertain', 'stopped'];
@@ -5118,10 +5120,11 @@ const WATCH_STUCK = ['failed', 'uncertain', 'stopped'];
  * 이 작업에 열린 그 AI 의 지켜보기가 대화창을 깨울 수 있는가. 코어가 wakes 를 싣지 않았으면(원격 화면) 지금처럼 깨운다고 본다.
  * 1. 코어가 켠 Codex watcher 가운데 문제가 없는 것(연결 확인 중과 상태를 모르는 것도)이 있으면 깨운다.
  * 2. 끝나면서 깨우는 aic watch 는 Codex 를 깨우지 못한다. 그 AI 의 열린 대화가 모두 Codex 면 깨울 대화창이 없다.
+ * 3. aic bridge 가 스스로 깨우는 Claude Code 대화(inbox)가 있으면 깨운다. 옛 코어는 이 칸을 싣지 않는다.
  */
 function watchCanWake(a) {
   const w = a.wakes;
-  if (!w || (w.plain === 0 && w.codex.length === 0)) return true;
+  if (!w || w.inbox > 0 || (w.plain === 0 && w.codex.length === 0)) return true;
   if (w.codex.some((c) => !WATCH_STUCK.includes(c.status))) return true;
   return w.plain > 0 && !(w.chats.codex > 0 && w.chats.other === 0);
 }
@@ -5143,13 +5146,13 @@ function watchStateNow(ai, now = Date.now()) {
 }
 
 const WATCH_TEXT = (title) => ({
-  on: t('aic watch 켜짐: 화면에서 보낸 선택과 옮기기 제안이 AI 에게 바로 갑니다'),
+  on: t('AI 에게 알림 켜짐: 화면에서 보낸 선택과 옮기기 제안이 AI 에게 바로 갑니다'),
   other: t(
-    'aic watch 가 다른 작업({title})을 지켜보는 중입니다. 이 작업에서 보낸 것은 AI 가 바로 알지 못합니다. AI 에게 이 작업에서 일해 달라고 하세요',
+    'AI 가 다른 작업({title})의 알림을 받는 중입니다. 이 작업에서 보낸 것은 AI 가 바로 알지 못합니다. AI 에게 이 작업에서 일해 달라고 하세요',
     { title },
   ),
-  busy: t('AI 가 일하는 중이라 aic watch 가 잠시 꺼져 있습니다. 일을 마친 뒤에도 꺼져 있으면 AI 에게 aic watch 를 켜 달라고 하세요'),
-  off: t('aic watch 꺼짐: 화면에서 보낸 것을 AI 가 바로 알지 못합니다. AI 에게 aic watch 를 켜 달라고 하세요'),
+  busy: t('AI 가 일하는 중이라 알림이 잠시 꺼져 있습니다. 일을 마친 뒤에도 꺼져 있으면 AI 에게 aic watch 를 켜 달라고 하세요'),
+  off: t('AI 에게 알림 꺼짐: 화면에서 보낸 것을 AI 가 바로 알지 못합니다. AI 에게 이 작업을 열어 달라고 하고, 그래도 꺼져 있으면 aic watch 를 켜 달라고 하세요'),
   stuck: t('aic watch 가 켜져 있지만 이 대화창을 깨우지 못합니다. 화면에서 보낸 것은 대화창에서 AI 에게 직접 말해 주세요'),
 });
 
@@ -5553,8 +5556,8 @@ let updateShown = { keys: [], news: [], posts: [] }; // 마지막으로 그린 �
 const updateClosedHere = new Set(); // localStorage 에 쓰지 못해도 이 화면에서는 닫는다
 const siteNewsClosedHere = new Set(); // 사이트 소식과 글도 같다
 const sitePostsClosedHere = new Set();
-// aic watch 가 꺼졌을 때 줄의 맨 앞에 흘리는 경고(rawdev 2026-12-17). 위쪽 줄의 눈 표시가 "꺼짐" 일 때 그 title 과 같은 글이고, 아니면 null 이다.
-// renderWatchState 가 noteWatchOff 로 넣는다. 보일 소식이 없어도 이 경고만으로 줄이 나온다. [닫기] 로 숨지 않고, aic watch 가 켜지면 곧바로 사라진다
+// AI 에게 알림이 꺼졌을 때 줄의 맨 앞에 흘리는 경고(rawdev 2026-12-17). 위쪽 줄의 눈 표시가 "꺼짐" 일 때 그 title 과 같은 글이고, 아니면 null 이다.
+// renderWatchState 가 noteWatchOff 로 넣는다. 보일 소식이 없어도 이 경고만으로 줄이 나온다. [닫기] 로 숨지 않고, 알림이 켜지면 곧바로 사라진다
 let watchOffText = null;
 
 /** 눈 표시를 그릴 때 부른다. 경고가 바뀌었을 때만 줄을 다시 그린다. */
@@ -5564,7 +5567,7 @@ function noteWatchOff(text) {
   renderUpdates();
 }
 
-/** 흐르는 글 맨 앞의 aic watch 꺼짐 경고. 경고 색으로 보인다. */
+/** 흐르는 글 맨 앞의 알림 꺼짐 경고. 경고 색으로 보인다. */
 function watchOffMark(text) {
   return h('span', { class: 'update-watch-off', 'data-update': 'watch-off' }, text);
 }
@@ -9382,7 +9385,7 @@ const turnPresent = (v) => v.members.filter((m) => !m.dropped);
 
 /** 깨울 수 없는 까닭과 할 일. note 는 코어의 까닭(watch_missing, codex_ 로 시작하는 상태)이다. */
 function turnWakeHelp(note) {
-  if (note === 'watch_missing') return t('이 작업을 지켜보는 aic watch 가 없습니다. 그 대화창에 "이 작업을 지켜보는 aic watch 를 켜 줘" 라고 말하세요.');
+  if (note === 'watch_missing') return t('지금 그 대화창을 깨울 방법이 없습니다. 그 대화창에 "이 AIC 작업을 열고, 필요하면 aic watch 를 켜 줘" 라고 말하세요.');
   if (note === 'codex_connecting') return t('Codex 에 알림을 보내는 연결을 확인하는 중입니다. 잠시 기다리세요.');
   return t('Codex 에 알림을 보내는 연결이 없거나 끊겼습니다. 그 대화창에 "AIC 연결을 다시 확인해 줘" 라고 말하세요.');
 }

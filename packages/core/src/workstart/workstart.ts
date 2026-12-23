@@ -236,6 +236,14 @@ export class WorkStarts {
     return this.view(r);
   }
 
+  /**
+   * 그 대화(aic bridge 의 번호)가 연 시작의 작업을 그 대화가 열었다. 결과를 받은 것으로 적어 다시 깨우지 않는다. aic bridge 는 결과를 미리 보기만
+   * 하고 가져가지 않기 때문이다(turn-taking.md 5절).
+   */
+  reached(participant: ParticipantId, chat: string, documentId: string): void {
+    for (const r of this.records) if (r.openedBy === participant && r.opener?.chat === chat && r.document === documentId) r.delivered = true;
+  }
+
   /** 그 참여자가 연 것 가운데 가장 나중 것(열려 있거나 닫힌 것). list_documents 가 싣는다. mine 은 outcomeFor 와 같다. */
   latestFor(participant: ParticipantId, mine?: StartMine): StartView | null {
     const r = this.lastOf(participant, mine);

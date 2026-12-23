@@ -109,6 +109,18 @@ export const CHAT_HEADER = 'x-aic-chat';
 /** 머리글이나 aic watch 가 붙인 chat 이 UUID 의 모양이면 소문자로, 아니면 null 이다. */
 export const chatOf = codexThreadOf;
 
+/**
+ * aic bridge 가 대화창의 받은 편지함으로 스스로 깨운다는 표시(turn-taking.md 5절). 값은 정해 둔 두 낱말뿐이고 주소와 토큰은 싣지 않는다. 코어는 AI 에게
+ * 하는 말을 고르는 데만 쓴다. 깨울 수 있는지는 bridge 의 지켜보기 연결로 본다(activity/bridges.ts). bridge 가 그만두면 WAKE_ENDED 로 바꾼다. 대화에는
+ * aic watch 를 켜지 말라는 안내문이 남아 있으므로, 그 뒤에 다시 켠 코어도 그 안내를 대신하는 말을 해야 한다.
+ */
+export const WAKE_HEADER = 'x-aic-wake';
+export const WAKE_INBOX = 'inbox';
+export const WAKE_ENDED = 'ended';
+
+/** 그 대화의 aic bridge 가 스스로 깨우는가. on 연결이 있다, connecting 아직 잇는 중이다, lost 깨우다가 그만두었거나 오래 연결이 없다, off 그런 대화가 아니다. */
+export type InboxState = 'on' | 'connecting' | 'lost' | 'off';
+
 /** Codex 를 깨우지 못하는 동안 읽는 방법. */
 const READ_UNTIL = 'Until then, the AI reads what the person sends from the screen with read_selection when the person says so.';
 
@@ -139,16 +151,23 @@ export function codexServerDownText(detail: string, platform: NodeJS.Platform = 
 
 /**
  * start_work 의 응답 가운데 "그 대화창을 깨우는 방법"(032 35절). 대화창이 밖에서 깨울 수 있는 종류인지에 따라 다르다.
- * - Claude Code: aic watch 를 AI 가 백그라운드로 켠다. 그 명령이 끝나면 Claude Code 가 AI 를 다시 부른다.
+ * - Claude Code: aic bridge 가 스스로 깨우는 대화(inbox)면 켤 것이 없다. 아니면 aic watch 를 AI 가 백그라운드로 켠다. 그 명령이 끝나면 Claude Code 가
+ *   AI 를 다시 부른다.
  * - Codex: 대화 밖에서 도는 aic watch --thread 가 그 대화에 알림을 넣는다. 대화 번호(CODEX_THREAD_ID)는 그 대화만 알므로 AI 가 넘긴다.
  * - 그 밖: 밖에서 깨울 방법이 없다. 사람이 대화창에 말할 때 확인한다.
  */
-export function wakeFor(o: { client: WorkClient; watchCommand?: string | null; codexThread?: string; codexWatch?: (thread: string) => CodexWatchStart }): {
-  how: 'background_command' | 'codex_watch' | 'none';
+export function wakeFor(o: { client: WorkClient; watchCommand?: string | null; codexThread?: string; codexWatch?: (thread: string) => CodexWatchStart; inbox?: InboxState }): {
+  how: 'inbox' | 'background_command' | 'codex_watch' | 'none';
   ready: boolean;
   command?: string;
   note: string;
 } {
+  if (o.inbox === 'on') {
+    return { how: 'inbox', ready: true, note: 'AIC wakes this chat by itself when there is something for you: your turn in a discussion, an answer in the question box, the cursor, a switch proposal, a selection of the person, or the result of a start. Do not start aic watch. Just end your turn when you are done.' };
+  }
+  if (o.inbox === 'connecting') {
+    return { how: 'inbox', ready: false, note: 'AIC is connecting so that it can wake this chat by itself. Do not start aic watch now. If the connection does not come up, a later tool answer says so and gives the command to use instead.' };
+  }
   if (o.client === 'claude-code') {
     if (!o.watchCommand) return { how: 'none', ready: false, note: 'This core was not started with the aic command, so there is no watch command. Check what the person did on the screen with list_documents and read_selection when the person tells you.' };
     return {
@@ -157,7 +176,7 @@ export function wakeFor(o: { client: WorkClient; watchCommand?: string | null; c
       command: o.watchCommand,
       // 다시 켤 때 --document 를 붙이게 한다(rawdev 2026-12-09). --document 없이 다시 켜면 그때 화면의 마지막 작업을 고르므로 다른 AI 대화가 연 작업을 가져갈 수 있다.
       // 언제 끝나는지와 작업마다 하나씩 켜는 것은 안내문의 watch 글(mcp.ts 의 watchGuideText)에 있어 뺐다(2026-12-10). PowerShell 의 & 는 명령을 쓰는 곳이라 둔다
-      note: 'Start the command above in the background now (in PowerShell, put & at the very front). When it ends, do what is needed, then start it again with --document and the work id it printed, or the id of the work you call tools on. Without --document it picks the work the person opened last on the screen (or the only work) and stays on it.',
+      note: `${o.inbox === 'lost' ? 'AIC can no longer wake this chat by itself, so this replaces the earlier instruction not to start aic watch. ' : ''}Start the command above in the background now (in PowerShell, put & at the very front). When it ends, do what is needed, then start it again with --document and the work id it printed, or the id of the work you call tools on. Without --document it picks the work the person opened last on the screen (or the only work) and stays on it.`,
     };
   }
   if (o.client === 'codex') {

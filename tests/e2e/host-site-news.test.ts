@@ -589,7 +589,7 @@ test('화면: 플러그인 창 아래의 작은 링크 둘. 사이트의 처음 
 });
 
 /** 눈 표시의 "꺼짐" 글(host.js 의 WATCH_TEXT.off). renderWatchState 가 그 title 과 같은 글을 noteWatchOff 로 넣는다. */
-const WATCH_OFF = 'aic watch 꺼짐: 화면에서 보낸 것을 AI 가 바로 알지 못합니다. AI 에게 aic watch 를 켜 달라고 하세요';
+const WATCH_OFF = 'AI 에게 알림 꺼짐: 화면에서 보낸 것을 AI 가 바로 알지 못합니다. AI 에게 이 작업을 열어 달라고 하고, 그래도 꺼져 있으면 aic watch 를 켜 달라고 하세요';
 /** 흐르는 칸의 맨 앞 경고. 없으면 null 이다. */
 const warnOf = (s: ReturnType<typeof load>) => {
   const track = s.find('marquee');

@@ -97,7 +97,7 @@ test('화면에서 선택을 AI 에게 보내면(shareSelection) 그 안내는 n
   const share = vm.runInContext('(p) => METHODS.shareSelection(p)', env) as (p: unknown) => Promise<unknown>;
   await share({ base: 'r1', role: 'reference', said: '여기', payload: {}, records: [] });
   assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0], ['선택 sel-7 을 AI 에게 보냈습니다. AI 가 반응하지 않으면 aic watch 가 켜져 있는지 AI 에게 물어보세요', false, true, null, true]);
+  assert.deepEqual(calls[0], ['선택 sel-7 을 AI 에게 보냈습니다. 반응이 없으면 대화창에서 "화면에서 보낸 것 읽어 줘" 라고 말하세요', false, true, null, true]);
 });
 
 /** index.html 의 style 에서 그 선택자의 규칙 본문. */
@@ -167,6 +167,11 @@ test('aic watch 표시의 stuck: 연결은 열렸지만 대화창을 깨우지 �
   // 깨우는 연결이 하나라도 있으면 켜짐이다(실패한 watcher 와 Claude Code 의 aic watch, AI 가 둘일 때 한쪽)
   assert.equal(watchStateNow([row({ wakes: wakes(1, [{ status: 'failed' }], { codex: 1, other: 1 }) })]), 'on');
   assert.equal(watchStateNow([row({ wakes: wakes(1, [], { codex: 1, other: 0 }) }), row({ participant: 'ai2', wakes: wakes(1, [], { codex: 0, other: 1 }) })]), 'on');
+  // aic bridge 가 스스로 깨우는 대화가 이 작업을 지켜보면 켜짐이다. 다른 연결이 깨우지 못해도 같고, 글은 켜지 않은 aic watch 를 말하지 않는다
+  assert.equal(watchStateNow([row({ wakes: { ...wakes(0, [], { codex: 0, other: 1 }), inbox: 1 } })]), 'on');
+  assert.equal(watchStateNow([row({ wakes: { ...wakes(1, [{ status: 'failed' }], { codex: 1, other: 0 }), inbox: 1 } })]), 'on');
+  assert.equal(watchStateNow([row({ wakes: { ...wakes(0, [{ status: 'failed' }], { codex: 1, other: 0 }), inbox: 0 } })]), 'stuck');
+  for (const text of [WATCH_TEXT('').on, WATCH_TEXT('다른').other]) assert.doesNotMatch(text, /aic watch/);
   // 연결이 없으면 stuck 이 아니라 지금의 상태(다른 작업, 잠시 꺼짐, 꺼짐)다. 실패한 watcher 의 연결이 닫힌 것도 같다
   assert.equal(watchStateNow([row({ watching: false, wakes: wakes(0, [], { codex: 1, other: 0 }) })]), 'off');
   assert.equal(watchStateNow([row({ watching: false, watchingOther: { id: 'doc-2', title: '다른' }, wakes: wakes(0, [], { codex: 1, other: 0 }) })]), 'other');
@@ -227,7 +232,7 @@ function watchRender(lang: Record<string, unknown> = koreanHost()) {
   return { show, el, notes, ctx };
 }
 
-test('aic watch 꺼짐은 위쪽 소식 줄에도 눈 표시의 title 과 같은 글로 알린다. 꺼짐이 아닌 상태와 숨은 눈 표시에서는 내린다(rawdev 2026-12-17)', async () => {
+test('알림 꺼짐은 위쪽 소식 줄에도 눈 표시의 title 과 같은 글로 알린다. 꺼짐이 아닌 상태와 숨은 눈 표시에서는 내린다(rawdev 2026-12-17)', async () => {
   const w = watchRender();
   const { WATCH_TEXT } = watchStateCode();
   assert.equal(w.show([row({ watching: false })]), WATCH_TEXT('').off);
@@ -250,7 +255,7 @@ test('aic watch 꺼짐은 위쪽 소식 줄에도 눈 표시의 title 과 같은
   const en = hostLang('en');
   const e = watchRender({ t: en.t, tIn: en.tIn, fillText: en.fillText, dateLocale: en.dateLocale, LANGUAGE_NAMES: en.LANGUAGE_NAMES, lang: 'en' });
   const off = e.show([row({ watching: false })]);
-  assert.match(String(off), /^aic watch is off/);
+  assert.match(String(off), /^Notices to the AI are off/);
   assert.equal(off, e.el.title);
   assert.deepEqual(en.warnings, []);
   // 경고의 색은 index.html 의 경고색이다

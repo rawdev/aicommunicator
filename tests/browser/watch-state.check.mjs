@@ -188,7 +188,7 @@ try {
 
   await step('이 작업을 지켜보는 aic watch 가 없고 AI 가 이 작업에서 한 일도 없으면 꺼짐(경고색)이다', async () => {
     await waitFor(async () => (await state()) === 'off', '꺼짐', 10000);
-    assert.match(await label(), /^aic watch 꺼짐: /);
+    assert.match(await label(), /^AI 에게 알림 꺼짐: /);
     assert.equal(await hostEval(`document.getElementById('watchState').title`), await label());
     assert.equal(await iconColor(), await colorOf('--warn'));
     await shot('01-꺼짐');
@@ -207,7 +207,7 @@ try {
   });
 
   // 선택을 AI 에게 보낸 뒤의 안내가 흐린 글이라 지나치기 쉬웠다(rawdev 2026-12-04). shareSelection 이 부르는 것과 같은 setStatus 를 부른다
-  const SENT = `t('선택 {selection} 을 AI 에게 보냈습니다. AI 가 반응하지 않으면 aic watch 가 켜져 있는지 AI 에게 물어보세요', { selection: 'sel-9' })`;
+  const SENT = `t('선택 {selection} 을 AI 에게 보냈습니다. 반응이 없으면 대화창에서 "화면에서 보낸 것 읽어 줘" 라고 말하세요', { selection: 'sel-9' })`;
   const statusLook = () => hostEval(`(() => { const s = document.getElementById('status'); const c = getComputedStyle(s); const n = s.querySelector('.status-notice'); const h = document.querySelector('header').getBoundingClientRect(); const w = document.getElementById('watchState').getBoundingClientRect(); const r = s.getBoundingClientRect(); return { notice: s.classList.contains('has-notice'), color: c.color, weight: c.fontWeight, background: n ? getComputedStyle(n).backgroundColor : null, cut: s.scrollWidth > s.clientWidth, widths: s.scrollWidth + '/' + s.clientWidth, header: Math.round(h.height), sameRow: r.top < w.bottom && r.bottom > w.top, lines: n ? Math.round((n.getBoundingClientRect().height - 2) / parseFloat(getComputedStyle(n).lineHeight)) : 0 }; })()`);
   await step('선택을 보낸 뒤의 안내는 본문 색의 굵은 글이 옅은 강조색 바탕에 보이고, 줄지 않으며 위쪽 줄 한 줄에 든다', async () => {
     const before = await statusLook();
@@ -260,7 +260,7 @@ try {
     const code = await new Promise((r) => watcher.on('exit', r));
     assert.equal(code, 0);
     await waitFor(async () => (await state()) === 'busy', '잠시 꺼짐', 10000);
-    assert.match(await label(), /^AI 가 일하는 중이라 aic watch 가 잠시 꺼져 있습니다/);
+    assert.match(await label(), /^AI 가 일하는 중이라 알림이 잠시 꺼져 있습니다/);
     assert.equal(await iconColor(), await colorOf('--muted'));
     assert.equal(await hostEval(`watchStateNow(activityState.ai, Date.now() + 3 * 60 * 1000)`), 'off');
     await shot('02-잠시-꺼짐');
@@ -269,7 +269,7 @@ try {
   await step('aic watch 를 켜면 켜짐(강조색)으로 바뀐다', async () => {
     startWatch();
     await waitFor(async () => (await state()) === 'on', '켜짐', 20000);
-    assert.match(await label(), /^aic watch 켜짐: /);
+    assert.match(await label(), /^AI 에게 알림 켜짐: /);
     assert.equal(await iconColor(), await colorOf('--accent'));
     await shot('03-켜짐');
   });
@@ -296,7 +296,7 @@ try {
     assert.ok(other.documentId, JSON.stringify(other));
     otherWatcher = spawn(process.execPath, ['--import', 'tsx', 'packages/cli/src/aic.ts', 'watch', '--document', other.documentId, '--port', String(PORT), '--data', data], { cwd: root, stdio: 'ignore', env: { ...process.env, AIC_KEY: '', AIC_URL: '' } });
     await waitFor(async () => (await state()) === 'other', '다른 작업을 지켜보는 중', 20000);
-    assert.equal(await label(), 'aic watch 가 다른 작업(다른 작업)을 지켜보는 중입니다. 이 작업에서 보낸 것은 AI 가 바로 알지 못합니다. AI 에게 이 작업에서 일해 달라고 하세요');
+    assert.equal(await label(), 'AI 가 다른 작업(다른 작업)의 알림을 받는 중입니다. 이 작업에서 보낸 것은 AI 가 바로 알지 못합니다. AI 에게 이 작업에서 일해 달라고 하세요');
     assert.equal(await eyeOpen(), true, '눈은 뜬 아이콘이다');
     assert.equal(await iconColor(), await colorOf('--warn'));
     const look = await hostEval(`(() => { const s = getComputedStyle(document.getElementById('watchState')); return { border: s.borderTopColor, style: s.borderTopStyle, box: document.getElementById('watchState').getBoundingClientRect().width }; })()`);

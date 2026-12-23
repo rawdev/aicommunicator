@@ -14,6 +14,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type {
   AiActivityView,
+  ChatWatchView,
   ArchiveMoveRequest,
   ConceptPickInput,
   ConceptSelectionInput,
@@ -28,6 +29,7 @@ import type {
   SwitchAction,
 } from '@aic/protocol';
 import { Activity } from '../activity/activity.ts';
+import { BridgeWatches, type NoticeKind } from '../activity/bridges.ts';
 import { Tips } from '../activity/tips.ts';
 import { Archives } from '../archive/archive.ts';
 import { WorkTrash } from '../trash/trash.ts';
@@ -60,7 +62,7 @@ import { CursorSetting } from '../settings/cursor.ts';
 import { isLanguage, LANGUAGES, LanguageSetting, type Language } from '../settings/language.ts';
 import { FolderListError, listFolders } from '../store/folders.ts';
 import type { PickFolder } from './pick-folder.ts';
-import { CHAT_HEADER, chatOf, CODEX_THREAD, CODEX_THREAD_HEADER, codexThreadOf, newAiConnection, startGuideView, type AiConnection, type SessionHooks } from './start-guide.ts';
+import { CHAT_HEADER, chatOf, CODEX_THREAD, CODEX_THREAD_HEADER, codexThreadOf, newAiConnection, startGuideView, WAKE_ENDED, WAKE_HEADER, WAKE_INBOX, type AiConnection, type InboxState, type SessionHooks } from './start-guide.ts';
 import { StorageUnavailableError } from '../store/routing.ts';
 import { checkHandoff, exportHandoffWork, importHandoff, type HandoffDeps } from './handoff.ts';
 import { BUNDLE_MAX_BYTES } from '../store/bundle.ts';
@@ -186,7 +188,24 @@ interface Chat {
   work: string | null;
   kind: AppKind;
   id: string | null;
+  /** 마지막 요청에 aic bridge 가 스스로 깨운다는 머리글(WAKE_HEADER)이 있었는가. AI 에게 하는 말을 고르는 데만 쓴다. */
+  wake: boolean;
+  /** 이 세션에서 그 머리글이나 그만두었다는 머리글(WAKE_ENDED)을 한 번이라도 보았는가. */
+  waked: boolean;
+  /** 그 머리글이 있는 대화가 도구를 처음 부른 때(ms). 이때부터 지켜보기 연결을 기다린다. */
+  wakeSince: number | null;
 }
+
+/** 머리글이 있는데 지켜보기 연결이 이만큼 오지 않으면 깨우지 못하는 대화로 보고 AI 에게 aic watch 를 알린다. */
+const INBOX_MISSING_MS = 10_000;
+/** aic watch 가 끝난 대화가 마지막 요청 뒤 이만큼은 일하는 중이고 곧 다시 켠다고 본다. 화면의 눈 아이콘이 "잠시 꺼짐" 으로 보는 시간과 같다. */
+const WATCH_AWAY_MS = 2 * 60_000;
+/** aic bridge 의 물음에 답할 때 휴지통 표시를 기다리는 시간. 답하지 않는 저장소 하나가 다른 저장소의 작업을 붙잡지 않게 한다. */
+const MARKS_WAIT_MS = 1000;
+/** aic bridge 에 알리는, 그 대화가 도구를 부른 작업의 수. bridge 는 앞의 몇 개만 지켜본다. */
+const CHAT_WORKS_MAX = 20;
+/** 그 작업을 기억하는 대화의 수. */
+const CHATS_KEPT = 200;
 
 /** 번갈아 쓰기가 쓰는 그 대화의 번호(turn-taking.md 4절). 모르면 null 이다. start_work 가 받은 대화창은 보지 않는다. */
 const turnChatOf = (chat: Chat): string | null =>
@@ -485,8 +504,43 @@ export function startCoreServer(opts: {
     const more = carried.length > 0 ? `; it continues the earlier connection of the same conversation (${carried.join(', ')})` : '';
     log(`MCP: Codex conversation ${thread} of a connection from app "${appName(s.ai)}" is known ${from}${more}`);
   };
-  /** 그 번호의 Claude Code 대화가 아직 붙어 있는가. bridge 가 다시 이으면 세션은 바뀌어도 번호는 같다. */
-  const chatOpen = (chat: string) => [...sessions.values()].some((s) => s.chat?.id === chat);
+  /** aic bridge 가 스스로 깨우는 대화의 지켜보기 연결과, 사람의 선택을 받을 대화(turn-taking.md 5절). */
+  const bridges = new BridgeWatches();
+  /** 그 지켜보기 연결들. 받을 대화가 바뀐 것은 이 연결에만 알린다. */
+  const bridgeStreams = new Set<http.ServerResponse>();
+  /** 그 대화의 작업에 매이지 않는 지켜보기 연결. */
+  const bridgeGlobals = new Map<string, Set<http.ServerResponse>>();
+  /**
+   * 그 대화의 bridge 에만 볼 작업을 다시 읽게 한다. 대화의 번호를 아는 프로그램은 그 대화의 알림을 읽을 수 있으므로, Claude Code 대화의 번호는
+   * broadcast 로 다른 참여자와 다른 대화의 연결에 보내지 않는다.
+   */
+  const tellBridge = (chat: string) => {
+    for (const res of bridgeGlobals.get(chat) ?? []) if (!res.writableEnded) res.write(`event: focus\ndata: ${chat}\n\n`);
+  };
+  /**
+   * 그 번호의 Claude Code 대화가 아직 붙어 있는가. bridge 가 다시 이으면 세션은 바뀌어도 번호는 같다. 코어를 다시 켠 뒤 쉬는 대화는 세션이 없지만
+   * bridge 의 지켜보기 연결이 있으면 붙어 있다.
+   */
+  const chatOpen = (chat: string) => bridges.alive(chat) || [...sessions.values()].some((s) => s.chat?.id === chat);
+  /** Claude Code 대화마다 도구를 부른 작업. 가장 나중 것이 앞이다. 코어를 다시 켜면 questions 의 기록에서 잇는다. */
+  const chatWorks = new Map<string, string[]>();
+  /** 번호를 모르는 대화가 마지막으로 도구를 부른 작업과 그 세션. 그 대화가 가장 나중이면 bridge 의 대화를 깨우지 않는다. */
+  const unknownCaller = new Map<string, string>();
+  /** 머리글을 요청마다 새로 읽는다. bridge 가 그만두면 값이 바뀌므로 그때 지켜보기도 끝난 것으로 본다. */
+  const noteWake = (chat: Chat, req: http.IncomingMessage) => {
+    if (!chat.id) return;
+    const wake = req.headers[WAKE_HEADER] === WAKE_INBOX;
+    if (chat.wake && !wake) bridges.forget(chat.id);
+    if (wake || req.headers[WAKE_HEADER] === WAKE_ENDED) chat.waked = true;
+    chat.wake = wake;
+  };
+  const inboxState = (chat: Chat): InboxState => {
+    if (!chat.id || !chat.wake) return chat.waked ? 'lost' : 'off';
+    chat.wakeSince ??= Date.now();
+    if (bridges.connected(chat.id)) return 'on';
+    // 연결이 끊긴 뒤 다시 잇기를 기다리는 동안에는 aic watch 가 필요 없다고 답하므로(bridges.alive), 그동안은 켜라고도 하지 않는다
+    return bridges.alive(chat.id) || Date.now() - chat.wakeSince <= INBOX_MISSING_MS ? 'connecting' : 'lost';
+  };
   /**
    * 시작할 작업을 연 대화가 이 watch 의 대화인가(rawdev 2026-12-09). 같은 AI 키로 Codex 와 Claude Code 가 함께 붙으면 한 대화의 create_document 결과가
    * 다른 대화의 watch 를 깨우고 그 작업으로 옮겼다. thread 는 Codex 대화의 watcher(aic watch --thread)의 대화 번호이고, null 이면 --document 없이 켠
@@ -584,6 +638,8 @@ export function startCoreServer(opts: {
   engine.onNotice = (documentId, kind, id) => {
     // 알림을 받은 aic watch 가 곧바로 /waiting 을 읽으므로 먼저 적는다
     if (kind === 'selection' && id) activity.sentSelection(documentId, id);
+    // 받을 대화는 알림이 생길 때 정한다. bridge 의 지켜보기가 곧바로 읽는다
+    if ((kind === 'selection' || kind === 'switch') && id) bridges.arise(documentId, kind);
     for (const res of listeners.get(documentId) ?? []) if (!res.writableEnded) res.write(`event: ${kind}\ndata: ${id || '-'}\n\n`);
     if (kind === 'cursor') turnCursor(documentId);
   };
@@ -678,6 +734,7 @@ export function startCoreServer(opts: {
         const state = states.find((w) => w.thread === thread);
         return { thread, status: state?.status ?? null, note: state?.note ?? null };
       }),
+      inbox: kinds.inbox.length,
       chats,
     };
   };
@@ -694,20 +751,31 @@ export function startCoreServer(opts: {
     },
     count: (documentId) => showTo(documentId).length,
   };
-  // 번갈아 쓰기(turn-taking.md 5절). Claude Code 대화는 이 작업을 지켜보는 aic watch --chat 이 있어야, Codex 대화는 코어가 켠 watcher 가 붙어 있어야
-  // 깨울 수 있다. Codex 의 watcher 는 다른 작업을 보고 있어도 된다. 차례가 오면 이 작업으로 옮겨 온다(/api/watch-focus)
+  // 번갈아 쓰기(turn-taking.md 5절). Claude Code 대화는 aic bridge 의 지켜보기가 살아 있거나 이 작업을 지켜보는 aic watch --chat 이 있어야, Codex 대화는
+  // 코어가 켠 watcher 가 붙어 있어야 깨울 수 있다. bridge 와 Codex 의 watcher 는 다른 작업을 보고 있어도 된다. 차례가 오면 이 작업으로 온다(/api/watch-focus)
   turns.unreachable = (documentId, chat) => {
-    if (chat.startsWith('claude:')) return activity.chatWatch(documentId, chat.slice('claude:'.length)).watching ? null : 'watch_missing';
+    if (chat.startsWith('claude:')) {
+      const id = chat.slice('claude:'.length);
+      return bridges.alive(id) || activity.chatWatch(documentId, id).watching ? null : 'watch_missing';
+    }
     const thread = chat.slice('codex:'.length);
     const status = aiConnection.codexWatches?.find((w) => w.thread === thread)?.status;
     return status === 'ready' || status === 'waiting' ? null : `codex_${status ?? 'missing'}`;
   };
+  turns.watching = (documentId, chat) => {
+    if (!chat.startsWith('claude:')) return turns.unreachable(documentId, chat) === null;
+    const id = chat.slice('claude:'.length);
+    return bridges.watches(documentId, id) || activity.chatWatch(documentId, id).watching;
+  };
   turns.connected = (chat) => chat.startsWith('claude:') && chatOpen(chat.slice('claude:'.length));
-  /** 그 토론에 든 Codex 대화의 watcher 를 켜고(이미 켜져 있으면 그대로다) 볼 작업을 다시 읽게 한다. 끝난 토론이면 다시 읽게만 한다. */
+  /** 그 토론에 든 Codex 대화의 watcher 를 켜고(이미 켜져 있으면 그대로다) 볼 작업을 다시 읽게 한다. 끝난 토론이면 다시 읽게만 한다. aic bridge 도 다시 읽는다. */
   const turnCodex = (exchange: string) => {
     const open = new Set(turns.chats().map((c) => c.chat));
     for (const chat of turns.chatsOf(exchange)) {
-      if (!chat.startsWith('codex:')) continue;
+      if (!chat.startsWith('codex:')) {
+        tellBridge(chat.slice('claude:'.length));
+        continue;
+      }
       const thread = chat.slice('codex:'.length);
       try {
         if (open.has(chat)) opts.session?.codexWatch?.(thread, port);
@@ -727,16 +795,23 @@ export function startCoreServer(opts: {
   questions.reachable = (documentId, chat) => turns.unreachable(documentId, chat) === null;
   // bridge 는 알림 흐름을 늘 열어 두고 끊기면 곧 다시 연다. 강제로 꺼진 bridge 는 세션을 닫지(DELETE) 못하지만 흐름은 끊긴다. 흐름 없이 오래 요청이 없으면
   // 없어진 대화다. 요청이 없는 것만으로는 가리지 않는다. 그냥 쉬는 대화창이다
-  questions.present = (chat) => [...sessions.values()].some((s) => s.chat && turnChatOf(s.chat) === chat && (s.streams > 0 || !idleSession({ lastAt: Math.max(s.lastAt, s.streamEndedAt) })));
+  const attached = (s: { lastAt: number; streams: number; streamEndedAt: number }) => s.streams > 0 || !idleSession({ lastAt: Math.max(s.lastAt, s.streamEndedAt) });
+  const present = (chat: string) => [...sessions.values()].some((s) => s.chat && turnChatOf(s.chat) === chat && attached(s));
+  // aic bridge 의 지켜보기 연결이 있으면 세션이 없어도 있는 대화다(코어를 다시 켠 뒤 쉬는 대화)
+  questions.present = (chat) => present(chat) || (chat.startsWith('claude:') && bridges.alive(chat.slice('claude:'.length)));
   questions.startable = (chat) => {
     if (!chat.startsWith('codex:') || !opts.session?.codexWatch) return false;
     const status = aiConnection.codexWatches?.find((w) => w.thread === chat.slice('codex:'.length))?.status;
     return status === undefined || status === 'connecting';
   };
-  questions.onWork = (chat) => broadcast('focus', chat.slice('codex:'.length));
+  questions.onWork = (chat) => {
+    const id = chat.slice(chat.indexOf(':') + 1);
+    if (chat.startsWith('codex:')) broadcast('focus', id);
+    else tellBridge(id);
+  };
   questions.onDue = (documentId, question, chat) => {
     engine.onNotice(documentId, 'question', question);
-    if (!chat.startsWith('codex:')) return;
+    if (!chat.startsWith('codex:')) return tellBridge(chat.slice('claude:'.length));
     const thread = chat.slice('codex:'.length);
     try {
       opts.session?.codexWatch?.(thread, port);
@@ -749,15 +824,96 @@ export function startCoreServer(opts: {
   const turnReachChanged = (mine: (c: { documentId: string; chat: string }) => boolean) => {
     for (const documentId of new Set(turns.chats().filter(mine).map((c) => c.documentId))) engine.onNotice(documentId, 'turn', turns.view(documentId)!.id);
   };
+  bridges.onReach = (chat) => turnReachChanged((c) => c.chat === `claude:${chat}`);
+  // 사람의 선택과 옮기기 제안은 그 작업의 도구를 가장 나중에 부른 대화의 것이다. Codex 와 aic watch 의 대화도 함께 고르고, 그 대화가 bridge 가 깨우는
+  // 대화일 때만 bridge 에 준다. Codex 의 watcher 와 aic watch 는 전과 똑같이 받는다
+  bridges.callers = (documentId) => {
+    const unknown = unknownCaller.get(documentId);
+    return [...(unknown ? [`session:${unknown}`] : []), ...questions.callersOf(documentId)];
+  };
+  // 붙어 있어도 받을 방법이 없는 대화(aic watch 를 켜지 않은 대화, Claude Desktop, watcher 가 없는 Codex)는 지나간다. 아무도 받지 못하는데 화면에는
+  // 알림이 켜진 것으로 보이지 않게 한다. aic watch 는 알리고 끝나므로, 끝난 뒤 일하는 동안은 곧 다시 켜는 것으로 본다
+  const watchBack = (endedAt: string | null, lastAt: number) => endedAt !== null && Date.now() - Math.max(Date.parse(endedAt), lastAt) <= WATCH_AWAY_MS;
+  // 코어가 켜지 않은 watcher(사람이 터미널에서 켠 것)는 상태를 모르므로 이 작업에 연결이 있는지로 본다
+  const codexGets = (thread: string, kinds: { codex: string[] } | null) => {
+    const status = aiConnection.codexWatches?.find((w) => w.thread === thread)?.status;
+    return status === undefined ? !!kinds?.codex.includes(thread) : status === 'ready' || status === 'waiting' || status === 'connecting';
+  };
+  bridges.others = (documentId, chat) => {
+    if (chat.startsWith('session:')) {
+      const id = chat.slice('session:'.length);
+      const s = liveSession(id) ? sessions.get(id)! : null;
+      if (!s || !attached(s)) return false;
+      const kinds = activity.watchKinds(documentId, s.participant);
+      return kinds.plain > 0 || kinds.codex.some((thread) => codexGets(thread, kinds)) || watchBack(activity.commandWatch(documentId, s.participant).watchEndedAt, s.lastAt);
+    }
+    if (chat.startsWith('codex:')) {
+      const s = [...sessions.values()].find((x) => x.chat && turnChatOf(x.chat) === chat);
+      return codexGets(chat.slice('codex:'.length), s ? activity.watchKinds(documentId, s.participant) : null);
+    }
+    const id = chat.slice('claude:'.length);
+    const watch = activity.chatWatch(documentId, id);
+    if (watch.watching) return true;
+    const mine = [...sessions.values()].filter((s) => s.chat?.id === id && attached(s));
+    if (mine.length === 0 || mine.some((s) => s.chat!.wake)) return null;
+    return watchBack(watch.watchEndedAt, Math.max(...mine.map((s) => s.lastAt)));
+  };
+  bridges.onMoved = (documentId, kind) => {
+    for (const res of listeners.get(documentId) ?? []) if (bridgeStreams.has(res) && !res.writableEnded) res.write(`event: ${kind}\ndata: -\n\n`);
+  };
+  /** aic bridge 의 대화에 이 선택이나 제안을 줄 것인가. 토론의 진행 대화가 이 작업을 지켜보면 그 대화만 받는다(turn-taking.md 5절 8번). */
+  const bridgeGets = (documentId: string, chat: string, kind: NoticeKind, notice: string): boolean => {
+    const held = turns.heldBack(documentId, chat, notice);
+    const leader = turns.leaderOf(documentId);
+    if (leader && turns.watching(documentId, leader)) return chat === leader;
+    return !held && bridges.recipient(documentId, kind) === chat;
+  };
+  /**
+   * aic bridge 가 지켜볼 작업(ChatWatchView). 도구를 부른 작업에서 휴지통의 것을 뺀다. 표시를 제때 읽지 못한 작업은 둔다. 휴지통이면 bridge 가 그 작업을
+   * 읽을 때 안다. 토론과 받을 답이 있는 작업은 휴지통으로 가면 그쪽에서 잊으므로 묻지 않는다.
+   */
+  const chatWatchView = async (chat: string): Promise<ChatWatchView> => {
+    const id = `claude:${chat}`;
+    const used = [...new Set([...(chatWorks.get(chat) ?? []), ...questions.worksOf(id)])];
+    const trashed = new Set<string>();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      Promise.all(used.map(async (d) => void ((await engine.trashMarks.mark(d).catch(() => null)) && trashed.add(d)))),
+      new Promise((r) => (timer = setTimeout(r, MARKS_WAIT_MS))),
+    ]);
+    clearTimeout(timer);
+    return {
+      works: used.filter((d) => !trashed.has(d)).slice(0, CHAT_WORKS_MAX),
+      due: [...new Set([...turns.worksOf(id), ...questions.dueWorks(id)])],
+      inbox: bridges.alive(chat),
+    };
+  };
+  /** 이 대화가 그 작업의 도구를 불렀다. bridge 가 지켜볼 작업과, 사람의 선택을 받을 대화를 정한다. */
+  const noteCaller = (chat: Chat, session: string | undefined, participant: ParticipantId, documentId: string) => {
+    const known = turnChatOf(chat);
+    if (known) {
+      unknownCaller.delete(documentId);
+      bridges.back(known);
+    } else if (session) unknownCaller.set(documentId, session);
+    if (!chat.id) return;
+    // 스스로 깨우는 대화만이다. aic watch 는 결과를 가져가며 적는다
+    if (chat.wake) starts.reached(participant, chat.id, documentId);
+    const works = chatWorks.get(chat.id) ?? [];
+    if (works[0] === documentId) return;
+    chatWorks.set(chat.id, [documentId, ...works.filter((d) => d !== documentId)].slice(0, CHAT_WORKS_MAX));
+    // 닫힌 대화의 것이 쌓이지 않게 오래된 것부터 버린다
+    if (chatWorks.size > CHATS_KEPT) chatWorks.delete(chatWorks.keys().next().value!);
+    tellBridge(chat.id);
+  };
   /**
    * aic watch 와 Codex 의 watcher 가 붙인 대화 번호(turn-taking.md 4절). thread 는 Codex 의 대화 번호, chat 은 Claude Code 의 bridge 번호이고, turn 은
-   * 번갈아 쓰기가 쓰는 번호다. chat 과 turn 은 이 컴퓨터에서 온 요청일 때만 있다.
+   * 번갈아 쓰기가 쓰는 번호다. chat 과 turn 은 이 컴퓨터에서 온 요청일 때만 있다. inbox 는 스스로 깨우는 aic bridge(wake=inbox)인가다.
    */
-  const watcherOf = (req: http.IncomingMessage, url: URL, participant: ParticipantId): { thread: string | null; chat: string | null; turn: string | null } => {
+  const watcherOf = (req: http.IncomingMessage, url: URL, participant: ParticipantId): { thread: string | null; chat: string | null; turn: string | null; inbox: boolean } => {
     const thread = (url.searchParams.get('thread') ?? '').toLowerCase() || null;
     const local = localCaller(req, participant);
     const chat = local && !thread ? chatOf(url.searchParams.get('chat')) : null;
-    return { thread, chat, turn: !local ? null : thread ? `codex:${thread}` : chat ? `claude:${chat}` : null };
+    return { thread, chat, turn: !local ? null : thread ? `codex:${thread}` : chat ? `claude:${chat}` : null, inbox: chat !== null && url.searchParams.get('wake') === WAKE_INBOX };
   };
   const isAi = async (participant: ParticipantId) => (await engine.storage.participant(participant))?.kind === 'ai';
   /**
@@ -839,6 +995,7 @@ export function startCoreServer(opts: {
     if (existing) {
       // 그 세션의 마지막 요청. 대화 번호를 모르는 Codex 연결을 짐작할 때 낡은 연결을 뺀다(rawdev 2026-12-11)
       existing.lastAt = Date.now();
+      if (existing.chat) noteWake(existing.chat, req);
       // 어제 연결해 오늘도 쓰는 대화도 오늘의 AI 앱 이름에 든다. 꺼져 있으면 아무것도 적지 않는다
       opts.usage?.sawAi(existing.ai);
       if (req.method === 'GET') {
@@ -881,7 +1038,8 @@ export function startCoreServer(opts: {
     // 때만 믿는다. 다른 컴퓨터의 연결이 같은 번호를 보내 이 컴퓨터의 대화 상태를 가져가지 않게 하려는 것이다
     const bridgeThread = local ? codexThreadOf(req.headers[CODEX_THREAD_HEADER]) : null;
     const kind = bridgeThread ? 'codex' : appKind(appName(clientName));
-    const chat: Chat = { client: null, codexThread: null, work: null, kind, id: local && kind === 'claude' ? chatOf(req.headers[CHAT_HEADER]) : null };
+    const chat: Chat = { client: null, codexThread: null, work: null, kind, id: local && kind === 'claude' ? chatOf(req.headers[CHAT_HEADER]) : null, wake: false, waked: false, wakeSince: null };
+    noteWake(chat, req);
     const server = buildMcpServer(engine, reads, generations, switches, links, participant, {
       // 대화의 번호를 알면 그 대화만 깨우는 명령을 준다(turn-taking.md 4절). 안내문, start_work, watch 꺼짐 알림이 모두 이 명령을 쓴다
       watchCommand: opts.watchCommand && chat.id ? `${opts.watchCommand} --chat ${chat.id}` : opts.watchCommand,
@@ -919,7 +1077,10 @@ export function startCoreServer(opts: {
         },
         noteWork: (document: string) => {
           chat.work = document;
+          if (local) noteCaller(chat, transport.sessionId, participant, document);
         },
+        inbox: () => inboxState(chat),
+        inboxAtStart: chat.wake,
         sessionOpen: (id: string) => sessions.has(id),
         chatOpen,
       },
@@ -941,6 +1102,12 @@ export function startCoreServer(opts: {
       if (!transport.sessionId) return;
       sessions.delete(transport.sessionId);
       engine.cursors.closed(transport.sessionId);
+      // 대화창이 닫혔다. 사람의 선택을 다음 대화가 받고, 코어는 다시 잇기를 기다리지 않는다
+      const known = turnChatOf(chat);
+      if (known && ![...sessions.values()].some((s) => s.chat && turnChatOf(s.chat) === known)) {
+        bridges.left(known);
+        if (chat.id) bridges.forget(chat.id);
+      }
     };
     await server.connect(transport);
     return transport.handleRequest(req, res, parsed);
@@ -1368,7 +1535,7 @@ export function startCoreServer(opts: {
   };
 
   /** 작업에 매이지 않는 알림 연결. 시작할 작업이 열리거나 닫히면(start), 저장소 목록이 바뀌면(storages), AI 의 팁이 바뀌면(tips) 알린다. */
-  const handleGlobalEvents = async (req: http.IncomingMessage, res: http.ServerResponse, participant: ParticipantId) => {
+  const handleGlobalEvents = async (req: http.IncomingMessage, res: http.ServerResponse, url: URL, participant: ParticipantId) => {
     const human = !(await isAi(participant).catch(() => true));
     if (req.socket.destroyed) return undefined;
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
@@ -1376,6 +1543,18 @@ export function startCoreServer(opts: {
     globalListeners.add(res);
     keepStream(participant, res);
     if (human) screens.add(res);
+    // aic bridge 의 지켜보기 연결. 이것이 살아 있는 동안 그 대화를 깨울 수 있다
+    const { chat, inbox } = watcherOf(req, url, participant);
+    if (!human && inbox) {
+      const mine = bridgeGlobals.get(chat!) ?? new Set<http.ServerResponse>();
+      bridgeGlobals.set(chat!, mine.add(res));
+      const ended = bridges.open(chat!, null);
+      res.on('close', () => {
+        mine.delete(res);
+        if (mine.size === 0 && bridgeGlobals.get(chat!) === mine) bridgeGlobals.delete(chat!);
+        ended();
+      });
+    }
     req.on('close', () => {
       globalListeners.delete(res);
       screens.delete(res);
@@ -1845,7 +2024,7 @@ export function startCoreServer(opts: {
       return handleHandoffExport(req, res, decodeURIComponent(ho[1]), participant, typeof hb.out === 'string' ? hb.out : '');
     }
     if (url.pathname === '/api/starts' || url.pathname.startsWith('/api/starts/')) return handleStarts(req, res, url, participant);
-    if (url.pathname === '/api/events' && req.method === 'GET') return handleGlobalEvents(req, res, participant);
+    if (url.pathname === '/api/events' && req.method === 'GET') return handleGlobalEvents(req, res, url, participant);
     if (url.pathname === '/api/home' && req.method === 'GET') return json(res, 200, await readHome(participant, localCaller(req, participant)));
     // AI 의 팁(rawdev 2026-11-26). 화면의 팁 줄이 읽는다. 최근 것이 앞이다. AI 가 적은 것이라 AI 키로 읽어도 된다
     if (url.pathname === '/api/tips' && req.method === 'GET') return json(res, 200, { ok: true, tips: tips.view() });
@@ -1950,22 +2129,27 @@ export function startCoreServer(opts: {
       // 그 작업이 먼저다(from: turn, turn-taking.md 5절). 그다음은 질문함에서 그 대화를 깨울 것이 있는 작업이다(from: question, questions.md 4절 7번). 그
       // 작업의 도구를 부르면 앞의 규칙으로 돌아온다
       const { thread, chat, turn } = watcherOf(req, url, participant);
+      // chat 에는 aic bridge 가 지켜볼 작업과, bridge 가 스스로 깨우고 있어 aic watch 가 필요 없는지를 더한다
+      const more = chat ? await chatWatchView(chat) : {};
       const turnWork = turn ? turns.workFor(turn) : null;
-      if (turnWork) return json(res, 200, { ok: true, document: turnWork, from: 'turn' });
+      if (turnWork) return json(res, 200, { ok: true, document: turnWork, from: 'turn', ...more });
       const questionWork = turn ? questions.workFor(turn) : null;
-      if (questionWork) return json(res, 200, { ok: true, document: questionWork, from: 'question' });
+      if (questionWork) return json(res, 200, { ok: true, document: questionWork, from: 'question', ...more });
       const mine = thread ? focus.get(thread) : undefined;
       const pick = mine ? null : screenPick(participant, thread, chat, localCaller(req, participant));
       const screen = pick?.document ?? null;
-      return json(res, 200, { ok: true, document: mine ?? screen, from: mine ? 'ai' : screen ? 'screen' : null, ...(pick && pick.skipped.length > 0 ? { skipped: pick.skipped } : {}) });
+      return json(res, 200, { ok: true, document: mine ?? screen, from: mine ? 'ai' : screen ? 'screen' : null, ...(pick && pick.skipped.length > 0 ? { skipped: pick.skipped } : {}), ...more });
     }
     if ((url.pathname === '/api/waiting' || url.pathname === '/api/watch-waiting') && req.method === 'GET') {
       // aic watch 가 작업을 고르지 못했을 때 읽는다(032 2.4절 5번). 요청한 참여자가 연 시작할 작업의 결과는 한 번만 싣는다.
       // 작업 폴더(이 컴퓨터의 경로)는 원격 참여자에게 싣지 않는다(draft_participant_cursor.md 2.3절). 그 watch 의 대화가 연 것만 싣는다(rawdev 2026-12-09).
       // thread 는 Codex 대화의 watcher 가, chat 은 aic watch --chat 이 붙이는 대화 번호다
       const local = localCaller(req, participant);
-      const { thread, chat } = watcherOf(req, url, participant);
-      const mine = startOwner(thread, chat);
+      const { thread, chat, inbox } = watcherOf(req, url, participant);
+      // bridge 가 스스로 깨우는 대화의 aic watch 에는 아무것도 주지 않는다. 그 명령은 끝난다
+      if (chat && !inbox && bridges.alive(chat)) return json(res, 200, { ok: true, start: null, waiting: null, inbox: true });
+      // bridge 에는 그 대화가 연 것만 준다. 연 대화가 닫혔어도 다른 대화에 주지 않는다
+      const mine: StartMine = inbox ? (opener) => opener?.chat === chat : startOwner(thread, chat);
       return json(res, 200, { ok: true, start: startFor(starts.outcomeFor(participant, url.pathname === '/api/waiting', mine), local), waiting: startFor(starts.waitingFor(participant, mine), local) });
     }
     // 원격 참여자에게는 들어올 수 있는 작업만 싣는다(cursor.md 13절 10번)
@@ -2007,6 +2191,8 @@ export function startCoreServer(opts: {
       for (const gone of moved.trashed) {
         turns.workGone(gone);
         questions.workGone(gone);
+        unknownCaller.delete(gone);
+        for (const [chat, works] of chatWorks) chatWorks.set(chat, works.filter((d) => d !== gone));
       }
       return json(res, 200, { ok: true, ...moved });
     }
@@ -2516,13 +2702,29 @@ export function startCoreServer(opts: {
           const fresh = sel && activity.wakesFor(ctx.documentId, ctx.participant, sel.id) ? sel : null;
           // 요청한 참여자가 연 시작할 작업의 결과(032 2.4절 5번). 한 번만 싣는다. 그 watch 의 대화가 연 것만이다(rawdev 2026-12-09). 같은 AI 키의 다른
           // 대화가 연 시작의 결과로 이 대화를 깨우거나 그 작업으로 옮기지 않는다. thread 는 Codex 대화의 watcher 가 붙인다
-          const { thread, chat, turn: turnChat } = watcherOf(req, url, participant);
+          const { thread, chat, turn: turnChat, inbox } = watcherOf(req, url, participant);
+          const p = waiting.proposal;
+          // bridge 가 스스로 깨우는 대화의 aic watch 에는 아무것도 주지 않는다. 그 명령은 끝난다
+          if (chat && !inbox && bridges.alive(chat)) return json(res, 200, { ok: true, ...waiting, proposal: null, selection: null, turn: null, questions: null, start: null, cursor: null, inbox: true });
+          if (inbox && turnChat && m[2] === 'watch-waiting') {
+            // aic bridge 는 넣은 알림을 기억하고 처리될 때까지 본다. 처리하지 않은 알림 하나가 다른 알림을 막지 않게 모두 함께 싣는다
+            const got = (kind: NoticeKind, notice: string) => bridgeGets(ctx.documentId, turnChat, kind, notice);
+            return json(res, 200, {
+              ok: true,
+              ...waiting,
+              proposal: p && got('switch', `switch ${p.id} ${p.humanBase}`) ? p : null,
+              selection: fresh && got('selection', `selection ${fresh.id}`) ? fresh : null,
+              turn: turns.waitingFor(ctx.documentId, turnChat),
+              questions: questions.waitingFor(ctx.documentId, turnChat, false),
+              cursor: engine.cursors.allowedWake(ctx.documentId, ctx.participant, cursorOwner(ctx.participant, null, chat), false),
+              start: startFor(starts.outcomeFor(ctx.participant, false, (opener) => opener?.chat === chat), ctx.local !== false),
+            });
+          }
           const mine = startOwner(thread, chat);
           // 이 대화의 차례(turn-taking.md 5절). 한 번에 하나만 깨우므로, 차례가 있으면 한 번만 주는 것(시작의 결과, 넘어온 커서)은 가져가지 않고 다음에 준다.
           // 토론에서 진행 대화를 깨울 수 있는 동안과 진행 대화가 이미 받은 뒤에는 사람의 선택과 옮기기 제안을 진행 대화의 watch 에만 준다(5절 8번)
           const turn = turnChat ? turns.waitingFor(ctx.documentId, turnChat) : null;
           const held = (notice: string | null) => turnChat !== null && turns.heldBack(ctx.documentId, turnChat, notice);
-          const p = waiting.proposal;
           const given = { ...waiting, ...(held(p ? `switch ${p.id} ${p.humanBase}` : null) ? { proposal: null } : {}), selection: held(fresh ? `selection ${fresh.id}` : null) ? null : fresh, ...(turnChat ? { turn, questions: null } : {}) };
           if (turn) return json(res, 200, { ok: true, ...given, start: null, cursor: null });
           // 질문함의 답과 사람의 질문(questions.md 4절). 차례처럼 한 번에 하나만 깨우므로 있으면 시작의 결과와 커서는 다음에 준다
@@ -2625,15 +2827,26 @@ export function startCoreServer(opts: {
           const thread = (url.searchParams.get('thread') ?? '').toLowerCase();
           const codex = url.searchParams.get('watch') === 'codex' && CODEX_THREAD.test(thread) ? thread : undefined;
           // aic watch --chat 은 ?chat=<대화 번호> 를 붙인다. 그 대화를 이 작업에서 깨울 수 있다는 표시다(turn-taking.md 4절)
-          const chat = watcherOf(req, url, participant).chat ?? undefined;
+          const watcher = watcherOf(req, url, participant);
+          // aic bridge 의 지켜보기(wake=inbox)는 aic watch 와 따로 적는다
+          const inbox = watcher.inbox ? watcher.chat! : undefined;
+          const chat = inbox ? undefined : (watcher.chat ?? undefined);
+          if (inbox) {
+            bridgeStreams.add(res);
+            const ended = bridges.open(inbox, ctx.documentId);
+            res.on('close', () => {
+              bridgeStreams.delete(res);
+              ended();
+            });
+          }
           const reachChanged = () => {
             if (chat) turnReachChanged((c) => c.documentId === ctx.documentId && c.chat === `claude:${chat}`);
           };
-          activity.open(ctx.documentId, participant, codex, chat);
+          activity.open(ctx.documentId, participant, codex, chat, inbox);
           reachChanged();
           res.on('close', () => {
             set.delete(res);
-            activity.close(ctx.documentId, participant, codex, chat);
+            activity.close(ctx.documentId, participant, codex, chat, inbox);
             reachChanged();
           });
         }
@@ -2712,7 +2925,8 @@ export function startCoreServer(opts: {
       // 읽기에서 DB 를 기다리다 넘은 것과 열지 못한 저장소의 작업도 다른 오류처럼 응답에 코드로 적는다. 저장소 화면의 거절은 글 그대로다.
       const e =
         thrown instanceof StoreBusyError || thrown instanceof StorageUnavailableError
-          ? new AicError(thrown.code, thrown.message)
+          ? // 저장소를 열지 못한 작업은 없어진 작업이 아니다. aic bridge 가 지켜볼 작업에서 빼지 않게 까닭을 단다
+            new AicError(thrown.code, thrown.message, thrown instanceof StorageUnavailableError ? 'storage_unavailable' : undefined)
           : thrown instanceof StorageRequestError
             ? new AicError('INVALID_INPUT', thrown.message, thrown.reason, undefined, thrown.details)
             : thrown;
@@ -2807,6 +3021,7 @@ export function startCoreServer(opts: {
         close: async () => {
           turns.close();
           questions.close();
+          bridges.close();
           for (const set of listeners.values()) for (const r of set) r.end();
           for (const r of globalListeners) r.end();
           for (const s of sessions.values()) await s.transport.close();

@@ -17,8 +17,12 @@ interface Entry {
    * 부르게 하는 aic watch 다. 화면의 눈 아이콘이 "켜져 있지만 이 대화창을 깨우지 못함" 을 가른다.
    */
   codex?: Map<string, number>;
+  /** 그 가운데 Claude Code 대화의 aic bridge 가 연 것의 대화 번호마다의 수. 대화창을 스스로 깨우므로 aic watch 와 가른다(bridges.ts). */
+  inbox?: Map<string, number>;
   /** 연결의 수가 0 에서 1 이 된 때. 다른 작업을 지켜보는 연결이 여럿이면 가장 나중에 시작한 것을 보인다. */
   watchStartedAt?: string;
+  /** aic bridge 의 것을 뺀 마지막 연결이 닫힌 때. */
+  commandEndedAt?: string;
   /** 마지막 연결이 닫힌 때. aic watch 는 깨울 제안을 찾으면 끝나므로, 제안 뒤에 닫혔으면 AI 를 깨운 것이다. */
   watchEndedAt?: string;
   lastCall?: { tool: string; at: string };
@@ -120,9 +124,9 @@ export class Activity {
 
   /**
    * 알림 연결을 열었다. 지켜보는지가 바뀔 때만 알린다. codex 는 Codex 대화의 watcher 가 연 연결의 대화 번호다. 지켜보는지는 그대로이고 종류만 바뀌면
-   * 화면의 눈 아이콘이 다시 읽도록 그때도 알린다. chat 은 aic watch --chat 의 대화 번호다.
+   * 화면의 눈 아이콘이 다시 읽도록 그때도 알린다. chat 은 aic watch --chat 의 대화 번호이고, inbox 는 스스로 깨우는 aic bridge 의 대화 번호다.
    */
-  open(documentId: string, participant: ParticipantId, codex?: string, chat?: string): void {
+  open(documentId: string, participant: ParticipantId, codex?: string, chat?: string, inbox?: string): void {
     if (chat) {
       const chats = this.chats.get(documentId) ?? new Map<string, { open: number; endedAt: string | null }>();
       this.chats.set(documentId, chats);
@@ -134,11 +138,15 @@ export class Activity {
       e.codex ??= new Map();
       e.codex.set(codex, (e.codex.get(codex) ?? 0) + 1);
     }
+    if (inbox) {
+      e.inbox ??= new Map();
+      e.inbox.set(inbox, (e.inbox.get(inbox) ?? 0) + 1);
+    }
     if (e.watching === 1) {
       e.watchStartedAt = this.now();
       this.changed(documentId, participant);
       this.onWatch(documentId, participant);
-    } else if (codex && e.codex?.get(codex) === 1) this.changed(documentId, participant);
+    } else if ((codex && e.codex?.get(codex) === 1) || (inbox && e.inbox?.get(inbox) === 1)) this.changed(documentId, participant);
   }
 
   /** 그 대화의 aic watch 가 이 작업을 지켜보는가와 마지막으로 닫힌 때. 켠 적이 없으면 둘 다 없다. */
@@ -147,8 +155,21 @@ export class Activity {
     return { watching: (c?.open ?? 0) > 0, watchEndedAt: c?.endedAt ?? null };
   }
 
-  /** 알림 연결이 닫혔다. codex 와 chat 은 open 에 준 것과 같다. */
-  close(documentId: string, participant: ParticipantId, codex?: string, chat?: string): void {
+  private commandOpen(e: Entry): boolean {
+    return e.watching > [...(e.inbox?.values() ?? [])].reduce((sum, n) => sum + n, 0);
+  }
+
+  /**
+   * aic bridge 의 지켜보기를 뺀 연결(aic watch 와 Codex 의 watcher)이 이 작업에 있는가와 마지막 것이 닫힌 때. 번호를 모르는 대화가 켠 watch 를
+   * 본다. bridge 의 연결은 다른 대화의 것이고 끝나지 않으므로, 함께 보면 그 대화의 watch 가 늘 켜진 것이 된다.
+   */
+  commandWatch(documentId: string, participant: ParticipantId): { watching: boolean; watchEndedAt: string | null } {
+    const e = this.docs.get(documentId)?.get(participant);
+    return { watching: !!e && this.commandOpen(e), watchEndedAt: e?.commandEndedAt ?? null };
+  }
+
+  /** 알림 연결이 닫혔다. codex 와 chat 과 inbox 는 open 에 준 것과 같다. */
+  close(documentId: string, participant: ParticipantId, codex?: string, chat?: string, inbox?: string): void {
     const c = chat ? this.chats.get(documentId)?.get(chat) : undefined;
     if (c && c.open > 0) {
       c.open -= 1;
@@ -157,12 +178,14 @@ export class Activity {
     const e = this.entry(documentId, participant);
     if (e.watching === 0) return;
     e.watching -= 1;
-    if (codex && e.codex?.has(codex)) {
-      const left = e.codex.get(codex)! - 1;
-      if (left > 0) e.codex.set(codex, left);
-      else e.codex.delete(codex);
+    for (const [map, id] of [[e.codex, codex], [e.inbox, inbox]] as const) {
+      if (!id || !map?.has(id)) continue;
+      const left = map.get(id)! - 1;
+      if (left > 0) map.set(id, left);
+      else map.delete(id);
       if (left === 0 && e.watching > 0) this.changed(documentId, participant);
     }
+    if (!inbox && !this.commandOpen(e)) e.commandEndedAt = this.now();
     if (e.watching === 0) {
       e.watchEndedAt = this.now();
       this.changed(documentId, participant);
@@ -197,13 +220,13 @@ export class Activity {
 
   /**
    * 이 작업에 열린 그 참여자의 알림 연결을 종류로 나눈 것(2026-12-08). plain 은 aic watch 의 연결 수, codex 는 연결을 연 Codex 대화의 watcher 의
-   * 대화 번호들이다.
+   * 대화 번호들, inbox 는 aic bridge 가 스스로 깨우는 Claude Code 대화의 번호들이다.
    */
-  watchKinds(documentId: string, participant: ParticipantId): { plain: number; codex: string[] } {
+  watchKinds(documentId: string, participant: ParticipantId): { plain: number; codex: string[]; inbox: string[] } {
     const e = this.docs.get(documentId)?.get(participant);
-    if (!e) return { plain: 0, codex: [] };
-    const codex = [...(e.codex?.entries() ?? [])].filter(([, n]) => n > 0);
-    return { plain: Math.max(0, e.watching - codex.reduce((sum, [, n]) => sum + n, 0)), codex: codex.map(([thread]) => thread) };
+    if (!e) return { plain: 0, codex: [], inbox: [] };
+    const marked = [...(e.codex?.values() ?? []), ...(e.inbox?.values() ?? [])].reduce((sum, n) => sum + n, 0);
+    return { plain: Math.max(0, e.watching - marked), codex: [...(e.codex?.keys() ?? [])], inbox: [...(e.inbox?.keys() ?? [])] };
   }
 
   /** 그 참여자의 지금 활동. 아무것도 없었으면 지켜보지 않고 요청도 없다. */

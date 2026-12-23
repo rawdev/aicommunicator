@@ -187,7 +187,7 @@ default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-s
 
 사람이 화면에서 가리킨 곳을 AI 와 나누는 선택은 모든 플러그인이 쓰는 공통 규약이다. 선택 내용의 모양과 뜻은 플러그인이 정하고, 코어와 호스트는 뜻을 읽지 않고 검사하고 보관하고 넘긴다([032 30절](../history/032_common_protocol_detail_design.md)).
 
-- **보낸 선택(`shareSelection`).** `{ base, role?, said?, payload, records }` 를 보내면 코어가 기준 revision, 편집 인스턴스, records 가 그 인스턴스의 것인지, `payload` 64KB 이하, 말 4,000자 이하, record 200개 이하를 본다. 저장되고 선택 id 가 생기며 `aic watch` 가 AI 를 깨운다. AI 는 `read_selection` 으로 읽고, 코어가 쓴 외피(누가, 어느 화면, 말, 기준, 걸친 record) 아래에 플러그인의 `describeSelection` 이 쓴 글이 붙는다. 설명은 사람 화면과 같은 상태(사람의 아직 합쳐지지 않은 변경을 얹은 것)로 한다. 선택은 사람이 자기 화면을 보고 한 것이라 AI 의 상태로 설명하면 방금 만든 것이 없게 나오기 때문이다.
+- **보낸 선택(`shareSelection`).** `{ base, role?, said?, payload, records }` 를 보내면 코어가 기준 revision, 편집 인스턴스, records 가 그 인스턴스의 것인지, `payload` 64KB 이하, 말 4,000자 이하, record 200개 이하를 본다. 저장되고 선택 id 가 생기며 `aic bridge` 나 `aic watch` 가 AI 를 깨운다. AI 는 `read_selection` 으로 읽고, 코어가 쓴 외피(누가, 어느 화면, 말, 기준, 걸친 record) 아래에 플러그인의 `describeSelection` 이 쓴 글이 붙는다. 설명은 사람 화면과 같은 상태(사람의 아직 합쳐지지 않은 변경을 얹은 것)로 한다. 선택은 사람이 자기 화면을 보고 한 것이라 AI 의 상태로 설명하면 방금 만든 것이 없게 나오기 때문이다.
 - **역할 메뉴는 두지 않는다.** `role` 은 화면이 정하는 선택 칸이고 빼면 `change`(바꿀 곳)다. 화면 스스로 참고용인 줄 아는 경우만 `reference` 를 보낸다. 사람의 말로 둘이 구별되고, AI 는 역할보다 사람의 말을 먼저 따른다([999 4절](../history/999_decisions.md)).
 - **고르기만 한 것(`setPick`).** 고른 것이 바뀔 때마다 부르고 없어지면 `null` 을 보낸다. 코어는 저장하지 않고 선택 id 를 만들지 않으며 AI 를 깨우지 않는다. 참여자와 화면마다 마지막 하나만 메모리에 둔다. AI 는 `read_selection` 에서 "화면에서 지금 고른 것(보내지 않음)" 으로 읽는다. 깨어날 때마다 AI 가 한 차례를 쓰는데 사람은 그림에서 자주 누르기 때문에 깨우지 않는다.
 - **권하는 화면 모양.** 사람이 무엇을 고르면 옆 칸을 열지 않아도 AI 에게 보내는 작은 칸과 [보내기] 가 화면 위쪽에 바로 나타나게 한다. 지침서의 권유 사항이다.

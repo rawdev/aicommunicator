@@ -15,11 +15,12 @@ const SETTLE_MS = 1500;
 
 /**
  * 붙어도 되는 주소면 그대로, 아니면 null 이다. Windows 에서는 이 컴퓨터의 이름 있는 파이프만, 그 밖에서는 절대 경로의 소켓만 받는다. 다른 컴퓨터나
- * 파일을 가리키는 값에 토큰을 보내지 않게 한다.
+ * 파일을 가리키는 값에 토큰을 보내지 않게 한다. 파이프의 이름은 여러 단계일 수 있다(Claude Code 2.1.355 는 두 단계다). Windows 는 경로의 .. 를 풀어
+ * 파이프가 아닌 곳을 열므로 점과 빈칸만 있는 단계는 받지 않는다.
  */
 export function inboxPath(address: string, platform: NodeJS.Platform = process.platform): string | null {
   const p = address.replace(/^uds:/, '');
-  if (platform === 'win32') return /^\\\\\.\\pipe\\[^\\/]+$/.test(p) ? p : null;
+  if (platform === 'win32') return /^\\\\\.\\pipe(\\(?![. ]+(\\|$))[^\\/]+)+$/.test(p) ? p : null;
   return path.posix.isAbsolute(p) ? p : null;
 }
 

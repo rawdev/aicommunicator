@@ -350,7 +350,7 @@ test('/activity 의 wakes: 코어가 켠 Codex watcher 의 연결(?watch=codex&t
     assert.deepEqual((await wakes()).codex, []);
     const marked = await events(doc, `?watch=codex&thread=${thread}`);
     await waitFor(async () => (await wakes()).codex.length === 1, 'watcher 의 연결');
-    assert.deepEqual(await wakes(), { plain: 1, codex: [{ thread, status: 'failed', note: 'Codex connection was not verified.' }], chats: { codex: 1, other: 1 } });
+    assert.deepEqual(await wakes(), { plain: 1, codex: [{ thread, status: 'failed', note: 'Codex connection was not verified.' }], inbox: 0, chats: { codex: 1, other: 1 } });
     // 대화 번호의 모양이 아니면 표시로 보지 않는다
     const odd = await events(doc, '?watch=codex&thread=abc');
     await waitFor(async () => (await wakes()).plain === 2, '모양이 틀린 표시는 aic watch 로 본다');

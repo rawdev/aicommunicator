@@ -6,8 +6,9 @@
 // --chat 이 있으면 여러 AI 의 토론에서 그 대화의 차례가 온 것도 알린다(turn-taking.md 5절). 첫 번째는 대화창의 받은 편지함에 넣고 계속 지켜본다.
 // 그 대화가 질문함에 남긴 질문에 사람이 답한 것과 사람이 그 대화에 물은 것도 알린다(questions.md 4절).
 import path from 'node:path';
-import type { SwitchProposalView, WaitingCursor, WaitingQuestions, WaitingRead, WaitingSelection, WaitingTurn } from '@aic/protocol';
+import type { ChatWatchView, SwitchProposalView, WaitingCursor, WaitingQuestions, WaitingRead, WaitingSelection, WaitingTurn } from '@aic/protocol';
 import { questionWakeText } from '../../core/src/questions/text.ts';
+import { WAKE_INBOX } from '../../core/src/host/start-guide.ts';
 import { turnWakeText } from '../../core/src/turns/text.ts';
 import type { ClaudeInbox } from './claude-inbox.ts';
 import { DEFAULT_PORT, defaultDataDir, type Layout } from './paths.ts';
@@ -15,7 +16,8 @@ import { DEFAULT_PORT, defaultDataDir, type Layout } from './paths.ts';
 export interface WatchOptions {
   /** 코어 주소. http://127.0.0.1:4320 같은 것. 함수면 이을 때마다 부르고, null 은 코어가 아직 켜지지 않은 것이다(turn-taking.md 5절 7번). */
   url: string | (() => string | null);
-  key: string;
+  /** AI 키. 함수면 이을 때마다 부르고, null 은 아직 없는 것이다. */
+  key: string | (() => string | null);
   /** 작업 id. 빼면 작업이 하나일 때 그것이다. */
   document?: string;
   /** 빼면 시간 제한이 없다. */
@@ -41,7 +43,9 @@ export interface WatchOptions {
 export const WATCH_RETRY_MS = 180_000;
 
 export type WatchWake =
-  | { kind: 'switch' | 'selection' | 'cursor'; key: string; id: string; document: string }
+  | { kind: 'switch' | 'cursor'; key: string; id: string; document: string }
+  /** remote 는 이 컴퓨터의 사람이 아니라 다른 참여자가 보낸 선택이다. */
+  | { kind: 'selection'; key: string; id: string; document: string; remote?: true }
   | { kind: 'turn'; key: string; id: string; document: string; turn: WaitingTurn }
   | { kind: 'question'; key: string; id: string; document: string; questions: WaitingQuestions }
   | { kind: 'start'; key: string; id: string; document?: string; status: StartOutcome['status'] };
@@ -67,6 +71,8 @@ export interface WatchResult {
 const UNREACHABLE: WatchResult = { code: 3, line: 'Cannot reach the core. Run this again after the core starts.' };
 const BAD_KEY: WatchResult = { code: 3, line: "The core did not accept the AI's connection ID. Check that AIC_KEY or keys.json in the data folder belongs to this core." };
 const TIMED_OUT: WatchResult = { code: 4, line: 'While waiting, there was no switch proposal to answer, no new selection, and no result for a work to start.' };
+/** aic bridge 가 스스로 깨우는 대화에서 켠 aic watch --chat. 아무것도 가져가지 않고 끝난다(turn-taking.md 5절). */
+export const ALREADY_WOKEN: WatchResult = { code: 0, line: 'AIC already wakes this chat, so you do not need this command' };
 const STOPPED: WatchResult = { code: 4, line: 'Stopped waiting.' };
 
 /**
@@ -103,7 +109,7 @@ export function wakeLine(documentId: string, p: SwitchProposalView, waiting?: Wa
 const runAgain = (documentId: string) => `run this command again with --document ${documentId}.`;
 
 /** 코어의 답에서 온 작업, 화면, record 의 id. 다른 저장소의 작업에는 앞 글자와 ~ 가 붙는다. */
-const plainId = (v: unknown): v is string => typeof v === 'string' && /^[\p{L}\p{N}_.~-]{1,100}$/u.test(v);
+export const plainId = (v: unknown): v is string => typeof v === 'string' && /^[\p{L}\p{N}_.~-]{1,100}$/u.test(v);
 /** 참가자 이름. 규칙은 코어의 memberName(turns.ts)과 같다. */
 const plainName = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= 20 && !/[\p{C}\u2028\u2029"'`“”‘’]/u.test(v);
 const count = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0;
@@ -180,6 +186,81 @@ export function startWakeLine(s: StartOutcome, watched?: string, inChat = false)
   return `Work to start ${s.id} was closed because another start request came in. The person's screen shows the chooser for the new request.${again}`;
 }
 
+const startWake = (s: StartOutcome): WatchWake => ({
+  kind: 'start', key: JSON.stringify(['start', s.id, s.closedAt]), id: s.id, document: s.document, status: s.status,
+});
+
+type WaitingAnswer = WaitingRead & { start?: StartOutcome | null };
+
+/** 차례와 질문은 대화창에 그대로 들어가는 글이 되므로 모양이 다르면 버린다. */
+function cleanWaiting(documentId: string, w: WaitingAnswer): WaitingAnswer {
+  if (w.turn && !(plainId(documentId) && isWaitingTurn(w.turn))) delete w.turn;
+  if (w.questions && !(plainId(documentId) && isWaitingQuestions(w.questions))) delete w.questions;
+  return w;
+}
+
+/** /watch-waiting 의 답에 있는 알림들. 먼저 넣을 것이 앞이다. */
+function wakesIn(documentId: string, waiting: WaitingAnswer, p: SwitchProposalView | null | undefined): WatchWake[] {
+  const wakes: WatchWake[] = [];
+  const s = waiting.selection;
+  if (waiting.turn) wakes.push({ kind: 'turn', key: turnWakeKey(documentId, waiting.turn), id: waiting.turn.exchange, document: documentId, turn: waiting.turn });
+  if (waiting.questions) wakes.push({ kind: 'question', key: questionWakeKey(documentId, waiting.questions), id: waiting.questions.ids[0], document: documentId, questions: waiting.questions });
+  // [Allow] 로 이 대화에 넘어온 커서가 먼저다(rawdev 2026-12-09). 커서를 쥔 채 아무것도 하지 않으면 사람이 기다린다
+  if (waiting.cursor) wakes.push({ kind: 'cursor', key: cursorWakeKey(documentId, waiting.cursor), id: waiting.cursor.request, document: documentId });
+  if (p && needsAiAnswer(p)) {
+    wakes.push({ kind: 'switch', key: JSON.stringify(['switch', documentId, p.id, p.createdAt, p.humanBase, p.aiAnswer?.base]), id: p.id, document: documentId });
+  }
+  if (waiting.start) wakes.push(startWake(waiting.start));
+  if (s) wakes.push({ kind: 'selection', key: JSON.stringify(['selection', documentId, s.id, s.at]), id: s.id, document: documentId, ...(s.remote ? { remote: true as const } : {}) });
+  return wakes;
+}
+
+/** 코어를 한 번 읽는 데 기다리는 시간. */
+const READ_LIMIT_MS = 8000;
+
+/**
+ * 읽기 하나를 READ_LIMIT_MS 안에 끝낸다. 넘으면 던지고 연결을 끊는다. AbortSignal.any 와 AbortSignal.timeout 을 함께 쓰지 않는다. Node 22 에서는
+ * 아무도 쥐지 않은 시간 신호가 거둬져 멈추지 않는다. fetch 가 신호를 따르지 않아도 넘어가도록 타이머와 겨룬다.
+ */
+async function withinLimit<T>(signal: AbortSignal, read: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  signal.throwIfAborted();
+  const limit = new AbortController();
+  let stop = () => {};
+  const stopped = new Promise<never>((_, reject) => {
+    stop = () => {
+      reject(new Error('The core did not answer in time'));
+      limit.abort();
+    };
+  });
+  const timer = setTimeout(stop, READ_LIMIT_MS);
+  signal.addEventListener('abort', stop, { once: true });
+  try {
+    return await Promise.race([read(limit.signal), stopped]);
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', stop);
+  }
+}
+
+/** aic bridge 의 지켜보기(turn-taking.md 5절)가 붙이는 표시. 코어가 그 대화를 bridge 가 깨우는 것으로 적는다. */
+const inboxQuery = (chat: string) => `?chat=${encodeURIComponent(chat)}&wake=${WAKE_INBOX}`;
+
+/**
+ * aic bridge 가 넣기 바로 앞에 다시 읽는, 지금 이 대화에 온 알림들. 작업이 없으면 시작의 결과만이다. 코어가 답하지 않으면 던진다. 작업을 읽지 못했거나
+ * 알림이 없으면 비어 있다.
+ */
+export async function readChatWakes(o: { url: string; key: string; chat: string; document?: string; signal: AbortSignal }): Promise<WatchWake[]> {
+  const at = o.document === undefined ? '/api/watch-waiting' : `/api/documents/${encodeURIComponent(o.document)}/watch-waiting`;
+  const w = await withinLimit(o.signal, async (signal) => {
+    const res = await fetch(`${o.url.replace(/\/+$/, '')}${at}${inboxQuery(o.chat)}`, { headers: { authorization: `Bearer ${o.key}` }, signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.json()) as WaitingAnswer & { ok: boolean };
+  });
+  if (!w.ok) return [];
+  if (o.document === undefined) return w.start ? [startWake(w.start)] : [];
+  return wakesIn(o.document, cleanWaiting(o.document, w), w.proposal);
+}
+
 class KeyRefused extends Error {}
 class WatchApiUnavailable extends Error {}
 
@@ -211,7 +292,24 @@ export function observeWatch(o: WatchOptions, pending?: string, thread?: string,
   return watch(o, { pending, thread, held });
 }
 
-async function watch(o: WatchOptions, observe?: { pending?: string; thread?: string; held?: readonly string[] }): Promise<WatchResult & WatchObservation> {
+/** aic bridge 가 스스로 깨우는 대화의 지켜보기. wakes 는 읽을 때마다 지금 온 알림 모두를 받고, unsent 는 그 가운데 아직 넣지 않은 것이 있는가다. */
+export interface ChatObserver {
+  wakes: (wakes: WatchWake[]) => void;
+  unsent: (wakes: WatchWake[]) => boolean;
+}
+
+/**
+ * aic bridge 가 작업 하나를 지켜본다(turn-taking.md 5절). 알림을 찾아도 끝나지 않고 멈출 때까지 다시 잇는다. 키가 거절돼도 나중에 다시 해 본다.
+ * code 2 는 코어가 없는 작업이나 휴지통의 작업이라고 답한 것이고, code 3 은 이 방식을 모르는 옛 코어다.
+ */
+export function observeChat(o: WatchOptions & { chat: string; document: string }, observer: ChatObserver): Promise<WatchResult> {
+  return watch({ ...o, retryForMs: Infinity }, { chat: observer });
+}
+
+/** 코어가 없는 작업이나 휴지통의 작업이라고 답했는가. 저장소를 열지 못한 것은 나중에 돌아올 수 있어 넣지 않는다. */
+const workGone = (r: { error?: string; reason?: string }) => (r.error === 'TARGET_NOT_FOUND' && r.reason !== 'storage_unavailable') || r.reason === 'in_trash';
+
+async function watch(o: WatchOptions, observe?: { pending?: string; thread?: string; held?: readonly string[]; chat?: ChatObserver }): Promise<WatchResult & WatchObservation> {
   /** 지금 잇는 코어의 주소. 코어가 다른 포트로 다시 켜질 수 있어 이을 때마다 다시 정한다. */
   let base = '';
   const resolveBase = () => {
@@ -227,10 +325,10 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
   if (o.signal?.aborted) return STOPPED;
   o.signal?.addEventListener('abort', onAbort, { once: true });
   const timer = o.timeoutMs !== undefined ? setTimeout(() => ending.end(TIMED_OUT), o.timeoutMs) : undefined;
-  const headers = { authorization: `Bearer ${o.key}` };
+  const headers = () => ({ authorization: `Bearer ${typeof o.key === 'function' ? (o.key() ?? '') : o.key}` });
   // Codex 대화의 watcher 는 대화 번호를 붙여, 그 대화가 연 시작할 작업의 결과만 받는다(rawdev 2026-12-09)
   const chatQuery = !observe && o.chat ? `?chat=${encodeURIComponent(o.chat)}` : '';
-  const waitingPath = observe ? `watch-waiting${observe.thread ? `?thread=${encodeURIComponent(observe.thread)}` : ''}` : `waiting${chatQuery}`;
+  const waitingPath = observe?.chat ? `watch-waiting${inboxQuery(o.chat!)}` : observe ? `watch-waiting${observe.thread ? `?thread=${encodeURIComponent(observe.thread)}` : ''}` : `waiting${chatQuery}`;
   /** aic watch 가 이미 알린 차례. */
   let toldTurn = o.seenTurn;
   /** 이미 알렸지만 아직 처리되지 않은 것이 있는가. 처리에는 알림이 오지 않으므로 그동안 이따금 다시 읽는다. */
@@ -244,11 +342,15 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
   const finish = <T extends WatchResult>(r: T): T =>
     !observe && watched && (r.code === 3 || r.code === 4) ? { ...r, line: `${r.line} It was watching work ${watched}; when you run it again, add --document ${watched}.` } : r;
 
-  const startWake = (s: StartOutcome): WatchWake => ({
-    kind: 'start', key: JSON.stringify(['start', s.id, s.closedAt]), id: s.id, document: s.document, status: s.status,
-  });
-
+  /** aic bridge 가 마지막에 읽은 알림들. */
+  let last: WatchWake[] = [];
   const observed = (wakes: WatchWake[], document?: string): (WatchResult & WatchObservation) | null => {
+    if (observe?.chat) {
+      last = wakes;
+      recheck = wakes.some((w) => w.kind === 'turn' || w.kind === 'question' || w.kind === 'cursor');
+      observe.chat.wakes(wakes);
+      return null;
+    }
     // 차례는 처리되지 않은 다른 알림이 있어도 먼저 보낸다(turn-taking.md 5절 4번)
     const turn = wakes.find((wake) => wake.kind === 'turn');
     if (turn && turn.key !== observe?.pending) return { code: 0, line: '', document, wake: turn };
@@ -259,13 +361,15 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
     return wakes.length ? { code: 0, line: '', document, wake: wakes[0] } : null;
   };
 
-  const getJson = async (p: string): Promise<unknown> => {
-    const readSignal = observe ? AbortSignal.any([signal, AbortSignal.timeout(8000)]) : signal;
-    const res = await fetch(`${base}${p}`, { headers, signal: readSignal });
-    if (res.status === 401) throw new KeyRefused();
-    if (res.status === 404 && p.split('?')[0].endsWith('/watch-waiting')) throw new WatchApiUnavailable();
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
+  const getJson = (p: string): Promise<unknown> => {
+    const read = async (readSignal: AbortSignal): Promise<unknown> => {
+      const res = await fetch(`${base}${p}`, { headers: headers(), signal: readSignal });
+      if (res.status === 401) throw new KeyRefused();
+      if (res.status === 404 && p.split('?')[0].endsWith('/watch-waiting')) throw new WatchApiUnavailable();
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    };
+    return observe ? withinLimit(signal, read) : read(signal);
   };
 
   const sleep = (ms: number) =>
@@ -285,14 +389,14 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
     let reading = false;
     let closed = false;
     const interval = setInterval(async () => {
-      if (!recheck || reading || closed || signal.aborted) return;
+      if (!(recheck || observe?.chat?.unsent(last)) || reading || closed || signal.aborted) return;
       reading = true;
       try {
         const found = await check();
         // aic watch 의 읽기는 커서와 시작의 결과를 한 번만 가져가므로, 그사이 연결이 끊겼어도 찾은 것을 버리지 않는다
         if (found && (!closed || !observe)) ending.end(found);
       } catch (e) {
-        if (!closed && e instanceof KeyRefused) ending.end(BAD_KEY);
+        if (!closed && !observe?.chat && e instanceof KeyRefused) ending.end(BAD_KEY);
         // SSE 가 끊기면 아래의 재연결 경로가 처리한다. 읽기만 실패했다면 다음 주기에 다시 본다.
       } finally {
         reading = false;
@@ -321,7 +425,7 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
     const initial = result(first);
     if (initial) return initial;
     if (!observe && !first.waiting) return null;
-    const res = await fetch(`${base}/api/events`, { headers, signal });
+    const res = await fetch(`${base}/api/events`, { headers: headers(), signal });
     if (res.status === 401) throw new KeyRefused();
     if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
     connected();
@@ -358,7 +462,7 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
    * 옛 코어면 document 가 null 이다. --chat 의 대화가 아직 받지 않은 차례가 있으면 코어는 그 작업을 준다(from: turn). 질문함에서 그 대화를 깨울 것이 있는 작업도 같다(from: question). skipped 는 화면에 열렸지만 다른 AI 대화가 create_document 로 열어 코어가 주지 않은 작업이다(rawdev 2026-12-09).
    */
   const screenWork = async (): Promise<{ document: string | null; skipped: string[] }> => {
-    const res = await fetch(`${base}/api/watch-focus${chatQuery}`, { headers, signal });
+    const res = await fetch(`${base}/api/watch-focus${chatQuery}`, { headers: headers(), signal });
     if (res.status === 401) throw new KeyRefused();
     if (!res.ok) return { document: null, skipped: [] };
     const r = (await res.json()) as { document?: unknown; from?: unknown; skipped?: unknown };
@@ -390,15 +494,19 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
     return { code: 2, line: `There are several works (${list}) and none of them is open on the person's screen. Pick one with --document <work id>.` };
   };
 
+  /** aic bridge 가 이 대화를 스스로 깨우는가. 그러면 이 명령은 아무것도 가져가지 않고 끝난다. 읽지 못하면 아닌 것으로 보고 잇는다. */
+  const bridgeWakes = async (): Promise<boolean> => {
+    if (observe || !o.chat) return false;
+    const res = await fetch(`${base}/api/watch-focus${chatQuery}`, { headers: headers(), signal });
+    return res.ok && ((await res.json()) as Partial<ChatWatchView>).inbox === true;
+  };
+
   /** 답의 재료(032 22절 1번). 읽지 못하면 null 이고, 그때는 예전 한 줄로 깨운다. 멈춘 것만 그대로 던진다. */
-  const waitingOf = async (documentId: string): Promise<(WaitingRead & { start?: StartOutcome | null }) | null> => {
+  const waitingOf = async (documentId: string): Promise<WaitingAnswer | null> => {
     try {
-      const w = (await getJson(`/api/documents/${encodeURIComponent(documentId)}/${waitingPath}`)) as (WaitingRead & { ok: true; start?: StartOutcome | null }) | { ok: false };
+      const w = (await getJson(`/api/documents/${encodeURIComponent(documentId)}/${waitingPath}`)) as (WaitingAnswer & { ok: true }) | { ok: false };
       if (!w.ok || typeof w.latest !== 'string' || !Array.isArray(w.pending)) return null;
-      // 차례는 대화창에 그대로 들어가는 글이 되므로 모양이 다르면 버린다
-      if (w.turn && !(plainId(documentId) && isWaitingTurn(w.turn))) delete w.turn;
-      if (w.questions && !(plainId(documentId) && isWaitingQuestions(w.questions))) delete w.questions;
-      return w;
+      return cleanWaiting(documentId, w);
     } catch (e) {
       if (observe || signal.aborted) throw e;
       return null;
@@ -420,26 +528,17 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
   const check = async (documentId: string): Promise<WatchResult | null> => {
     // 새 코어는 /waiting 하나에 열린 옮기기 제안까지 싣는다(032 22절 7번). 그 칸이 없는 옛 코어이거나 /waiting 을 읽지 못했을 때만
     // /instances 를 따로 읽는다. 원격 DB 에서는 읽기 한 번이 1초 남짓이라 깨우기가 그만큼 늦어진다.
-    type InstancesRead = { ok: boolean; proposal?: SwitchProposalView | null; summary?: string };
+    type InstancesRead = { ok: boolean; proposal?: SwitchProposalView | null; summary?: string; error?: string; reason?: string };
     const waiting = await waitingOf(documentId);
+    // 코어는 aic bridge 가 스스로 깨우는 대화의 이 명령에 아무것도 주지 않는다
+    if (!observe && waiting?.inbox) return ALREADY_WOKEN;
     const r: InstancesRead =
       waiting?.proposal !== undefined ? { ok: true, proposal: waiting.proposal } : ((await getJson(`/api/documents/${encodeURIComponent(documentId)}/instances`)) as InstancesRead);
+    if (!r.ok && observe?.chat && !workGone(r)) throw new Error('Could not read the work.');
     if (!r.ok) return { code: 2, line: `Could not read work ${documentId}: ${r.summary ?? 'unknown reason'}` };
     if (observe) {
       if (!waiting) throw new Error('Could not read the notifications of the work.');
-      const wakes: WatchWake[] = [];
-      const p = r.proposal;
-      const s = waiting.selection;
-      if (waiting.turn) wakes.push({ kind: 'turn', key: turnWakeKey(documentId, waiting.turn), id: waiting.turn.exchange, document: documentId, turn: waiting.turn });
-      if (waiting.questions) wakes.push({ kind: 'question', key: questionWakeKey(documentId, waiting.questions), id: waiting.questions.ids[0], document: documentId, questions: waiting.questions });
-      // [Allow] 로 이 대화에 넘어온 커서가 먼저다(rawdev 2026-12-09). 커서를 쥔 채 아무것도 하지 않으면 사람이 기다린다
-      if (waiting.cursor) wakes.push({ kind: 'cursor', key: cursorWakeKey(documentId, waiting.cursor), id: waiting.cursor.request, document: documentId });
-      if (p && needsAiAnswer(p)) {
-        wakes.push({ kind: 'switch', key: JSON.stringify(['switch', documentId, p.id, p.createdAt, p.humanBase, p.aiAnswer?.base]), id: p.id, document: documentId });
-      }
-      if (waiting.start) wakes.push(startWake(waiting.start));
-      if (s) wakes.push({ kind: 'selection', key: JSON.stringify(['selection', documentId, s.id, s.at]), id: s.id, document: documentId });
-      return observed(wakes, documentId);
+      return observed(wakesIn(documentId, waiting, r.proposal), documentId);
     }
     // 이 대화의 차례가 먼저다(turn-taking.md 5절 5번). 편지함에 넣었으면 끝나지 않고 다른 알림도 계속 본다. 권한 확인을 건너뛰는 대화는 편지함의 글을
     // 붙잡아 둘 수 있어, 두 번째부터는 끝나는 것으로 깨운다
@@ -473,8 +572,8 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
 
   /** 연결이 끊길 때까지 듣는다. 깨울 결과가 있으면 그것을, 끊기면 null 이다. 이어진 뒤에는 failures 를 0 으로 돌린다. */
   const listen = async (documentId: string, connected: () => void): Promise<WatchResult | null> => {
-    const mark = observe?.thread ? `?watch=codex&thread=${encodeURIComponent(observe.thread)}` : chatQuery;
-    const res = await fetch(`${base}/api/documents/${encodeURIComponent(documentId)}/events${mark}`, { headers, signal });
+    const mark = observe?.chat ? inboxQuery(o.chat!) : observe?.thread ? `?watch=codex&thread=${encodeURIComponent(observe.thread)}` : chatQuery;
+    const res = await fetch(`${base}/api/documents/${encodeURIComponent(documentId)}/events${mark}`, { headers: headers(), signal });
     if (res.status === 401) throw new KeyRefused();
     if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
     if (!observe) connected();
@@ -516,6 +615,7 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
     for (;;) {
       try {
         resolveBase();
+        if (await bridgeWakes()) return ending.end(ALREADY_WOKEN);
         if (!watched) {
           const picked = await pickDocument();
           if (typeof picked !== 'string') {
@@ -533,7 +633,7 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
         if (found) return finish(ending.end(found));
       } catch (e) {
         if (signal.aborted) return finish(ending.result ?? STOPPED);
-        if (e instanceof KeyRefused) return finish(ending.end(BAD_KEY));
+        if (e instanceof KeyRefused && !observe?.chat) return finish(ending.end(BAD_KEY));
         if (e instanceof WatchApiUnavailable) return ending.end({ code: 3, line: 'This core does not support aic watch --thread. Update the core and aic together.' });
         failures += 1;
         if (failures === 1) waited = 0;
@@ -550,6 +650,112 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
     clearTimeout(timer);
     o.signal?.removeEventListener('abort', onAbort);
     ending.controller.abort();
+  }
+}
+
+/** 지켜볼 작업을 정한 까닭. AI 가 도구를 부른 작업, 사람이 화면에서 연 작업, 토론의 차례가 온 작업, 질문함에서 이 대화를 깨울 작업. */
+export type WorkFrom = 'ai' | 'screen' | 'turn' | 'question';
+
+/**
+ * 이 Codex 대화의 AI 가 지금 일하는 작업을 코어에서 읽고(/api/watch-focus), 작업에 매이지 않는 알림 연결의 focus 알림마다 다시 읽는다.
+ * AI 가 아직 작업 도구를 부르지 않았으면 코어는 사람이 화면에서 마지막으로 연 작업을 준다(from: screen, rawdev 2026-12-07). AI 의 작업이 생기면
+ * 그것이 먼저이고, 그 뒤로는 화면에서 다른 작업을 열어도 바뀌지 않는다. 작업이나 from 이 바뀌면 change 를 부른다. 화면에서 고른 작업과 같은
+ * 작업의 도구를 AI 가 불러도(from 만 바뀌어도) 알린다. 화면의 것은 옮기지 않고 AI 의 것은 옮기므로 부르는 쪽이 둘을 가린다(rawdev 2026-12-09).
+ * 이 대화가 아직 받지 않은 토론의 차례가 있으면 코어는 그 작업을 먼저 준다(from: turn, turn-taking.md 5절 4번). 질문함에서 이 대화를 깨울 것이 있는 작업은 그다음이다(from: question, questions.md 4절 7번).
+ * 옛 코어라 그 주소가 없으면 known(false) 를 부르고 그만둔다. 연결이 끊기면 다시 잇는다.
+ * thread 대신 chat 을 주면 aic bridge 의 지켜보기다(turn-taking.md 5절). change 대신 works 가 지켜볼 작업들을 받고, start 는 이었을 때와 시작할 작업의
+ * 알림마다 불린다. 다시 잇는 간격은 다섯 배까지 는다. 답에 inbox 칸이 없으면 옛 코어다.
+ */
+export async function followFocus(
+  o: { url: string | (() => string | null); key: string | (() => string | null); thread?: string; chat?: string; signal: AbortSignal; retryMs?: number },
+  on: { change?: (document: string, from: WorkFrom) => void; works?: (v: ChatWatchView) => void; start?: () => void; known: (yes: boolean) => void },
+): Promise<void> {
+  const id = o.chat ?? o.thread!;
+  const query = o.chat ? inboxQuery(o.chat) : `?thread=${encodeURIComponent(o.thread!)}`;
+  const retryMs = o.retryMs ?? 2000;
+  let base = '';
+  const headers = () => ({ authorization: `Bearer ${typeof o.key === 'function' ? (o.key() ?? '') : o.key}` });
+  let last: string | null = null;
+  /** 읽고 바뀌었으면 알린다. 옛 코어면 false 다. from 이 없는 옛 코어의 답은 AI 의 작업이다. */
+  const read = async (): Promise<boolean> => {
+    const ask = async (signal: AbortSignal) => {
+      const res = await fetch(`${base}/api/watch-focus${query}`, { headers: headers(), signal });
+      if (res.status === 404) return null;
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return (await res.json()) as { document?: string | null; from?: string | null } & Partial<ChatWatchView>;
+    };
+    const r = await (o.chat ? withinLimit(o.signal, ask) : ask(o.signal));
+    if (!r) return false;
+    if (o.chat) {
+      if (typeof r.inbox !== 'boolean') return false;
+      const list = (v: unknown) => (Array.isArray(v) ? v.filter(plainId) : []);
+      on.works?.({ works: list(r.works), due: list(r.due), inbox: r.inbox });
+      return true;
+    }
+    const document = r.document ?? null;
+    const from = r.from === 'screen' || r.from === 'turn' || r.from === 'question' ? r.from : 'ai';
+    if (document && `${from} ${document}` !== last) {
+      last = `${from} ${document}`;
+      on.change?.(document, from);
+    }
+    return true;
+  };
+  const pause = (ms: number) =>
+    new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(t);
+        o.signal.removeEventListener('abort', done);
+        resolve();
+      };
+      const t = setTimeout(done, ms);
+      o.signal.addEventListener('abort', done, { once: true });
+    });
+  let told = false;
+  let failures = 0;
+  while (!o.signal.aborted) {
+    try {
+      const url = typeof o.url === 'function' ? o.url() : o.url;
+      if (url === null) throw new Error('The core is not up yet');
+      base = url.replace(/\/+$/, '');
+      const res = await fetch(`${base}/api/events${o.chat ? query : ''}`, { headers: headers(), signal: o.signal });
+      if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+      const reader = res.body.getReader();
+      try {
+        // 연결을 연 뒤에 읽는다. 반대 순서면 그 사이의 바뀜을 놓친다
+        const supported = await read();
+        // 옛 코어로 바뀌었을 수 있으므로 aic bridge 에는 옛 코어라는 것을 언제든 알린다
+        if (!told || (o.chat && !supported)) {
+          told = true;
+          on.known(supported);
+        }
+        if (!supported) return;
+        failures = 0;
+        on.start?.();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) throw new Error('The notification connection was lost');
+          buffer += decoder.decode(value, { stream: true }).replace(/\r\n?/g, '\n');
+          let cut: number;
+          while ((cut = buffer.indexOf('\n\n')) >= 0) {
+            const lines = buffer.slice(0, cut).split('\n');
+            buffer = buffer.slice(cut + 2);
+            const kind = lines.find((l) => l.startsWith('event:'))?.slice('event:'.length).trim();
+            const data = lines.find((l) => l.startsWith('data:'))?.slice('data:'.length).trim();
+            // 이 대화의 AI 가 작업을 바꿨거나(data 는 대화 번호), 사람이 화면에서 다른 작업을 열었다(data 는 screen)
+            if (kind === 'focus' && (data === id || (data === 'screen' && !o.chat))) await read();
+            if (kind === 'start') on.start?.();
+          }
+        }
+      } finally {
+        reader.cancel().catch(() => undefined);
+      }
+    } catch {
+      if (o.signal.aborted) return;
+    }
+    failures += 1;
+    await pause(o.chat ? Math.min(retryMs * 1.5 ** (failures - 1), retryMs * 5) : retryMs);
   }
 }
 

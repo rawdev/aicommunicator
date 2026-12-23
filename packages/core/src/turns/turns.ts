@@ -143,6 +143,8 @@ export class Turns {
   onChange: (documentId: string, exchange: string) => void = () => {};
   /** 그 대화를 이 작업에서 지금 깨울 수 있으면 null, 아니면 까닭(watch_missing, codex_...). 서버가 정한다. */
   unreachable: (documentId: string, chat: string) => string | null = () => null;
+  /** 그 대화의 지켜보기가 이 작업을 보고 있는가. 사람의 선택은 작업을 지켜보는 연결로만 닿는다. 서버가 정한다. */
+  watching: (documentId: string, chat: string) => boolean = (documentId, chat) => this.unreachable(documentId, chat) === null;
   /** 그 대화가 지금 붙어 있는가. watch 가 끝나 깨울 수 없는 동안에도 참이다. 서버가 정한다. */
   connected: (chat: string) => boolean = () => false;
   /** 사람의 화면 언어. 붙여 넣는 한 줄이 쓴다. 서버가 정한다. */
@@ -225,6 +227,16 @@ export class Turns {
     return e?.state === 'running' && (chat === undefined || partyOf(e, chat)) ? e.control.chat : null;
   }
 
+  /** 이 작업에서 기다리거나 도는 토론의 진행 대화. aic bridge 는 토론에 들지 않은 대화에도 선택을 줄 수 있어 이것을 먼저 본다. */
+  leaderOf(documentId: string): string | null {
+    return this.liveOf(documentId)?.control.chat ?? null;
+  }
+
+  /** 그 대화가 든, 기다리거나 도는 토론의 작업. aic bridge 는 이 작업들을 늘 지켜본다. */
+  worksOf(chat: string): string[] {
+    return this.chats().filter((c) => c.chat === chat).map((c) => c.documentId);
+  }
+
   /**
    * 사람이 보낸 선택과 화면 옮기기 제안을 이 대화의 watch 에 줄 것인가(turn-taking.md 5절 8번). 토론이 기다리거나 도는 동안 진행 대화를 깨울 수
    * 있으면 참가자에게는 주지 않는다. 모두가 깨어 먼저 읽은 참가자가 사람의 지시를 가져가지 않게 한다. notice 는 그 선택이나 제안의 열쇠다. 진행 대화의
@@ -239,7 +251,7 @@ export class Turns {
       return false;
     }
     if (p.dropped !== null) return false;
-    if (this.unreachable(documentId, e.control.chat) === null) return true;
+    if (this.watching(documentId, e.control.chat)) return true;
     if (!this.connected(e.control.chat)) this.handed.delete(e.id);
     return notice !== null && !!this.handed.get(e.id)?.has(notice);
   }

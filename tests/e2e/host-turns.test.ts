@@ -322,7 +322,7 @@ test('도는 띠: 누구의 답인지, 조용한 대화, 사람의 커서, 깨�
   await a.show(running({ waiting: ['설계'], members: [ready('검토'), ready('설계', 'Claude Code', { ...off, holds: true, quietSince: since(1000) })] }));
   assert.equal(a.band.classes.has('attention'), false);
   await a.show(running({ waiting: ['설계'], control: party('Claude Code', { app: 'Claude Code', ...off }), members: [ready('설계', 'Codex', { holds: true, quietSince: since(1000) })] }));
-  assert.match(a.band.text, /깨울 수 없는 AI: Claude Code\. 이 작업을 지켜보는 aic watch 가 없습니다/);
+  assert.match(a.band.text, /깨울 수 없는 AI: Claude Code\. 지금 그 대화창을 깨울 방법이 없습니다/);
   await a.show(running({ members: [ready('검토'), ready('설계', 'Codex', { dropped: 'quiet', wakeable: false, note: 'codex_stopped' })] }));
   assert.equal(a.band.text, 'AI 토론 2/5회 토론을 요청한 대화가 다음 차례를 정하는 중입니다. 30분 동안 조용해서 빠진 AI: 설계(Codex) 멈추기');
   assert.equal(a.band.classes.has('attention'), false, '빠진 참가자를 깨우라고 하지 않는다');

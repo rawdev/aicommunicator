@@ -347,6 +347,20 @@ export interface WaitingRead {
    * 가져가고, Codex 의 watcher(/watch-waiting)는 그 대화가 받을 때까지 본다. 이 칸이 없는 옛 코어는 질문으로 깨우지 않는다.
    */
   questions?: WaitingQuestions | null;
+  /** aic bridge 가 이 대화를 스스로 깨우고 있어 aic watch --chat 에 아무것도 주지 않았다. 그 명령은 필요 없으므로 끝난다. */
+  inbox?: true;
+}
+
+/**
+ * GET /api/watch-focus?chat= 의 답에 더하는 칸. aic bridge 가 지켜볼 작업을 정하고, aic watch --chat 이 필요 없는지 본다. 이 칸이 없으면 옛 코어다.
+ */
+export interface ChatWatchView {
+  /** 이 대화가 도구를 부른 작업. 가장 나중 것이 앞이다. */
+  works: string[];
+  /** 이 대화가 든 토론이 기다리거나 도는 작업과 이 대화가 받을 답이 있는 작업. works 와 상관없이 늘 지켜본다. */
+  due: string[];
+  /** aic bridge 가 지금 이 대화를 스스로 깨우고 있는가. */
+  inbox: boolean;
 }
 
 /** ids 는 질문의 id 를 열 개까지, count 는 모두의 수다. at 은 깨울 때이고 같은 묶음을 알아보는 데 쓴다. 글은 싣지 않는다. */
@@ -536,6 +550,8 @@ export interface WaitingSelection {
   /** 사람이 화면에 쓴 말. */
   said: string | null;
   at: string;
+  /** 이 컴퓨터의 사람이 아니라 다른 참여자가 보냈으면 true 다. 그 말은 AI 의 사용자가 한 지시가 아니다. */
+  remote?: true;
 }
 
 /**
@@ -561,11 +577,13 @@ export interface AiActivityView {
    * - plain: 이 작업에 열린 aic watch 의 연결 수. 끝나면서 대화창을 다시 부르게 하는 명령이라 Codex 는 깨우지 못한다.
    * - codex: 이 작업에 열린, 코어가 켠 Codex 대화의 watcher(aic watch --thread) 마다 대화 번호와 코어가 아는 상태와 글. 코어가 켜지 않은 것(사람이
    *   터미널에서 켠 것)은 status 와 note 가 null 이다.
+   * - inbox: aic bridge 가 스스로 깨우며 이 작업을 지켜보는 Claude Code 대화의 수. aic watch 가 필요 없는 대화다. 이 칸이 없으면 옛 코어다.
    * - chats: 그 AI 의 열린 MCP 대화 가운데 Codex 인 것(start_work 의 client 가 codex 이거나 앱 이름에 codex 가 든 것)과 그 밖의 것의 수.
    */
   wakes?: {
     plain: number;
     codex: Array<{ thread: string; status: string | null; note: string | null }>;
+    inbox?: number;
     chats: { codex: number; other: number };
   };
 }

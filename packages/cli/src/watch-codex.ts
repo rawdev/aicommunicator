@@ -12,7 +12,7 @@ import type { WaitingCursor, WaitingQuestions, WaitingTurn } from '@aic/protocol
 import { codexShellNextSteps } from '../../core/src/data-folder.ts';
 import { questionWakeText } from '../../core/src/questions/text.ts';
 import { turnWakeText } from '../../core/src/turns/text.ts';
-import { cursorWakeKey, observeWatch, questionWakeKey, turnWakeKey, type WatchOptions, type WatchWake } from './watch.ts';
+import { cursorWakeKey, followFocus, observeWatch, questionWakeKey, turnWakeKey, type WatchOptions, type WatchWake, type WorkFrom } from './watch.ts';
 
 const exec = promisify(execFile);
 
@@ -282,86 +282,6 @@ export async function runCodexWatch(o: CodexWatchOptions) {
     } finally {
       db.close();
     }
-  }
-}
-
-/** 지켜볼 작업을 정한 까닭. AI 가 도구를 부른 작업, 사람이 화면에서 연 작업, 토론의 차례가 온 작업, 질문함에서 이 대화를 깨울 작업. */
-type WorkFrom = 'ai' | 'screen' | 'turn' | 'question';
-
-/**
- * 이 Codex 대화의 AI 가 지금 일하는 작업을 코어에서 읽고(/api/watch-focus), 작업에 매이지 않는 알림 연결의 focus 알림마다 다시 읽는다.
- * AI 가 아직 작업 도구를 부르지 않았으면 코어는 사람이 화면에서 마지막으로 연 작업을 준다(from: screen, rawdev 2026-12-07). AI 의 작업이 생기면
- * 그것이 먼저이고, 그 뒤로는 화면에서 다른 작업을 열어도 바뀌지 않는다. 작업이나 from 이 바뀌면 change 를 부른다. 화면에서 고른 작업과 같은
- * 작업의 도구를 AI 가 불러도(from 만 바뀌어도) 알린다. 화면의 것은 옮기지 않고 AI 의 것은 옮기므로 부르는 쪽이 둘을 가린다(rawdev 2026-12-09).
- * 이 대화가 아직 받지 않은 토론의 차례가 있으면 코어는 그 작업을 먼저 준다(from: turn, turn-taking.md 5절 4번). 질문함에서 이 대화를 깨울 것이 있는 작업은 그다음이다(from: question, questions.md 4절 7번).
- * 옛 코어라 그 주소가 없으면 known(false) 를 부르고 그만둔다. 연결이 끊기면 다시 잇는다.
- */
-async function followFocus(
-  o: { url: string; key: string; thread: string; signal: AbortSignal },
-  on: { change: (document: string, from: WorkFrom) => void; known: (yes: boolean) => void },
-): Promise<void> {
-  const base = o.url.replace(/\/+$/, '');
-  const headers = { authorization: `Bearer ${o.key}` };
-  let last: string | null = null;
-  /** 읽고 바뀌었으면 알린다. 옛 코어면 false 다. from 이 없는 옛 코어의 답은 AI 의 작업이다. */
-  const read = async (): Promise<boolean> => {
-    const res = await fetch(`${base}/api/watch-focus?thread=${encodeURIComponent(o.thread)}`, { headers, signal: o.signal });
-    if (res.status === 404) return false;
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const r = (await res.json()) as { document?: string | null; from?: string | null };
-    const document = r.document ?? null;
-    const from = r.from === 'screen' || r.from === 'turn' || r.from === 'question' ? r.from : 'ai';
-    if (document && `${from} ${document}` !== last) {
-      last = `${from} ${document}`;
-      on.change(document, from);
-    }
-    return true;
-  };
-  const pause = (ms: number) =>
-    new Promise<void>((resolve) => {
-      const t = setTimeout(resolve, ms);
-      o.signal.addEventListener('abort', () => {
-        clearTimeout(t);
-        resolve();
-      }, { once: true });
-    });
-  let told = false;
-  while (!o.signal.aborted) {
-    try {
-      const res = await fetch(`${base}/api/events`, { headers, signal: o.signal });
-      if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
-      const reader = res.body.getReader();
-      try {
-        // 연결을 연 뒤에 읽는다. 반대 순서면 그 사이의 바뀜을 놓친다
-        const supported = await read();
-        if (!told) {
-          told = true;
-          on.known(supported);
-        }
-        if (!supported) return;
-        const decoder = new TextDecoder();
-        let buffer = '';
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) throw new Error('The notification connection was lost');
-          buffer += decoder.decode(value, { stream: true }).replace(/\r\n?/g, '\n');
-          let cut: number;
-          while ((cut = buffer.indexOf('\n\n')) >= 0) {
-            const lines = buffer.slice(0, cut).split('\n');
-            buffer = buffer.slice(cut + 2);
-            const kind = lines.find((l) => l.startsWith('event:'))?.slice('event:'.length).trim();
-            const data = lines.find((l) => l.startsWith('data:'))?.slice('data:'.length).trim();
-            // 이 대화의 AI 가 작업을 바꿨거나(data 는 대화 번호), 사람이 화면에서 다른 작업을 열었다(data 는 screen)
-            if (kind === 'focus' && (data === o.thread || data === 'screen')) await read();
-          }
-        }
-      } finally {
-        reader.cancel().catch(() => undefined);
-      }
-    } catch {
-      if (o.signal.aborted) return;
-    }
-    await pause(2000);
   }
 }
 

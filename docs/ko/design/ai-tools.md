@@ -1,19 +1,19 @@
 # AI 가 쓰는 MCP 도구
 
-AI 는 자기 대화창(Claude Code, Claude Desktop, Codex, Gemini CLI 등)에서 MCP 서버 `aic` 로 AIC 코어에 붙어, 사람이 브라우저로 보는 것과 같은 작업을 읽고 고친다. 이 문서는 코어가 AI 에게 주는 도구 목록과 각 도구가 하는 일, 안내문(GUIDE), 작업을 시작하는 차례, 쉬고 있는 AI 를 깨우는 방법(`aic watch`), 대화를 시작할 때 AI 가 하는 일, 큰 작업에서 읽다 막히지 않게 하는 장치, 화면의 내용을 섞어 읽는 `read_content` 를 적는다. 읽는 사람은 AIC 를 고치는 개발자와, AI 가 왜 그렇게 행동하는지 알고 싶은 사람이다.
+AI 는 자기 대화창(Claude Code, Claude Desktop, Codex, Gemini CLI 등)에서 MCP 서버 `aic` 로 AIC 코어에 붙어, 사람이 브라우저로 보는 것과 같은 작업을 읽고 고친다. 이 문서는 코어가 AI 에게 주는 도구 목록과 각 도구가 하는 일, 안내문(GUIDE), 작업을 시작하는 차례, 쉬고 있는 AI 를 깨우는 방법(`aic bridge` 와 `aic watch`), 대화를 시작할 때 AI 가 하는 일, 큰 작업에서 읽다 막히지 않게 하는 장치, 화면의 내용을 섞어 읽는 `read_content` 를 적는다. 읽는 사람은 AIC 를 고치는 개발자와, AI 가 왜 그렇게 행동하는지 알고 싶은 사람이다.
 
 도구 목록은 `packages/core/src/mcp/mcp.ts` 에서 뽑았다(2026-12-19, 도구 38개). 커서와 `done` 은 [cursor.md](cursor.md), 화면과 옮기기는 [instances-and-switching.md](instances-and-switching.md) 에 자세히 있다.
 
 ## 1. 연결과 공통 규칙
 
 1. **연결.** `aic setup <대화창>` 은 네 대화창 모두를 `aic bridge` 명령으로 등록한다. bridge 는 표준 입출력으로 대화창과 이야기하고 코어의 HTTP MCP(127.0.0.1)에 잇는다. 코어가 꺼져 있으면 뒤에서 켜고, 주소와 AI 의 접속 구분자는 데이터 폴더에서 읽으므로 대화창 설정에는 접속 구분자가 없다. 코어가 다시 켜져 예전 세션을 모르거나(404) 꺼져 있으면 bridge 는 다시 붙고, 대화창이 처음 보낸 `initialize` 를 다시 보낸 뒤 그 요청을 한 번 더 보낸다. 보내는 도중에 끊긴 요청은 코어가 이미 처리했을 수 있어 다시 보내지 않는다.
-2. **안내문.** 코어는 MCP `initialize` 의 instructions 로 GUIDE 를 준다. `aic` 로 켠 코어는 GUIDE 뒤에 "Watching for switches and selections" 글과 실행할 watch 명령을 더하고, 끝에 "Read the available plugins with list_plugins" 한 줄을 붙인다. 서버 안내를 넘기지 않는 대화창은 `read_tool_guide` 를 `tools: ["instructions"]` 로 불러 그 연결의 서버 안내를 그대로 읽는다. `read_changes` 의 설명이 그렇게 하라고 적는다. 그런 대화창의 AI 도 보안 규칙은 모르는 채 일하지 않도록, 연결마다 처음 부른 `read_changes` 의 답 끝에 GUIDE 의 Security 절을 한 번 싣는다(rawdev 2026-12-19). 작업 개요가 맨 위에 오는 순서를 지키려고 끝에 둔다. 전에는 GUIDE 와 그 한 줄을 `read_changes` 의 도구 설명 끝에도 두었는데, 도구 목록은 AIC 를 쓰지 않는 대화에도 실리는 고정 비용이라 2026-12-19 에 뺐다(rawdev). 플러그인마다의 요약과 화면 사용법은 안내문에 싣지 않는다. 플러그인이 늘어도 안내문이 길어지지 않게 하려는 것이다.
+2. **안내문.** 코어는 MCP `initialize` 의 instructions 로 GUIDE 를 준다. `aic` 로 켠 코어는 GUIDE 뒤에 "Watching for switches and selections" 글과 실행할 watch 명령을 더하고(`aic bridge` 가 스스로 깨우는 대화에는 그 대신 `aic watch` 를 켜지 말라는 짧은 글 `INBOX_GUIDE` 를 준다, 5.7절), 끝에 "Read the available plugins with list_plugins" 한 줄을 붙인다. 서버 안내를 넘기지 않는 대화창은 `read_tool_guide` 를 `tools: ["instructions"]` 로 불러 그 연결의 서버 안내를 그대로 읽는다. `read_changes` 의 설명이 그렇게 하라고 적는다. 그런 대화창의 AI 도 보안 규칙은 모르는 채 일하지 않도록, 연결마다 처음 부른 `read_changes` 의 답 끝에 GUIDE 의 Security 절을 한 번 싣는다(rawdev 2026-12-19). 작업 개요가 맨 위에 오는 순서를 지키려고 끝에 둔다. 전에는 GUIDE 와 그 한 줄을 `read_changes` 의 도구 설명 끝에도 두었는데, 도구 목록은 AIC 를 쓰지 않는 대화에도 실리는 고정 비용이라 2026-12-19 에 뺐다(rawdev). 플러그인마다의 요약과 화면 사용법은 안내문에 싣지 않는다. 플러그인이 늘어도 안내문이 길어지지 않게 하려는 것이다.
 3. **언어.** 안내문과 도구 설명은 영어다. 안내문은 AI 에게 사람의 언어로 말하고 작업에 적는 글도 사람의 언어를 따르라고 적는다.
 4. **모든 도구의 선택 칸 `tip`.** 사람이 다음에 AI 에게 시킬 만한 것을 한 줄로 적으면 화면의 팁 줄에 보인다([host-screen.md](host-screen.md) 5절). 도구의 처리에는 들어가지 않는다. 모든 도구에 붙는 칸이라 칸의 설명은 짧은 한 줄("Tip line (see guide)")이고, 언제 어떻게 쓰는지는 GUIDE 의 Work order 에 있다(2026-12-10).
 5. **작업 도구의 선택 칸.** `document` 칸이 있는 도구는 `doing`(사람의 기다림 상자에 보이는 한 줄)과 `done`(커서를 사람에게 돌려줌)도 받는다. `document` 는 작업이 하나뿐일 때만 뺄 수 있다. 이 칸의 설명은 도구 30개쯤에 되풀이되므로 몇 낱말씩이고(2026-12-10, 2026-12-19), 칸의 뜻은 GUIDE 의 Work order, 커서의 규칙은 "Cursor and switching" 에 있다.
 6. **쓰기 요청.** 쓰는 도구는 `request_id` 와 기준 revision(`base_revision`)을 받는다. 같은 `request_id` 로 다시 보내면 같은 결과를 돌려준다. 다음 요청은 앞 응답의 revision 을 기준으로 쓴다.
 7. **거절의 모양.** `{ ok: false, error, reason?, summary, details? }` 다. 코드는 `INVALID_INPUT`, `INVALID_STATE`, `STALE_BASE`, `CONFLICT`, `TARGET_NOT_FOUND`, `PERMISSION_DENIED`, `UNSUPPORTED_CAPABILITY`, `INCOMPATIBLE_VERSION`, `RESOURCE_LIMIT`, `PLUGIN_FAILURE`, `REQUEST_ID_REUSED`, `STORE_BUSY` 같은 것이다. 거절된 요청은 아무것도 바꾸지 않았다.
-8. **응답에 붙는 알림.** 작업 도구의 응답에는 두 알림이 붙을 수 있다. 파일에서 가져온 작업이면 `brought_in`(9.2절), `aic watch` 가 꺼져 있으면 `watch_off`(5.4절)다. 응답이 JSON 이면 칸으로, 글이면 끝에 한 줄로 붙는다. 이와 따로, 여러 AI 의 토론에서 차례가 왔거나 토론이 끝났을 때([번갈아 쓰기](turn-taking.md) 5절), 질문함에서 이 대화가 받을 답이나 질문이 있을 때([질문함](questions.md) 4절) 다음 도구의 응답에 그 안내가 한 번 실린다.
+8. **응답에 붙는 알림.** 작업 도구의 응답에는 두 알림이 붙을 수 있다. 파일에서 가져온 작업이면 `brought_in`(9.2절), 대화를 깨울 수 없으면 `watch_off`(5.4절)다. 응답이 JSON 이면 칸으로, 글이면 끝에 한 줄로 붙는다. 이와 따로, 여러 AI 의 토론에서 차례가 왔거나 토론이 끝났을 때([번갈아 쓰기](turn-taking.md) 5절), 질문함에서 이 대화가 받을 답이나 질문이 있을 때([질문함](questions.md) 4절) 다음 도구의 응답에 그 안내가 한 번 실린다.
 10. **AI 가 받는 글 줄이기(rawdev 2026-12-10, "가능한 줄일 수 있는 것은 모두 줄여").** 규칙이나 사실을 잃지 않는 곳에서 AI 가 받는 글을 줄였다.
     1. JSON 답은 들여 쓰지 않은 한 줄이다. JSON 뒤에 글이 이어지는 답(`begin_generation`, `read_artifact`)은 `leadingJson`(notes.ts)이 첫 빈 줄을 JSON 의 끝으로 본다. JSON 의 글 값에는 줄바꿈이 그대로 들어갈 수 없으므로 두 모양 모두 맞다.
     2. 쓰기의 답(`others_pending` 이 있는 답: 조작, 화면 더하기, 옮기기, 생성 시작)은 빈 `ids`, null 인 `merged`, 빈 `others_pending`, `notices`, `conflicts` 를 싣지 않는다. 상황 안내는 칸이 없으면 그 상황이 없는 것으로 본다.
@@ -112,7 +112,7 @@ AI 는 자기 대화창(Claude Code, Claude Desktop, Codex, Gemini CLI 등)에�
 
 1. **답.** `{ ok, shown, showing, instance, replaced?, note?, summary }` 다. `shown` 은 알림을 받은 사람 화면의 연결 수이고, 한 사람이 탭 두 개로 열었으면 2 다. 0 이면 사람이 그 작업을 열지 않은 것이고 `note` 가 대화에서 말하라고 적는다. `showing` 은 이번 보여 주기의 id 다.
 2. **거절.** 그 화면의 record 가 아니면 `INVALID_INPUT`(이유 `not_in_instance`)이고, `details` 에 앞의 20개 id(`records`)와 모두의 수(`count`)가 있다. 지운 화면은 `INVALID_STATE`(이유 `instance_inactive`)다. `records` 가 비었거나 `said` 가 빈칸뿐이면 `INVALID_INPUT`, record 가 200개를 넘거나 `said` 가 500자를 넘으면 `RESOURCE_LIMIT` 이다. 사람의 접속 구분자의 MCP 연결이 부르면 `PERMISSION_DENIED`(이유 `not_ai`)다. 거절된 요청은 아무것도 보내지 않는다.
-3. **보내는 곳.** 코어는 작업과 AI 참여자마다 마지막 보여 주기 하나만 메모리에 둔다. 그 작업을 연 사람 화면의 알림 연결(이 컴퓨터의 사람과 원격 사람)에 `event: show` 를 보내고, data 는 `{ id, participant, name, instance, records, said, zoom, at }` 다. `name` 은 띠에 보일 AI 의 이름이다. AI 의 접속 구분자의 알림 연결(aic watch)에는 보내지 않으므로 AI 를 깨우지 않는다. 코어를 다시 켜면 사라진다.
+3. **보내는 곳.** 코어는 작업과 AI 참여자마다 마지막 보여 주기 하나만 메모리에 둔다. 그 작업을 연 사람 화면의 알림 연결(이 컴퓨터의 사람과 원격 사람)에 `event: show` 를 보내고, data 는 `{ id, participant, name, instance, records, said, zoom, at }` 다. `name` 은 띠에 보일 AI 의 이름이다. AI 의 접속 구분자의 알림 연결(aic bridge, aic watch)에는 보내지 않으므로 AI 를 깨우지 않는다. 코어를 다시 켜면 사라진다.
 4. **1초 한도.** 같은 AI 가 같은 작업에 1초 안에 다시 부르면 앞의 것을 바꾸기만 하고, 그 1초가 끝날 때 마지막 것 하나만 보낸다. 답에는 `replaced: true` 와 그 뜻의 `note` 가 붙는다. 띠가 쉼 없이 바뀌지 않게 하려는 것이다.
 5. **나중에 연 화면.** 사람 화면은 `GET /api/documents/<id>/show` 로 2분이 지나지 않은 보여 주기를 AI 마다 하나씩, 나중의 것부터 읽는다. AI 의 접속 구분자로 부르면 403 이다.
 6. **화면이 하는 일.** 플러그인 화면이 `ready` 에 `supports: ["show"]` 를 실으면 호스트가 `show` 와 `show-clear` 메시지를 넘긴다([plugin-system.md](plugin-system.md) 6.2절). 화면은 칠하고, 접힌 곳이면 펴고, 화면 밖이면 그곳으로 옮기며, `zoom` 이면 그곳에 맞춰 확대한다. 강조는 사람이 다른 곳을 누르거나 띠를 닫거나 다음 보여 주기가 올 때까지 남는다. 사람이 화면의 다른 곳을 눌러 지우면 띠도 함께 닫힌다. 띠와 [보기] 는 [host-screen.md](host-screen.md) 5절 7번에 있다.
@@ -149,7 +149,8 @@ GUIDE 는 영어 글이고 아래 단락으로 나뉜다. 각 단락의 요지�
 
    | 대화창 | how | 하는 일 |
    | --- | --- | --- |
-   | Claude Code | `background_command` | `command` 의 `aic watch` 를 백그라운드로 켠다(PowerShell 이면 앞에 &). 끝나면 명령이 적은 작업 id 나 도구를 부르는 작업으로 `--document` 를 붙여 다시 켜고, `--document` 없이 켜면 사람이 마지막으로 연 작업을 고른다. 명령 하나가 작업 하나를 지켜보므로 일하는 작업마다 하나씩 켠다는 것(2026-12-07)은 서버 안내의 watch 글에 있어 note 에서는 뺐다(2026-12-10). `aic` 로 켜지 않은 코어면 명령이 없다. 명령에는 이 대화를 다른 Claude Code 대화와 가르는 `--chat <번호>` 가 들어 있다. `aic bridge` 가 켜질 때 만든 번호이고, AI 는 받은 명령을 그대로 쓴다([번갈아 쓰기](turn-taking.md) 4절) |
+   | Claude Code(`aic bridge` 가 스스로 깨움) | `inbox` | 켤 것이 없다. `ready` 가 true 면 깨울 준비가 된 것이다. 코어는 bridge 의 지켜보기 연결을 2초까지 기다리고, 그때까지 없으면 `ready` 를 false 로 준다. 어느 쪽이든 note 가 `aic watch` 를 켜지 말라고 적는다. 조건과 하는 일은 5.7절이다 |
+   | Claude Code(그 밖) | `background_command` | `command` 의 `aic watch` 를 백그라운드로 켠다(PowerShell 이면 앞에 &). 끝나면 명령이 적은 작업 id 나 도구를 부르는 작업으로 `--document` 를 붙여 다시 켜고, `--document` 없이 켜면 사람이 마지막으로 연 작업을 고른다. 명령 하나가 작업 하나를 지켜보므로 일하는 작업마다 하나씩 켠다는 것(2026-12-07)은 서버 안내의 watch 글에 있어 note 에서는 뺐다(2026-12-10). `aic` 로 켜지 않은 코어면 명령이 없다. 명령에는 이 대화를 다른 Claude Code 대화와 가르는 `--chat <번호>` 가 들어 있다. `aic bridge` 가 켜질 때 만든 번호이고, AI 는 받은 명령을 그대로 쓴다([번갈아 쓰기](turn-taking.md) 4절) |
    | Codex | `codex_watch` | 셸의 `CODEX_THREAD_ID` 를 `codex_thread` 로 넘겨 다시 부르면 코어가 `aic watch --thread` 를 자식 프로세스로 켠다. 대화마다 하나다. 연결 확인이 끝나야 `ready` 가 true 다 |
    | 그 밖 | `none` | 밖에서 깨울 방법이 없다. 사람이 대화창에서 말하면 `list_documents` 와 `read_selection` 으로 확인한다 |
 
@@ -164,7 +165,7 @@ GUIDE 는 영어 글이고 아래 단락으로 나뉜다. 각 단락의 요지�
 
 ### 5.1 왜 필요한가
 
-MCP 서버는 쉬고 있는 AI 를 다시 부를 수 없다. 사람은 AI 가 말하지 않는 동안에도 화면에서 옮기기 제안에 답하거나 선택을 보낸다. 그래서 백그라운드 명령이 끝나면 AI 를 다시 부르는 대화창(Claude Code)에서는 AI 가 `aic watch` 를 켜 두고, 명령이 끝나는 것으로 AI 가 깨어난다. `aic watch` 는 옮기기 전용이 아니라 AI 가 AIC 의 변화를 알아채는 장치다(rawdev 2026-11-18).
+MCP 서버는 쉬고 있는 AI 를 다시 부를 수 없다. 사람은 AI 가 말하지 않는 동안에도 화면에서 옮기기 제안에 답하거나 선택을 보낸다. 그래서 백그라운드 명령이 끝나면 AI 를 다시 부르는 대화창(Claude Code)에서는 AI 가 `aic watch` 를 켜 두고, 명령이 끝나는 것으로 AI 가 깨어난다. 2026-12-23 부터 Claude Code 대화는 보통 `aic bridge` 가 스스로 깨우고(5.7절), `aic watch` 는 그럴 수 없을 때 켠다. `aic watch` 는 옮기기 전용이 아니라 AI 가 AIC 의 변화를 알아채는 장치다(rawdev 2026-11-18).
 
 ### 5.2 무엇에 깨어나나
 
@@ -175,7 +176,7 @@ MCP 서버는 쉬고 있는 AI 를 다시 부를 수 없다. 사람은 AI 가 �
 5. **토론에서 이 대화의 차례(종류 `turn`, rawdev 2026-12-23).** 모든 깨우기보다 먼저다. Claude Code 에서는 첫 번째로 깨울 때 대화창의 받은 편지함에 글을 넣고 명령은 끝나지 않는다. 편지함을 쓸 수 없거나 다시 깨우는 것이면 다른 깨우기처럼 한 번 내고 끝난다([번갈아 쓰기](turn-taking.md) 5절).
 6. **질문함에서 이 대화가 받을 것(종류 `question`, rawdev 2026-12-23).** 이 대화가 남긴 질문에 사람이 화면에서 글로 답했거나, 사람이 이 대화에 물었을 때다. 토론의 차례 다음이다([질문함](questions.md) 4절).
 
-5번과 6번은 어느 대화의 watch 인지 아는 것(`--chat` 이 붙은 명령과 Codex 대화의 watcher)만 받는다.
+5번과 6번은 어느 대화의 watch 인지 아는 것(`--chat` 이 붙은 명령, `aic bridge` 의 지켜보기, Codex 대화의 watcher)만 받는다.
 
 명령 하나는 작업 하나를 지켜본다. AI 는 일하는 작업마다 `--document <작업 id>` 를 붙여 하나씩 켜 두고, 다른 작업에서 일을 시작하면 그 작업의 명령도 켠다(GUIDE 의 "Watching for switches and selections", 2026-12-07). `--document` 없이 켠 명령은 작업이 하나면 그 작업을, 여럿이면 사람이 화면에서 마지막으로 연 작업을 지켜본다. 화면에서 연 작업이 없을 때만 코드 2 로 끝난다. 사람이 연 작업은 이 컴퓨터의 사람(`human-1`)이 작업의 알림 연결을 연 것으로 알고 메모리에만 둔다. GUIDE 와 Claude Code 의 깨우기 안내("It watches one work; start one for each work you work in.")의 문장은 코어 세션이 제안한 것을 rawdev 가 그대로 골랐다("“고칠 문장(제안)” 추천대로 수정").
 
@@ -190,7 +191,7 @@ MCP 서버는 쉬고 있는 AI 를 다시 부를 수 없다. 사람은 AI 가 �
 ### 5.4 꺼진 watch 알리기
 
 1. 코어가 대신 watch 를 켜지 않는다. watch 는 AI 의 대화창이 켠 명령이 끝나는 것으로 AI 를 깨우므로 서버가 켠 명령은 아무도 깨우지 않는다(Codex 는 예외로 코어가 켠다, 5.5절).
-2. AI 가 이 코어에서 그 작업의 watch 를 켠 적이 있는데 지금 꺼져 있으면 작업 도구의 응답마다 `watch_off` 알림("watch is off ... start the aic watch command with --document <작업 id> in the background again")을 붙인다. watch 는 끝나는 것으로 AI 를 깨우므로 AI 가 스스로 다시 켜야 하고, 그것을 잊지 않게 하려는 것이다. 코어가 번호를 아는 Claude Code 대화에서는 그 대화가 켠 watch 만 본다. 다른 대화의 watch 는 이 대화를 깨우지 않기 때문이다.
+2. AI 가 이 코어에서 그 작업의 watch 를 켠 적이 있는데 지금 꺼져 있으면 작업 도구의 응답마다 `watch_off` 알림("watch is off ... start the aic watch command with --document <작업 id> in the background again")을 붙인다. watch 는 끝나는 것으로 AI 를 깨우므로 AI 가 스스로 다시 켜야 하고, 그것을 잊지 않게 하려는 것이다. 코어가 번호를 아는 Claude Code 대화에서는 그 대화가 켠 watch 만 본다. 다른 대화의 watch 는 이 대화를 깨우지 않기 때문이다. 번호를 모르는 대화(옛 bridge)에서는 같은 접속 구분자의 `aic watch` 와 Codex watcher 를 보고, bridge 의 지켜보기는 보지 않는다. 그것은 다른 대화의 것이다. bridge 가 스스로 깨우고 있거나 잇는 중인 대화에는 이 알림을 붙이지 않는다. bridge 가 그만두었거나 머리글이 있는데 연결이 10초 넘게 오지 않거나, 있던 연결이 끊긴 지 15초가 넘으면, 앞의 안내를 대신한다는 말과 명령 전체를 적은 다른 글을 붙인다(5.7절).
 3. 그 작업에서 한 번도 켜지 않았으면, `aic` 로 켠 코어만 연결(MCP 세션)과 작업마다 작업 도구의 첫 응답에 한 번 알린다("watch is not running yet for work <작업 id>. If your chat app runs background commands and calls you when they end, start <명령> --document <작업 id> in the background after this step and again each time it ends, ..."). 2026-12-10 에 줄였다(명령을 넣어 760자쯤이었다). 작업마다 명령이 하나씩이라는 것은 서버 안내의 watch 글에 있다. 켤 수 없는 대화창(Claude Desktop)에서 같은 알림이 되풀이되지 않게 한 작업에서 한 번으로 그친다. 2026-12-07 전에는 연결마다 한 번이라 둘째 작업으로 옮긴 AI 가 그 작업의 watch 를 켜지 않은 것을 몰랐다.
 4. `start_work` 로 대화 번호를 알린 Codex 대화에는 2번과 3번의 알림을 붙이지 않는다. 코어가 켠 watch 가 그 대화의 작업을 따라가므로 AI 가 켤 것이 없다.
 
@@ -215,6 +216,13 @@ MCP 서버는 쉬고 있는 AI 를 다시 부를 수 없다. 사람은 AI 가 �
 5. 다른 AI 의 접속 구분자(원격 AI 참여자)는 지금처럼 따로 읽는다. 맡는 것은 참여자 안의 대화끼리만이다.
 6. watch 쪽: 깨울 선택은 참여자마다 마지막으로 읽은 선택으로 거르므로, 어느 대화든 먼저 읽으면 같은 AI 의 접속 구분자의 다른 watch 는 그 선택으로 다시 깨우지 않는다. 두 watch 가 같은 알림에 함께 깨는 것(읽기 전)은 막지 않는다. 늦게 읽은 대화는 위의 한 줄을 받고, GUIDE 는 그때 할 일이 없다고 적는다.
 7. `read_selection` 없이 `apply_operation` 이나 `import_data`(미리 보기 포함)의 `selection` 에 선택 id 를 적은 대화도 그 선택을 맡고, 같은 AI 의 다른 대화가 이미 맡은 선택을 적은 쓰기는 아무것도 바꾸지 않고 2번의 한 줄로 거절된다(`INVALID_STATE`, 이유 `selection_taken`, rawdev 2026-12-09).
+
+### 5.7 aic bridge 가 스스로 깨운다
+
+1. Claude Code 2.1.327 부터는 `aic bridge` 가 자기 대화의 받은 편지함에 짧은 글을 넣어 깨운다(2026-12-23). AI 가 켤 명령이 없다. 조건, 지켜보는 작업, 넣는 글, 그만두는 때, 대화가 여럿일 때 누가 받는지는 [번갈아 쓰기](turn-taking.md) 5절 10번부터 12번에 있다.
+2. 그 대화의 AI 가 받는 말은 이렇다. 서버 안내의 `INBOX_GUIDE`("AIC wakes this chat by itself. Do not start aic watch. ..."), `start_work` 의 `how: "inbox"`, `create_document` 의 다음 할 일이 모두 켤 것이 없다고 적고, 토론의 답에 `aic watch` 명령이 없다.
+3. 깨울 수 없게 되면 다음 작업 도구의 답에 `AIC can no longer wake this chat by itself. This replaces the earlier instruction not to start aic watch: ...` 와 `--chat`, `--document` 가 든 명령 전체를 싣는다. 그 뒤는 5.4절처럼, AI 가 watch 를 켜기 전에는 작업마다 한 번이고 켰다가 꺼지면 답마다 붙는다.
+4. Windows 에서 실제 Claude Code 2.1.355 대화가 이 bridge 로 깨어나는 것을 확인했다. 데스크톱 앱의 대화창 안에서는 확인하지 않았다([번갈아 쓰기](turn-taking.md) 8절).
 
 ## 6. 대화를 시작할 때
 
@@ -320,7 +328,7 @@ AIC 는 작업의 종류를 가리지 않으므로 코어가 내용의 뜻을 �
 
 ## 10. 코드 위치
 
-- `packages/core/src/mcp/mcp.ts`: 도구 정의, GUIDE, `watchGuideText`, `PLUGINS_LINE`, 응답 알림(`answered`, `watchOffNote`, `broughtInLine`).
+- `packages/core/src/mcp/mcp.ts`: 도구 정의, GUIDE, `watchGuideText`, `INBOX_GUIDE`, `PLUGINS_LINE`, 응답 알림(`answered`, `watchOffNote`, `broughtInLine`).
 - `packages/core/src/host/start-guide.ts`: `wakeFor`, `START_LINE`, `WORK_CLIENTS`.
 - `packages/core/src/reads/reads.ts`: 읽기, `MEMO_FULL_MAX`, `/waiting` 의 재료, 링크로 읽기와 링크 칸(`readLink`, `linkLines`, `LINK_READ_MAX_CHARS`, `LINK_LINES_MAX`, 시험은 `tests/conformance/record-link.test.ts`, `tests/e2e/record-links.test.ts`).
 - `packages/core/src/files/sync.ts`: `sync_file` 의 맞추기와 읽기의 바뀐 파일 알림(`FileSync.sync`, `noticeLines`).
@@ -330,8 +338,9 @@ AIC 는 작업의 종류를 가리지 않으므로 코어가 내용의 뜻을 �
 - `packages/core/src/turns/`: 여러 AI 의 토론(`turn` 칸, 깨우는 글, `turns.json`). `packages/core/src/questions/`: 질문함의 조작, 읽는 글, 답을 전할 대화(`questions.json`). `packages/core/src/reads/imported.ts`: 가져오기 전에 쓴 것인지 가리기.
 - `packages/core/src/show/show.ts`: `show_on_screen` 의 확인, 마지막 보여 주기, 1초 한도(`Showings`, `SHOW_SAID_MAX`, `SHOW_REPLACE_MS`, `SHOW_RECENT_MS`). 사람 화면에 보내는 것과 `GET .../show` 는 `packages/core/src/host/server.ts` 에 있다.
 - `packages/plugin-sdk/src/show.js`: 화면이 `show` 메시지를 읽고 보는 곳을 계산하는 공통 글(`showRead`, `showClears`, `showBox`, `showView`). 플러그인의 build.mjs 가 화면 파일에 넣는다.
-- `packages/cli/src/bridge.ts`, `packages/cli/src/watch.ts`, `packages/cli/src/watch-codex.ts`, `packages/cli/src/codex-server.ts`, `packages/cli/src/claude-inbox.ts`: bridge, watch, Codex, Claude Code 의 받은 편지함.
-- 시험: `tests/e2e/work-start.test.ts`, `tests/e2e/start-guide.test.ts`, `tests/e2e/read-content.test.ts`, `tests/e2e/brought-in.test.ts`, `tests/e2e/work-brief.test.ts`, `tests/conformance/brief.test.ts`, `tests/e2e/tips.test.ts`, `tests/e2e/show-on-screen.test.ts`, `packages/core/src/show/show.test.ts`, `packages/plugin-sdk/src/show.test.ts`, `packages/cli/src/watch.test.ts`, `packages/cli/src/watch-read.test.ts`, `tests/e2e/turns.test.ts`, `packages/core/src/turns/turns.test.ts`, `tests/e2e/questions.test.ts`, `tests/conformance/questions.test.ts`, `packages/core/src/questions/delivery.test.ts`.
+- `packages/core/src/activity/bridges.ts`: 스스로 깨우는 bridge 의 대화가 살아 있는지와, 선택과 옮기기 제안을 받을 대화(`BridgeWatches`).
+- `packages/cli/src/bridge.ts`, `packages/cli/src/bridge-wake.ts`, `packages/cli/src/watch.ts`, `packages/cli/src/watch-codex.ts`, `packages/cli/src/codex-server.ts`, `packages/cli/src/claude-inbox.ts`: bridge, bridge 의 지켜보기와 넣는 글, watch, Codex, Claude Code 의 받은 편지함.
+- 시험: `tests/e2e/work-start.test.ts`, `tests/e2e/start-guide.test.ts`, `tests/e2e/read-content.test.ts`, `tests/e2e/brought-in.test.ts`, `tests/e2e/work-brief.test.ts`, `tests/conformance/brief.test.ts`, `tests/e2e/tips.test.ts`, `tests/e2e/show-on-screen.test.ts`, `packages/core/src/show/show.test.ts`, `packages/plugin-sdk/src/show.test.ts`, `packages/cli/src/watch.test.ts`, `packages/cli/src/watch-read.test.ts`, `packages/cli/src/bridge-wake.test.ts`, `packages/core/src/activity/bridges.test.ts`, `tests/e2e/turns.test.ts`, `packages/core/src/turns/turns.test.ts`, `tests/e2e/questions.test.ts`, `tests/conformance/questions.test.ts`, `packages/core/src/questions/delivery.test.ts`.
 
 ## 결정 기록
 

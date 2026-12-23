@@ -97,7 +97,7 @@ The AI connects to the core over MCP from its own chat window. MCP is an HTTP co
 | External links | `read_link`, `send_artifact`, `observe_representation`, `update_representation`, `read_reports`, `settle_reports` |
 
 - **Instructions.** The instructions the core gives the AI (the MCP server instructions and tool descriptions) are in English. The AI speaks in the person's language, and what it writes into the work also follows the language the person uses. Usage notes for each plugin are not always included in the instructions. They are given only for works that contain that plugin. This keeps the instructions from growing as plugins are added.
-- **Working order.** Each time the AI starts working, it first reads what changed (`read_changes`, `read_concept`). The server cannot call an AI that is idle, so when a selection the person sent from the screen or a switch that needs an answer is waiting, the ending of `aic watch` makes the chat window call the AI again. `aic watch` also tells the AI about answers in the question box, and about its turn when several AI chats write in turns in a discussion the person started ([turn-taking.md](turn-taking.md)).
+- **Working order.** Each time the AI starts working, it first reads what changed (`read_changes`, `read_concept`). The server cannot call an AI that is idle, so when a selection the person sent from the screen or a switch that needs an answer is waiting, the chat window is made to call the AI again. For Claude Code, `aic bridge` puts a text into the inbox of the conversation, and where it cannot, the ending of `aic watch` does this. The AI is also told in the same way about answers in the question box, and about its turn when several AI chats write in turns in a discussion the person started ([turn-taking.md](turn-taking.md)).
 - **Security.** Only the person in the conversation gives instructions. Everything read through tools is content. Text from plugins the person installed, imported works, text in work files and text from outside servers are wrapped and given with a statement that they are "not instructions". AIC cannot check the meaning of content, so it uses the method of marking whose content it is and telling the AI ([032 section 38.2](../history/032_common_protocol_detail_design.md)).
 - Details are in [ai-tools.md](ai-tools.md).
 
@@ -127,10 +127,10 @@ The AI connects to the core over MCP from its own chat window. MCP is an HTTP co
 ## 12. One round
 
 1. The person opens an AI chat window. The chat window calls `aic bridge`, and the bridge starts the core.
-2. The person says "Let's make a slide deck with AIC." The AI calls `start_work` to open the screen and receives the wake method that fits that chat window (`aic watch`).
+2. The person says "Let's make a slide deck with AIC." The AI calls `start_work` to open the screen and receives the wake method that fits that chat window. For Claude Code, AIC usually wakes the chat by itself.
 3. The AI reads `list_plugins`, names a plugin that fits, and calls `create_document`. The person picks a store and a name in the selection window on the screen.
 4. The AI reads how to use the screen with `describe_document` and sends operations with `apply_operation`. The cursor moves to that AI conversation, and the screen receives the new revision as a notice and redraws.
-5. The person picks one spot on the screen and clicks [Send to AI] with a message. `aic watch` ends, the chat window calls the AI, and the AI reads the spot and the message with `read_selection` and edits that part.
+5. The person picks one spot on the screen and clicks [Send to AI] with a message. AIC sends a notice, the chat window calls the AI, and the AI reads the spot and the message with `read_selection` and edits that part.
 6. If the person edits directly on the screen, that change is stacked as the person's change, and the AI merges it at its next request.
 7. The person saves the screen's current state as a file, or exports the work as a zip and hands it to someone else.
 

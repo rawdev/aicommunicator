@@ -103,6 +103,9 @@ Viewer keeps and shows snippets, but AIC is not a coding tool), or when you cann
   save a copy from the screen when it matters. You can also export one work to a file to give it to someone. If you
   want, you can keep works in PostgreSQL, MySQL or SQL Server instead.
 - Your AI chat app still talks to its own AI service as usual. What the AI reads from AIC becomes part of that chat.
+- When you send something from the screen, AIC wakes an idle Claude Code chat by itself (Claude Code 2.1.327 or
+  later), using the inbox that Claude Code gives to that chat. To turn this off, set `AIC_WAKE=watch`. How it works
+  and what has not been checked yet are in [packages/cli/README.md](packages/cli/README.md).
 - A plugin's logic runs in an isolated runner with no files, no network and no timers. A plugin's screen runs in a
   frame that cannot connect outside. So a plugin you get from the site cannot read files on your computer or send
   your work outside.

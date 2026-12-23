@@ -654,7 +654,12 @@ test('대화창을 다시 열면 앞의 번호로 연 작업과 시작의 결과
   const [a, b] = [await s.claude(1), await s.claude(2)];
   const doc = await s.work(a, '첫째가 연 작업');
   await s.watch(doc, '', s.core.keys.human);
-  const focus = async (n: number) => s.http(`/api/watch-focus?chat=${uuid(n)}`, undefined, s.core.keys.ai);
+  // 더한 칸(aic bridge 가 지켜볼 작업, bridge 가 깨우는가)은 앞의 칸을 바꾸지 않는다. bridge 의 연결이 없으면 inbox 는 false 다
+  const focus = async (n: number) => {
+    const { works, due, inbox, ...rest } = await s.http(`/api/watch-focus?chat=${uuid(n)}`, undefined, s.core.keys.ai);
+    assert.deepEqual([works, due, inbox], [[], [], false]);
+    return rest;
+  };
   // 사람이 화면에 연 작업은 그것을 연 대화의 watch 만 고른다
   assert.deepEqual(await focus(1), { status: 200, ok: true, document: doc, from: 'screen' });
   assert.deepEqual(await focus(2), { status: 200, ok: true, document: null, from: null, skipped: [doc] });
