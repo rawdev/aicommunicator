@@ -216,6 +216,12 @@ export class Turns {
     return this.all.some((e) => e.state === 'running' && partyOf(e, chat) !== null);
   }
 
+  /** 이 작업에서 도는 토론의 진행 대화. chat 을 주면 그 대화가 든 토론일 때만이다. 토론의 질문과 사람의 질문을 받을 대화를 정한다(questions.md 4절). */
+  controlOf(documentId: string, chat?: string): string | null {
+    const e = this.liveOf(documentId);
+    return e?.state === 'running' && (chat === undefined || partyOf(e, chat)) ? e.control.chat : null;
+  }
+
   /**
    * 사람이 보낸 선택과 화면 옮기기 제안을 이 대화의 watch 에 줄 것인가(turn-taking.md 5절 8번). 토론이 기다리거나 도는 동안 진행 대화를 깨울 수
    * 있으면 참가자에게는 주지 않는다. 모두가 깨어 먼저 읽은 참가자가 사람의 지시를 가져가지 않게 한다. notice 는 그 선택이나 제안의 열쇠다. 진행 대화의

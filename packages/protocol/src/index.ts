@@ -35,17 +35,18 @@ export type NoticeKind = 'position_moved' | 'position_removed' | 'ref_changed' |
 /** 코어 메모의 글 조각. text 는 표시를 쓸 때의 글자이고, 대상이 지워져도 이 글자로 보인다(029 2.1절). */
 export type CoreSegment = string | { ref: RecordId; text: string };
 
-/** 코어가 예약한 조작 이름의 앞 글자와 id 앞 글자(029 2.1절, 3.1절). lnk 는 record 묶음을 가리키는 코어 링크다(rawdev 2026-12-11).
+/** 코어가 예약한 조작 이름의 앞 글자와 id 앞 글자(029 2.1절, 3.1절). lnk 는 record 묶음을 가리키는 코어 링크다(rawdev 2026-12-11). ask 와 ans 는
+ * 질문과 답이다(questions.md 2절).
  * 앞 글자 link 는 예제 플러그인(examples/outside-tool)이 이미 자기 record 에 쓰고 있어 예약하지 않는다. */
 export const CORE_OP_PREFIX = 'core.';
-export const CORE_ID_PREFIXES: readonly string[] = ['memo', 'intent', 'brief', 'lnk'];
+export const CORE_ID_PREFIXES: readonly string[] = ['memo', 'intent', 'brief', 'lnk', 'ask', 'ans'];
 export const INTENT_ID = 'intent1';
 /** 작업 개요(draft_work_reading_note.md). AI 가 다음 AI 에게 남기는 작업마다 하나인 평문이다. */
 export const BRIEF_ID = 'brief1';
 
 /** 코어 record 의 id 인가. 앞 글자가 예약돼 있어 플러그인 record 와 겹치지 않는다. */
 export function isCoreId(id: string): boolean {
-  return /^(memo|intent|brief|lnk)\d+$/.test(id);
+  return /^(memo|intent|brief|lnk|ask|ans)\d+$/.test(id);
 }
 
 export interface Notice {
@@ -341,7 +342,82 @@ export interface WaitingRead {
    * 온다. 질의 chat 이나 thread 로 어느 대화인지 말한 watch 만 받는다. 이 칸이 있으면 시작의 결과와 커서는 이 읽기에 싣지 않는다.
    */
   turn?: WaitingTurn | null;
+  /**
+   * 이 watch 의 대화가 받을, 질문함의 답과 사람의 질문(questions.md 4절). turn 처럼 대화를 말한 watch 만 받는다. aic watch(/waiting)는 한 번만
+   * 가져가고, Codex 의 watcher(/watch-waiting)는 그 대화가 받을 때까지 본다. 이 칸이 없는 옛 코어는 질문으로 깨우지 않는다.
+   */
+  questions?: WaitingQuestions | null;
 }
+
+/** ids 는 질문의 id 를 열 개까지, count 는 모두의 수다. at 은 깨울 때이고 같은 묶음을 알아보는 데 쓴다. 글은 싣지 않는다. */
+export interface WaitingQuestions {
+  ids: RecordId[];
+  count: number;
+  at: string;
+}
+
+/** 질문이나 답을 쓴 이(questions.md 2절). 코어가 정한다. 토론에 든 대화면 name 이 참가자 이름이다. */
+export interface QuestionWriter {
+  kind: 'human' | 'ai';
+  name: string;
+  app?: string;
+}
+
+/** 코어 record question 의 내용(questions.md 2절). 더하기만 하고 고치지 않는다. */
+export interface QuestionContent {
+  text: string;
+  to: 'person' | 'ai';
+  from: QuestionWriter;
+  /** 답이 올 때까지 무엇을 하는지. 쓰는 가정이나 남겨 두는 것이다. */
+  assumed?: string;
+  options?: string[];
+  at: string;
+}
+
+/** screen 은 사람이 화면에 쓴 답, assumed 는 [가정대로], chat 은 대화창의 답을 AI 가 적은 것, ai 는 AI 의 답이다. */
+export type AnswerHow = 'screen' | 'assumed' | 'chat' | 'ai';
+
+/** 코어 record answer 의 내용. assumed 인 답에는 글이 없다. */
+export interface AnswerContent {
+  question: RecordId;
+  text?: string;
+  from: QuestionWriter;
+  how: AnswerHow;
+  at: string;
+}
+
+/** 누가 썼는가. revision 의 참여자로 정한다. person 은 이 컴퓨터의 사람, remote 는 다른 사람(가져온 작업의 사람도), ai 는 AI 다. */
+export type QuestionBy = 'person' | 'remote' | 'ai';
+
+export interface AnswerView extends AnswerContent {
+  id: RecordId;
+  by: QuestionBy;
+  revision: RevisionId;
+  /** 이 작업을 파일에서 가져오기 전에 쓴 것이다. */
+  imported?: true;
+}
+
+/** 질문 하나와 그 답(questions.md 2절). answers 는 쓴 차례이고 answer 는 쓰는 답의 id 다. 답이 없으면 null 이다. */
+export interface QuestionView extends QuestionContent {
+  id: RecordId;
+  by: QuestionBy;
+  revision: RevisionId;
+  imported?: true;
+  answers: AnswerView[];
+  answer: RecordId | null;
+}
+
+/** GET /api/documents/:id/questions 의 답. questions 는 물은 차례다. */
+export interface QuestionsRead {
+  base: RevisionId;
+  questions: QuestionView[];
+}
+
+/**
+ * 사람이 화면에서 답하거나 물은 것이 언제 AI 에게 닿는가(questions.md 7절). will_wake 는 곧 깨운다, next_turn 은 토론이 돌아 다음 도구 답에 싣는다,
+ * saved 는 저장만 했다(닿는 대화가 없거나 깨우지 않는 답이다).
+ */
+export type QuestionDelivery = 'will_wake' | 'next_turn' | 'saved';
 
 /** [Allow] 로 AI 대화에 넘어온 커서(rawdev 2026-12-09). request 는 허락한 요청의 id, name 은 허락한 사람의 이름, at 은 허락한 때다. */
 export interface WaitingCursor {

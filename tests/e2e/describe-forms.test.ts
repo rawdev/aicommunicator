@@ -100,7 +100,7 @@ test('describe_document operations: 물은 조작의 온전한 모양(칸의 설
   assert.deepEqual(forms.operations, [storyOps().find((o) => o.op === 'para.edit'), CORE_OPERATION_DESCRIPTIONS.find((o) => o.op === 'core.memo.edit')]);
   assert.ok(forms.operations[0].example, '예가 있다');
   assert.deepEqual(forms.unknownOperations, ['node.nope']);
-  assert.match(forms.unknownOperationsNote, /^node\.nope is not an operation of the editing screen p1 or of the core\. The operations are: node\.add, .*core\.intent\.edit, core\.brief\.set, core\.brief\.edit\. For the operations of another screen, call describe_document with operations and instance: that screen's id$/);
+  assert.match(forms.unknownOperationsNote, /^node\.nope is not an operation of the editing screen p1 or of the core\. The operations are: node\.add, .*core\.intent\.edit, core\.brief\.set, core\.brief\.edit, core\.question\.add, core\.question\.answer, core\.question\.accept, core\.question\.remove\. For the operations of another screen, call describe_document with operations and instance: that screen's id$/);
   // 묻지 않은 것(화면 목록, 사용법, 저장소)은 싣지 않는다
   for (const k of ['instances', 'guides', 'storage', 'work_folder', 'connections']) assert.equal(k in forms, false, k);
   // editingText 는 editing 과 같아 AI 에게는 싣지 않는다(2026-12-10)
@@ -150,7 +150,7 @@ test('입력이 틀린 거절은 온전한 모양을 읽는 방법을 알린다:
   assert.equal(wrong.error, 'INVALID_INPUT');
   assert.doesNotMatch(wrong.summary, /describe_document operations/);
   const core = await refused([{ op: 'core.memo.nope', input: {} }]);
-  assert.match(core.summary, /^Unknown core operation core\.memo\.nope\. The core operations are core\.memo\.add, core\.memo\.edit, core\.memo\.update, core\.memo\.remove, core\.link\.add, core\.link\.update, core\.link\.remove, core\.intent\.set, core\.intent\.edit, core\.brief\.set, core\.brief\.edit\. describe_document lists the operations/);
+  assert.match(core.summary, /^Unknown core operation core\.memo\.nope\. The core operations are core\.memo\.add, core\.memo\.edit, core\.memo\.update, core\.memo\.remove, core\.link\.add, core\.link\.update, core\.link\.remove, core\.intent\.set, core\.intent\.edit, core\.brief\.set, core\.brief\.edit, core\.question\.add, core\.question\.answer, core\.question\.accept, core\.question\.remove\. describe_document lists the operations/);
   const empty = await refused([{ op: 'core.memo.add', input: { content: '칸 이름이 틀렸다' } }]);
   assert.match(empty.summary, /If you are not sure of the input fields of core\.memo\.add, read its full form with describe_document operations: \["core\.memo\.add"\]$/);
   // 여러 조작이면 몇 번째인지가 앞에 있다

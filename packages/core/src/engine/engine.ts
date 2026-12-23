@@ -57,6 +57,8 @@ import { NOT_ON_WORK_LIST, WorkAccess } from '../auth/work-access.ts';
 import { History, snapshotOf, toPendingChange, type StateView } from '../history/history.ts';
 import { causeOps, CORE_EXTRACTOR, CORE_OPERATION_DESCRIPTIONS, CoreReject, coreRefs, coreTargets, isCoreRecord, planCore, type CoreState, type LinkContent } from '../memo/memo.ts';
 import { CorrectionError, Merge, type MergeResult } from '../merge/merge.ts';
+import { applyQuestions, type QuestionEffect } from '../questions/questions.ts';
+import { isQuestionOp, isQuestionRecord } from '../questions/operations.ts';
 import { ownerRef, RefIndex } from '../refindex/refindex.ts';
 import { PluginCallError, pluginRequires, runsOnThisOs, type LoadedPlugin, type PluginExample, type PluginRequires, type PluginRunner } from '../runner/runner.ts';
 import { COMMON, StoreBusyError, type ChangeRow, type DocTx, type GenerationRow, type RevisionRow, type Storage, type StoredRecord, type SwitchProposalRow, type WorkFileRow } from '../store/store.ts';
@@ -120,6 +122,11 @@ export interface RequestContext {
   turnBase?: RevisionId;
   /** 다시 온 요청이라 앞의 답을 돌려줄 때 그 답의 revision 으로 부른다. 저장 작업이 끝난 뒤 한 번이다. */
   onReplay?: (revision: RevisionId) => void;
+  /**
+   * 질문함의 질문과 답이 저장된 뒤 revision 알림보다 먼저 한 번 부른다(questions.md 4절). 다시 온 요청에는 부르지 않는다. documentCreatedAt 은 같은 id 로
+   * 다시 만든 작업과 구별하는 값이다.
+   */
+  onQuestions?: (effects: QuestionEffect[], documentCreatedAt: string) => void;
   /** 이 요청의 쓰기로 사람이 빈 커서를 쥐었을 때 부른다. 전부터 쥐고 있었으면 부르지 않는다. */
   onCursorTaken?: () => void;
   /** 이 AI 의 쓰기로 사람이 쥔 커서가 넘어왔을 때 부른다. name 은 쥐고 있던 사람이다. 그 쓰기가 뒤에 거절돼도 커서는 넘어와 있다. */
@@ -528,9 +535,10 @@ export class Engine {
    * 결과물, 선택, 옮기기 제안, 외부 연결 기록처럼 revision 이 아닌 것이 저장된 뒤에 부른다(030 7.3절, 032 10.3절). activity 는
    * 저장하지 않는 AI 의 활동이 바뀐 것이고 id 는 그 참여자다(032 22절 2번). relay 는 그 작업의 화면이 쓰는 중개기의 프로세스, 호출, 허락이
    * 바뀐 것이고 id 는 연결 이름이다(relay.md 6절). turn 은 번갈아 쓰기의 요청, 차례, 끝이 바뀐 것이고 id 는 토론의 id 다(turn-taking.md 5절). 호스트
-   * 화면이 띠를 다시 그린다.
+   * 화면이 띠를 다시 그린다. question 은 질문함의 답이나 사람의 질문을 대화에 전할 때가 된 것이고 id 는 질문의 id 다(questions.md 4절). aic watch 가
+   * 이것으로 다시 묻는다.
    */
-  onNotice: (documentId: string, kind: 'artifact' | 'selection' | 'switch' | 'link' | 'activity' | 'output' | 'cursor' | 'presence' | 'file' | 'relay' | 'turn', id: string) => void = () => {};
+  onNotice: (documentId: string, kind: 'artifact' | 'selection' | 'switch' | 'link' | 'activity' | 'output' | 'cursor' | 'presence' | 'file' | 'relay' | 'turn' | 'question', id: string) => void = () => {};
   /**
    * AI 가 편집 인스턴스가 아닌 화면을 고친 마지막 revision(rawdev 2026-12-11). 작업마다, 화면마다 하나이고 메모리에만 둔다. 화면 목록의 "AI 가
    * 고침" 표시가 인스턴스 읽기(readInstances)로 읽는다. 사람이 그 화면을 보았는지는 화면이 기억한다.
@@ -1089,6 +1097,8 @@ export class Engine {
     // 요청의 모양(artifact 의 id 와 keys, resolves 나 take 와 함께인지 포함)은 저장 작업 밖에서 본다(033 4.1절 검사 순서 1번).
     const problem = checkOperationRequest(req);
     if (problem) return this.failure(ctx, new AicError('INVALID_INPUT', problem));
+    // 질문과 답은 공통 history 에만 쓰므로 따로 보낸다. 다른 조작과 섞은 것도 그 안에서 거절한다(questions.md 3절)
+    if (req.steps.some((s) => isQuestionOp(s.op))) return applyQuestions(this, ctx, req);
     // 플러그인이 plan 의 답으로 새로 넣은 파일(PlanOk.files). 저장이 끝난 뒤 revision 알림보다 먼저 file 알림을 보내, 사람의 화면이 그 파일을
     // 읽기 전에 파일 목록을 다시 읽게 한다(add_file 과 같다). 저장 작업을 다시 돌리면 비우고 다시 모은다
     let made: string[] = [];
@@ -1107,6 +1117,7 @@ export class Engine {
         return this.success(ctx, tx, req.base, rev, { changes: [], ids: {}, created: [], summary, notices: [] }, merged);
       }
       const instance = await this.targetInstance(tx, req);
+      if (ctx.turn?.do === 'give' || ctx.turn?.do === 'finish') await this.checkPersonWrote(tx, req.base, instance);
       // 바깥 표시(relay)는 사람 화면만 달고 manifest 의 중개기 항목이어야 한다. 커서보다 먼저 본다(rawdev 2026-12-09)
       const relay = req.relay !== undefined ? await this.relayCauseOf(tx, ctx, req.relay, instance) : undefined;
       // 개념 record 를 쓰는 조작만 커서가 필요하다. 메모와 작업 의도는 커서와 상관없이 쓴다(032 33절). 사람 화면이 중개기에서 받은 결과를 적는
@@ -1123,6 +1134,24 @@ export class Engine {
       if (req.resolves && req.resolves.length > 0) return this.applyCorrection(ctx, tx, plugin, req, cause, instance, made);
       return this.applyOps(ctx, tx, plugin, req, cause, merged, instance, artifact, made);
     }, notify);
+  }
+
+  /**
+   * 토론의 진행 대화가 차례를 넘기거나 끝낼 때, 기준 뒤에 사람이 그 화면에 쓴 것이 있으면 거절한다(turn-taking.md 7절, rawdev 2026-12-23). 모른 채
+   * 넘어가면 그 의견은 아무도 다루지 않은 채 토론이 끝난다. 원격 사람의 것도 본다. 새 기준이면 지나가므로 되풀이되지 않는다. 합치기는 사람의 요청에
+   * 붙어 와도 다른 참여자의 변경이라 보지 않는다.
+   */
+  private async checkPersonWrote(tx: DocTx, base: RevisionId, instance: RecordId): Promise<void> {
+    const people = new Set((await tx.participants()).filter((p) => p.kind === 'human').map((p) => p.id));
+    const later = (await tx.allRevisions(revisionSeq(base))).filter((r) => r.kind !== 'merge' && r.participant !== null && people.has(r.participant));
+    const changesOf = await tx.changesOfRevisions(later.map((r) => r.id));
+    const wrote = later.filter((r) => changesOf.get(r.id)?.some((c) => c.owner === instance)).map((r) => r.id);
+    if (wrote.length === 0) return;
+    throw new AicError(
+      'INVALID_STATE',
+      `A person wrote on screen ${instance} after your base ${base} (${wrote.join(', ')}). This request changed nothing and the turn did not move. Read it with read_changes and read_concept, take it into account, and send again with the new base`,
+      'person_wrote_after_base',
+    );
   }
 
   /**
@@ -2010,8 +2039,8 @@ export class Engine {
       };
       const changes: ChangeRow[] = [];
       for (const [id, rec] of target) {
-        // 인스턴스와 화면 그룹 record 는 공통에만 있으므로 되돌리지 않는다(032 43.2절 1번)
-        if (rec.type === 'instance' || isGroupRecord(rec) || (only && !only.has(id))) continue;
+        // 인스턴스와 화면 그룹 record 는 공통에만 있으므로 되돌리지 않는다(032 43.2절 1번). 질문과 답도 같다(questions.md 8절)
+        if (rec.type === 'instance' || isGroupRecord(rec) || isQuestionRecord(rec) || (only && !only.has(id))) continue;
         const cur = view.get(id);
         if (!cur || !sameContent(cur.content, rec.content)) {
           if (onRemoved(rec.owner)) continue;
@@ -2019,7 +2048,7 @@ export class Engine {
         }
       }
       for (const [id, rec] of view) {
-        if (rec.type === 'instance' || isGroupRecord(rec) || target.has(id) || (only && !only.has(id))) continue;
+        if (rec.type === 'instance' || isGroupRecord(rec) || isQuestionRecord(rec) || target.has(id) || (only && !only.has(id))) continue;
         if (onRemoved(rec.owner)) continue;
         changes.push({ record: id, type: rec.type, owner: rec.owner, before: rec.content, after: null });
       }
@@ -2785,7 +2814,7 @@ export class Engine {
    * apply_operation 의 plan 에 건네는 글쓴이, 차례, 때(turn-taking.md 4절). 데이터 들이기와 파일 맞추기에는 주지 않는다. 참여자의 이름은 그 작업의
    * 저장 작업에서 읽는다. 모르는 참여자는 AI 로 본다(cursorParty 와 같다).
    */
-  private async writeFacts(tx: DocTx, ctx: RequestContext): Promise<WriteFacts> {
+  async writeFacts(tx: DocTx, ctx: RequestContext): Promise<WriteFacts> {
     const row = await tx.participant(ctx.participant);
     const app = row?.kind === 'human' || !ctx.connection ? undefined : appTitle(ctx.connection.app);
     const writer = ctx.writer ?? { kind: row?.kind ?? ('ai' as const), name: app ?? row?.name ?? ctx.participant, ...(app ? { app } : {}) };

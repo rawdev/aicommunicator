@@ -4,8 +4,10 @@
 // 사람이 화면에서 선택과 말을 보내도 깨운다(rawdev 2026-11-18). AI 가 read_selection 으로 읽은 선택으로는 다시 깨우지 않는다.
 // AI 가 create_document 로 연 시작할 작업을 사람이 선택창에서 고르거나 취소해도 깨운다(032 2.4절 5번). 작업이 없거나 여럿이어도 그 결과를 기다린다.
 // --chat 이 있으면 여러 AI 의 토론에서 그 대화의 차례가 온 것도 알린다(turn-taking.md 5절). 첫 번째는 대화창의 받은 편지함에 넣고 계속 지켜본다.
+// 그 대화가 질문함에 남긴 질문에 사람이 답한 것과 사람이 그 대화에 물은 것도 알린다(questions.md 4절).
 import path from 'node:path';
-import type { SwitchProposalView, WaitingCursor, WaitingRead, WaitingSelection, WaitingTurn } from '@aic/protocol';
+import type { SwitchProposalView, WaitingCursor, WaitingQuestions, WaitingRead, WaitingSelection, WaitingTurn } from '@aic/protocol';
+import { questionWakeText } from '../../core/src/questions/text.ts';
 import { turnWakeText } from '../../core/src/turns/text.ts';
 import type { ClaudeInbox } from './claude-inbox.ts';
 import { DEFAULT_PORT, defaultDataDir, type Layout } from './paths.ts';
@@ -41,6 +43,7 @@ export const WATCH_RETRY_MS = 180_000;
 export type WatchWake =
   | { kind: 'switch' | 'selection' | 'cursor'; key: string; id: string; document: string }
   | { kind: 'turn'; key: string; id: string; document: string; turn: WaitingTurn }
+  | { kind: 'question'; key: string; id: string; document: string; questions: WaitingQuestions }
   | { kind: 'start'; key: string; id: string; document?: string; status: StartOutcome['status'] };
 
 export const cursorWakeKey = (document: string, cursor: WaitingCursor) => JSON.stringify(['cursor', document, cursor.request, cursor.at]);
@@ -48,6 +51,9 @@ export const cursorWakeKey = (document: string, cursor: WaitingCursor) => JSON.s
 /** 차례 하나를 한 번 깨운 것의 열쇠(turn-taking.md 5절). 다시 깨우면 wake 가 늘어 다른 열쇠가 된다. */
 export const turnKey = (turn: WaitingTurn) => `${turn.exchange}:${turn.give}:${turn.wake}`;
 export const turnWakeKey = (document: string, turn: WaitingTurn) => JSON.stringify(['turn', document, turnKey(turn)]);
+
+/** 질문함의 답 한 묶음을 한 번 깨운 것의 열쇠. 답이 더 오면 at 이 바뀌어 다른 열쇠가 된다. */
+export const questionWakeKey = (document: string, q: WaitingQuestions) => JSON.stringify(['question', document, q.at]);
 
 type WatchObservation = { wake?: WatchWake; document?: string };
 
@@ -109,6 +115,11 @@ function isWaitingTurn(t: WaitingTurn): boolean {
     Array.isArray(t.posts) && t.posts.every((p) => (p?.instance === '' || plainId(p?.instance)) && Array.isArray(p.records) && p.records.every(plainId)) &&
     (t.dropped === undefined || (Array.isArray(t.dropped) && t.dropped.every(plainName)))
   );
+}
+
+/** 깨우는 글(questionWakeText)로 만들어도 되는 질문의 묶음인가. */
+function isWaitingQuestions(q: WaitingQuestions): boolean {
+  return Array.isArray(q.ids) && q.ids.length > 0 && q.ids.length <= 10 && q.ids.every((id) => /^ask\d{1,9}$/.test(String(id))) && count(q.count) && typeof q.at === 'string' && q.at.length <= 40;
 }
 
 /** 한 줄로 모은다. */
@@ -344,7 +355,7 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
 
   /**
    * 사람이 화면에서 마지막으로 연 작업(rawdev 2026-12-07). 코어의 /api/watch-focus 가 대화 번호 없이 주는 것이다. 열린 작업이 없거나 그 칸이 없는
-   * 옛 코어면 document 가 null 이다. --chat 의 대화가 아직 받지 않은 차례가 있으면 코어는 그 작업을 준다(from: turn). skipped 는 화면에 열렸지만 다른 AI 대화가 create_document 로 열어 코어가 주지 않은 작업이다(rawdev 2026-12-09).
+   * 옛 코어면 document 가 null 이다. --chat 의 대화가 아직 받지 않은 차례가 있으면 코어는 그 작업을 준다(from: turn). 질문함에서 그 대화를 깨울 것이 있는 작업도 같다(from: question). skipped 는 화면에 열렸지만 다른 AI 대화가 create_document 로 열어 코어가 주지 않은 작업이다(rawdev 2026-12-09).
    */
   const screenWork = async (): Promise<{ document: string | null; skipped: string[] }> => {
     const res = await fetch(`${base}/api/watch-focus${chatQuery}`, { headers, signal });
@@ -352,7 +363,7 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
     if (!res.ok) return { document: null, skipped: [] };
     const r = (await res.json()) as { document?: unknown; from?: unknown; skipped?: unknown };
     const skipped = Array.isArray(r.skipped) ? r.skipped.filter((d): d is string => typeof d === 'string') : [];
-    return { document: (r.from === 'screen' || r.from === 'turn') && typeof r.document === 'string' ? r.document : null, skipped };
+    return { document: (r.from === 'screen' || r.from === 'turn' || r.from === 'question') && typeof r.document === 'string' ? r.document : null, skipped };
   };
 
   /**
@@ -386,6 +397,7 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
       if (!w.ok || typeof w.latest !== 'string' || !Array.isArray(w.pending)) return null;
       // 차례는 대화창에 그대로 들어가는 글이 되므로 모양이 다르면 버린다
       if (w.turn && !(plainId(documentId) && isWaitingTurn(w.turn))) delete w.turn;
+      if (w.questions && !(plainId(documentId) && isWaitingQuestions(w.questions))) delete w.questions;
       return w;
     } catch (e) {
       if (observe || signal.aborted) throw e;
@@ -397,8 +409,8 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
    * 차례를 알리고 끝날 때 다시 켜라고 적는 명령. 글이 다른 일보다 이것을 먼저 하라고 하므로, 새 명령은 아직 처리되지 않은 같은 차례를 읽는다. 그것으로
    * 곧바로 다시 끝나지 않게 이미 알린 차례를 붙인다.
    */
-  const restartCommand = (documentId: string, key: string) =>
-    `${o.command ?? 'aic watch'}${o.chat ? ` --chat ${o.chat}` : ''} --document ${documentId} --seen-turn ${key}`;
+  const restartCommand = (documentId: string, key?: string) =>
+    `${o.command ?? 'aic watch'}${o.chat ? ` --chat ${o.chat}` : ''} --document ${documentId}${key ? ` --seen-turn ${key}` : ''}`;
 
   /**
    * 지금 상태를 읽는다. 깨울 제안이나 AI 가 아직 읽지 않은 사람의 선택이 있거나 작업을 읽지 못하면 결과를, 아니면 null 이다.
@@ -419,6 +431,7 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
       const p = r.proposal;
       const s = waiting.selection;
       if (waiting.turn) wakes.push({ kind: 'turn', key: turnWakeKey(documentId, waiting.turn), id: waiting.turn.exchange, document: documentId, turn: waiting.turn });
+      if (waiting.questions) wakes.push({ kind: 'question', key: questionWakeKey(documentId, waiting.questions), id: waiting.questions.ids[0], document: documentId, questions: waiting.questions });
       // [Allow] 로 이 대화에 넘어온 커서가 먼저다(rawdev 2026-12-09). 커서를 쥔 채 아무것도 하지 않으면 사람이 기다린다
       if (waiting.cursor) wakes.push({ kind: 'cursor', key: cursorWakeKey(documentId, waiting.cursor), id: waiting.cursor.request, document: documentId });
       if (p && needsAiAnswer(p)) {
@@ -439,6 +452,8 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
     }
     // 읽지 못한 것은 다음 알림(없으면 5분 뒤의 새 연결)까지 두지 않고 곧 다시 읽는다. 그사이 온 차례를 놓치지 않게 한다
     recheck = !!turn || (o.chat !== undefined && waiting === null);
+    // 질문함의 답과 사람의 질문은 차례 다음이다(questions.md 4절). /waiting 이 이미 가져갔고, 그 답에는 커서와 시작의 결과가 없다
+    if (waiting?.questions) return { code: 0, line: questionWakeText(documentId, waiting.questions, { restart: restartCommand(documentId) }) };
     // /waiting 이 커서의 깨우기를 이미 가져갔으므로 다른 것보다 먼저 알린다(rawdev 2026-12-09). 커서를 켠 코어에는 AI 의 답을 기다리는 제안이 없다
     if (waiting?.cursor) return { code: 0, line: cursorWakeLine(documentId, waiting.cursor) };
     if (needsAiAnswer(r.proposal)) return { code: 0, line: wakeLine(documentId, r.proposal!, waiting) };
@@ -481,9 +496,9 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
           const block = buffer.slice(0, cut);
           buffer = buffer.slice(cut + 2);
           // 종류 없는 알림은 revision 이다. 옮기기 제안, 사람의 선택, 시작할 작업, 커서를 쥔 쪽이 바뀐 알림만 본다. 커서는 [Allow] 로 이 대화에
-          // 넘어온 것을 깨운다(rawdev 2026-12-09). turn 은 토론의 차례가 바뀐 알림이다
+          // 넘어온 것을 깨운다(rawdev 2026-12-09). turn 은 토론의 차례가 바뀐 알림이고, question 은 질문함의 것을 전할 때가 된 알림이다
           const kind = block.split('\n').find((line) => line.startsWith('event:'))?.slice('event:'.length).trim();
-          if (kind !== 'switch' && kind !== 'selection' && kind !== 'start' && kind !== 'cursor' && kind !== 'turn') continue;
+          if (kind !== 'switch' && kind !== 'selection' && kind !== 'start' && kind !== 'cursor' && kind !== 'turn' && kind !== 'question') continue;
           const found = await checkInTurn(documentId);
           if (found) return found;
         }

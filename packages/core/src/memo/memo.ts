@@ -4,9 +4,10 @@
 import { createHash } from 'node:crypto';
 import { BRIEF_ID, INTENT_ID, isCoreId, type ContentRef, type CoreSegment, type MemoExternal, type RecordId } from '@aic/protocol';
 import { applyTextEdits, readTextEdits, textEditFailText, TEXT_EDITS_MAX, type OperationDescription, type TextEdit, type TextEditChange, type TextEditsResult } from '@aic/plugin-sdk';
+import { QUESTION_OPERATION_DESCRIPTIONS } from '../questions/operations.ts';
 import type { StoredRecord } from '../store/store.ts';
 
-export const CORE_TYPES: ReadonlySet<string> = new Set(['memo', 'intent', 'brief', 'link']);
+export const CORE_TYPES: ReadonlySet<string> = new Set(['memo', 'intent', 'brief', 'link', 'question', 'answer']);
 /** 코어가 뽑은 참조를 색인에 남길 때의 추출기 버전. */
 export const CORE_EXTRACTOR = 'aic.core@1';
 
@@ -657,5 +658,6 @@ export const CORE_OPERATION_DESCRIPTIONS: OperationDescription[] = [
     input: { edits: 'List of { find, replace, all? }, as in core.memo.edit. find is exact text of the work brief' },
     summary: 'Changes part of the work brief. The response shows only the changed places',
   },
+  ...QUESTION_OPERATION_DESCRIPTIONS,
 ];
 

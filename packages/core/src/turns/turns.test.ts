@@ -612,7 +612,7 @@ test('사람의 화면에 가는 모양과 깨우는 글에 대화 번호, 주�
   assert.match(turnWakeText(DOC, { ...w, role: 'control', posts: [{ instance: 'p2', records: ['a1'] }, { instance: 'p2', records: ['a2', 'a3'] }] }), /\(instance "p2"\).*scope set to the records a1, a2, a3\./);
   assert.doesNotMatch(turnWakeText(DOC, { ...w, posts: [{ instance: 'p2', records: [] }] }), /scope set to/);
   const second = turnWakeText(DOC, { ...w, wake: 2 });
-  assert.ok(!/reminder/.test(text) && /reminder.*do not wait: write the question on the AIC screen, state your assumption, and answer now/.test(second));
+  assert.ok(!/reminder/.test(text) && /reminder.*do not wait: leave the question with core\.question\.add in a request of its own, state your assumption there, and answer now/.test(second));
   // 질문으로 토론이 멈추지 않게 하는 규칙은 AI 에게 가는 글마다 있다. 가정은 허락이 아니다
   for (const t of [text, second]) assert.match(t, /do not ask it in the chat and do not wait for an answer.*it is not permission/);
   assert.match(pasteLine(DOC, '검토', 'abc'), /Do not ask me questions in this chat or wait for me/);

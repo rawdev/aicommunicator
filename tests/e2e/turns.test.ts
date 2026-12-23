@@ -339,6 +339,55 @@ test('거절된 turn 요청은 아무것도 바꾸지 않고 커서를 돌려주
   assert.equal((await send(s, control, doc, { do: 'ask', topic: 'x', members: ['가'] })).reason, 'turn_waiting');
 });
 
+test('진행 대화의 기준 뒤에 사람이 그 화면에 쓴 것이 있으면 give 와 finish 를 거절하고, 새 기준이면 지나간다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const { control, members, doc } = await running(s, ['검토'], 1);
+  let n = 0;
+  const human = async (steps: unknown[], more: Record<string, unknown> = {}) => {
+    const r = await s.http(`/api/documents/${doc}/operations`, { requestId: `p-${(n += 1)}`, base: await s.latest(doc), steps, ...more });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    return r.revision as string;
+  };
+  // 참가자의 answer 는 전과 같다. 놓친 의견은 진행 대화가 받는다
+  const start = await s.latest(doc);
+  await human(text('사람의 의견 하나'));
+  assert.equal((await send(s, members[0], doc, { do: 'answer' }, { base: start })).ok, true);
+
+  const read = await s.latest(doc);
+  const wrote = await human(text('비밀스러운 의견'));
+  const blind = await send(s, control, doc, { do: 'finish' }, { base: read, id: 'end-1' });
+  assert.deepEqual([blind.ok, blind.error, blind.reason], [false, 'INVALID_STATE', 'person_wrote_after_base']);
+  assert.ok(blind.summary.includes(wrote) && blind.summary.includes('read_changes') && !blind.summary.includes('비밀스러운'), blind.summary);
+  assert.equal(await s.latest(doc), wrote, '아무것도 저장하지 않는다');
+  assert.equal((await s.turns(doc)).control.holds, true, '차례는 남는다');
+
+  // 이 화면의 record 가 아닌 사람의 일(메모)과 사람의 요청이 한 합치기는 막지 않는다. 횟수를 다 써 finish 만 되어도 새 기준이면 끝난다
+  const again = await s.latest(doc);
+  await human([{ op: 'core.memo.add', input: { text: '메모' } }]);
+  const end = await send(s, control, doc, { do: 'finish' }, { base: again, id: 'end-2' });
+  assert.equal(end.ok, true, JSON.stringify(end));
+  // 받아들인 요청을 다시 보내면 그 뒤에 사람이 썼어도 같은 답이다
+  await human(text('끝난 뒤의 글'));
+  const replay = await send(s, control, doc, { do: 'finish' }, { base: again, id: 'end-2' });
+  assert.deepEqual([replay.ok, replay.revision, replay.turn], [true, end.revision, end.turn]);
+});
+
+test('사람이 쓴 뒤의 give 도 거절하고, 다른 AI 의 저장과 다른 화면에 쓴 사람의 글은 막지 않는다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const { control, members, doc } = await running(s, ['검토'], 3);
+  const other = await control.call('add_instance', { document: doc, request_id: 'add-1', base_revision: await s.latest(doc), package: 'aic.process-log' });
+  assert.equal(other.ok, true, JSON.stringify(other));
+  assert.equal((await send(s, members[0], doc, { do: 'answer' })).ok, true);
+  const human = async (instance: string) =>
+    assert.equal((await s.http(`/api/documents/${doc}/operations`, { requestId: `p-${instance}`, base: await s.latest(doc), instance, steps: text() })).ok, true);
+  const read = await s.latest(doc);
+  await human('p1');
+  assert.equal((await send(s, control, doc, { do: 'give', to: ['검토'] }, { base: read })).reason, 'person_wrote_after_base');
+  const next = await s.latest(doc);
+  await human('p2');
+  assert.equal((await send(s, control, doc, { do: 'give', to: ['검토'] }, { base: next })).ok, true);
+});
+
 test('사람의 커서 때문에 답하지 못하면 표시하고, 커서가 풀리면 다시 깨운다', { timeout: 60_000 }, async (t) => {
   const s = await stage(t);
   const { members: [a], doc } = await running(s, ['검토']);

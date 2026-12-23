@@ -8,10 +8,11 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import Database from 'better-sqlite3';
-import type { WaitingCursor, WaitingTurn } from '@aic/protocol';
+import type { WaitingCursor, WaitingQuestions, WaitingTurn } from '@aic/protocol';
 import { codexShellNextSteps } from '../../core/src/data-folder.ts';
+import { questionWakeText } from '../../core/src/questions/text.ts';
 import { turnWakeText } from '../../core/src/turns/text.ts';
-import { cursorWakeKey, observeWatch, turnWakeKey, type WatchOptions, type WatchWake } from './watch.ts';
+import { cursorWakeKey, observeWatch, questionWakeKey, turnWakeKey, type WatchOptions, type WatchWake } from './watch.ts';
 
 const exec = promisify(execFile);
 
@@ -52,11 +53,13 @@ interface CodexWatchOptions extends WatchOptions {
 interface CodexWakeDelivery {
   signal: AbortSignal;
   markPending: () => void;
-  /** 대화가 쉴 때까지 기다렸다가 아직 유효할 때만 넣는 알림(커서의 허락, 토론의 차례). what 은 오류 글에 쓰는 이름이다. */
+  /** 대화가 쉴 때까지 기다렸다가 아직 유효할 때만 넣는 알림(커서의 허락, 토론의 차례, 질문함의 답). what 은 오류 글에 쓰는 이름이다. */
   whenIdle?: { what: string; isCurrent: () => Promise<boolean>; waiting: () => void };
 }
 
-const IDLE_WHAT = { cursor: 'cursor approval', turn: 'discussion turn' } as const;
+const IDLE_WHAT = { cursor: 'cursor approval', turn: 'discussion turn', question: 'question box' } as const;
+/** 대화가 쉴 때만 넣는 알림의 이름. 바로 넣는 알림이면 null 이다. */
+const idleWhat = (wake: WatchWake): string | null => (wake.kind === 'cursor' || wake.kind === 'turn' || wake.kind === 'question' ? IDLE_WHAT[wake.kind] : null);
 
 async function wakeIsCurrent(o: CodexWatchOptions, wake: WatchWake & { document: string }, signal: AbortSignal): Promise<boolean> {
   const { document, key } = wake;
@@ -64,7 +67,11 @@ async function wakeIsCurrent(o: CodexWatchOptions, wake: WatchWake & { document:
   try {
     const response = await fetch(url, { headers: { authorization: `Bearer ${o.key}` }, signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]) });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const body = await response.json() as { ok?: boolean; cursor?: WaitingCursor | null; turn?: WaitingTurn | null };
+    const body = await response.json() as { ok?: boolean; cursor?: WaitingCursor | null; turn?: WaitingTurn | null; questions?: WaitingQuestions | null };
+    if (wake.kind === 'question') {
+      if (!body.ok || !('questions' in body)) throw new Error('Missing question box information.');
+      return Boolean(body.questions && questionWakeKey(document, body.questions) === key);
+    }
     if (wake.kind === 'turn') {
       if (!body.ok || !('turn' in body)) throw new Error('Missing discussion turn information.');
       return Boolean(body.turn && turnWakeKey(document, body.turn) === key);
@@ -73,7 +80,7 @@ async function wakeIsCurrent(o: CodexWatchOptions, wake: WatchWake & { document:
     return Boolean(body.cursor && cursorWakeKey(document, body.cursor) === key);
   } catch (error) {
     if (signal.aborted) return false;
-    throw new CodexNotSentError(`Could not confirm the ${wake.kind === 'turn' ? IDLE_WHAT.turn : IDLE_WHAT.cursor} in AIC. No notification was sent. ${(error as Error).message}`);
+    throw new CodexNotSentError(`Could not confirm the ${idleWhat(wake)} in AIC. No notification was sent. ${(error as Error).message}`);
   }
 }
 
@@ -130,13 +137,15 @@ export async function runCodexWatch(o: CodexWatchOptions) {
       o.log(
         from === 'turn'
           ? `It is the turn of this conversation in the AI discussion in work ${document}. Watching that work.`
+          : from === 'question'
+          ? `The person wrote to this conversation in the question box of work ${document}. Watching that work.`
           : from === 'screen'
           ? `The AI of this conversation has not called a work tool yet, and the person opened work ${document} on the screen last. Watching that work.`
           : `The AI of this conversation is working in work ${document}. Watching that work.`,
       );
       // 앞 작업에 보낸 알림의 처리는 더 기다리지 않는다. 처리하지 않은 선택은 그 작업으로 돌아오면 다시 보낸다. 차례 때문에 잠깐 옮기는 것이면 AI 가
       // 그 작업을 떠난 것이 아니므로 다시 보내지 않는다
-      if (from === 'turn') hold(binding.pending);
+      if (from === 'turn' || from === 'question') hold(binding.pending);
       binding.document = document;
       delete binding.pending;
       save.run(JSON.stringify(binding), o.thread);
@@ -204,6 +213,8 @@ export async function runCodexWatch(o: CodexWatchOptions) {
             ? 'The previous cursor approval is no longer pending in AIC. Waiting for the next notification.'
             : previous.kind === 'turn'
             ? 'The previous discussion turn is no longer pending in AIC. Waiting for the next notification.'
+            : previous.kind === 'question'
+            ? 'The previous question box notification is no longer pending in AIC. Waiting for the next notification.'
             : 'The previous notification was handled in AIC. Waiting for the next notification.');
           continue;
         }
@@ -222,8 +233,8 @@ export async function runCodexWatch(o: CodexWatchOptions) {
             marked = true;
           },
         };
-        if (wake.kind === 'cursor' || wake.kind === 'turn') {
-          const what = IDLE_WHAT[wake.kind];
+        const what = idleWhat(wake);
+        if (what && wake.kind !== 'start') {
           delivery.whenIdle = {
             what,
             isCurrent: () => wakeIsCurrent(o, wake, signal),
@@ -251,7 +262,7 @@ export async function runCodexWatch(o: CodexWatchOptions) {
           throw error;
         }
         if (!marked) {
-          if (waitingForTurn && !signal.aborted) o.status?.('ready', `The ${wake.kind === 'turn' ? IDLE_WHAT.turn : IDLE_WHAT.cursor} is no longer pending in AIC. No notification was sent.`);
+          if (waitingForTurn && !signal.aborted) o.status?.('ready', `The ${what} is no longer pending in AIC. No notification was sent.`);
           continue;
         }
         if (warning) {
@@ -274,15 +285,15 @@ export async function runCodexWatch(o: CodexWatchOptions) {
   }
 }
 
-/** 지켜볼 작업을 정한 까닭. AI 가 도구를 부른 작업, 사람이 화면에서 연 작업, 토론의 차례가 온 작업. */
-type WorkFrom = 'ai' | 'screen' | 'turn';
+/** 지켜볼 작업을 정한 까닭. AI 가 도구를 부른 작업, 사람이 화면에서 연 작업, 토론의 차례가 온 작업, 질문함에서 이 대화를 깨울 작업. */
+type WorkFrom = 'ai' | 'screen' | 'turn' | 'question';
 
 /**
  * 이 Codex 대화의 AI 가 지금 일하는 작업을 코어에서 읽고(/api/watch-focus), 작업에 매이지 않는 알림 연결의 focus 알림마다 다시 읽는다.
  * AI 가 아직 작업 도구를 부르지 않았으면 코어는 사람이 화면에서 마지막으로 연 작업을 준다(from: screen, rawdev 2026-12-07). AI 의 작업이 생기면
  * 그것이 먼저이고, 그 뒤로는 화면에서 다른 작업을 열어도 바뀌지 않는다. 작업이나 from 이 바뀌면 change 를 부른다. 화면에서 고른 작업과 같은
  * 작업의 도구를 AI 가 불러도(from 만 바뀌어도) 알린다. 화면의 것은 옮기지 않고 AI 의 것은 옮기므로 부르는 쪽이 둘을 가린다(rawdev 2026-12-09).
- * 이 대화가 아직 받지 않은 토론의 차례가 있으면 코어는 그 작업을 먼저 준다(from: turn, turn-taking.md 5절 4번).
+ * 이 대화가 아직 받지 않은 토론의 차례가 있으면 코어는 그 작업을 먼저 준다(from: turn, turn-taking.md 5절 4번). 질문함에서 이 대화를 깨울 것이 있는 작업은 그다음이다(from: question, questions.md 4절 7번).
  * 옛 코어라 그 주소가 없으면 known(false) 를 부르고 그만둔다. 연결이 끊기면 다시 잇는다.
  */
 async function followFocus(
@@ -299,7 +310,7 @@ async function followFocus(
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const r = (await res.json()) as { document?: string | null; from?: string | null };
     const document = r.document ?? null;
-    const from = r.from === 'screen' || r.from === 'turn' ? r.from : 'ai';
+    const from = r.from === 'screen' || r.from === 'turn' || r.from === 'question' ? r.from : 'ai';
     if (document && `${from} ${document}` !== last) {
       last = `${from} ${document}`;
       on.change(document, from);
@@ -428,6 +439,7 @@ export async function askCoreForCodexWatch(o: AskCodexWatch): Promise<{ code: 0 
 export function codexWakeMessage(wake: WatchWake, thread?: string): string {
   // 차례의 글은 aic watch 와 같은 것이다(turn-taking.md 5절 6번)
   if (wake.kind === 'turn') return turnWakeText(wake.document, wake.turn, { codexThread: thread });
+  if (wake.kind === 'question') return questionWakeText(wake.document, wake.questions, { codexThread: thread });
   const id = JSON.stringify(wake.id);
   const document = JSON.stringify(wake.document);
   const intro = 'The AIC screen sent a notification to this conversation. Read the current state with the AIC MCP tools and handle the event only if it is still valid. You do not need a separate watch command. If the AIC MCP tools are not in your tool list, reuse an aic bridge session you already opened for this work or open one, and keep it open while you wait for cursor approval. When finished, release any cursor you hold with done: true, then close the bridge cleanly.';

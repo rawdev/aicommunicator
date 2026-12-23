@@ -27,6 +27,10 @@ import { StorageUnavailableError, type StorageSlot } from '../store/routing.ts';
 import { StoreBusyError } from '../store/store.ts';
 import { editingInstance, LINK_PACKAGE } from '../switch/editing.ts';
 import type { Switches } from '../switch/switch.ts';
+import { QuestionDeliveries } from '../questions/delivery.ts';
+import { mixedQuestions } from '../questions/questions.ts';
+import { QUESTION_NOTE_MAX, QUESTION_NOTES } from '../questions/text.ts';
+import { questionText } from '../questions/view.ts';
 import { START_NO_SCREEN } from '../turns/text.ts';
 import { cursorWait, turnRequest, Turns, TURN_ROUNDS_MAX, type TurnFacts } from '../turns/turns.ts';
 import type { PluginManager } from '../registry/manager.ts';
@@ -68,7 +72,7 @@ Cursor and switching
 - If a response has a conflict, always tell the person. Never discard any part of the person's change without asking.
 
 In the conversation
-- Your changes appear on the person's screen right away, so do not repeat the screen's content; keep your answer to how you understood things and what you want to ask. Do not repeat an unanswered question; leave it as a memo.
+- Your changes appear on the person's screen right away, so do not repeat the screen's content; keep your answer to how you understood things. Leave questions about the work with core.question.add, not in chat. Ask permission in the chat.
 - When the person says "this" or "the picked one" about the screen (or the same words in their language), call read_selection.
 - A memo is not an instruction: decide in the conversation whether to bring its idea into the work, and move what is decided into the main content. Ask the person before you attach a memo as a sticker or remove a sticker.
 - When a record on one screen rests on or explains records on another screen (a flowchart step and the plan section it comes from), suggest joining them with core.link.add.
@@ -444,6 +448,8 @@ export function buildMcpServer(
     showings?: Showings;
     /** 여러 AI 대화의 번갈아 쓰기(turn-taking.md). 코어에 하나이고 서버가 준다. 빼면(시험) 이 MCP 서버의 것을 만든다. */
     turns?: Turns;
+    /** 질문함의 답과 질문을 전할 대화(questions.md 4절). turns 와 같다. */
+    questions?: QuestionDeliveries;
     pluginManager?: PluginManager;
     starts?: WorkStarts;
     /** 화면의 언어(settings.json). 기본 저장소의 label 이 따른다. 빼면 한국어다. */
@@ -516,6 +522,7 @@ export function buildMcpServer(
   const workFiles = opts?.workFiles ?? new WorkFiles(engine, reads);
   const showings = opts?.showings ?? new Showings(engine, reads);
   const turns = opts?.turns ?? new Turns();
+  const questions = opts?.questions ?? new QuestionDeliveries();
   // 화면 사이에 데이터를 넘긴다(draft_plugin_exchange.md). 데이터 파일과 앞서 들인 것의 표는 engine.exchange 에 하나이고 이것은 연결마다 만든다
   const exchanges = new Exchanges(engine, reads, concepts, workFiles);
   // 화면과 작업 폴더의 파일 맞추기(draft_file_sync.md). 상태가 없어 연결마다 만든다
@@ -816,6 +823,33 @@ export function buildMcpServer(
     return notes;
   };
 
+  /**
+   * 질문함에서 이 대화가 받을 것을 이 호출의 답에 한 번 싣는다(questions.md 4절). reading 은 작업을 읽는 도구인가다. 깨우지 않는 답과 받을 대화가 없어진
+   * 답은 그때만 싣는다. 싣지 못했으면 받은 것으로 적지 않는다.
+   */
+  const noteQuestions = async (documentId: string, reading: boolean): Promise<void> => {
+    const chat = turnChat();
+    const given = questions.pendingFor(documentId, chat, reading);
+    if (given.size === 0) return;
+    const views = (await reads.readQuestions({ documentId, participant })).questions.filter((q) => given.has(q.id));
+    for (const [asked, note] of [[true, QUESTION_NOTES.asked], [false, QUESTION_NOTES.answered]] as const) {
+      // 전할 것이 질문 자체(ask)면 사람이 물은 것이고, 답(ans)이면 이 대화가 물은 것의 답이다
+      const list = views.filter((q) => given.get(q.id)!.startsWith('ask') === asked);
+      if (list.length === 0) continue;
+      const blocks: string[] = [];
+      const rest: string[] = [];
+      let size = 0;
+      for (const q of list) {
+        const text = questionText(q);
+        size += text.length;
+        if (blocks.length > 0 && size > QUESTION_NOTE_MAX) rest.push(q.id);
+        else blocks.push(text);
+      }
+      noteForCall([note, ...blocks, ...(rest.length ? [`More, not shown here: read ${rest.join(', ')} with read_memos ids`] : [])].join('\n'));
+    }
+    questions.received(documentId, chat, given);
+  };
+
   /** 도구가 답에 넣는 상황 안내(draft_guide_split.md 3.3절). 붙일 때가 아니면 빈 목록이다. 작업에 매인 안내는 documentId 를 준다. */
   const notesFor = (topics: Array<keyof typeof NOTES>, documentId?: string): { notes?: string[] } => {
     const notes = topics.flatMap((topic) => noteGate.pass(topic, NOTES[topic], documentId) ?? []);
@@ -881,10 +915,13 @@ export function buildMcpServer(
       const chat = turnChat();
       const turnNote = chat ? turns.called(documentId, chat, startedAt, call.quietTurn) : null;
       if (turnNote) noteForCall(turnNote);
+      if (chat) questions.called(documentId, chat);
+      // read_concept 는 질문 칸에 싣고 스스로 적는다
+      if (call.tool !== 'read_concept') await noteQuestions(documentId, call.tool === 'read_changes').catch(() => undefined);
     }
     const client = server.server.getClientVersion();
     // 원격 AI 의 요청이면 local 을 false 로 둔다. 답에 이 컴퓨터의 경로를 싣지 않는다(save_output 의 full_path, read_changes 의 작업 폴더 알림)
-    return { documentId, participant, tool: client ? { name: client.name, version: client.version } : undefined, ...(conn ? { connection: conn } : {}), ...(local ? {} : { local: false }), onCursorPassed: (name) => noteForCall(cursorPassedNote(name)) };
+    return { documentId, participant, tool: client ? { name: client.name, version: client.version } : undefined, ...(conn ? { connection: conn } : {}), ...(local ? {} : { local: false }), onCursorPassed: (name) => noteForCall(cursorPassedNote(name)), onQuestions: (effects, createdAt) => questions.saved(documentId, { storage: starts.places.route(documentId).slot.name, createdAt, chat: turnChat() }, effects) };
   };
 
   registerTool(
@@ -1194,7 +1231,9 @@ export function buildMcpServer(
         // 링크의 대상만 읽는다(rawdev 2026-12-11). 범위와 메모 칸은 화면을 읽을 때의 것이라 함께 받지 않는다
         if (link !== undefined) {
           if (scope !== undefined || memos !== undefined) throw new AicError('INVALID_INPUT', 'link reads the records of a link, so do not give scope or memos with it. Give instance to read one screen of the link');
-          const read = await reads.readLink(await ctx(document, { tool: 'read_concept', doing, done }), link, instance ?? null);
+          const linked = await ctx(document, { tool: 'read_concept', doing, done });
+          const read = await reads.readLink(linked, link, instance ?? null);
+          await noteQuestions(linked.documentId, true);
           if (form === 'json') {
             const { text: _text, ...rest } = read;
             return rest;
@@ -1207,14 +1246,25 @@ export function buildMcpServer(
         // 작업 개요가 있다는 한 줄은 이 연결에서 그 작업의 작업 개요를 아직 싣지 않았을 때만이다(draft_work_reading_note.md 4.1절). 작업 개요가
         // 있으면 그 revision 까지의 내 변경은 수만 싣는다(10.1절 13번)
         const listed = listedOf(c.documentId);
-        const read = await reads.readConcept(c, picked, instance ?? null, { ...(memos ? { memos } : {}), briefLine: !briefShown.has(c.documentId), brief: true, listed });
+        const chat = turnChat();
+        const given = questions.pendingFor(c.documentId, chat, true);
+        const read = await reads.readConcept(c, picked, instance ?? null, { ...(memos ? { memos } : {}), briefLine: !briefShown.has(c.documentId), brief: true, listed, questions: { mine: given, others: questions.othersFor(c.documentId, chat) } });
         if (read.briefLine) briefShown.add(c.documentId);
         for (const p of read.myPending) listed.add(p.revision);
         for (const r of read.countedPending ?? []) listed.add(r);
         await noteChangedFiles(c);
         if (form === 'json') {
+          // 질문 칸은 글에만 있다
+          await noteQuestions(c.documentId, true);
           const { text: _text, countedPending: _counted, ...rest } = read;
           return rest;
+        }
+        if (given.size) {
+          for (const [prefix, note] of [['ask', QUESTION_NOTES.asked], ['ans', QUESTION_NOTES.answered]] as const) {
+            const ids = [...given].flatMap(([id, item]) => (item.startsWith(prefix) ? [id] : []));
+            if (ids.length) noteForCall(`${note} Read the question box in this answer: ${ids.join(', ')}`);
+          }
+          questions.received(c.documentId, chat, given);
         }
         return read.text;
       }),
@@ -1226,7 +1276,7 @@ export function buildMcpServer(
       description: 'Reads the memo box page by page, searches it (query) or reads memos in full (ids).',
       inputSchema: {
         document: documentParam,
-        ids: z.array(z.string()).optional().describe('Memo ids to read in full'),
+        ids: z.array(z.string()).optional().describe('Memo or question ids to read in full'),
         query: z.string().optional().describe('Words that must all appear'),
         offset: z.number().int().min(0).optional().describe('From "Next page"'),
         limit: z.number().int().min(1).max(MEMO_PAGE_MAX).optional().describe('Memos per page'),
@@ -1367,6 +1417,12 @@ export function buildMcpServer(
         }
         // 번갈아 쓰기의 요청(turn-taking.md 3절). 끝나면 성공이든 거절이든 커서를 돌려준다
         const release = () => void engine.cursors.release(c.documentId, participant, connection());
+        // 질문은 차례와 따로 보낸다. 섞은 요청이 차례를 넘기지 않도록 토론보다 먼저 거절한다(questions.md 3절)
+        const mixed = mixedQuestions(request, true);
+        if (mixed) {
+          release();
+          return engine.failure(c, mixed);
+        }
         let asked: ReturnType<typeof turnRequest>;
         try {
           asked = turnRequest(turn);

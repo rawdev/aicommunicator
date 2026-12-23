@@ -80,6 +80,9 @@ import {
   type ImportFolder,
 } from '../store/transfer.ts';
 import { Switches } from '../switch/switch.ts';
+import { QuestionDeliveries } from '../questions/delivery.ts';
+import { isQuestionOp } from '../questions/operations.ts';
+import { screenAnswerLog } from '../questions/questions.ts';
 import { TURN_ROUNDS_MAX, Turns } from '../turns/turns.ts';
 import { Undos } from '../undo/undo.ts';
 import { WorkStarts, type StartMine, type StartView } from '../workstart/workstart.ts';
@@ -215,6 +218,8 @@ export function startCoreServer(opts: {
   relays?: Relays;
   /** 여러 AI 대화의 번갈아 쓰기(turn-taking.md). 빼면 메모리에만 둔다. 서버를 닫으면 함께 닫는다. */
   turns?: Turns;
+  /** 질문함의 답을 전할 대화(questions.md 4절). turns 와 같다. */
+  questions?: QuestionDeliveries;
   hostUiDir?: string;
   watchCommand?: string;
   /** 플러그인 창과 search_registry(036 8절). 없으면 둘 다 "사이트를 쓰지 않는다" 로 답한다. */
@@ -320,6 +325,7 @@ export function startCoreServer(opts: {
   // 중개기(relay.md). 플러그인 화면만 사람 키로 부르고 AI 에게는 도구가 없다
   const relays = opts.relays ?? new Relays(engine, { secrets: links.secrets });
   const turns = opts.turns ?? new Turns({ log });
+  const questions = opts.questions ?? new QuestionDeliveries({ log });
   // 저장소를 목록에서 빼거나 그 데이터베이스가 바뀌면 그 저장소의 외부 연결 로그인을 모든 연결에서 지운다(032 46.3절 3번, 5번). 그 저장소의 중개기
   // 허락도 지운다. 같은 이름으로 다시 더한 저장소가 옛 허락을 이어받지 않게 하기 위해서다
   if (opts.storages) {
@@ -327,6 +333,7 @@ export function startCoreServer(opts: {
       const gone = links.forgetStorage(name);
       relays.forgetStorage(name);
       turns.forgetStorage(name);
+      questions.forgetStorage(name);
       return gone;
     };
   }
@@ -712,6 +719,22 @@ export function startCoreServer(opts: {
   turns.onChange = (documentId, exchange) => {
     engine.onNotice(documentId, 'turn', exchange);
     turnCodex(exchange);
+    questions.turnsChanged(documentId);
+  };
+  // 질문함(questions.md 4절). 전할 때가 되면 그 작업의 aic watch 가 다시 묻게 하고, Codex 대화면 watcher 를 켜고 볼 작업을 다시 읽게 한다
+  questions.turns = turns;
+  questions.reachable = (documentId, chat) => turns.unreachable(documentId, chat) === null;
+  questions.present = (chat) => [...sessions.values()].some((s) => s.chat && turnChatOf(s.chat) === chat);
+  questions.onDue = (documentId, question, chat) => {
+    engine.onNotice(documentId, 'question', question);
+    if (!chat.startsWith('codex:')) return;
+    const thread = chat.slice('codex:'.length);
+    try {
+      opts.session?.codexWatch?.(thread, port);
+    } catch (e) {
+      log(`Could not start the Codex watcher for an answer in the question box: ${(e as Error).message}`);
+    }
+    broadcast('focus', thread);
   };
   /** 깨울 수 있는지가 바뀌었을 수 있다. 토론이 있는 작업의 화면이 다시 읽게 한다. */
   const turnReachChanged = (mine: (c: { documentId: string; chat: string }) => boolean) => {
@@ -847,6 +870,7 @@ export function startCoreServer(opts: {
       // 대화의 번호를 알면 그 대화만 깨우는 명령을 준다(turn-taking.md 4절). 안내문, start_work, watch 꺼짐 알림이 모두 이 명령을 쓴다
       watchCommand: opts.watchCommand && chat.id ? `${opts.watchCommand} --chat ${chat.id}` : opts.watchCommand,
       turns,
+      questions,
       ...(opts.pluginMcpCommand ? { pluginMcpCommand: opts.pluginMcpCommand } : {}),
       activity,
       tips,
@@ -1907,10 +1931,13 @@ export function startCoreServer(opts: {
       // 그 Codex 대화의 AI 가 지금 일하는 작업(from: ai). 아직 작업 도구를 부르지 않았거나 대화 번호가 없으면(--document 없이 켠 aic watch) 사람이
       // 화면에서 마지막으로 연 작업이고(from: screen, rawdev 2026-12-07), 그것도 없으면 null 이다. 사람의 화면은 이 컴퓨터의 참여자에게만 알린다.
       // 화면의 작업 가운데 다른 AI 대화가 create_document 로 연 것은 건너뛰고 skipped 에 싣는다(rawdev 2026-12-09). 그 대화가 아직 받지 않은 차례가 있으면
-      // 그 작업이 먼저다(from: turn, turn-taking.md 5절). 그 작업의 도구를 부르면 앞의 규칙으로 돌아온다
+      // 그 작업이 먼저다(from: turn, turn-taking.md 5절). 그다음은 질문함에서 그 대화를 깨울 것이 있는 작업이다(from: question, questions.md 4절 7번). 그
+      // 작업의 도구를 부르면 앞의 규칙으로 돌아온다
       const { thread, chat, turn } = watcherOf(req, url, participant);
       const turnWork = turn ? turns.workFor(turn) : null;
       if (turnWork) return json(res, 200, { ok: true, document: turnWork, from: 'turn' });
+      const questionWork = turn ? questions.workFor(turn) : null;
+      if (questionWork) return json(res, 200, { ok: true, document: questionWork, from: 'question' });
       const mine = thread ? focus.get(thread) : undefined;
       const pick = mine ? null : screenPick(participant, thread, chat, localCaller(req, participant));
       const screen = pick?.document ?? null;
@@ -1961,7 +1988,10 @@ export function startCoreServer(opts: {
       if (b.confirm !== true) return json(res, 200, { ok: true, plan: await trash.plan(id, participant) });
       const moved = await trash.trash(id, { withArchives: b.withArchives !== false, by: participant });
       // 되살려도 앞의 허락은 돌아오지 않는다(turn-taking.md 8절)
-      for (const gone of moved.trashed) turns.workGone(gone);
+      for (const gone of moved.trashed) {
+        turns.workGone(gone);
+        questions.workGone(gone);
+      }
       return json(res, 200, { ok: true, ...moved });
     }
     // 작업마다 들어올 수 있는 원격 참여자(cursor.md 13절 10번). 이 컴퓨터의 사람(human-1)이 이 컴퓨터에서 보낸 요청만 받는다(participantsRefusal,
@@ -2218,7 +2248,7 @@ export function startCoreServer(opts: {
       if (g[2] === 'selections' && req.method === 'DELETE' && g[3] === 'current') return json(res, 200, await generations.clearSelection(gctx));
       return json(res, 404, { error: 'not found' });
     }
-    const m = /^\/api\/documents\/([^/]+)\/(screen|concept|memos|record-links|screen-links|changes|operations|restore|undo|redo|undo-state|history|events|instances|instance-add|instance-title|instance-active|instance-unlist|groups|archive|link-option|external|relay|relays|relay-log|link-lights|switch|cursor|turns|waiting|watch-waiting|activity|show)$/.exec(url.pathname);
+    const m = /^\/api\/documents\/([^/]+)\/(screen|concept|memos|questions|record-links|screen-links|changes|operations|restore|undo|redo|undo-state|history|events|instances|instance-add|instance-title|instance-active|instance-unlist|groups|archive|link-option|external|relay|relays|relay-log|link-lights|switch|cursor|turns|waiting|watch-waiting|activity|show)$/.exec(url.pathname);
     if (!m) return json(res, 404, { error: 'not found' });
     // 원격 참여자의 요청이면 local 을 false 로 둔다. 읽기의 답에 이 컴퓨터의 경로를 싣지 않는다(read_changes 의 작업 폴더 알림, draft_participant_cursor.md 2.3절)
     const ctx: RequestContext = { documentId: decodeURIComponent(m[1]), participant, tool: { name: 'host' }, ...(localCaller(req, participant) ? {} : { local: false }) };
@@ -2424,6 +2454,27 @@ export function startCoreServer(opts: {
         const brief = url.searchParams.get('brief') === '1';
         return json(res, 200, { ok: true, ...(await reads.readMemos(ctx, ids ? ids.split(',').filter(Boolean) : null, brief ? { brief } : {})) });
       }
+      case 'questions': {
+        // 질문함(questions.md 3절). 사람의 화면만 쓴다. GET 은 질문과 답 모두, POST { requestId, base, steps } 는 core.question.* 조작이다. POST 의 답은 조작의
+        // 답에 delivery(will_wake, next_turn, saved)와 읽을 대화의 앱(reader)을 더한 것이다
+        if (await isAi(participant)) return json(res, 403, { error: 'The question box of the screen is for people. The AI uses core.question. operations with apply_operation' });
+        if (req.method === 'GET') return json(res, 200, { ok: true, ...(await reads.readQuestions(ctx)) });
+        if (req.method !== 'POST') return json(res, 405, { error: 'GET or POST' });
+        const b = (await body(req)) as { requestId?: unknown; base?: unknown; steps?: unknown };
+        if (!Array.isArray(b.steps) || b.steps.length === 0 || !b.steps.every((s) => isQuestionOp((s as { op?: unknown } | null)?.op))) throw new AicError('INVALID_INPUT', 'steps is a list of core.question. operations', 'question_only');
+        const requestId = typeof b.requestId === 'string' && b.requestId !== '' ? b.requestId : randomUUID();
+        const out = await engine.apply(
+          {
+            ...ctx,
+            onQuestions: (effects, createdAt) => {
+              questions.saved(ctx.documentId, { storage: starts.places.route(ctx.documentId).slot.name, createdAt, chat: null }, effects);
+              for (const line of screenAnswerLog(ctx.documentId, participant, effects)) log(line);
+            },
+          },
+          { requestId, base: b.base as string, steps: b.steps as OperationRequest['steps'] },
+        );
+        return json(res, 200, out.ok ? { ...out, ...questions.deliveryOf(ctx.documentId, out.created) } : out);
+      }
       case 'record-links': {
         // 사람 화면의 링크 칸(rawdev 2026-12-11). 고른 record 에서 나가는 링크와 들어오는 링크다. 읽기만 하고 만들고 지우는 것은 AI 가 한다.
         // 외부 연결의 링크(link-*)와 헷갈리지 않게 record-links 로 둔다
@@ -2456,8 +2507,11 @@ export function startCoreServer(opts: {
           const turn = turnChat ? turns.waitingFor(ctx.documentId, turnChat) : null;
           const held = (notice: string | null) => turnChat !== null && turns.heldBack(ctx.documentId, turnChat, notice);
           const p = waiting.proposal;
-          const given = { ...waiting, ...(held(p ? `switch ${p.id} ${p.humanBase}` : null) ? { proposal: null } : {}), selection: held(fresh ? `selection ${fresh.id}` : null) ? null : fresh, ...(turnChat ? { turn } : {}) };
+          const given = { ...waiting, ...(held(p ? `switch ${p.id} ${p.humanBase}` : null) ? { proposal: null } : {}), selection: held(fresh ? `selection ${fresh.id}` : null) ? null : fresh, ...(turnChat ? { turn, questions: null } : {}) };
           if (turn) return json(res, 200, { ok: true, ...given, start: null, cursor: null });
+          // 질문함의 답과 사람의 질문(questions.md 4절). 차례처럼 한 번에 하나만 깨우므로 있으면 시작의 결과와 커서는 다음에 준다
+          const asked = turnChat ? questions.waitingFor(ctx.documentId, turnChat, m[2] === 'waiting') : null;
+          if (asked) return json(res, 200, { ok: true, ...given, start: null, cursor: null, questions: asked });
           // [Allow] 로 이 watch 의 대화에 넘어온 커서(rawdev 2026-12-09). aic watch(/waiting)는 한 번만 가져가고, Codex 의 watcher(/watch-waiting)는
           // 그 대화가 이 작업에 요청을 보내 사라질 때까지 본다
           const cursor = engine.cursors.allowedWake(ctx.documentId, ctx.participant, cursorOwner(ctx.participant, thread, chat), m[2] === 'waiting');
@@ -2488,6 +2542,10 @@ export function startCoreServer(opts: {
       case 'operations': {
         if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
         const input = (await body(req)) as OperationRequest;
+        // 플러그인 화면이 이 주소로 조작을 보낸다. 화면의 코드가 사람의 이름으로 질문에 답하지 못하게 누가 보내든 막는다(questions.md 3절)
+        if (Array.isArray(input.steps) && input.steps.some((s) => isQuestionOp(s?.op))) {
+          return json(res, 200, await engine.failure(ctx, new AicError('PERMISSION_DENIED', 'core.question. operations are not accepted here. People use the question tab of the AIC screen and an AI uses apply_operation. Nothing was saved', 'question_route')));
+        }
         return json(res, 200, await wrote(ctx, (c) => engine.apply(c, input)));
       }
       case 'restore': {
@@ -2695,19 +2753,21 @@ export function startCoreServer(opts: {
   // 원격 참여자 목록을 읽은 뒤에 받는다. 참여자 화면의 목록과 뺀 참여자의 표시가 첫 요청부터 맞아야 한다
   /**
    * 코어를 켠 뒤 토론을 이어 간다(turn-taking.md 8절). 작업이 그대로인지 보고, 토론에 든 Codex 대화의 watcher 를 다시 켠다. 작업을 읽지 못하면 그대로
-   * 둔다. 포트를 안 뒤에 부른다.
+   * 둔다. 포트를 안 뒤에 부른다. 아직 전하지 않은 질문함의 답도 같은 방법으로 다시 예약한다(questions.md 4절 6번).
    */
   const resumeTurns = async () => {
-    await turns.resume(async (documentId) => {
+    const find = (file: string, left: string) => async (documentId: string) => {
       try {
         const storage = starts.places.route(documentId).slot.name;
         const row = await engine.storage.transaction(documentId, (tx) => tx.document(), { readOnly: true });
         return row ? { storage, createdAt: row.createdAt, trashed: !!row.deletedAt || !!row.purgedAt } : null;
       } catch (e) {
-        log(`turns.json: could not read ${documentId} yet, so its AI discussion stays as it is: ${(e as Error).message}`);
+        log(`${file}: could not read ${documentId} yet, so ${left} as it is: ${(e as Error).message}`);
         return 'unknown';
       }
-    });
+    };
+    await turns.resume(find('turns.json', 'its AI discussion stays'));
+    await questions.resume(find('questions.json', 'its question box stays'));
     for (const documentId of new Set(turns.chats().map((c) => c.documentId))) turnCodex(turns.view(documentId)!.id);
   };
 
@@ -2730,6 +2790,7 @@ export function startCoreServer(opts: {
         },
         close: async () => {
           turns.close();
+          questions.close();
           for (const set of listeners.values()) for (const r of set) r.end();
           for (const r of globalListeners) r.end();
           for (const s of sessions.values()) await s.transport.close();

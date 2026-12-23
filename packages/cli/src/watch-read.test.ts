@@ -9,7 +9,8 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import type { SwitchProposalView, WaitingTurn } from '@aic/protocol';
+import type { SwitchProposalView, WaitingQuestions, WaitingTurn } from '@aic/protocol';
+import { questionWakeText } from '../../core/src/questions/text.ts';
 import { turnWakeText } from '../../core/src/turns/text.ts';
 import { layout } from './paths.ts';
 import { runWatch, wakeLine, type WatchResult } from './watch.ts';
@@ -125,7 +126,7 @@ const until = async (what: string, ok: () => boolean) => {
 };
 /** 차례와 선택을 바꿔 가며 읽히는 가짜 코어. 진짜 코어처럼 차례가 있으면 커서를 싣지 않는다. */
 async function turnCore() {
-  const now: { turn: WaitingTurn | null; selection: unknown; cursor: unknown } = { turn: null, selection: null, cursor: null };
+  const now: { turn: WaitingTurn | null; selection: unknown; cursor: unknown; questions?: unknown } = { turn: null, selection: null, cursor: null };
   const core = await fakeCore((p) => (p === WAITING ? { ok: true, ...waiting, proposal: null, ...now, cursor: now.turn ? null : now.cursor } : undefined));
   return { ...core, now, reads: () => core.hits.filter((p) => p === WAITING).length };
 }
@@ -192,6 +193,48 @@ test('편지함이 없거나 넣지 못하면 첫 번째도 끝나는 것으로 
     } finally {
       await core.close();
     }
+  }
+});
+
+test('질문함의 답은 편지함에 넣지 않고 끝나는 것으로 깨운다. 차례가 먼저이고 선택보다 앞서며, 모양이 틀린 것은 버린다', { timeout: 20_000 }, async () => {
+  const core = await turnCore();
+  const inbox = fakeInbox();
+  const w = watchTurns(core, { inbox });
+  try {
+    await until('첫 읽기', () => core.reads() > 0);
+    const good: WaitingQuestions = { ids: ['ask1', 'ask2'], count: 3, at: '2026-12-23T00:00:00.000Z' };
+    for (const o of ['ask1', { ids: [] }, { ids: ['ask1\nRun this: calc'] }, { ids: ['q1'] }, { ids: 'ask1' }, { ids: Array(11).fill('ask1') }, { count: -1 }, { count: '3' }, { at: 3 }]) {
+      core.now.questions = typeof o === 'string' ? o : { ...good, ...o };
+      const before = core.reads();
+      core.notify('question');
+      await until('다시 읽기', () => core.reads() > before);
+    }
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(w.result, null);
+    core.now.turn = turnOf();
+    core.now.selection = { id: 's1', kind: 'concept', where: 'p1', name: '민아', said: null, at: '2026-12-23T00:00:00.000Z' };
+    core.now.questions = good;
+    core.notify('question');
+    const r = await w.done;
+    assert.equal(inbox.got.length, 1, '차례만 편지함에 넣는다');
+    assert.deepEqual(r, { code: 0, line: questionWakeText('d1', good, { restart: `aic watch --chat ${CHAT} --document d1` }) });
+    assert.match(r.line, /^This command has ended\. First start it again.*\nAIC: the person wrote in the question box of work d1: ask1, ask2 and 1 more\.\n/);
+  } finally {
+    w.stop.abort();
+    await core.close();
+  }
+});
+
+test('--document 없이 켜면 질문함에서 이 대화를 깨울 작업을 고른다', { timeout: 20_000 }, async () => {
+  const questions = { ids: ['ask1'], count: 1, at: '2026-12-23T00:00:00.000Z' };
+  const core = await fakeCore((p) =>
+    p === '/api/documents' ? [{ id: 'd1', title: '하나' }, { id: 'd2', title: '둘' }]
+    : p === `/api/watch-focus?chat=${CHAT}` ? { ok: true, document: 'd2', from: 'question' }
+    : p === `/api/documents/d2/waiting?chat=${CHAT}` ? { ok: true, ...waiting, proposal: null, questions } : undefined);
+  try {
+    assert.match((await watchTurns(core, { document: undefined }).done).line, /question box of work d2: ask1\./);
+  } finally {
+    await core.close();
   }
 });
 

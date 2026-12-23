@@ -24,7 +24,8 @@ export interface RevisionRow {
   // undo, redo 는 사람이 이미 공통에 든 자기 변경을 되돌리고 다시 한 것이다. withdraw, reinstate 는 바뀐 record 가 없는 사람의 표시로,
   // 아직 공통에 들지 않은 그 사람의 revision 하나를 거두거나 되돌려 넣는다(032 42.2절, history.ts 의 liveRevisions).
   // file 은 바뀐 record 가 없는 공통 revision 으로, 사람이 작업 폴더에서 바뀐 파일을 [AIC 에 반영] 으로 받아들인 것이다(work-folder.md 5절 3번).
-  kind: 'init' | 'op' | 'merge' | 'correction' | 'restore' | 'instance' | 'switch' | 'undo' | 'redo' | 'withdraw' | 'reinstate' | 'file';
+  // question 은 질문함의 질문과 답을 공통에 바로 넣은 것이다(questions.md 2절 6번).
+  kind: 'init' | 'op' | 'merge' | 'correction' | 'restore' | 'instance' | 'switch' | 'undo' | 'redo' | 'withdraw' | 'reinstate' | 'file' | 'question';
   parents: RevisionId[];
   participant: ParticipantId | null;
   tool: unknown;

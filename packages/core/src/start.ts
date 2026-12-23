@@ -23,6 +23,8 @@ import { highestPlugins, type StorageSlot } from './store/routing.ts';
 import { StorageCatalog, type StorageNote } from './store/storages.ts';
 import type { StoragePluginRow } from './store/store.ts';
 import { LINK_PACKAGE } from './switch/editing.ts';
+import { QuestionDeliveries } from './questions/delivery.ts';
+import { FileQuestionStore } from './questions/store.ts';
 import { FileTurnStore } from './turns/store.ts';
 import { Turns } from './turns/turns.ts';
 import { compareVersions, protocolAccepts, PROTOCOL_VERSION, satisfies } from '../../manifest/src/index.ts';
@@ -562,6 +564,8 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
     });
     // 여러 AI 대화의 번갈아 쓰기(turn-taking.md 8절). 사람이 시작을 허락한 것이라 데이터 폴더의 파일에만 두고 DB 와 내보내기에는 넣지 않는다
     const turns = new Turns({ store: new FileTurnStore(path.join(opts.data, 'turns.json'), log), log });
+    // 질문과 답을 전할 대화(questions.md 4절 6번). 대화의 번호가 작업을 따라가지 않게 turns.json 처럼 데이터 폴더에만 둔다
+    const questions = new QuestionDeliveries({ store: new FileQuestionStore(path.join(opts.data, 'questions.json'), log), log });
     try {
       log(`External connections: ${connections.all().size} (${connections.file})`);
     } catch (e) {
@@ -609,6 +613,7 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
       links,
       relays,
       turns,
+      questions,
       hostUiDir: opts.hostUiDir,
       watchCommand: opts.watchCommand,
       setupCommand: opts.setupCommand,
