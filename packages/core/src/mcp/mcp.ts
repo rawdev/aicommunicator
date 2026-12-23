@@ -38,7 +38,7 @@ import type { PluginManager } from '../registry/manager.ts';
 import { updateLines, type UpdateResult } from '../registry/updates.ts';
 import { toolCallRecord, toolCallWireOf, type ToolUsageRecorder } from './tool-usage.ts';
 import { TOOL_GUIDE, toolGuideLine } from './tool-guide.ts';
-import { BRIEF_NOTES, cursorPassedNote, editingChangedNote, editingIn, leadingJson, NOTES, NoteGate, situationsIn, startNext } from './notes.ts';
+import { BRIEF_NOTES, cursorPassedNote, editingChangedNote, editingIn, JOIN_NOTES, JOIN_REFUSALS, type JoinedWhy, leadingJson, NOTES, NoteGate, situationsIn, startNext } from './notes.ts';
 import { WorkStarts, type StartMine, type StartView } from '../workstart/workstart.ts';
 import { CODEX_THREAD, codexThreadOf, coreLogFor, WORK_CLIENTS, wakeFor, type CodexWatchStart, type InboxState, type WorkClient } from '../host/start-guide.ts';
 
@@ -423,6 +423,15 @@ const descriptionIdParam = z
   .optional()
   .describe('description.id from read_link');
 
+/** join_work 가 서버에서 받는 답(chat-receiver.md 3절). why 는 이 대화가 받는지와 받지 않는 까닭이고 note 를 고른다. */
+export interface JoinedWork {
+  name: string;
+  receives: boolean;
+  why: JoinedWhy;
+  receiver: { name: string; chosen_by: 'person' | 'auto' } | null;
+  chats: Array<{ name: string; app: string }>;
+}
+
 /**
  * opts.watchCommand 를 주면 GUIDE 바로 뒤에 옮기기와 선택 지켜보기 글을 넣는다. aic 로 켠 코어만 준다. opts.activity 를 주면 작업을
  * 받는 도구를 부를 때마다 도구 이름과 doing 을 AI 의 활동에 적는다(032 22절 2번). AI 참여자의 것만 적는다.
@@ -493,6 +502,10 @@ export function buildMcpServer(
       chat?: () => string | null;
       /** AI 가 작업 도구를 부른 작업. 서버가 이 연결의 마지막 작업으로 적어 두고, 나중에 watcher 를 이 연결에 이을 때 그 작업을 따르게 한다. */
       noteWork?: (document: string) => void;
+      /** 이 대화를 작업에 등록하고 지금 누가 받는지 답한다(chat-receiver.md 3절). 서버가 준다. */
+      joinWork?: (document: string, chat: string, name: string, receive: boolean | undefined) => Promise<JoinedWork>;
+      /** 이 대화가 그 작업에 이름을 적었는가. */
+      named?: (document: string, chat: string) => boolean;
       /** 그 MCP 세션이 아직 열려 있는가. 시작할 작업을 연 대화가 닫혔으면 이 대화가 다시 이은 것일 수 있다. */
       sessionOpen?: (session: string) => boolean;
       /** 그 번호의 Claude Code 대화가 아직 붙어 있는가. */
@@ -1158,6 +1171,41 @@ export function buildMcpServer(
     },
   );
 
+  /** 이 작업에 이름을 적지 않은 대화에 등록하라고 한 줄로 알린다(chat-receiver.md 3절). 번호를 모르거나 토론의 역할이 있는 대화에는 말하지 않는다. */
+  const joinNote = (documentId: string): Array<keyof typeof NOTES> => {
+    const chat = turnChat();
+    const { joinWork, named } = opts?.session ?? {};
+    return local && chat && joinWork && !named?.(documentId, chat) && !turns.partOf(documentId, chat) ? ['joinWork'] : [];
+  };
+
+  // AI 가 스스로 작업에 등록한다(chat-receiver.md 3절). 작업의 내용, revision, 커서를 바꾸지 않는다
+  registerTool(
+    'join_work',
+    {
+      description:
+        'Registers this chat in a work under a short name the person sees on the screen. With receive: true it asks to get what the person sends from the screen. Call it once when you start working in a work.',
+      inputSchema: {
+        document: documentParam,
+        name: z.string().describe('Short name, 1 to 30 characters, in the person\'s language'),
+        receive: z.boolean().optional().describe('true to receive what the person sends, false to withdraw'),
+        doing: doingParam,
+        done: doneParam,
+      },
+    },
+    async ({ document, name, receive, doing, done }) =>
+      answered(async () => {
+        if (!local) throw new AicError('INVALID_STATE', JOIN_REFUSALS.remote, 'join_remote');
+        const c = await ctx(document, { tool: 'join_work', doing, done });
+        const chat = turnChat();
+        const join = opts?.session?.joinWork;
+        if (!chat || !join) throw new AicError('INVALID_STATE', JOIN_REFUSALS.unknownChat(codexChat() ? 'codex' : appKind(appName(server.server.getClientVersion()?.name))), 'join_unknown_chat');
+        const r = await join(c.documentId, chat, name, receive);
+        // Codex 의 watcher 는 코어가 켜므로 AI 에게 말하지 않는다
+        const watch = chat.startsWith('claude:') && turns.unreachable(c.documentId, chat) !== null ? watchCommandNow() : undefined;
+        return { ok: true, you: { name: r.name, receives: r.receives }, receiver: r.receiver, chats: r.chats, note: JOIN_NOTES[r.why](watch && `${watch} --document ${c.documentId}`) };
+      }),
+  );
+
   registerTool(
     'describe_document',
     {
@@ -1206,7 +1254,7 @@ export function buildMcpServer(
         const folders = engine.workFolders;
         // 원격 AI 에게는 작업 폴더와 화면의 폴더를 싣지 않고 기본 폴더도 정하지 않는다. 이 컴퓨터의 폴더이고 원격은 add_file 과 폴더 쓰기를 하지 못한다
         // (draft_participant_cursor.md 2.3절)
-        if (!folders || !local) return described;
+        if (!folders || !local) return fronted(described, notesFor(joinNote(c.documentId), c.documentId));
         // 작업 폴더가 꼭 있어야 하는 화면이 있는 작업은 사람이 아직 고르지 않았으면 기본 폴더로 정해 AI 가 늘 실제 경로를 받게 한다(12절 32번).
         // 정하지 못하면(디스크 오류 같은 것) 지금처럼 기본 폴더를 알린다
         const placed = await folders.ensureRequired(c.documentId, true).catch(() => null);
@@ -1224,7 +1272,7 @@ export function buildMcpServer(
         // 작업 폴더의 쓰는 법은 폴더를 받는 이 컴퓨터의 AI 에게만 붙인다(draft_guide_split.md 2.3절 Work folder)
         return fronted(
           { ...described, instances, work_folder: set ? { path: set, ...need } : { path: null, default: await folders.defaultFolderOf(c.documentId), ...need } },
-          notesFor(['workFolder'], c.documentId),
+          notesFor(['workFolder', ...joinNote(c.documentId)], c.documentId),
         );
       }),
   );

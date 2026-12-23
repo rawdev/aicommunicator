@@ -24,12 +24,16 @@ import type {
   OperationRequest,
   SaveOutputInput,
   ParticipantId,
+  ReceiverChat,
+  ReceiverView,
   SelectionInput,
   SettleReportsRequest,
   SwitchAction,
+  SwitchProposalView,
 } from '@aic/protocol';
 import { Activity } from '../activity/activity.ts';
 import { BridgeWatches, type NoticeKind } from '../activity/bridges.ts';
+import { Receivers, type AutoReceiver } from '../activity/receivers.ts';
 import { Tips } from '../activity/tips.ts';
 import { Archives } from '../archive/archive.ts';
 import { WorkTrash } from '../trash/trash.ts';
@@ -38,7 +42,7 @@ import { AI_ID, Auth, checkLocalRequest, HUMAN_ID, lanAddresses, lanPeerAllowed 
 import { LOCAL_ONLY, LOCAL_ONLY_TEXT, onThisComputer, ParticipantError, Participants, participantsRefusal, REMOTE_FOLDER_MISSING_TEXT, withoutFolderPath } from '../auth/participants.ts';
 import { listedParticipant } from '../auth/work-access.ts';
 import { ConceptScreens } from '../concept/concept.ts';
-import { appKind, appName, type AppKind } from '../cursor/cursor.ts';
+import { appKind, appName, appTitle, type AppKind } from '../cursor/cursor.ts';
 import { AicError, Engine, PERSON_ADDS_SCREEN, type RequestContext } from '../engine/engine.ts';
 import { Generations } from '../generation/generation.ts';
 import { ExternalConnections, type ExternalConnectRequest, type ExternalDisconnectRequest } from '../link/external.ts';
@@ -49,7 +53,7 @@ import { FileSync } from '../files/sync.ts';
 import { verifiedStream } from '../files/folder.ts';
 import { dataMediaType } from '../files/merge.ts';
 import { exportSample, Manuals } from '../manual/manual.ts';
-import { buildMcpServer } from '../mcp/mcp.ts';
+import { buildMcpServer, type JoinedWork } from '../mcp/mcp.ts';
 import { measureMcpServer, toolCallWires, toolWireStore, type ToolUsageLog } from '../mcp/tool-usage.ts';
 import { Reads } from '../reads/reads.ts';
 import { Showings } from '../show/show.ts';
@@ -200,6 +204,11 @@ interface Chat {
 const INBOX_MISSING_MS = 10_000;
 /** aic watch 가 끝난 대화가 마지막 요청 뒤 이만큼은 일하는 중이고 곧 다시 켠다고 본다. 화면의 눈 아이콘이 "잠시 꺼짐" 으로 보는 시간과 같다. */
 const WATCH_AWAY_MS = 2 * 60_000;
+/** 받을 대화가 바뀌었는지 보기까지(잇달아 바뀐 것을 한 번에 본다)와, 시간이 지나 바뀐 것을 이따금 보는 간격(chat-receiver.md 5절). */
+const RECEIVER_WAIT_MS = 100;
+const RECEIVER_LOOK_MS = 5_000;
+/** 사람이 보낸 것을 받을 작업을 찾다가 이만큼 읽지 못하면 그만둔다. */
+const SENT_FAILS_MAX = 5;
 /** aic bridge 의 물음에 답할 때 휴지통 표시를 기다리는 시간. 답하지 않는 저장소 하나가 다른 저장소의 작업을 붙잡지 않게 한다. */
 const MARKS_WAIT_MS = 1000;
 /** aic bridge 에 알리는, 그 대화가 도구를 부른 작업의 수. bridge 는 앞의 몇 개만 지켜본다. */
@@ -239,6 +248,8 @@ export function startCoreServer(opts: {
   turns?: Turns;
   /** 질문함의 답을 전할 대화(questions.md 4절). turns 와 같다. */
   questions?: QuestionDeliveries;
+  /** 사람이 보낸 것을 받을 대화(chat-receiver.md). turns 와 같다. */
+  receivers?: Receivers;
   hostUiDir?: string;
   watchCommand?: string;
   /** 플러그인 창과 search_registry(036 8절). 없으면 둘 다 "사이트를 쓰지 않는다" 로 답한다. */
@@ -345,6 +356,7 @@ export function startCoreServer(opts: {
   const relays = opts.relays ?? new Relays(engine, { secrets: links.secrets });
   const turns = opts.turns ?? new Turns({ log });
   const questions = opts.questions ?? new QuestionDeliveries({ log });
+  const receivers = opts.receivers ?? new Receivers({ log });
   // 저장소를 목록에서 빼거나 그 데이터베이스가 바뀌면 그 저장소의 외부 연결 로그인을 모든 연결에서 지운다(032 46.3절 3번, 5번). 그 저장소의 중개기
   // 허락도 지운다. 같은 이름으로 다시 더한 저장소가 옛 허락을 이어받지 않게 하기 위해서다
   if (opts.storages) {
@@ -353,6 +365,7 @@ export function startCoreServer(opts: {
       relays.forgetStorage(name);
       turns.forgetStorage(name);
       questions.forgetStorage(name);
+      receivers.forgetStorage(name);
       return gone;
     };
   }
@@ -501,13 +514,20 @@ export function startCoreServer(opts: {
     }
     // 같은 번호를 다시 알렸고 옮긴 것이 없으면(start_work 를 다시 부름) 적지 않는다
     if (known && carried.length === 0) return;
+    // 번호를 알기 전에 가장 나중에 부른 작업이면 이제 이 번호의 것이다. 받을 차례와 받는 대화 목록에 든다(chat-receiver.md 2절)
+    const chat = s.local ? turnChatOf(s.chat) : null;
+    for (const [documentId, session] of [...unknownCaller]) {
+      if (!chat || session !== id) continue;
+      questions.called(documentId, chat);
+      noteCaller(s.chat, id, s.participant, documentId);
+    }
     const more = carried.length > 0 ? `; it continues the earlier connection of the same conversation (${carried.join(', ')})` : '';
     log(`MCP: Codex conversation ${thread} of a connection from app "${appName(s.ai)}" is known ${from}${more}`);
   };
   /** aic bridge 가 스스로 깨우는 대화의 지켜보기 연결과, 사람의 선택을 받을 대화(turn-taking.md 5절). */
   const bridges = new BridgeWatches();
-  /** 그 지켜보기 연결들. 받을 대화가 바뀐 것은 이 연결에만 알린다. */
-  const bridgeStreams = new Set<http.ServerResponse>();
+  /** 이 컴퓨터의 AI 의 지켜보기 연결들(aic bridge, aic watch, Codex 의 watcher). 받을 대화가 바뀐 것은 이 연결에만 알린다. */
+  const watchStreams = new Set<http.ServerResponse>();
   /** 그 대화의 작업에 매이지 않는 지켜보기 연결. */
   const bridgeGlobals = new Map<string, Set<http.ServerResponse>>();
   /**
@@ -639,8 +659,14 @@ export function startCoreServer(opts: {
     // 알림을 받은 aic watch 가 곧바로 /waiting 을 읽으므로 먼저 적는다
     if (kind === 'selection' && id) activity.sentSelection(documentId, id);
     // 받을 대화는 알림이 생길 때 정한다. bridge 의 지켜보기가 곧바로 읽는다
-    if ((kind === 'selection' || kind === 'switch') && id) bridges.arise(documentId, kind);
+    if ((kind === 'selection' || kind === 'switch') && id) {
+      codexHanded.delete(`${kind} ${documentId}`);
+      bridges.arise(documentId, kind);
+    }
+    if (kind === 'switch') switchSeen.set(documentId, (switchSeen.get(documentId) ?? 0) + 1);
+    if (kind === 'selection') lastSelection.set(documentId, id);
     for (const res of listeners.get(documentId) ?? []) if (!res.writableEnded) res.write(`event: ${kind}\ndata: ${id || '-'}\n\n`);
+    if ((kind === 'selection' || kind === 'switch') && id) routeSent(documentId);
     if (kind === 'cursor') turnCursor(documentId);
   };
   /**
@@ -789,6 +815,7 @@ export function startCoreServer(opts: {
     engine.onNotice(documentId, 'turn', exchange);
     turnCodex(exchange);
     questions.turnsChanged();
+    receiverSoon();
   };
   // 질문함(questions.md 4절). 전할 때가 되면 그 작업의 aic watch 가 다시 묻게 하고, Codex 대화면 watcher 를 켜고 볼 작업을 다시 읽게 한다
   questions.turns = turns;
@@ -824,12 +851,17 @@ export function startCoreServer(opts: {
   const turnReachChanged = (mine: (c: { documentId: string; chat: string }) => boolean) => {
     for (const documentId of new Set(turns.chats().filter(mine).map((c) => c.documentId))) engine.onNotice(documentId, 'turn', turns.view(documentId)!.id);
   };
-  bridges.onReach = (chat) => turnReachChanged((c) => c.chat === `claude:${chat}`);
-  // 사람의 선택과 옮기기 제안은 그 작업의 도구를 가장 나중에 부른 대화의 것이다. Codex 와 aic watch 의 대화도 함께 고르고, 그 대화가 bridge 가 깨우는
-  // 대화일 때만 bridge 에 준다. Codex 의 watcher 와 aic watch 는 전과 똑같이 받는다
+  bridges.onReach = (chat) => {
+    turnReachChanged((c) => c.chat === `claude:${chat}`);
+    receiverSoon();
+  };
+  // 사람의 선택과 옮기기 제안을 자동으로 받을 차례(chat-receiver.md 2절). 받겠다고 등록한 대화가 먼저고, 그다음이 그 작업의 도구를 가장 나중에 부른 대화다.
+  // Codex 와 aic watch 의 대화도 함께 고른다. 등록하고 닫힌 대화는 뺀다. 두면 화면이 늘 그 대화를 지나쳤다고 말하고, 코어가 watcher 를 켤 수 있는 닫힌
+  // Codex 대화가 사람의 질문을 가져간다
+  const askedOpen = (documentId: string) => receivers.asked(documentId).filter((c) => reachOf(documentId, c) !== 'closed');
   bridges.callers = (documentId) => {
     const unknown = unknownCaller.get(documentId);
-    return [...(unknown ? [`session:${unknown}`] : []), ...questions.callersOf(documentId)];
+    return [...new Set([...askedOpen(documentId), ...(unknown ? [`session:${unknown}`] : []), ...questions.callersOf(documentId)])];
   };
   // 붙어 있어도 받을 방법이 없는 대화(aic watch 를 켜지 않은 대화, Claude Desktop, watcher 가 없는 Codex)는 지나간다. 아무도 받지 못하는데 화면에는
   // 알림이 켜진 것으로 보이지 않게 한다. aic watch 는 알리고 끝나므로, 끝난 뒤 일하는 동안은 곧 다시 켜는 것으로 본다
@@ -839,35 +871,304 @@ export function startCoreServer(opts: {
     const status = aiConnection.codexWatches?.find((w) => w.thread === thread)?.status;
     return status === undefined ? !!kinds?.codex.includes(thread) : status === 'ready' || status === 'waiting' || status === 'connecting';
   };
+  /**
+   * Codex 의 watcher 에 건넨 선택과 제안. 넣은 뒤 대화가 이어지는지 확인하지 못하면 상태가 uncertain 이 되지만 알림은 이미 대기열에 있다. 새 알림은 다른
+   * 대화가 받아도, 건넨 것은 aic watch 가 끝난 때처럼 2분 동안 그 대화의 것으로 둔다. 바로 넘기면 하나로 둘이 깨어난다. 열쇠는 "<종류> <작업>" 이다.
+   */
+  const codexHanded = new Map<string, { chat: string; at: number }>();
+  const handedTo = (documentId: string, chat: string) =>
+    aiConnection.codexWatches?.find((w) => w.thread === chat.slice('codex:'.length))?.status === 'uncertain' &&
+    (['selection', 'switch'] as const).some((kind) => {
+      const h = codexHanded.get(`${kind} ${documentId}`);
+      return h?.chat === chat && Date.now() - h.at <= WATCH_AWAY_MS;
+    });
+  /** 그 watcher 가 이 Codex 대화의 것일 수 있는가. 번호를 모르는 대화면, 어느 MCP 연결도 자기 것이라고 하지 않은 번호의 watcher 다. */
+  const maybeOwn = (s: { chat?: Chat }, thread: string) =>
+    s.chat?.codexThread ? s.chat.codexThread === thread : ![...sessions.values()].some((x) => x.chat?.codexThread === thread);
+  /** 세션이 없는 Claude Code 대화의 aic watch 가 막 끝났는가. 코어를 다시 켠 뒤 쉬던 대화는 watch 만 다시 붙고, 세션은 다음 도구 호출에 생긴다. 닫힌 대화창은 아니다. */
+  const watchRested = (documentId: string, chat: string) => {
+    const id = chat.slice('claude:'.length);
+    return !bridges.hasLeft(chat) && !bridges.alive(id) && watchBack(activity.chatWatch(documentId, id).watchEndedAt, 0);
+  };
   bridges.others = (documentId, chat) => {
     if (chat.startsWith('session:')) {
       const id = chat.slice('session:'.length);
       const s = liveSession(id) ? sessions.get(id)! : null;
       if (!s || !attached(s)) return false;
       const kinds = activity.watchKinds(documentId, s.participant);
-      return kinds.plain > 0 || kinds.codex.some((thread) => codexGets(thread, kinds)) || watchBack(activity.commandWatch(documentId, s.participant).watchEndedAt, s.lastAt);
+      if (isCodexChat(s)) return kinds.codex.some((thread) => codexGets(thread, kinds) && maybeOwn(s, thread));
+      const watch = activity.bareWatch(documentId, s.participant);
+      return watch.watching || watchBack(watch.watchEndedAt, s.lastAt);
     }
     if (chat.startsWith('codex:')) {
       const s = [...sessions.values()].find((x) => x.chat && turnChatOf(x.chat) === chat);
-      return codexGets(chat.slice('codex:'.length), s ? activity.watchKinds(documentId, s.participant) : null);
+      return codexGets(chat.slice('codex:'.length), s ? activity.watchKinds(documentId, s.participant) : null) || handedTo(documentId, chat);
     }
     const id = chat.slice('claude:'.length);
     const watch = activity.chatWatch(documentId, id);
     if (watch.watching) return true;
     const mine = [...sessions.values()].filter((s) => s.chat?.id === id && attached(s));
-    if (mine.length === 0 || mine.some((s) => s.chat!.wake)) return null;
+    if (mine.length === 0) return watchRested(documentId, chat) ? true : null;
+    if (mine.some((s) => s.chat!.wake)) return null;
     return watchBack(watch.watchEndedAt, Math.max(...mine.map((s) => s.lastAt)));
   };
+  /** 그 작업을 지켜보는 이 컴퓨터의 AI 모두에게 다시 읽게 한다. 받을 대화만 받는다. */
+  const tellWatches = (documentId: string, kind: NoticeKind) => {
+    for (const res of listeners.get(documentId) ?? []) if (watchStreams.has(res) && !res.writableEnded) res.write(`event: ${kind}\ndata: -\n\n`);
+  };
   bridges.onMoved = (documentId, kind) => {
-    for (const res of listeners.get(documentId) ?? []) if (bridgeStreams.has(res) && !res.writableEnded) res.write(`event: ${kind}\ndata: -\n\n`);
+    tellWatches(documentId, kind);
+    routeSent(documentId);
   };
-  /** aic bridge 의 대화에 이 선택이나 제안을 줄 것인가. 토론의 진행 대화가 이 작업을 지켜보면 그 대화만 받는다(turn-taking.md 5절 8번). */
-  const bridgeGets = (documentId: string, chat: string, kind: NoticeKind, notice: string): boolean => {
-    const held = turns.heldBack(documentId, chat, notice);
+
+  // ---- 받는 대화(chat-receiver.md) ----
+
+  /** 이 코어로 온 마지막 선택. 지웠으면 빈 글이다. */
+  const lastSelection = new Map<string, string>();
+  /** 작업마다 옮기기 제안의 알림이 온 수와, 열린 제안이 없다고 읽은 때의 그 수. 둘이 같으면 다시 읽지 않아도 제안이 없다. */
+  const switchSeen = new Map<string, number>();
+  const switchNone = new Map<string, number>();
+  /** 선택과 제안을 읽는다. 열린 제안이 없으면 적어 둔다. 읽는 사이에 새 제안이 왔으면 적지 않는다. */
+  const readSent = async (ctx: RequestContext) => {
+    const seen = switchSeen.get(ctx.documentId) ?? 0;
+    const read = await generations.readWatch(ctx);
+    if (!read.proposal && (switchSeen.get(ctx.documentId) ?? 0) === seen) switchNone.set(ctx.documentId, seen);
+    return read;
+  };
+  /** 이 컴퓨터의 AI 가 아직 읽지 않은 선택이나, 열려 있을 수 있는 제안이 있는 작업인가. 이미 끝난 것만 있는 작업은 지켜볼 까닭이 없다. */
+  const mayHaveSent = (documentId: string) =>
+    activity.wakesFor(documentId, AI_ID, lastSelection.get(documentId) ?? '') || switchNone.get(documentId) !== (switchSeen.get(documentId) ?? 0);
+  /** 지켜보기 하나. turn 은 그 대화의 번호이고 모르면 null 이다. local 은 이 컴퓨터의 AI 인가다. */
+  interface Watcher {
+    local: boolean;
+    turn: string | null;
+    thread: string | null;
+    inbox: boolean;
+  }
+  /**
+   * 이 지켜보기에 사람의 선택이나 옮기기 제안을 줄 것인가(chat-receiver.md 2절). aic bridge, aic watch, Codex 의 watcher 가 모두 이 하나를 쓴다. notice 는
+   * 그 선택이나 제안의 열쇠이고, remote 는 다른 컴퓨터의 사람이 보냈는가다.
+   */
+  const receives = (documentId: string, w: Watcher, kind: NoticeKind, notice: string, remote: boolean): boolean => {
+    const chosen = receivers.chosen(documentId);
+    // 다른 컴퓨터의 AI 는 목록에 없다. 사람이 고른 동안 이 컴퓨터의 사람이 보낸 것만 주지 않는다
+    if (!w.local) return chosen === null || remote;
+    if (chosen) return w.turn === chosen;
+    // 토론의 진행 대화가 이 작업을 지켜보면 그 대화만 받는다(turn-taking.md 5절 8번)
+    const held = w.turn !== null && turns.heldBack(documentId, w.turn, notice);
     const leader = turns.leaderOf(documentId);
-    if (leader && turns.watching(documentId, leader)) return chat === leader;
-    return !held && bridges.recipient(documentId, kind) === chat;
+    if (leader && turns.watching(documentId, leader)) return w.turn === leader;
+    if (held) return false;
+    const to = bridges.recipient(documentId, kind);
+    // 받을 대화를 정하지 못했으면 aic watch 와 Codex 의 watcher 에 준다. 아무도 받지 못하는 일을 막는다
+    if (to === null) return !w.inbox;
+    if (!to.startsWith('session:')) return w.turn === to;
+    // 번호를 모르는 대화가 받을 차례면 그 대화의 것일 수 있는 지켜보기에 준다
+    const s = sessions.get(to.slice('session:'.length));
+    return s && isCodexChat(s) ? w.thread !== null && maybeOwn(s, w.thread) : w.turn === null;
   };
+  /** 그 대화가 보낸 것을 받을 수 있는가. 고르지 않은 대화도 화면의 목록에 이것을 보인다. */
+  const reachOf = (documentId: string, chat: string): ReceiverChat['reach'] => {
+    const id = chat.slice(chat.indexOf(':') + 1);
+    if (chat.startsWith('codex:')) {
+      const status = aiConnection.codexWatches?.find((w) => w.thread === id)?.status;
+      if (status === 'ready' || status === 'waiting') return 'ready';
+      if (status === 'connecting' || handedTo(documentId, chat)) return 'connecting';
+      const s = [...sessions.values()].find((x) => x.chat && turnChatOf(x.chat) === chat);
+      if (status === undefined && activity.watchKinds(documentId, s?.participant ?? AI_ID).codex.includes(id)) return 'ready';
+      if (present(chat)) return questions.startable(chat) ? 'connecting' : 'unreachable';
+      return bridges.returning(chat) ? 'connecting' : 'closed';
+    }
+    const watch = activity.chatWatch(documentId, id);
+    if (bridges.connected(id) || watch.watching) return 'ready';
+    if (bridges.alive(id)) return 'connecting';
+    const mine = [...sessions.values()].filter((s) => s.chat?.id === id && attached(s));
+    if (mine.length === 0) return bridges.returning(chat) || watchRested(documentId, chat) ? 'connecting' : 'closed';
+    if (mine.some((s) => inboxState(s.chat!) === 'connecting') || watchBack(watch.watchEndedAt, Math.max(...mine.map((s) => s.lastAt)))) return 'connecting';
+    return 'unreachable';
+  };
+  receivers.reach = reachOf;
+  receivers.discussion = (documentId, chat) => turns.partOf(documentId, chat);
+  questions.chosen = (documentId) => receivers.chosen(documentId);
+  questions.before = (documentId) => {
+    const leader = turns.leaderOf(documentId);
+    return [...(leader && turns.watching(documentId, leader) ? [leader] : []), ...askedOpen(documentId)];
+  };
+  /** 고르지 않았을 때 지금 받을 대화. 아직 읽지 않은 선택이 있으면 그것을 받을 대화이고, 없으면 지금 보내면 받을 대화다. */
+  const autoReceiver = (documentId: string): AutoReceiver => {
+    const leader = turns.leaderOf(documentId);
+    if (leader && turns.watching(documentId, leader)) return { chat: leader, why: 'leads_discussion', first: null };
+    const id = lastSelection.get(documentId);
+    const unread = id ? activity.wakesFor(documentId, AI_ID, id) : false;
+    const chat = unread ? bridges.recipient(documentId, 'selection') : bridges.next(documentId);
+    // 진행 대화가 받고 aic watch 가 끝난 것은 참가자의 것이 아니다
+    if (unread && leader && chat && chat !== leader && turns.heldBack(documentId, chat, `selection ${id}`)) return { chat: leader, why: 'leads_discussion', first: null };
+    const first = leader ?? (unread ? bridges.firstOf(documentId, 'selection') : (bridges.callers(documentId)[0] ?? null));
+    return { chat, why: chat === null ? null : receivers.asked(documentId).includes(chat) ? 'asked' : 'latest', first };
+  };
+  const storageOf = (documentId: string): string | null => {
+    try {
+      return starts.places.route(documentId).slot.name;
+    } catch {
+      return null;
+    }
+  };
+  /** 사람의 화면과 join_work 의 답이 보는 모양. */
+  const receiverView = (documentId: string): ReceiverView => {
+    const callers = questions.callersOf(documentId);
+    const storage = storageOf(documentId);
+    if (storage !== null) receivers.know(documentId, storage, callers.filter((c) => reachOf(documentId, c) !== 'closed').reverse());
+    const unknown = [...sessions.entries()].flatMap(([id, s]) => {
+      if (!s.local || !s.chat || s.chat.work !== documentId || turnChatOf(s.chat) || !liveSession(id) || !attached(s)) return [];
+      return [{ app: isCodexChat(s) ? 'Codex' : appTitle(appName(s.ai)), reach: bridges.others(documentId, `session:${id}`) ? ('ready' as const) : ('unreachable' as const), lastAt: s.lastAt }];
+    });
+    return receivers.view(documentId, { callers, unknown, auto: autoReceiver(documentId) });
+  };
+  /**
+   * 받을 대화, 닿는지, 이름, 목록이 바뀌었으면 이 컴퓨터의 사람 화면에 알린다. 도구를 부를 때마다 바뀌는 때와 차례는 견주지 않는다. AI 의 연결에는 보내지
+   * 않는다. 연결이 닿지 않게 되는 것은 시간이 지나서 바뀌므로 화면이 열려 있는 동안 이따금 본다.
+   */
+  const receiverSeen = new Map<string, string>();
+  const receiverKey = (documentId: string) => {
+    const { chats, ...rest } = receiverView(documentId);
+    return JSON.stringify([rest, chats.map(({ lastAt: _at, ...c }) => JSON.stringify(c)).sort()]);
+  };
+  const checkReceivers = () => {
+    for (const documentId of receiverSeen.keys()) if (!ownScreens.has(documentId)) receiverSeen.delete(documentId);
+    for (const [documentId, screen] of ownScreens) {
+      const key = receiverKey(documentId);
+      const before = receiverSeen.get(documentId);
+      receiverSeen.set(documentId, key);
+      if (before === undefined || before === key) continue;
+      for (const res of screen.open) if (!res.writableEnded) res.write('event: receiver\ndata: -\n\n');
+    }
+  };
+  let receiverTimer: ReturnType<typeof setTimeout> | null = null;
+  /** 여러 일이 잇달아 바뀌면 한 번만 본다. */
+  function receiverSoon(): void {
+    if (receiverTimer || shutting) return;
+    receiverTimer = setTimeout(() => {
+      receiverTimer = null;
+      checkReceivers();
+    }, RECEIVER_WAIT_MS);
+    receiverTimer.unref();
+  }
+  let shutting = false;
+  const receiverLook = setInterval(checkReceivers, RECEIVER_LOOK_MS);
+  receiverLook.unref();
+  /** 받을 대화의 지켜보기를 이 작업으로 부른다. bridge 와 Codex 의 watcher 는 다른 작업을 보고 있을 수 있다. */
+  function routeSent(documentId: string): void {
+    startChosenAgain(documentId);
+    const to = receivers.chosen(documentId) ?? autoReceiver(documentId).chat;
+    if (to?.startsWith('codex:')) broadcast('focus', to.slice('codex:'.length));
+    else if (to?.startsWith('claude:')) tellBridge(to.slice('claude:'.length));
+    receiverSoon();
+  }
+  /** 사람이 고른 Codex 대화의 watcher 가 없으면 켠다. */
+  const startChosen = (chat: string) => {
+    if (!chat.startsWith('codex:')) return;
+    try {
+      opts.session?.codexWatch?.(chat.slice('codex:'.length), port);
+    } catch (e) {
+      log(`Could not start the Codex watcher for the chat the person chose: ${(e as Error).message}`);
+    }
+  };
+  /**
+   * 고른 Codex 대화의 watcher 가 없거나 실패했으면 켠다. 코어를 켤 때 고른 대화 모두의 것을 켜지 않고, 사람이 그 작업의 화면을 열거나 무엇을 보낼 때 켠다.
+   * 고른 것은 오래 남으므로 모두 켜면 닫힌 지 오래된 대화마다 프로세스가 하나씩 돈다.
+   */
+  function startChosenAgain(documentId: string): void {
+    const chat = receivers.chosen(documentId);
+    if (!chat?.startsWith('codex:')) return;
+    const status = aiConnection.codexWatches?.find((w) => w.thread === chat.slice('codex:'.length))?.status;
+    if (status === undefined || status === 'failed' || status === 'stopped') startChosen(chat);
+  }
+  /** 사람이 받을 대화를 고르거나 바꿨다. 읽지 않은 선택, 열린 제안, 전하지 않은 질문이 그 대화로 간다. */
+  const chooseReceiver = (documentId: string, chat: string | null) => {
+    receivers.choose(documentId, chat);
+    bridges.again(documentId);
+    if (chat) startChosen(chat);
+    questions.receiverChanged(documentId);
+    routeSent(documentId);
+    for (const kind of ['selection', 'switch'] as const) tellWatches(documentId, kind);
+  };
+  const readingCreated = new Set<string>();
+  /** 없는 작업이나 휴지통으로 간 작업의 것을 모두 잊는다. */
+  const forgetWork = (documentId: string) => {
+    questions.workGone(documentId);
+    receivers.workGone(documentId);
+    bridges.again(documentId);
+    for (const map of [lastSelection, unknownCaller, switchSeen, switchNone]) map.delete(documentId);
+    for (const kind of ['selection', 'switch'] as const) codexHanded.delete(`${kind} ${documentId}`);
+    for (const [chat, works] of chatWorks) chatWorks.set(chat, works.filter((d) => d !== documentId));
+  };
+  /**
+   * 작업을 만든 때를 한 번 읽어 적는다. 같은 id 의 다른 작업에 고른 것이 붙지 않게 한다. 없는 작업이면 적은 것을 지운다. 작업의 id 는 차례로 만들어지므로,
+   * 두면 나중에 그 id 로 생긴 작업의 대화가 된다.
+   */
+  const readCreated = async (documentId: string) => {
+    if (readingCreated.has(documentId)) return;
+    readingCreated.add(documentId);
+    try {
+      const row = await engine.storage.transaction(documentId, (tx) => tx.document(), { readOnly: true });
+      if (row) receivers.created(documentId, row.createdAt);
+      else forgetWork(documentId);
+    } catch {
+      // 다음 도구 호출에서 다시 읽는다
+    } finally {
+      readingCreated.delete(documentId);
+    }
+  };
+  /** 화면에 보이는 이름. 이름이 없으면 앱의 이름이고, 같은 앱이 여럿이면 번호를 붙인다. */
+  const receiverLabel = (c: { name: string | null; app: string; number: number | null }) => c.name ?? (c.number === null ? c.app : `${c.app} ${c.number}`);
+  /** join_work(chat-receiver.md 3절). 등록하고 지금 누가 받는지 답한다. */
+  const joinWork = async (documentId: string, chat: string, name: string, receive: boolean | undefined): Promise<JoinedWork> => {
+    const row = await engine.storage.transaction(documentId, (tx) => tx.document(), { readOnly: true });
+    if (!row) {
+      forgetWork(documentId);
+      throw new AicError('TARGET_NOT_FOUND', `Cannot find work ${documentId}. Nothing changed. Look at the ids in list_documents`);
+    }
+    receivers.created(documentId, row.createdAt);
+    const joined = receivers.join(documentId, storageOf(documentId) ?? '', chat, name, receive);
+    receivers.created(documentId, row.createdAt);
+    receiverSoon();
+    const v = receiverView(documentId);
+    const to = v.chats.find((c) => c.id !== null && c.id === v.receiver);
+    const mine = v.receiver !== null && receivers.chatOf(documentId, v.receiver) === chat;
+    // 받을 대화로 골라졌어도 지금 깨울 수 있는지는 따로 본다. 읽지 않은 선택이 다른 대화에 가 있으면 깨울 수 있는 대화도 다음 것부터 받는다
+    const wakes = ['ready', 'connecting'].includes(reachOf(documentId, chat));
+    const why = mine ? (wakes ? 'receives' : 'receives_unwoken') : v.chosen ? 'person_chose' : v.why === 'leads_discussion' ? 'discussion' : receivers.asked(documentId)[0] !== chat ? 'other' : wakes ? 'next' : 'unreachable';
+    return {
+      name: joined,
+      receives: mine,
+      why,
+      receiver: to ? { name: receiverLabel(to), chosen_by: v.chosen ? 'person' : 'auto' } : null,
+      chats: v.chats.map((c) => ({ name: receiverLabel(c), app: c.app })),
+    };
+  };
+  /**
+   * 사람이 보낸 것을 이 대화가 받을, 아직 읽지 않은 작업(from: sent). 지켜보기가 다른 작업에 있어도 이 작업으로 온다. 나중에 온 것이 앞이다. 끝난 것만 있는
+   * 작업은 읽지 않고, 작업의 수로 자르지 않는다. 자르면 뒤의 작업에 보낸 것을 아무도 받지 못한다.
+   */
+  const sentWork = async (chat: string, participant: ParticipantId): Promise<string | null> => {
+    const works = [...new Set([...bridges.worksOf(chat), ...receivers.worksOf(chat).chosen, ...turns.worksOf(chat).filter((d) => turns.leaderOf(d) === chat)])].filter(mayHaveSent);
+    const watcher: Watcher = { local: true, turn: chat, thread: chat.startsWith('codex:') ? chat.slice('codex:'.length) : null, inbox: false };
+    let failed = 0;
+    for (const documentId of works) {
+      try {
+        const { selection: s, proposal: p } = await readSent({ documentId, participant, tool: { name: 'host' } });
+        if (s && activity.wakesFor(documentId, participant, s.id) && receives(documentId, watcher, 'selection', `selection ${s.id}`, s.remote === true)) return documentId;
+        if (p && p.status === 'waiting_ai' && p.aiAnswer?.accept !== false && receives(documentId, watcher, 'switch', switchKey(p), fromElsewhere(p))) return documentId;
+      } catch {
+        // 읽지 못하는 작업은 건너뛴다
+        if ((failed += 1) >= SENT_FAILS_MAX) return null;
+      }
+    }
+    return null;
+  };
+  const switchKey = (p: SwitchProposalView) => `switch ${p.id} ${p.humanBase}`;
+  /** 다른 컴퓨터의 사람이 한 제안인가. */
+  const fromElsewhere = (p: SwitchProposalView) => p.proposedByKind === 'human' && p.proposedBy !== HUMAN_ID;
   /**
    * aic bridge 가 지켜볼 작업(ChatWatchView). 도구를 부른 작업에서 휴지통의 것을 뺀다. 표시를 제때 읽지 못한 작업은 둔다. 휴지통이면 bridge 가 그 작업을
    * 읽을 때 안다. 토론과 받을 답이 있는 작업은 휴지통으로 가면 그쪽에서 잊으므로 묻지 않는다.
@@ -884,7 +1185,8 @@ export function startCoreServer(opts: {
     clearTimeout(timer);
     return {
       works: used.filter((d) => !trashed.has(d)).slice(0, CHAT_WORKS_MAX),
-      due: [...new Set([...turns.worksOf(id), ...questions.dueWorks(id)])],
+      // 사람이 이 대화를 고른 작업 모두와, 이 대화가 받을 차례인 알림이 남은 작업도 지켜본다(chat-receiver.md 2절). 고른 작업은 다른 대화가 받지 않으므로 빼지 않는다
+      due: [...new Set([...turns.worksOf(id), ...questions.dueWorks(id), ...receivers.worksOf(id).chosen, ...bridges.worksOf(id).filter(mayHaveSent)])],
       inbox: bridges.alive(chat),
     };
   };
@@ -894,7 +1196,10 @@ export function startCoreServer(opts: {
     if (known) {
       unknownCaller.delete(documentId);
       bridges.back(known);
+      const storage = storageOf(documentId);
+      if (storage !== null && receivers.called(documentId, storage, known)) void readCreated(documentId);
     } else if (session) unknownCaller.set(documentId, session);
+    receiverSoon();
     if (!chat.id) return;
     // 스스로 깨우는 대화만이다. aic watch 는 결과를 가져가며 적는다
     if (chat.wake) starts.reached(participant, chat.id, documentId);
@@ -1083,6 +1388,8 @@ export function startCoreServer(opts: {
         inboxAtStart: chat.wake,
         sessionOpen: (id: string) => sessions.has(id),
         chatOpen,
+        joinWork,
+        named: (document: string, id: string) => receivers.named(document, id),
       },
     });
     const transport = new StreamableHTTPServerTransport({
@@ -1108,6 +1415,7 @@ export function startCoreServer(opts: {
         bridges.left(known);
         if (chat.id) bridges.forget(chat.id);
       }
+      receiverSoon();
     };
     await server.connect(transport);
     return transport.handleRequest(req, res, parsed);
@@ -2128,14 +2436,17 @@ export function startCoreServer(opts: {
       // 화면의 작업 가운데 다른 AI 대화가 create_document 로 연 것은 건너뛰고 skipped 에 싣는다(rawdev 2026-12-09). 그 대화가 아직 받지 않은 차례가 있으면
       // 그 작업이 먼저다(from: turn, turn-taking.md 5절). 그다음은 질문함에서 그 대화를 깨울 것이 있는 작업이다(from: question, questions.md 4절 7번). 그
       // 작업의 도구를 부르면 앞의 규칙으로 돌아온다
-      const { thread, chat, turn } = watcherOf(req, url, participant);
+      const { thread, chat, turn, inbox } = watcherOf(req, url, participant);
       // chat 에는 aic bridge 가 지켜볼 작업과, bridge 가 스스로 깨우고 있어 aic watch 가 필요 없는지를 더한다
       const more = chat ? await chatWatchView(chat) : {};
       const turnWork = turn ? turns.workFor(turn) : null;
       if (turnWork) return json(res, 200, { ok: true, document: turnWork, from: 'turn', ...more });
       const questionWork = turn ? questions.workFor(turn) : null;
       if (questionWork) return json(res, 200, { ok: true, document: questionWork, from: 'question', ...more });
+      // 그다음은 사람이 화면에서 보낸 것을 이 대화가 받을, 아직 읽지 않은 작업이다(from: sent, chat-receiver.md 2절). aic bridge 는 더한 칸으로 안다
+      const sent = turn && !inbox ? await sentWork(turn, participant) : null;
       const mine = thread ? focus.get(thread) : undefined;
+      if (sent && sent !== mine) return json(res, 200, { ok: true, document: sent, from: 'sent', ...more });
       const pick = mine ? null : screenPick(participant, thread, chat, localCaller(req, participant));
       const screen = pick?.document ?? null;
       return json(res, 200, { ok: true, document: mine ?? screen, from: mine ? 'ai' : screen ? 'screen' : null, ...(pick && pick.skipped.length > 0 ? { skipped: pick.skipped } : {}), ...more });
@@ -2190,9 +2501,7 @@ export function startCoreServer(opts: {
       // 되살려도 앞의 허락은 돌아오지 않는다(turn-taking.md 8절)
       for (const gone of moved.trashed) {
         turns.workGone(gone);
-        questions.workGone(gone);
-        unknownCaller.delete(gone);
-        for (const [chat, works] of chatWorks) chatWorks.set(chat, works.filter((d) => d !== gone));
+        forgetWork(gone);
       }
       return json(res, 200, { ok: true, ...moved });
     }
@@ -2397,7 +2706,9 @@ export function startCoreServer(opts: {
       const id = cs[3] ? decodeURIComponent(cs[3]) : null;
       if (cs[2] === 'concept-selections' && req.method === 'POST' && !id) {
         const b = (await body(req)) as ConceptSelectionInput & { instance?: string };
-        return json(res, 200, await concepts.shareSelection(cctx, typeof b.instance === 'string' ? b.instance : null, b));
+        const sent = await concepts.shareSelection(cctx, typeof b.instance === 'string' ? b.instance : null, b);
+        // 이 컴퓨터의 사람에게 누가 받는지 바로 알린다(chat-receiver.md 5절)
+        return json(res, 200, sent.ok && participant === HUMAN_ID && localCaller(req, participant) ? { ...sent, receiver: receiverView(cctx.documentId) } : sent);
       }
       if (cs[2] === 'concept-selections' && req.method === 'POST' && id && cs[4] === 'measurement') {
         const b = (await body(req)) as { payload?: unknown };
@@ -2450,7 +2761,7 @@ export function startCoreServer(opts: {
       if (g[2] === 'selections' && req.method === 'DELETE' && g[3] === 'current') return json(res, 200, await generations.clearSelection(gctx));
       return json(res, 404, { error: 'not found' });
     }
-    const m = /^\/api\/documents\/([^/]+)\/(screen|concept|memos|questions|record-links|screen-links|changes|operations|restore|undo|redo|undo-state|history|events|instances|instance-add|instance-title|instance-active|instance-unlist|groups|archive|link-option|external|relay|relays|relay-log|link-lights|switch|cursor|turns|waiting|watch-waiting|activity|show)$/.exec(url.pathname);
+    const m = /^\/api\/documents\/([^/]+)\/(screen|concept|memos|questions|record-links|screen-links|changes|operations|restore|undo|redo|undo-state|history|events|instances|instance-add|instance-title|instance-active|instance-unlist|groups|archive|link-option|external|relay|relays|relay-log|link-lights|switch|cursor|turns|receiver|waiting|watch-waiting|activity|show)$/.exec(url.pathname);
     if (!m) return json(res, 404, { error: 'not found' });
     // 원격 참여자의 요청이면 local 을 false 로 둔다. 읽기의 답에 이 컴퓨터의 경로를 싣지 않는다(read_changes 의 작업 폴더 알림, draft_participant_cursor.md 2.3절)
     const ctx: RequestContext = { documentId: decodeURIComponent(m[1]), participant, tool: { name: 'host' }, ...(localCaller(req, participant) ? {} : { local: false }) };
@@ -2649,6 +2960,24 @@ export function startCoreServer(opts: {
         } else throw new AicError('INVALID_INPUT', 'action is start, decline, stop or drop');
         return view();
       }
+      case 'receiver': {
+        // 사람이 화면에서 보낸 것을 받을 대화(chat-receiver.md 5절). GET 은 ReceiverView, POST { chat } 은 목록의 열쇠를 고르거나 null 로 자동에 맡기고 같은 모양을
+        // 답한다. 이 컴퓨터의 사람만이다. AI 는 join_work 로 등록만 한다
+        if (await isAi(participant)) throw new AicError('PERMISSION_DENIED', 'Only the person chooses which chat receives what they send, on the AIC screen. A chat registers itself with join_work', 'person_only');
+        if (ctx.local === false) return localOnly(res);
+        const known = await engine.storage.transaction(ctx.documentId, (tx) => tx.documentExists(), { readOnly: true });
+        if (!known) throw new AicError('TARGET_NOT_FOUND', `Cannot find work ${ctx.documentId}`);
+        if (req.method === 'GET') return json(res, 200, { ok: true, ...receiverView(ctx.documentId) });
+        if (req.method !== 'POST') return json(res, 405, { error: 'GET or POST' });
+        const b = (await body(req)) as { chat?: unknown } | null;
+        if (b?.chat !== null && (typeof b?.chat !== 'string' || b.chat === '')) throw new AicError('INVALID_INPUT', 'chat is an id of the list, or null for automatic');
+        // 목록에 보이는 것만 받는다. 그사이 닫혀 목록에서 빠졌으면 화면이 목록을 다시 읽는다
+        const chat = b.chat === null || !receiverView(ctx.documentId).chats.some((c) => c.id === b.chat) ? null : receivers.chatOf(ctx.documentId, b.chat as string);
+        if (b.chat !== null && chat === null) throw new AicError('INVALID_STATE', 'This chat is not in the list of this work any more. Nothing changed. Read the list again', 'receiver_gone');
+        if (chat !== null) await readCreated(ctx.documentId);
+        chooseReceiver(ctx.documentId, chat);
+        return json(res, 200, { ok: true, ...receiverView(ctx.documentId) });
+      }
       case 'memos': {
         // 메모함은 플러그인 없이 읽는다(029 4.1절). ids 를 주면 그 메모들을, 주지 않으면 메모함 전체를 돌려준다. brief=1 이면 작업 개요도
         // 싣는다. 호스트 화면의 메모함만 준다. 플러그인 화면의 readMemos 는 주지 않는다(draft_work_reading_note.md 8절)
@@ -2698,22 +3027,25 @@ export function startCoreServer(opts: {
         // 사람의 지금 선택은 요청한 참여자가 read_selection 으로 아직 읽지 않았고 이 코어로 보낸 것일 때만 싣는다.
         // 열린 옮기기 제안(proposal)도 함께 싣고, 모두 잠금을 기다리지 않는 읽기 전용 저장 작업 하나로 읽는다. aic watch 가 /instances 를 따로 읽지 않는다.
         {
-          const { selection: sel, ...waiting } = await generations.readWatch(ctx);
+          const { selection: sel, ...waiting } = await readSent(ctx);
           const fresh = sel && activity.wakesFor(ctx.documentId, ctx.participant, sel.id) ? sel : null;
           // 요청한 참여자가 연 시작할 작업의 결과(032 2.4절 5번). 한 번만 싣는다. 그 watch 의 대화가 연 것만이다(rawdev 2026-12-09). 같은 AI 키의 다른
           // 대화가 연 시작의 결과로 이 대화를 깨우거나 그 작업으로 옮기지 않는다. thread 는 Codex 대화의 watcher 가 붙인다
           const { thread, chat, turn: turnChat, inbox } = watcherOf(req, url, participant);
           const p = waiting.proposal;
+          // 사람의 선택과 옮기기 제안은 받을 대화에만 준다(chat-receiver.md 2절)
+          const watcher: Watcher = { local: ctx.local !== false, turn: turnChat, thread, inbox };
+          const got = (kind: NoticeKind) =>
+            kind === 'switch' ? !!p && receives(ctx.documentId, watcher, kind, switchKey(p), fromElsewhere(p)) : !!fresh && receives(ctx.documentId, watcher, kind, `selection ${fresh.id}`, fresh.remote === true);
           // bridge 가 스스로 깨우는 대화의 aic watch 에는 아무것도 주지 않는다. 그 명령은 끝난다
           if (chat && !inbox && bridges.alive(chat)) return json(res, 200, { ok: true, ...waiting, proposal: null, selection: null, turn: null, questions: null, start: null, cursor: null, inbox: true });
           if (inbox && turnChat && m[2] === 'watch-waiting') {
             // aic bridge 는 넣은 알림을 기억하고 처리될 때까지 본다. 처리하지 않은 알림 하나가 다른 알림을 막지 않게 모두 함께 싣는다
-            const got = (kind: NoticeKind, notice: string) => bridgeGets(ctx.documentId, turnChat, kind, notice);
             return json(res, 200, {
               ok: true,
               ...waiting,
-              proposal: p && got('switch', `switch ${p.id} ${p.humanBase}`) ? p : null,
-              selection: fresh && got('selection', `selection ${fresh.id}`) ? fresh : null,
+              proposal: got('switch') ? p : null,
+              selection: got('selection') ? fresh : null,
               turn: turns.waitingFor(ctx.documentId, turnChat),
               questions: questions.waitingFor(ctx.documentId, turnChat, false),
               cursor: engine.cursors.allowedWake(ctx.documentId, ctx.participant, cursorOwner(ctx.participant, null, chat), false),
@@ -2722,10 +3054,10 @@ export function startCoreServer(opts: {
           }
           const mine = startOwner(thread, chat);
           // 이 대화의 차례(turn-taking.md 5절). 한 번에 하나만 깨우므로, 차례가 있으면 한 번만 주는 것(시작의 결과, 넘어온 커서)은 가져가지 않고 다음에 준다.
-          // 토론에서 진행 대화를 깨울 수 있는 동안과 진행 대화가 이미 받은 뒤에는 사람의 선택과 옮기기 제안을 진행 대화의 watch 에만 준다(5절 8번)
           const turn = turnChat ? turns.waitingFor(ctx.documentId, turnChat) : null;
-          const held = (notice: string | null) => turnChat !== null && turns.heldBack(ctx.documentId, turnChat, notice);
-          const given = { ...waiting, ...(held(p ? `switch ${p.id} ${p.humanBase}` : null) ? { proposal: null } : {}), selection: held(fresh ? `selection ${fresh.id}` : null) ? null : fresh, ...(turnChat ? { turn, questions: null } : {}) };
+          const sent = { switch: got('switch'), selection: got('selection') };
+          if (thread && turnChat) for (const kind of ['switch', 'selection'] as const) if (sent[kind] && codexHanded.get(`${kind} ${ctx.documentId}`)?.chat !== turnChat) codexHanded.set(`${kind} ${ctx.documentId}`, { chat: turnChat, at: Date.now() });
+          const given = { ...waiting, proposal: sent.switch ? p : null, selection: sent.selection ? fresh : null, ...(turnChat ? { turn, questions: null } : {}) };
           if (turn) return json(res, 200, { ok: true, ...given, start: null, cursor: null });
           // 질문함의 답과 사람의 질문(questions.md 4절). 차례처럼 한 번에 하나만 깨우므로 있으면 시작의 결과와 커서는 다음에 준다
           const asked = turnChat ? questions.waitingFor(ctx.documentId, turnChat, m[2] === 'waiting') : null;
@@ -2819,7 +3151,11 @@ export function startCoreServer(opts: {
             detach();
           });
           // 이 컴퓨터의 사람이 그 작업을 화면에서 열었다. 아직 따라갈 작업이 없는 watch 가 마지막으로 연 작업을 지켜본다(rawdev 2026-12-07)
-          if (participant === HUMAN_ID) openOwnScreen(ctx.documentId, res);
+          if (participant === HUMAN_ID) {
+            openOwnScreen(ctx.documentId, res);
+            startChosenAgain(ctx.documentId);
+            if (!receiverSeen.has(ctx.documentId)) receiverSeen.set(ctx.documentId, receiverKey(ctx.documentId));
+          }
         }
         if (ai) {
           // Codex 대화의 watcher(aic watch --thread)는 ?watch=codex&thread=<대화 번호> 를 붙여 연다(2026-12-08). 붙이지 않은 것은 aic watch 다.
@@ -2831,15 +3167,13 @@ export function startCoreServer(opts: {
           // aic bridge 의 지켜보기(wake=inbox)는 aic watch 와 따로 적는다
           const inbox = watcher.inbox ? watcher.chat! : undefined;
           const chat = inbox ? undefined : (watcher.chat ?? undefined);
-          if (inbox) {
-            bridgeStreams.add(res);
-            const ended = bridges.open(inbox, ctx.documentId);
-            res.on('close', () => {
-              bridgeStreams.delete(res);
-              ended();
-            });
+          if (ctx.local !== false) {
+            watchStreams.add(res);
+            res.on('close', () => watchStreams.delete(res));
           }
+          if (inbox) res.on('close', bridges.open(inbox, ctx.documentId));
           const reachChanged = () => {
+            receiverSoon();
             if (chat) turnReachChanged((c) => c.documentId === ctx.documentId && c.chat === `claude:${chat}`);
           };
           activity.open(ctx.documentId, participant, codex, chat, inbox);
@@ -2998,6 +3332,7 @@ export function startCoreServer(opts: {
     };
     await turns.resume(find('turns.json', 'its AI discussion stays'));
     await questions.resume(find('questions.json', 'its question box stays'));
+    await receivers.resume(find('receivers.json', 'its receiving chat stays'));
     for (const documentId of new Set(turns.chats().map((c) => c.documentId))) turnCodex(turns.view(documentId)!.id);
   };
 
@@ -3017,14 +3352,19 @@ export function startCoreServer(opts: {
         notifyAiConnection: () => {
           broadcast('ai', '');
           turnReachChanged((c) => c.chat.startsWith('codex:'));
+          receiverSoon();
         },
         close: async () => {
           turns.close();
           questions.close();
           bridges.close();
+          shutting = true;
+          clearInterval(receiverLook);
+          if (receiverTimer) clearTimeout(receiverTimer);
           for (const set of listeners.values()) for (const r of set) r.end();
           for (const r of globalListeners) r.end();
           for (const s of sessions.values()) await s.transport.close();
+          receivers.close();
           showings.close();
           if (!opts.relays) await relays.close();
           if (!opts.links) await links.close();

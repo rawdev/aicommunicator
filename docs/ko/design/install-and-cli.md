@@ -39,6 +39,7 @@ AI 와 AIC 의 통신은 MCP 하나다. CLI 는 AI 가 쓰는 통로가 아니�
 | `settings.json` | 화면 언어와, AI 가 요청하면 커서를 넘기는 설정(`cursorToAi`, [커서](cursor.md) 6절 8번) |
 | `turns.json` | 여러 AI 의 토론을 사람이 허락한 상태와 차례([번갈아 쓰기](turn-taking.md) 8절). DB 와 내보내기에는 넣지 않는다 |
 | `questions.json` | 질문함의 질문을 어느 대화가 물었고 답이 전해졌는지([질문함](questions.md) 4절). 질문과 답의 글은 없다. DB 와 내보내기에는 넣지 않는다 |
+| `receivers.json` | 작업마다 사람이 고른 받는 대화와, AI 가 스스로 등록한 이름([받는 대화](chat-receiver.md) 4절). DB 와 내보내기에는 넣지 않는다 |
 | `registry.json` | 등록 사이트의 주소와 올리기 키 |
 | `update-check.json` | 새 버전 확인의 마지막 결과(7절) |
 | `usage-stats.json` | 사용 통계를 켰는지, 아직 보내지 않은 날짜의 숫자, 마지막으로 보낸 보고(7절, [registry.md](registry.md) 6절). 처음에는 없다 |

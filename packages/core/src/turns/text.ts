@@ -27,7 +27,7 @@ const bullets = (lines: readonly string[]) => lines.map((l) => `- ${l}`).join('\
 /** read_tool_guide 의 apply_operation 절에 붙는 turn 칸의 설명. 한도의 수는 turns.ts 와 같다(시험이 견준다). */
 export const TURN_GUIDE = `- turn: Only for a discussion in which several AI conversations (Claude Code, Codex) on this computer write in turns on one screen. The person starts it on the AIC screen, and AIC wakes each conversation when it is its turn, so do not poll. The answer and read_changes have turn with the state, the rounds left and what you do next (note). Whatever the result, a request with turn gives the cursor back
   - { do: "ask", topic, members: [names], to?, rounds? }: Asks the person to start one. Use it only when your user asks for a discussion with other AIs. topic is one line of up to 200 characters; members are 1 to 4 names of up to 20 characters for the roles; to picks who gets the first turn (default all); rounds is how many times each member answers (default 5, at most 10). Write the opening text in the same request; if it is already there, steps may be []; then give instance, the id of the screen that has it
-  - { do: "join", as }: Joins as the member named in the line the person pasted into this chat. steps [] only. Never make up the line
+  - { do: "join", as }: Joins as a member. steps [] only. as is the name and code in the line the person pasted into this chat, or only the name of a role that nobody has yet, before the start: take one by yourself when your user works with you on this work and the role fits. The person can give the role to another chat, and only the person starts the discussion. Never make up a code
   - { do: "give", to: [names] }: The asking conversation writes the next text and gives the turn to these members. It gets the turn back when all of them have answered
   - { do: "answer", agree? }: A member writes its answer and hands the turn back. base_revision may be any revision from when you received the turn or later, so members can answer at the same time
   - { do: "finish" }: The asking conversation writes the conclusion and ends the discussion
@@ -98,7 +98,7 @@ const NO_WAITING = 'During the discussion, do not ask your user in the chat or w
 /** turn 요청의 답에 드는 note. watch 는 이 대화가 켤 aic watch 명령이고, 켤 필요가 없으면 null 이다. */
 export const TURN_NOTES = {
   asked: (watch: string | null) =>
-    `The request is on the person's AIC screen. Tell your user: for each member, copy the line in the discussion window of AIC, paste it into the chat they want as that member, then press Start. Do not join, start other chats or write the line yourself; only the person does that. ${NO_WAITING}${watch ? ` So that AIC can wake you, also ${background(watch)}.` : ''} Then end your reply. AIC wakes you when the members have answered.`,
+    `The request is on the person's AIC screen. Tell your user: for each member, copy the line in the discussion window of AIC, paste it into the chat they want as that member, then press Start. An AI chat that already works on this work may also take a free role by itself. Do not take a role, start other chats or write the line yourself. ${NO_WAITING}${watch ? ` So that AIC can wake you, also ${background(watch)}.` : ''} Then end your reply. AIC wakes you when the members have answered.`,
   joined: (name: string, watch: string | null) =>
     `You joined as "${name}".${watch ? ` So that AIC can wake you, ${background(watch)}.` : ''} Tell your user that you joined, then end your reply. Do not write in the discussion before AIC tells you it is your turn. ${NO_WAITING}`,
   gave: (watch: string | null) =>
@@ -129,6 +129,9 @@ export const STATE_NOTES = {
   controlWaits: 'Waiting for the answers. Do nothing until AIC wakes you, or finish now with turn { do: "finish" } if your user asks for that.',
   memberWaits: 'It is not your turn. Do nothing in the discussion until AIC wakes you.',
   outsider: 'This conversation is not part of the discussion. Do not write in it.',
+  /** 시작을 기다리는 토론에 빈 역할이 있을 때 토론 밖의 대화에게(chat-receiver.md 3절). */
+  freeRoles: (list: readonly string[]) =>
+    `This conversation is not part of the discussion, which waits for the person to press Start. Nobody has the role(s) ${names(list)} yet. If one fits what your user does with you here, you may take it by yourself: apply_operation with steps [] and turn { do: "join", as: "<role name>" }. Otherwise do not write in the discussion.`,
 } as const;
 
 /** 도는 토론에 든 대화의 start_work 가 화면을 열지 않을 때의 screen_note. 깨어날 때마다 사람의 브라우저에 새 탭이 열리지 않게 한다. */
@@ -148,7 +151,9 @@ export const TURN_REFUSALS = {
   oldRequest: 'This request_id was already used for a text saved before this turn, so it does not count as a new text. Send your text with a new request_id',
   noRounds: (list: string[]) => `${list.length ? `${names(list)} has no rounds left` : 'No member has rounds left'}. This request changed nothing. Give the turn to a member with rounds left, or write the conclusion with turn { do: "finish" }`,
   noSuchName: (name: string, members: string[]) => `There is no member "${name}" in this discussion. The members are ${names(members)}. This request changed nothing`,
-  wrongLine: 'The name and code do not match a member of the discussion in this work. This request changed nothing. Ask your user to copy the line from the AIC screen again; do not write one yourself',
+  wrongLine: 'The name, or the name and code, do not match a member of the discussion in this work. This request changed nothing. For a line your user pasted, ask them to copy it from the AIC screen again; do not make up a code. The names of free roles are in turn in read_changes',
+  roleTaken: (name: string, free: string[]) =>
+    `Another chat already has the role "${name}". This request changed nothing. ${free.length ? `Free roles: ${names(free)}` : 'No role is free'}. Only the person can give a taken role to another chat, with the line on the AIC screen`,
   secondName: 'One conversation can have only one part in a discussion, and this one already has another. This request changed nothing. Tell your user to paste the line into another chat',
   unknownChat: (kind: AppKind) =>
     kind === 'codex'

@@ -27,7 +27,7 @@
   body { display: flex; flex-direction: column; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, "Malgun Gothic", sans-serif; }
   /* 위쪽 줄은 한 줄로 얇게 둔다(rawdev 2026-11-24). 화면 이름은 읽어 주는 프로그램에만 남기고, 버튼은 아이콘으로 둔다(이름은 title 과 aria-label).
      요소 사이와 구분선 옆의 여백은 좁게 둔다. [고치기](cursor.md) 가 더해진 뒤 1300px 창에서 선택을 보낸 뒤의 안내가 상태 줄에 5px 모자라 두 줄이 됐다(2026-12-07) */
-  header { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; padding: 3px 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  header { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; padding: 3px 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
   h1 { margin: 0; font-size: 15px; font-weight: 600; }
   .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   label { color: var(--muted); }
@@ -54,6 +54,32 @@
   #watchState[data-watch="other"] { color: var(--warn); border-color: var(--warn); border-style: dashed; }
   /* 켜져 있지만 이 대화창을 깨우지 못함(rawdev 2026-12-08). 연결은 있으므로 눈은 뜬 아이콘이고, 꺼짐처럼 경고색 테두리와 옅은 경고색 바탕으로 보인다 */
   #watchState[data-watch="stuck"] { color: var(--warn); border-color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
+  /* 받는 대화(chat-receiver.md 6절). 버튼은 위쪽 줄에 맞게 좁고 이름이 길면 줄인다. 고른 대화를 깨울 수 없으면 경고색이다. 목록은 위쪽 줄 바로 아래의
+     오른쪽에 떠서, 버튼이 어느 줄에 있어도 창 밖으로 나가지 않는다 */
+  .receiver-btn { display: inline-flex; align-items: center; gap: 3px; min-width: 0; max-width: 220px; height: 28px; padding: 0 4px 0 6px; background: transparent; border: 1px solid transparent; border-radius: 6px; color: var(--muted); font-size: 13px; }
+  .receiver-btn:hover, .receiver-btn[aria-expanded="true"] { background: var(--bg); color: var(--text); }
+  .receiver-btn[aria-expanded="true"] { border-color: var(--line); }
+  .receiver-btn.warn { color: var(--warn); border-color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
+  .receiver-btn[hidden] { display: none; }
+  .receiver-btn .text { display: flex; gap: 4px; min-width: 0; white-space: nowrap; }
+  .receiver-btn .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .receiver-btn .lead, .receiver-btn .how { flex: none; }
+  .receiver-btn svg { flex: none; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  #receiverMenu { position: absolute; top: 100%; right: 8px; z-index: 50; box-sizing: border-box; width: min(360px, calc(100vw - 16px)); max-height: min(60vh, 480px); overflow: auto; padding: 6px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 14px rgba(0, 0, 0, .15); font-size: 13px; }
+  #receiverMenu[hidden] { display: none; }
+  #receiverMenu p { margin: 2px 6px 6px; overflow-wrap: anywhere; }
+  #receiverMenu .note, #receiverMenu .line { color: var(--muted); font-size: 12px; }
+  .receiver-row { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; align-items: center; gap: 1px 8px; width: 100%; padding: 6px; background: transparent; border: 0; border-radius: 4px; text-align: left; }
+  .receiver-row:hover, .receiver-row:focus-visible { background: var(--bg); }
+  .receiver-row .mark { width: 12px; height: 12px; border: 1px solid var(--muted); border-radius: 50%; }
+  .receiver-row[aria-checked="true"] .mark { border: 4px solid var(--accent); }
+  .receiver-row .who { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .receiver-row .state { color: var(--muted); }
+  .receiver-row[data-reach="ready"] .state { color: var(--accent); }
+  .receiver-row[data-reach="unreachable"] .state, .receiver-row[data-reach="closed"] .state { color: var(--warn); }
+  .receiver-row .line { grid-column: 2 / -1; overflow-wrap: anywhere; }
+  .receiver-row[aria-disabled="true"] { cursor: default; }
+  .receiver-row[aria-disabled="true"] .mark { visibility: hidden; }
   /* 외부 연결의 표시(external-links.md 11절 6번, rawdev 2026-12-05). 연결마다 이름과 등 하나다. 주고받는 동안과 끝난 뒤 잠시는 녹색, 그 밖에는
      검은색이다. 어두운 화면에서도 검은 등이 보이도록 등에 밝은 테두리를 둔다. 색만으로 알리지 않도록 상태는 aria-label 에도 있고, 자세한 것은 title 에
      있다. 계속 움직이는 효과는 두지 않는다 */
@@ -724,6 +750,9 @@
     #switchMenuGrip, #sideGrip { display: none; }
     /* AI 연결 칸은 위쪽 줄 아래에 그대로 펼친다(너비는 줄이지 않는다). 좁은 창에서는 스스로 열지 않고 위쪽 줄의 버튼으로 연다(host.js 의 refreshGuide) */
     #guidePanel { max-height: 45vh; }
+    /* 받는 대화 버튼은 이름만 남긴다. 무엇인지는 title 과 aria-label 에 있다 */
+    .receiver-btn { max-width: 150px; }
+    .receiver-btn .lead { display: none; }
   }
 </style>
 </head>
@@ -783,6 +812,12 @@
     <!-- 외부 연결이 바깥 도구와 주고받는 표시(external-links.md 11절 6번, rawdev 2026-12-05). 연결마다 이름과 등 하나이고 자세한 것은 title 에 있다 -->
     <span id="linkLights" class="link-lights" role="group" aria-label="외부 연결 표시" hidden></span>
     <button type="button" class="icon-btn" id="watchState" hidden></button>
+    <!-- 화면에서 보낸 것을 받을 AI 대화(chat-receiver.md 6절, rawdev 2026-12-23). 이 작업을 쓴 대화가 있을 때 이 컴퓨터의 화면에만 보인다. 글과 이름은 host.js 가 넣는다 -->
+    <button type="button" class="receiver-btn" id="receiverOpen" aria-haspopup="dialog" aria-expanded="false" aria-controls="receiverMenu" hidden>
+      <span class="text"></span>
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+    </button>
+    <div id="receiverMenu" role="dialog" aria-label="받는 대화" hidden></div>
     <span class="hdr-sep" aria-hidden="true"></span>
     <button type="button" class="icon-btn" id="guideOpen" aria-controls="guidePanel" aria-expanded="false" aria-label="AI 연결" title="AI 연결">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3h11v8H8l-3 2.5V11H2.5z"/><path d="M5.5 6h5M5.5 8.2h3"/></svg>

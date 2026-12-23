@@ -25,6 +25,7 @@
 - [호스트 화면](design/host-screen.md): 화면의 구성, 기다림 상자, 언어, 팁.
 - [AI 도구](design/ai-tools.md): AI 가 쓰는 MCP 도구, 작업 시작, 깨우기.
 - [번갈아 쓰기](design/turn-taking.md): 사람이 시작한 토론에서 여러 AI 대화가 차례로 쓰는 방법과 대화 요약 플러그인.
+- [받는 대화](design/chat-receiver.md): 사람이 화면에서 보낸 것을 어느 AI 대화가 받는지와, AI 가 스스로 작업에 등록하는 방법.
 - [질문함](design/questions.md): AI 와 사람이 질문과 답을 남기는 곳.
 - [외부 연결](design/external-links.md)과 [외부 연결의 인증과 보안](design/external-links-auth.md): 다른
   서비스로 보내고 고치고 관찰하기, OAuth 와 API 키.

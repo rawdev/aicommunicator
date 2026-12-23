@@ -2544,13 +2544,16 @@ const METHODS = {
       payload: params.payload,
       records: params.records,
     });
-    const out = await api(`/api/documents/${encodeURIComponent(documentId)}/concept-selections`, { method: 'POST', body });
+    const doc = documentId;
+    const { receiver, ...out } = await api(`/api/documents/${encodeURIComponent(doc)}/concept-selections`, { method: 'POST', body });
     // 보낸 선택이 이 화면에서 고르기만 한 것을 대신한다. 코어가 지웠다
-    if (out?.ok) {
+    if (out.ok) {
       screenPickAt = null;
-      // AI 는 bridge 나 aic watch 가 깨워야 깨어난다. 깨우지 못하면 아무 반응이 없으므로 무엇을 할지 알린다(rawdev 2026-11-29). 흐린 글로는
+      // 이 컴퓨터의 사람이면 누가 받는지가 답에 온다(chat-receiver.md 5절). 대화의 이름이 든 것이라 플러그인 화면에는 넘기지 않는다
+      const said = receiver ? takeSent(doc, receiver) : null;
+      // 누가 받는지 모르면(원격 화면, 옛 코어) 전부터 쓰던 글이다. AI 는 bridge 나 aic watch 가 깨워야 깨어난다. 깨우지 못하면 아무 반응이 없으므로 무엇을 할지 알린다(rawdev 2026-11-29). 흐린 글로는
       // 지나치기 쉬워 눈에 띄는 안내로 보인다(rawdev 2026-12-04)
-      setStatus(t('선택 {selection} 을 AI 에게 보냈습니다. 반응이 없으면 대화창에서 "화면에서 보낸 것 읽어 줘" 라고 말하세요', { selection: out.selection }), false, true, null, true);
+      setStatus(said?.text ?? t('선택 {selection} 을 AI 에게 보냈습니다. 반응이 없으면 대화창에서 "화면에서 보낸 것 읽어 줘" 라고 말하세요', { selection: out.selection }), false, true, said?.action ?? null, true);
     }
     return out;
   },
@@ -2709,6 +2712,7 @@ async function listen(doc) {
       refreshRelayBar(true);
       refreshTurns(true);
       refreshQuestions(true);
+      refreshReceiver(true);
       // 끊긴 사이에 AI 가 보인 곳이 있으면 띠로 보인다(2분 안의 것)
       refreshShowings();
       // 끊긴 사이 놓친 호출의 끝이 있을 수 있으니 외부 연결 표시는 비우고 다시 읽는다
@@ -2757,6 +2761,8 @@ async function listen(doc) {
           else if (kind === 'relay') refreshRelayBar();
           // 여러 AI 대화가 번갈아 쓰는 토론의 요청, 차례, 끝, 깨울 수 있는지가 바뀌었다(turn-taking.md 6절)
           else if (kind === 'turn') refreshTurns();
+          // 사람이 보낸 것을 받을 대화나 그 대화들의 상태가 바뀌었다(chat-receiver.md 5절)
+          else if (kind === 'receiver') refreshReceiver();
           // AI 가 show_on_screen 으로 이 작업의 곳을 보였다(draft_ai_show_on_screen.md). 몸은 한 줄의 JSON 이고 말에 빈칸이 있다
           else if (kind === 'show') {
             try {
@@ -2854,6 +2860,7 @@ async function openDocument(doc) {
   renderRelayBar([], 0);
   forgetTurns();
   forgetQuestions();
+  forgetReceiver();
   // 외부 연결 표시의 그 작업 몫(밝힌 연결, 열 화면, 주고받는 호출)도 비운다. 이 창이 연 뒤 주고받은 연결은 남는다. 새 작업의 알림 연결이 열리면 다시 읽는다
   linkLightsSeq += 1;
   for (const item of linkLightItems.values()) {
@@ -3932,6 +3939,7 @@ function refusalText(res) {
     // 다른 사람이 쥐었다(032 47절 6번). 요청을 보냈고 그 사람이 허락하면 커서가 온다
     cursor_with_other_person: () => t('{name} 님이 고치는 중입니다. {name} 님에게 커서를 요청했고, 허락하면 커서가 옵니다. 메모는 지금도 쓸 수 있습니다', { name: cursorPersonName(res.cursor) }),
     cursor_request_declined: () => t('{name} 님이 커서 요청을 거절했습니다. 다시 고치면 새 요청을 보냅니다', { name: cursorPersonName(res.cursor) }),
+    receiver_gone: () => t('그 대화가 이미 닫혔습니다. 다른 대화를 고르세요'),
     cursor_request_unknown: () => t('그 요청이 이미 없습니다. 화면을 다시 읽습니다'),
     linked_from: () => linkedFromText(d.links),
     instance_inactive: () => t('지운 화면입니다. 되살린 뒤에 고칠 수 있습니다'),
@@ -5156,6 +5164,12 @@ const WATCH_TEXT = (title) => ({
   stuck: t('aic watch 가 켜져 있지만 이 대화창을 깨우지 못합니다. 화면에서 보낸 것은 대화창에서 AI 에게 직접 말해 주세요'),
 });
 
+/**
+ * 사람이 고른 받는 대화에 지금 닿지 않을 때 눈에 보일 { state, text }(chat-receiver.md 6절). 없으면 null 이다. renderReceiver 가 정한다. 눈은 어느 대화든
+ * 지켜보면 켜짐이라, 고른 대화가 깨어날 수 없는데 "바로 갑니다" 라고 말하지 않게 한다.
+ */
+let receiverEye = null;
+
 function renderWatchState() {
   const ai = activityState && activityState.doc === documentId ? activityState.ai : null;
   if (!ai || !homeEl.hidden) {
@@ -5163,11 +5177,14 @@ function renderWatchState() {
     noteWatchOff(null);
     return;
   }
-  const state = watchStateNow(ai);
+  const seen = watchStateNow(ai);
+  // 켜짐과 잠시 꺼짐만 바꾼다. 나머지는 이미 경고이고 할 일을 더 자세히 적는다
+  const eye = receiverEye && (seen === 'on' || (seen === 'busy' && receiverEye.state === 'stuck')) ? receiverEye : null;
+  const state = eye ? eye.state : seen;
   const other = ai.find((a) => a.watchingOther)?.watchingOther;
   // Codex watcher 가 깨우지 못하는 까닭은 코어의 글(영어)이다. 그대로 뒤에 붙인다
-  const note = state === 'stuck' ? watchStuckNote(ai) : '';
-  const text = WATCH_TEXT(other ? other.title : '')[state] + (note ? ` (${note})` : '');
+  const note = seen === 'stuck' ? watchStuckNote(ai) : '';
+  const text = eye ? eye.text : WATCH_TEXT(other ? other.title : '')[state] + (note ? ` (${note})` : '');
   watchStateEl.hidden = false;
   watchStateEl.dataset.watch = state;
   watchStateEl.title = text;
@@ -9521,7 +9538,8 @@ function turnRow(p, removable) {
   return h(
     'li',
     { class: 'turn-row', 'data-turn-row': p.name, 'data-state': state },
-    h('span', { class: 'who' }, turnName(p), member ? null : h('span', { class: 'meta' }, ` ${t('토론을 요청한 대화')}`)),
+    // 사람이 줄을 붙여 넣지 않았는데 들어온 대화면 그렇게 적는다(chat-receiver.md 3절). 다른 대화창에 주려면 그 창에 줄을 붙여 넣는다
+    h('span', { class: 'who' }, turnName(p), member ? (p.joined && p.joinedBy === 'self' ? h('span', { class: 'meta', 'data-turn': 'self' }, ` ${t('AI 가 스스로 들어옴')}`) : null) : h('span', { class: 'meta' }, ` ${t('토론을 요청한 대화')}`)),
     h('span', { class: 'state' }, text),
     member ? button(t('복사'), () => copyTurnLine(p), state === 'missing' ? 'btn primary' : 'btn', { 'aria-label': t('{label} 복사', { label: p.name }), 'data-turn-copy': p.name, 'data-home-field': `turn-copy-${p.name}` }) : null,
     member && removable ? button(t('빼기'), () => turnAction('drop', { member: p.name }), 'btn', { 'aria-label': t('빼기: {name}', { name: p.name }), disabled: turnUi.busy, 'data-turn-drop': p.name, 'data-home-field': `turn-drop-${p.name}` }) : null,
@@ -9639,6 +9657,373 @@ document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape' && !turnDialog.hidden) closeTurnDialog();
 });
 // ---- 번갈아 쓰기 끝 ----
+
+// ---- 받는 대화 ----
+// 사람이 화면에서 보낸 것을 어느 AI 대화가 받는지 보이고 고르는 위쪽 줄의 버튼과 목록(chat-receiver.md 6절). 코어의 GET /receiver(ReceiverView)를 그대로
+// 그린다. 이 컴퓨터의 사람 화면에만 있고, 원격 화면과 옛 코어에서는 읽지 못하므로 숨는다. 이름과 앱은 AI 가 쓴 글이라 글자로만 넣는다.
+const receiverBtn = document.getElementById('receiverOpen');
+const receiverMenu = document.getElementById('receiverMenu');
+// 보낸 뒤 이만큼은 받는 대화가 넘어가는지 본다. 코어는 끊긴 대화를 15초 기다렸다가 5초 간격으로 보고 넘긴다
+const RECEIVER_FOLLOW_MS = 22_000;
+let receiverNow = null; // GET /receiver 의 답. 읽지 못했으면 null 이다
+let receiverRun = null; // 진행 중인 읽기 { doc, again, done }
+let receiverSent = null; // 마지막으로 보낸 선택의 { doc, view, until }. 받는 대화가 넘어가면 다시 알린다
+let receiverSentTimer = null;
+let receiverDrawn = null;
+const receiverPress = { on: false, wanted: false, timer: null }; // 목록의 줄을 누르는 중. 그동안은 다시 그리지 않는다(turnPress 와 같다)
+let receiverUi = { order: [], error: '', busy: false }; // 열린 목록에서 지닐 것. order 는 연 때의 줄 순서다
+
+/**
+ * 대화를 사람에게 적는 이름. AI 가 적은 이름이 있으면 그것이고, 자세히(full) 적을 때는 앱을 붙여 "문서 정리(Claude Code)" 다. 이름이 없으면 앱이고,
+ * 같은 앱이 둘 이상이면 코어가 준 번호를 붙여 "Claude Code 2" 다.
+ */
+function receiverName(c, full = true) {
+  if (c.name) return full ? t('{name}({app})', { name: c.name, app: c.app }) : c.name;
+  return c.number === null || c.number === undefined ? c.app : `${c.app} ${c.number}`;
+}
+
+/** 목록에서 같은 대화인지 가르는 열쇠. 고를 수 없는 대화는 id 가 없어 앱과 번호로 본다. */
+const receiverKey = (c) => c.id ?? `? ${c.app} ${c.number ?? ''}`;
+const receiverStuck = (c) => !c || c.reach === 'unreachable' || c.reach === 'closed';
+
+/**
+ * 지금 받을 대화. 코어가 정한 것이 없으면 번호를 모르는 대화 가운데 연결된 것이 받는다(chat-receiver.md 2절). 없으면 null 이다.
+ */
+function receivingChat(v) {
+  const id = v.chosen ?? v.receiver;
+  if (id !== null) return v.chats.find((c) => c.id === id) ?? null;
+  return v.chats.find((c) => c.id === null && c.reach === 'ready') ?? null;
+}
+
+/** 받는 대화를 다시 읽는다. 읽는 동안의 부름은 끝난 뒤 한 번으로 모은다(refreshTurns 와 같다). */
+function refreshReceiver(restart = false) {
+  if (!documentId || !localScreen()) return Promise.resolve();
+  if (receiverRun && receiverRun.doc === documentId && !restart) {
+    receiverRun.again = true;
+    return receiverRun.done;
+  }
+  const run = { doc: documentId, again: false, done: null };
+  receiverRun = run;
+  run.done = readReceiver(run);
+  return run.done;
+}
+
+/** 읽기 하나. 읽지 못하면(원격 화면, 옛 코어, 끊김) 앞의 것을 그대로 두고 알리지 않는다. 작업을 바꿨거나 새로 읽기 시작했으면 늦게 온 답은 버린다. */
+async function readReceiver(run) {
+  try {
+    do {
+      run.again = false;
+      const out = await api(`/api/documents/${encodeURIComponent(run.doc)}/receiver`, { waitNote: false }).catch(() => null);
+      if (receiverRun !== run || run.doc !== documentId) return;
+      if (Array.isArray(out?.chats)) takeReceiver(out);
+    } while (run.again);
+  } finally {
+    if (receiverRun === run) receiverRun = null;
+  }
+}
+
+function takeReceiver(view) {
+  receiverNow = view;
+  renderReceiver();
+  followSent();
+}
+
+/** 작업을 바꿨다. 새 작업의 것은 알림 연결이 열리면 읽는다. */
+function forgetReceiver() {
+  receiverRun = null;
+  receiverNow = null;
+  receiverSent = null;
+  clearTimeout(receiverSentTimer);
+  receiverPress.on = false;
+  closeReceiver(false);
+  renderReceiver();
+}
+
+/** 버튼에 보일 글 { lead, name, how, title, warn }. lead 는 좁은 창에서 숨는다. */
+function receiverLabel(v) {
+  const c = receivingChat(v);
+  if (v.chosen !== null) {
+    const name = c ? receiverName(c) : '';
+    if (receiverStuck(c)) {
+      const text = t('고른 대화를 깨울 수 없습니다');
+      return { lead: '', name: text, how: '', title: `${name ? `${t('받는 대화: {name}', { name })}. ` : ''}${text}. ${t('화면에서 보낸 것은 저장되지만 다른 대화로 넘기지 않습니다. 누르면 받는 대화를 바꿉니다')}`, warn: true };
+    }
+    const wait = c.reach === 'connecting' ? ` ${t('연결을 확인하는 중입니다.')}` : '';
+    return { lead: t('받는 대화:'), name: receiverName(c, false), how: '', title: `${t('받는 대화: {name}', { name })}.${wait} ${t('화면에서 보낸 것을 이 대화만 받습니다. 누르면 바꿉니다')}`, warn: false };
+  }
+  // 좁은 창에서는 lead 가 숨으므로 이름만으로 뜻이 통하게 적는다
+  if (!c) return { lead: '', name: t('받을 대화 없음'), how: '', title: t('지금 바로 받을 대화가 없습니다. 누르면 대화의 상태를 봅니다'), warn: true };
+  return { lead: t('받는 대화:'), name: receiverName(c, false), how: t('(자동)'), title: [`${t('받는 대화: {name}', { name: receiverName(c) })} ${t('(자동)')}.`, receiverPassed(v), t('누르면 바꿉니다')].filter(Boolean).join(' '), warn: false };
+}
+
+/** 자동이 먼저 받을 차례였던 대화를 지나친 까닭. 없으면 빈 글이다. */
+function receiverPassed(v) {
+  if (v.chosen !== null || !v.passed) return '';
+  const name = receiverName(v.passed);
+  if (v.passed.reach === 'closed') return t('먼저 받을 차례였던 {name} 가 닫혀 있습니다.', { name });
+  if (v.passed.reach === 'connecting') return t('먼저 받을 차례였던 {name} 가 아직 연결되지 않았습니다.', { name });
+  return t('먼저 받을 차례였던 {name} 를 깨울 수 없습니다.', { name });
+}
+
+/**
+ * 버튼과 열린 목록을 다시 그린다. 이 작업을 쓴 대화가 없거나 처음 화면이면 숨긴다. 고른 대화에 닿지 않는데 눈 표시가 다른 대화를 보고 "바로 갑니다" 라고
+ * 말하지 않게 눈의 글도 함께 정한다.
+ */
+function renderReceiver() {
+  const v = receiverNow && homeEl.hidden && localScreen() && receiverNow.chats.length > 0 ? receiverNow : null;
+  receiverBtn.hidden = v === null;
+  const c = v ? receivingChat(v) : null;
+  if (!v || v.chosen === null || c?.reach === 'ready') receiverEye = null;
+  else if (receiverStuck(c)) receiverEye = { state: 'stuck', text: t('고른 대화를 깨울 수 없습니다. 화면에서 보낸 것은 그 대화가 연결될 때까지 아무도 받지 않습니다. 옆의 받는 대화 버튼에서 바꿀 수 있습니다') };
+  else receiverEye = { state: 'busy', text: t('고른 대화의 연결을 확인하는 중입니다. 연결되면 화면에서 보낸 것을 받습니다') };
+  renderWatchState();
+  if (!v) return closeReceiver(false);
+  const label = receiverLabel(v);
+  receiverBtn.classList.toggle('warn', label.warn);
+  receiverBtn.title = label.title;
+  receiverBtn.setAttribute('aria-label', label.title);
+  const key = JSON.stringify(label);
+  if (receiverBtn.dataset.drawn !== key) {
+    receiverBtn.dataset.drawn = key;
+    receiverBtn.querySelector('.text').replaceChildren(...(label.lead ? [h('span', { class: 'lead' }, label.lead)] : []), h('span', { class: 'name' }, label.name), ...(label.how ? [h('span', { class: 'how' }, label.how)] : []));
+  }
+  if (!receiverMenu.hidden) renderReceiverMenu();
+}
+
+/** 목록의 줄 하나. 고를 수 없는 줄도 초점은 받아 까닭을 읽을 수 있다. */
+function receiverRow({ field, id, checked, name, state = '', reach = null, lines, pickable = true }) {
+  return h(
+    'button',
+    {
+      type: 'button',
+      role: 'radio',
+      class: 'receiver-row',
+      'aria-checked': String(checked),
+      'aria-disabled': pickable ? null : 'true',
+      tabindex: '-1',
+      'data-receiver': pickable ? (id ?? '') : null,
+      'data-reach': reach,
+      'data-home-field': field,
+      on: { click: () => { if (pickable) chooseReceiver(id); } },
+    },
+    h('span', { class: 'mark', 'aria-hidden': 'true' }),
+    h('span', { class: 'who', title: name }, name),
+    state ? h('span', { class: 'state' }, state) : null,
+    lines.filter(Boolean).map((l) => h('span', { class: 'line' }, l)),
+  );
+}
+
+function receiverChatRow(c, v) {
+  const states = { ready: t('바로 받음'), connecting: t('연결 확인 중'), unreachable: t('깨울 수 없음'), closed: t('닫힘') };
+  const at = c.lastAt ? new Date(c.lastAt) : null;
+  return receiverRow({
+    field: `receiver-${receiverKey(c)}`,
+    id: c.id,
+    checked: c.id !== null && c.id === v.chosen,
+    name: receiverName(c),
+    state: states[c.reach] ?? '',
+    reach: c.reach,
+    pickable: c.id !== null,
+    lines: [
+      at && !Number.isNaN(at.getTime()) ? t('마지막으로 쓴 때: {time}', { time: at.toLocaleString(dateLocale(), { dateStyle: 'medium', timeStyle: 'short' }) }) : null,
+      c.discussion ? (c.discussion.leads ? t('토론을 이끄는 대화') : t('토론에서 맡은 역할: {name}', { name: c.discussion.role ?? '' })) : null,
+      c.id === null ? t('고를 수 없습니다. 그 대화창을 새로 열면 고를 수 있습니다.') : receiverStuck(c) ? t('이 대화를 고르면 연결될 때 받습니다.') : null,
+    ],
+  });
+}
+
+/** 맨 위의 [자동] 줄. 지금 자동이면 받을 대화와 그 까닭을 적는다. */
+function receiverAutoRow(v) {
+  const c = v.chosen === null ? receivingChat(v) : null;
+  const why = { leads_discussion: t('토론을 이끄는 대화라서입니다.'), asked: t('받겠다고 한 대화라서입니다.'), latest: t('이 작업을 가장 최근에 쓴 대화라서입니다.') }[v.why];
+  const lines = v.chosen !== null
+    ? [t('이 작업을 최근에 쓴 대화처럼, 받을 수 있는 대화를 AIC 가 정합니다.')]
+    : c
+      ? [`${t('지금은 {name} 가 받습니다.', { name: receiverName(c) })}${why ? ` ${why}` : ''}`, receiverPassed(v)]
+      : [t('지금 바로 받을 대화가 없습니다.'), receiverPassed(v)];
+  return receiverRow({ field: 'receiver-auto', id: null, checked: v.chosen === null, name: t('자동'), lines });
+}
+
+/** 열린 목록의 내용. 줄의 순서는 연 때의 것을 지켜, AI 가 일하는 동안 누르려던 줄이 바뀌지 않게 한다. */
+function renderReceiverMenu() {
+  if (receiverPress.on) {
+    receiverPress.wanted = true;
+    return;
+  }
+  receiverPress.wanted = false;
+  const v = receiverNow;
+  const order = receiverUi.order;
+  for (const c of v.chats) if (!order.includes(receiverKey(c))) order.push(receiverKey(c));
+  const key = JSON.stringify([v, receiverUi.error, receiverUi.busy]);
+  if (key === receiverDrawn) return;
+  receiverDrawn = key;
+  const chats = [...v.chats].sort((a, b) => order.indexOf(receiverKey(a)) - order.indexOf(receiverKey(b)));
+  const had = receiverMenu.contains(document.activeElement);
+  keepFocus(receiverMenu, () => receiverMenu.replaceChildren(
+    h('p', { class: 'note' }, t('선택처럼 화면에서 보낸 것을 받을 AI 대화를 고릅니다.')),
+    h('div', { role: 'radiogroup', 'aria-label': t('받는 대화 고르기'), 'aria-busy': receiverUi.busy ? 'true' : null }, receiverAutoRow(v), chats.map((c) => receiverChatRow(c, v))),
+    receiverUi.error ? h('p', { class: 'warn-text', role: 'alert' }, receiverUi.error) : '',
+  ));
+  // 초점이 있던 줄의 대화가 없어졌으면 고른 줄로 옮긴다
+  if (had && !receiverMenu.contains(document.activeElement)) receiverRows().find((r) => r.getAttribute('aria-checked') === 'true')?.focus();
+  markReceiverTab();
+}
+
+const receiverRows = () => [...receiverMenu.querySelectorAll('[role="radio"]')];
+
+/** Tab 은 목록에서 줄 하나에만 닿는다. 초점이 있는 줄, 없으면 고른 줄이다. */
+function markReceiverTab() {
+  const rows = receiverRows();
+  const at = rows.find((r) => r === document.activeElement) ?? rows.find((r) => r.getAttribute('aria-checked') === 'true') ?? rows[0];
+  for (const r of rows) r.tabIndex = r === at ? 0 : -1;
+}
+
+function openReceiver() {
+  if (receiverBtn.hidden || !receiverNow) return;
+  receiverUi = { order: receiverNow.chats.map(receiverKey), error: '', busy: false };
+  receiverDrawn = null;
+  receiverMenu.hidden = false;
+  receiverBtn.setAttribute('aria-expanded', 'true');
+  renderReceiverMenu();
+  receiverRows().find((r) => r.tabIndex === 0)?.focus();
+  // 마지막으로 쓴 때는 알림 없이도 바뀐다
+  refreshReceiver();
+}
+
+function closeReceiver(focus = true) {
+  if (receiverMenu.hidden) return;
+  receiverMenu.hidden = true;
+  receiverMenu.replaceChildren();
+  receiverDrawn = null;
+  receiverPress.wanted = false;
+  receiverBtn.setAttribute('aria-expanded', 'false');
+  if (focus) receiverBtn.focus();
+}
+
+/** 고른 대화를 보낸다. null 이면 자동이다. 되면 목록을 닫고, 거절되면 까닭을 목록에 보이고 지금 상태를 다시 읽는다. */
+async function chooseReceiver(chat) {
+  const doc = documentId;
+  const ui = receiverUi;
+  if (ui.busy || !receiverNow) return;
+  if (chat === receiverNow.chosen) return closeReceiver();
+  ui.busy = true;
+  ui.error = '';
+  renderReceiverMenu();
+  const out = await api(`/api/documents/${encodeURIComponent(doc)}/receiver`, { method: 'POST', body: JSON.stringify({ chat }) }).catch((err) => ({ ok: false, summary: err.message }));
+  ui.busy = false;
+  if (doc !== documentId) return;
+  const done = Array.isArray(out.chats);
+  // 누르기 전에 보낸 읽기의 답이 이 답을 덮지 않게 한다
+  if (done) {
+    receiverRun = null;
+    if (ui === receiverUi) closeReceiver();
+    takeReceiver(out);
+  } else if (ui === receiverUi && !receiverMenu.hidden) {
+    ui.error = refusalText(out);
+    renderReceiverMenu();
+  } else setStatus(refusalText(out), true);
+  await refreshReceiver(true);
+}
+
+/** 선택을 보낸 뒤의 글 { text, action }. 이 작업을 쓴 대화를 하나도 모르면 null 이고, 그때는 전부터 쓰던 글을 보인다. */
+function sentMessage(v) {
+  if (v.chats.length === 0) return null;
+  const c = receivingChat(v);
+  const action = { label: t('받는 대화 고르기'), run: openReceiver, attrs: { 'data-receiver-open': '' } };
+  if (v.chosen !== null && receiverStuck(c)) return { text: t('선택은 저장했지만 고른 대화를 깨울 수 없습니다. 받는 대화를 바꾸세요'), action };
+  if (!c) return { text: t('선택은 저장했지만 지금 바로 받을 대화가 없습니다. 대화창에서 "화면에서 보낸 것 읽어 줘" 라고 말하세요'), action };
+  const name = receiverName(c);
+  if (c.reach === 'connecting') return { text: t('선택을 저장했습니다. {name} 가 연결되면 받습니다', { name }), action: null };
+  const passed = receiverPassed(v);
+  return { text: passed ? `${t('{name} 가 받습니다.', { name })} ${passed}` : t('{name} 가 받습니다', { name }), action: null };
+}
+
+/** 선택을 보낸 답의 receiver 를 들이고 보낸 뒤의 글을 준다. 넘어갈 수 있는 동안 받는 대화를 지켜본다. */
+function takeSent(doc, view) {
+  if (!Array.isArray(view?.chats)) return null;
+  if (doc === documentId) {
+    receiverSent = { doc, view, until: Date.now() + RECEIVER_FOLLOW_MS };
+    clearTimeout(receiverSentTimer);
+    // 알림을 놓쳐도 알 수 있게 끝나기 바로 앞에 한 번 다시 읽는다
+    receiverSentTimer = setTimeout(() => refreshReceiver(), RECEIVER_FOLLOW_MS - 1500);
+    receiverRun = null;
+    receiverNow = view;
+    renderReceiver();
+    refreshReceiver(true);
+  }
+  return sentMessage(view);
+}
+
+/**
+ * 보낸 선택이 다른 대화로 넘어갔으면 다시 알린다. 사람이 받는 대화를 바꿨거나, 받을 대화에 닿지 않게 됐거나, 없던 대화가 생겼을 때다. 받을 대화가 그대로
+ * 붙어 있는데 다른 대화가 이 작업을 더 나중에 쓴 것이면 이미 보낸 선택은 넘어가지 않으므로 알리지 않는다.
+ */
+function followSent() {
+  const s = receiverSent;
+  if (!s || s.doc !== documentId || Date.now() > s.until) return;
+  const v = receiverNow;
+  const [was, now] = [receivingChat(s.view), receivingChat(v)];
+  if (receiverStuck(was) === receiverStuck(now) && (was && receiverKey(was)) === (now && receiverKey(now))) return;
+  if (s.view.chosen === v.chosen && was && !receiverStuck(was) && !receiverStuck(v.chats.find((c) => receiverKey(c) === receiverKey(was)))) return;
+  s.view = v;
+  const said = sentMessage(v);
+  if (said) setStatus(said.text, false, true, said.action, true);
+}
+
+receiverBtn.addEventListener('click', () => (receiverMenu.hidden ? openReceiver() : closeReceiver()));
+// 화살표는 초점만 옮긴다. 고르는 것은 Enter, 빈칸, 누르기다. 지나가는 대화마다 받는 대화가 바뀌지 않게 한다
+receiverMenu.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape') {
+    ev.preventDefault();
+    ev.stopPropagation();
+    closeReceiver();
+    return;
+  }
+  const rows = receiverRows();
+  const at = rows.indexOf(document.activeElement);
+  const to = { ArrowDown: at + 1, ArrowRight: at + 1, ArrowUp: at - 1, ArrowLeft: at - 1, Home: 0, End: rows.length - 1 }[ev.key];
+  if (at < 0 || to === undefined) return;
+  ev.preventDefault();
+  rows[(to + rows.length) % rows.length].focus();
+});
+receiverBtn.addEventListener('keydown', (ev) => {
+  if (ev.key !== 'Escape' || receiverMenu.hidden) return;
+  ev.stopPropagation();
+  closeReceiver();
+});
+receiverMenu.addEventListener('focusin', markReceiverTab);
+// 목록 밖을 누르거나 Tab 으로 나가면 닫는다. 플러그인 화면(iframe)을 누른 것은 이 창에 오지 않으므로 창이 초점을 잃은 것으로 본다
+document.addEventListener('pointerdown', (ev) => {
+  if (!receiverMenu.contains(ev.target) && !receiverBtn.contains(ev.target)) closeReceiver(false);
+});
+receiverMenu.addEventListener('focusout', (ev) => {
+  if (ev.relatedTarget && !receiverMenu.contains(ev.relatedTarget) && ev.relatedTarget !== receiverBtn) closeReceiver(false);
+});
+window.addEventListener('blur', () => {
+  if (document.activeElement === frame) closeReceiver(false);
+});
+/** 누르기가 끝났다. 미룬 그리기가 있으면 한 번 그린다. */
+function receiverReleased() {
+  receiverPress.on = false;
+  if (receiverPress.wanted && !receiverMenu.hidden && receiverNow) renderReceiverMenu();
+}
+const receiverPressed = (ev) => {
+  if (!ev.target.closest?.('button')) return;
+  clearTimeout(receiverPress.timer);
+  receiverPress.on = true;
+};
+receiverMenu.addEventListener('pointerdown', (ev) => { if (ev.button === 0) receiverPressed(ev); });
+receiverMenu.addEventListener('keydown', (ev) => { if (ev.key === ' ') receiverPressed(ev); });
+receiverMenu.addEventListener('click', () => { receiverPress.on = false; }, true);
+receiverMenu.addEventListener('click', receiverReleased);
+for (const ev of ['pointerup', 'pointercancel', 'keyup', 'blur']) {
+  window.addEventListener(ev, () => {
+    if (!receiverPress.on) return;
+    clearTimeout(receiverPress.timer);
+    receiverPress.timer = setTimeout(receiverReleased, 400);
+  });
+}
+// ---- 받는 대화 끝 ----
 
 // ---- 질문 ----
 // 작업마다 하나인 질문함(questions.md 7절). AI 가 물은 것에 답하고 AI 에게 묻는다. 코어의 GET /questions 를 그대로 그리고, 플러그인 화면의 조작과 달리
@@ -12020,6 +12405,7 @@ function showHome() {
   renderAiShowBand();
   renderLinkLights();
   renderTurns();
+  renderReceiver();
 }
 
 function homeView() {

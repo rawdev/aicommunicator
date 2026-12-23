@@ -551,7 +551,8 @@ test('토론이 도는 동안 사람의 선택은 진행 대화의 watch 에만 
   const got = async (n: number) => (await s.waiting(doc, `?chat=${uuid(n)}`)).selection?.id ?? null;
   assert.equal(await got(2), null);
   assert.equal(await got(1), sent.selection, '진행 대화는 받는다');
-  assert.equal(await got(9), sent.selection, '토론에 없는 대화는 전과 같다');
+  // 한 번 보낸 것은 대화 하나만 받는다. 전에는 토론에 없는 대화의 aic watch 도 함께 받았다(chat-receiver.md 2절)
+  assert.equal(await got(9), null, '토론에 없는 대화도 받지 않는다');
 });
 
 test('멈추기와 휴지통: 그 뒤의 답은 저장 전에 거절하고 다시 깨우지 않는다', { timeout: 60_000 }, async (t) => {

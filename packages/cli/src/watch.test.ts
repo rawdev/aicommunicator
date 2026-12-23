@@ -1655,11 +1655,15 @@ test('토론 중 사람의 선택은 진행 대화의 aic watch 만 깨운다. �
     await sleep(3000);
     assert.deepEqual([watches[1].line, watches[2].line], [null, null]);
 
-    // 진행 대화가 읽고 다시 켜기 전에 사람이 또 보낸 것은 진행 대화가 받지 못했으므로 참가자가 받는다
+    // 진행 대화가 읽고 다시 켜기 전에 사람이 또 보낸 것은 끝난 지 2분이 지나지 않은 진행 대화의 것이다(chat-receiver.md 2절). 다시 켜면 그 대화가 받는다
     await control.callTool({ name: 'read_selection', arguments: { document: doc } });
     const second = await pick('하나 더');
-    await waitFor(() => watches[1].line !== null || watches[2].line !== null, '참가자');
-    assert.ok((watches[1].line ?? watches[2].line)!.startsWith(`Person sent selection ${second} `));
+    await sleep(3000);
+    assert.deepEqual([watches[1].line, watches[2].line], [null, null]);
+    watches.push(chatWatch(started, doc, chatId(1)));
+    await waitFor(() => watches[3].line !== null, '다시 켠 진행 대화');
+    assert.ok(watches[3].line!.startsWith(`Person sent selection ${second} `));
+    assert.deepEqual([watches[1].line, watches[2].line], [null, null]);
   } finally {
     for (const w of watches) w.stop.abort();
     for (const w of watches) await w.done;

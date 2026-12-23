@@ -137,3 +137,47 @@ test('코어를 켠 뒤 30초는 돌아오지 않은 대화를 기다린다. 받
   s.b.open('c', DOC);
   assert.equal(s.b.recipient(DOC, 'selection'), 'claude:c');
 });
+
+test('마지막 하나가 없어진 것도 알린다. 받을 대화를 모르는 aic watch 가 다시 읽어야 받는다', () => {
+  const s = stage([A]);
+  s.afterStart();
+  s.b.open('a', DOC);
+  s.b.arise(DOC, 'selection');
+  s.b.left(A);
+  s.b.forget('a');
+  s.advance(6_000);
+  assert.deepEqual(s.moved, [`selection ${DOC} null`]);
+  // 모두 지나친 뒤에는 되풀이해 알리지 않는다
+  s.advance(60_000);
+  assert.equal(s.moved.length, 1);
+});
+
+test('읽는 사이에 넘어가면 다른 대화에도 알리고, 먼저 받을 차례였던 대화를 안다', () => {
+  const s = stage([A, B]);
+  s.afterStart();
+  s.b.open('a', DOC);
+  s.b.open('b', DOC);
+  assert.equal(s.b.next(DOC), A);
+  s.b.arise(DOC, 'selection');
+  assert.deepEqual([s.b.worksOf(A), s.b.worksOf(B)], [[DOC], []]);
+  s.b.left(A);
+  s.b.forget('a');
+  assert.equal(s.b.recipient(DOC, 'selection'), B);
+  assert.deepEqual(s.moved, []);
+  s.advance(0);
+  assert.deepEqual(s.moved, [`selection ${DOC} ${B}`]);
+  assert.equal(s.b.firstOf(DOC, 'selection'), A);
+  assert.deepEqual([s.b.worksOf(A), s.b.worksOf(B)], [[], [DOC]]);
+});
+
+test('사람이 바꾸면 이미 넘어간 것도 그때의 차례에서 다시 고른다', () => {
+  const s = stage([A, B]);
+  s.afterStart();
+  s.b.open('a', DOC);
+  s.b.open('b', DOC);
+  s.b.arise(DOC, 'selection');
+  s.world.callers = [B, A];
+  assert.equal(s.b.recipient(DOC, 'selection'), A);
+  s.b.again(DOC);
+  assert.equal(s.b.recipient(DOC, 'selection'), B);
+});

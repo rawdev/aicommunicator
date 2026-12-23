@@ -1,0 +1,170 @@
+// 받는 대화의 저장과 이름, 화면이 보는 모양(chat-receiver.md 3절, 4절, 5절). 누가 닿는지는 바꿔 끼운다. 실제 코어를 지나는 흐름은
+// packages/cli/src/bridge-wake.test.ts 가 본다.
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { ReceiverChat } from '@aic/protocol';
+import { AicError } from '../engine/engine.ts';
+import { FileReceiverStore, MemoryReceiverStore, RECEIVER_CHATS_MAX, RECEIVER_NAME_MAX, RECEIVER_WORKS_MAX, Receivers, type ReceiverStore } from './receivers.ts';
+
+const DOC = 'doc-1';
+const CREATED = '2026-12-23T00:00:00.000Z';
+const [A, B, X] = ['claude:a', 'claude:b', 'codex:x'];
+const NONE = { chat: null, why: null, first: null };
+
+function stage(store: ReceiverStore = new MemoryReceiverStore()) {
+  const world = { t: 1_000_000, reach: new Map<string, ReceiverChat['reach']>() };
+  const logs: string[] = [];
+  const r = new Receivers({ store, log: (l) => logs.push(l), now: () => (world.t += 1000) });
+  r.reach = (_doc, chat) => world.reach.get(chat) ?? 'ready';
+  const view = (auto: Parameters<Receivers['view']>[1]['auto'] = NONE, unknown: Parameters<Receivers['view']>[1]['unknown'] = []) => r.view(DOC, { callers: [], unknown, auto });
+  const key = (chat: string) => view().chats.find((c) => c.id !== null && r.chatOf(DOC, c.id) === chat)?.id ?? null;
+  return { r, world, logs, view, key, store };
+}
+const refused = (fn: () => unknown, reason: string) =>
+  assert.throws(fn, (e: unknown) => e instanceof AicError && e.reason === reason, reason);
+function folder(t: TestContext): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-receivers-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return path.join(dir, 'receivers.json');
+}
+
+test('이름: 1자부터 30자 한 줄이고, 붙어 있는 다른 대화의 이름은 거절한다. 닫힌 대화의 이름은 다시 쓴다', () => {
+  const s = stage();
+  for (const bad of ['', '  ', 'a'.repeat(RECEIVER_NAME_MAX + 1), '가\n나', '가\u0007', '가\u2028나', '가\u202e나']) refused(() => s.r.join(DOC, 'Default', A, bad), 'join_name');
+  assert.equal(s.r.named(DOC, A), false);
+  s.r.join(DOC, 'Default', A, ' 문서 정리 ');
+  s.r.join(DOC, 'Default', A, 'Docs');
+  assert.deepEqual(s.view().chats.map((c) => [c.name, c.app, c.number]), [['Docs', 'Claude Code', null]], '다시 부르면 이름을 바꾼다');
+  assert.throws(() => s.r.join(DOC, 'Default', B, 'docs'), /Names in use: "Docs"/);
+  assert.equal(s.r.named(DOC, B), false, '거절하면 아무것도 바뀌지 않는다');
+  s.r.join('doc-2', 'Default', B, 'Docs');
+  s.world.reach.set(A, 'unreachable');
+  refused(() => s.r.join(DOC, 'Default', B, 'Docs'), 'join_name_taken');
+  s.world.reach.set(A, 'closed');
+  s.r.join(DOC, 'Default', B, 'Docs');
+  assert.deepEqual([s.r.named(DOC, A), s.r.named(DOC, B)], [false, true]);
+});
+
+test('이름: 보이는 글자가 없으면 거절하고, 눈으로 같은 이름은 같은 이름으로 본다. 그림 글자는 받는다', () => {
+  const s = stage();
+  for (const bad of ['\u3164', '\u115f\u1160', '\uffa0', '\u2800', '\ufe0f', '\u0301']) refused(() => s.r.join(DOC, 'Default', A, bad), 'join_name');
+  assert.equal(s.r.join(DOC, 'Default', A, '문서 정리'.normalize('NFD')), '문서 정리'.normalize('NFC'));
+  assert.equal(s.view().chats[0].name, '문서 정리'.normalize('NFC'));
+  for (const alike of ['문서 정리'.normalize('NFD'), '문서 정리\u3164', '문서  정리', '문서\u00a0정리']) refused(() => s.r.join(DOC, 'Default', B, alike), 'join_name_taken');
+  s.r.join(DOC, 'Default', B, '✏️ 정리');
+  assert.equal(s.r.named(DOC, B), true);
+});
+
+test('받겠다고 한 것은 나중 것이 앞이고, 빼면 그대로, false 면 거둔다. 사람이 고른 것은 등록이 바꾸지 않는다', () => {
+  const s = stage();
+  s.r.join(DOC, 'Default', A, '가', true);
+  s.r.join(DOC, 'Default', B, '나', true);
+  assert.deepEqual(s.r.asked(DOC), [B, A]);
+  s.r.join(DOC, 'Default', A, '가2');
+  assert.deepEqual(s.r.asked(DOC), [B, A], '이름만 바꾸면 차례가 그대로다');
+  s.r.join(DOC, 'Default', A, '가2', true);
+  assert.deepEqual(s.r.asked(DOC), [A, B]);
+  s.r.choose(DOC, B);
+  s.r.join(DOC, 'Default', X, '다', true);
+  assert.equal(s.r.chosen(DOC), B);
+  s.r.join(DOC, 'Default', A, '가2', false);
+  assert.deepEqual(s.r.asked(DOC), [X, B]);
+  assert.deepEqual(s.r.worksOf(B), { chosen: [DOC], asked: [DOC] });
+});
+
+test('화면의 모양: 대화의 번호가 없고 열쇠는 작업마다 다르다. 닫힌 대화는 고른 것만 보이고, 같은 앱이 둘 이상일 때만 바뀌지 않는 번호를 보인다', () => {
+  const s = stage();
+  const long = 'claude:00000000-0000-4000-8000-00000000abcd';
+  assert.equal(s.r.called(DOC, 'Default', long), true, '작업을 만든 때를 아직 모른다');
+  assert.deepEqual(s.view().chats.map((c) => c.number), [null]);
+  s.r.called(DOC, 'Default', B);
+  s.r.called(DOC, 'Default', X);
+  s.r.called('doc-2', 'Default', B);
+  assert.deepEqual(s.view().chats.map((c) => [c.app, c.number]), [['Codex', null], ['Claude Code', 2], ['Claude Code', 1]], '나중에 쓴 것이 위다');
+  assert.ok(!JSON.stringify(s.view()).includes('0000-4000'));
+  const one = s.key(B)!;
+  assert.match(one, /^[0-9a-f]{16}$/);
+  assert.equal(s.r.chatOf('doc-2', one), null, '다른 작업의 열쇠는 받지 않는다');
+  s.r.choose(DOC, long);
+  s.world.reach.set(long, 'closed');
+  assert.deepEqual([s.view().chosen, s.view().receiver, s.view().why], [s.key(long), s.key(long), null]);
+  assert.equal(s.view().chats.length, 3);
+  s.r.choose(DOC, null);
+  assert.equal(s.view().chats.length, 2);
+  assert.equal(s.view().chats[1].number, null, '보이는 것이 하나면 번호를 뺀다');
+  // 자동: 먼저 받을 차례였던 대화를 지나쳤으면 그것을 보인다
+  const v = s.view({ chat: B, why: 'latest', first: long });
+  assert.deepEqual([v.chosen, v.receiver, v.why, v.passed?.reach, v.passed?.app], [null, s.key(B), 'latest', 'closed', 'Claude Code']);
+  // 번호를 모르는 대화는 고를 수 없는 줄이다
+  const u = s.view({ chat: 'session:q', why: 'latest', first: 'session:q' }, [{ app: 'Claude Code', reach: 'ready', lastAt: 9 }]);
+  assert.deepEqual([u.receiver, u.passed, u.chats.filter((c) => c.id === null).length], [null, null, 1]);
+  assert.ok(!JSON.stringify(u).includes('session:'));
+});
+
+test('한도: 닫힌 오래된 대화와 작업부터 버리고, 사람이 고른 것은 남긴다', () => {
+  const s = stage();
+  s.r.called(DOC, 'Default', A);
+  s.r.choose(DOC, A);
+  s.world.reach.set(A, 'closed');
+  s.r.called(DOC, 'Default', B);
+  for (let i = 0; i < RECEIVER_CHATS_MAX + 5; i += 1) {
+    s.world.reach.set(`claude:n${i}`, 'closed');
+    s.r.called(DOC, 'Default', `claude:n${i}`);
+  }
+  const chats = (s.store.read()[0]).chats;
+  assert.equal(chats.length, RECEIVER_CHATS_MAX);
+  assert.ok([A, B].every((c) => chats.some((x) => x.chat === c)), '고른 것과 아직 붙어 있는 것은 남는다');
+  for (let i = 0; i < RECEIVER_WORKS_MAX + 5; i += 1) s.r.called(`w-${i}`, 'Default', B);
+  assert.equal(s.store.read().length, RECEIVER_WORKS_MAX);
+  assert.equal(s.r.chosen(DOC), A);
+});
+
+test('receivers.json: 다시 켜도 고른 것, 이름, 번호, 열쇠가 남는다. 깨진 파일과 쓰지 못하는 파일에도 이어 간다', (t) => {
+  const file = folder(t);
+  const s = stage(new FileReceiverStore(file));
+  s.r.join(DOC, 'Default', A, '문서', true);
+  s.r.called(DOC, 'Default', B);
+  s.r.choose(DOC, B);
+  const key = s.key(B);
+  s.r.close();
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).format, 'aic-receivers/1');
+  const again = stage(new FileReceiverStore(file));
+  assert.deepEqual([again.r.chosen(DOC), again.r.asked(DOC), again.r.named(DOC, A), again.key(B)], [B, [A], true, key]);
+
+  const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  fs.writeFileSync(file, JSON.stringify({ ...raw, works: [...raw.works, { ...raw.works[0], document: 'doc-9', chosen: 'claude:not-in-list' }] }));
+  const logs: string[] = [];
+  assert.deepEqual(new FileReceiverStore(file, (l) => logs.push(l)).read().map((w) => w.document), [DOC]);
+  assert.match(logs[0], /ignored 1 damaged row/);
+  fs.writeFileSync(file, '{"format":');
+  const broken = new Receivers({ store: new FileReceiverStore(file, (l) => logs.push(l)) });
+  assert.equal(broken.chosen(DOC), null);
+  assert.match(logs[1], /could not be read/);
+
+  const noWrite = stage({ read: () => [], write: () => { throw new Error('disk full'); } });
+  noWrite.r.join(DOC, 'Default', A, '문서');
+  noWrite.r.choose(DOC, A);
+  assert.equal(noWrite.r.chosen(DOC), A);
+  assert.match(noWrite.logs[0], /could not be written: disk full/);
+});
+
+test('같은 id 의 다른 작업, 휴지통, 뺀 저장소의 것은 지운다. 열지 못한 저장소의 것은 둔다', async () => {
+  const s = stage();
+  for (const doc of ['same', 'other', 'trash', 'gone', 'moved', 'closed']) {
+    s.r.called(doc, 'Default', A);
+    s.r.created(doc, CREATED);
+    s.r.choose(doc, A);
+  }
+  const row = { storage: 'Default', createdAt: CREATED, trashed: false };
+  await s.r.resume(async (doc) => ({ same: row, other: { ...row, createdAt: '2027-01-01' }, trash: { ...row, trashed: true }, gone: null, moved: { ...row, storage: 'extra' }, closed: 'unknown' as const })[doc]!);
+  assert.deepEqual(s.store.read().map((w) => w.document), ['same', 'closed']);
+  s.r.created('same', '2027-01-01');
+  assert.equal(s.r.chosen('same'), null, '다른 작업이 된 것을 나중에 알아도 버린다');
+  s.r.workGone('closed');
+  s.r.called('x', 'extra', A);
+  s.r.forgetStorage('extra');
+  assert.deepEqual(s.store.read(), []);
+});

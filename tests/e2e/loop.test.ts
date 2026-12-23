@@ -68,6 +68,7 @@ test('MCP 로 한 바퀴를 돈다. 새 연결이 앞 연결의 변경을 이어
     'export_data',
     'finish_generation',
     'import_data',
+    'join_work',
     'list_documents',
     'list_plugins',
     'observe_representation',

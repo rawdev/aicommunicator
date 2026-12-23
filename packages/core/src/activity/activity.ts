@@ -19,6 +19,9 @@ interface Entry {
   codex?: Map<string, number>;
   /** 그 가운데 Claude Code 대화의 aic bridge 가 연 것의 대화 번호마다의 수. 대화창을 스스로 깨우므로 aic watch 와 가른다(bridges.ts). */
   inbox?: Map<string, number>;
+  /** 그 가운데 대화의 번호를 붙이지 않은 aic watch 가 연 것의 수와, 그 마지막 것이 닫힌 때. */
+  bare?: number;
+  bareEndedAt?: string;
   /** 연결의 수가 0 에서 1 이 된 때. 다른 작업을 지켜보는 연결이 여럿이면 가장 나중에 시작한 것을 보인다. */
   watchStartedAt?: string;
   /** aic bridge 의 것을 뺀 마지막 연결이 닫힌 때. */
@@ -142,6 +145,7 @@ export class Activity {
       e.inbox ??= new Map();
       e.inbox.set(inbox, (e.inbox.get(inbox) ?? 0) + 1);
     }
+    if (!codex && !chat && !inbox) e.bare = (e.bare ?? 0) + 1;
     if (e.watching === 1) {
       e.watchStartedAt = this.now();
       this.changed(documentId, participant);
@@ -168,6 +172,12 @@ export class Activity {
     return { watching: !!e && this.commandOpen(e), watchEndedAt: e?.commandEndedAt ?? null };
   }
 
+  /** 대화의 번호를 붙이지 않은 aic watch 만 본 것. 사람이 보낸 것을 번호를 모르는 대화가 받을 수 있는지 본다(chat-receiver.md 2절). */
+  bareWatch(documentId: string, participant: ParticipantId): { watching: boolean; watchEndedAt: string | null } {
+    const e = this.docs.get(documentId)?.get(participant);
+    return { watching: (e?.bare ?? 0) > 0, watchEndedAt: e?.bareEndedAt ?? null };
+  }
+
   /** 알림 연결이 닫혔다. codex 와 chat 과 inbox 는 open 에 준 것과 같다. */
   close(documentId: string, participant: ParticipantId, codex?: string, chat?: string, inbox?: string): void {
     const c = chat ? this.chats.get(documentId)?.get(chat) : undefined;
@@ -178,6 +188,10 @@ export class Activity {
     const e = this.entry(documentId, participant);
     if (e.watching === 0) return;
     e.watching -= 1;
+    if (!codex && !chat && !inbox && e.bare) {
+      e.bare -= 1;
+      if (e.bare === 0) e.bareEndedAt = this.now();
+    }
     for (const [map, id] of [[e.codex, codex], [e.inbox, inbox]] as const) {
       if (!id || !map?.has(id)) continue;
       const left = map.get(id)! - 1;

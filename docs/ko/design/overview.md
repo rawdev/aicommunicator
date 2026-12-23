@@ -143,6 +143,7 @@ AI 는 자기 대화창에서 MCP 로 코어에 붙는다. MCP 는 127.0.0.1 의
 | [host-screen.md](host-screen.md) | 호스트 화면의 구성, 언어, 팁, 사람만 하는 일 |
 | [ai-tools.md](ai-tools.md) | MCP 도구와 안내문, 작업 순서, 깨우기 |
 | [turn-taking.md](turn-taking.md) | 여러 AI 대화가 번갈아 쓰는 토론과 `aic.chat-summary` |
+| [chat-receiver.md](chat-receiver.md) | 사람이 화면에서 보낸 것을 받을 AI 대화와 `join_work` |
 | [questions.md](questions.md) | AI 와 사람이 질문과 답을 남기는 질문함 |
 | [external-links.md](external-links.md) | 외부 연결, 제조사 서버, 비용 |
 | [external-links-auth.md](external-links-auth.md) | 외부 연결의 로그인(OAuth 와 API 키), `secrets.json`, 바깥 글의 보안 정책 |

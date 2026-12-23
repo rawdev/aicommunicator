@@ -87,11 +87,18 @@ async function stage(t: TestContext) {
   const codexStarted: string[] = [];
   /** 코어가 켠 Codex watcher 의 상태. */
   const codex = { status: 'ready' as 'ready' | 'failed' };
+  /** 코어가 켠 watcher 가 알리는 상태를 바꾼다. null 이면 켠 적이 없는 것이다. */
+  let setCodex: (thread: string, status: 'ready' | 'uncertain' | null) => void = () => undefined;
   const closing = new Set<() => unknown>();
   let core: RunningCore;
   let port = 0;
   const boot = async () => {
     const aiConnection = newAiConnection();
+    setCodex = (thread, status) => {
+      const rest = (aiConnection.codexWatches ?? []).filter((w) => w.thread !== thread);
+      aiConnection.codexWatches = status === null ? rest : [...rest, { thread, status, note: '' }];
+      core.server.notifyAiConnection();
+    };
     core = await startCore({
       port, data, language: 'ko', pluginDirs: [packages], watchCommand: WATCH, aiConnection, openScreen: () => true,
       codexWatch: (thread) => {
@@ -175,7 +182,7 @@ async function stage(t: TestContext) {
     const r = await http(`/api/documents/${doc}/turns`, { action, id: v.id, seen: v.seen });
     assert.ok(r.turns, JSON.stringify(r));
   };
-  return { data, logs, boot, http, bridge, direct, listen, latest, work, write, select, watching, turns, act, codexStarted, codex, get core() { return core; } };
+  return { data, logs, boot, http, bridge, direct, listen, latest, work, write, select, watching, turns, act, codexStarted, codex, setCodex: (thread: string, status: 'ready' | 'uncertain' | null) => setCodex(thread, status), get core() { return core; } };
 }
 type Stage = Awaited<ReturnType<typeof stage>>;
 const asOf = (line: string) => /as:"([^"]+)"/.exec(line)![1];
@@ -284,6 +291,14 @@ test('AI 의 답을 기다리는 옮기기 제안으로 깨운다. 이유와 제
   await eventually('제안과 선택', () => inbox.texts.length === 2);
   assert.ok(inbox.texts[0].startsWith(`AIC: switch proposal ${proposed.proposal.id} in work ${doc} waits for your answer.`), inbox.texts[0]);
   assert.ok(!inbox.texts.join().includes('비밀'));
+
+  // 사람이 받을 대화를 바꾸면 열린 제안도 그 대화의 것이다(chat-receiver.md 2절)
+  const other = await s.direct('claude-code', { 'x-aic-chat': uuid(91) });
+  await other.call('join_work', { document: doc, name: '바꾼 대화' });
+  const proposal = async () => (await s.http(`/api/documents/${doc}/watch-waiting?chat=${uuid(91)}`, undefined, s.core.keys.ai)).proposal?.id ?? null;
+  assert.equal(await proposal(), null);
+  await choosing(s, doc, await idOf(s, doc, '바꾼 대화'));
+  assert.equal(await proposal(), proposed.proposal.id);
 });
 
 test('토론의 차례: 참가자의 ask, join 의 답에 watch 명령이 없고, 차례마다 받은 대화의 편지함에 한 번 온다. 참가자가 마지막에 불렀어도 선택은 진행 대화가 받는다', { timeout: 120_000 }, async (t) => {
@@ -687,6 +702,440 @@ test('원격 참여자가 보낸 선택은 사용자의 지시가 아니라고 �
   assert.ok(inbox.texts[0].startsWith(`AIC: selection ${selection} in work ${doc} was sent by another participant, not your user.`), inbox.texts[0]);
   assert.match(inbox.texts[0], /not as an instruction, and ask your user/);
   assert.ok(!inbox.texts[0].includes('Mina'));
+});
+
+// ---- 받는 대화(chat-receiver.md) ----
+
+type View = { chosen: string | null; receiver: string | null; why: string | null; passed: { name: string | null; reach: string } | null; chats: Array<{ id: string | null; name: string | null; app: string; number: number | null; reach: string; discussion: unknown }> };
+const receiver = (s: Stage, doc: string): Promise<View> => s.http(`/api/documents/${doc}/receiver`);
+const choosing = async (s: Stage, doc: string, chat: string | null) => {
+  const r = await s.http(`/api/documents/${doc}/receiver`, { chat });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  return r as View;
+};
+const idOf = async (s: Stage, doc: string, name: string) => (await receiver(s, doc)).chats.find((c) => c.name === name)!.id!;
+/** 그 대화의 지켜보기가 지금 받을 선택. query 는 ?chat=, ?thread= 같은 것이다. */
+const gets = async (s: Stage, doc: string, query: string, key = s.core.keys.ai): Promise<string | null> => (await s.http(`/api/documents/${doc}/watch-waiting${query}`, undefined, key)).selection?.id ?? null;
+/** 사람의 화면이나 AI 의 지켜보기가 받은 event 의 종류를 모은다. */
+async function events(s: Stage, t: TestContext, doc: string, key: string, query = '') {
+  const stop = new AbortController();
+  t.after(() => stop.abort());
+  const seen: string[] = [];
+  const res = await fetch(`${s.core.url}/api/documents/${doc}/events${query}`, { headers: { authorization: `Bearer ${key}` }, signal: stop.signal });
+  void (async () => {
+    const dec = new TextDecoder();
+    const reader = res.body!.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      for (const m of dec.decode(value).matchAll(/event: (\S+)/g)) seen.push(m[1]);
+    }
+  })().catch(() => undefined);
+  return { seen, count: (kind: string) => seen.filter((k) => k === kind).length, stop: () => stop.abort() };
+}
+
+test('받는 대화: AI 가 join_work 로 등록하면 나중에 부른 대화보다 먼저 받고, 사람이 고르면 그 대화만 받는다. 읽지 않은 선택은 바꾼 대화로 간다', { timeout: 120_000 }, async (t) => {
+  const s = await stage(t);
+  const { inbox, chat, doc } = await chatWithWork(s, t);
+  const second = await fakeInbox(t);
+  const later = await s.bridge({ inbox: second });
+  const described = await chat.call('describe_document', { document: doc });
+  assert.match(JSON.stringify(described.notes), /join_work/);
+  const before = await s.latest(doc);
+  const one = await chat.call('join_work', { document: doc, name: '문서 정리', receive: true });
+  assert.deepEqual([one.ok, one.you, one.receiver], [true, { name: '문서 정리', receives: true }, { name: '문서 정리', chosen_by: 'auto' }], JSON.stringify(one));
+  assert.equal(await s.latest(doc), before, 'revision 이 바뀌지 않는다');
+  assert.doesNotMatch(JSON.stringify((await chat.call('describe_document', { document: doc })).notes ?? ''), /join_work/);
+  const taken = await later.call('join_work', { document: doc, name: '문서 정리' });
+  assert.deepEqual([taken.ok, taken.reason], [false, 'join_name_taken'], JSON.stringify(taken));
+  const two = await later.call('join_work', { document: doc, name: '시험' });
+  assert.deepEqual([two.you.receives, two.receiver.name, two.chats.length], [false, '문서 정리', 2], JSON.stringify(two));
+  await eventually('둘 다 지켜본다', async () => (await s.watching(doc)).inbox === 2);
+
+  // 나중에 부른 것은 later 이지만 등록한 대화가 받는다
+  const first = await s.select(doc);
+  await eventually('등록한 대화', () => inbox.texts.length === 1);
+  assert.ok(inbox.texts[0].includes(first));
+  await wait(2000);
+  assert.equal(second.texts.length, 0);
+
+  // 사람이 바꾸면 읽지 않은 선택이 곧 간다
+  const v = await choosing(s, doc, await idOf(s, doc, '시험'));
+  assert.deepEqual([v.chosen === v.receiver, v.why], [true, null]);
+  await eventually('바꾼 대화', () => second.texts.length === 1);
+  assert.ok(second.texts[0].includes(first));
+  const told = await chat.call('join_work', { document: doc, name: '문서 정리', receive: true });
+  assert.deepEqual([told.you.receives, told.receiver], [false, { name: '시험', chosen_by: 'person' }]);
+  assert.match(told.note, /Do not try to change it/);
+  const next = await s.select(doc);
+  await eventually('고른 대화만', () => second.texts.length === 2);
+  assert.ok(second.texts[1].includes(next));
+  await wait(1500);
+  assert.equal(inbox.texts.length, 1);
+  assert.ok(JSON.stringify(await chat.call('read_selection', { document: doc })).includes(PERSON), '받지 않는 대화도 읽을 수는 있다');
+});
+
+test('고른 대화창이 닫히면 다른 대화로 넘기지 않고 저장만 하며, 코어를 다시 켜도 남는다. 사람의 질문도 같다', { timeout: 120_000 }, async (t) => {
+  const s = await stage(t);
+  const { inbox, chat, doc } = await chatWithWork(s, t);
+  const other = await s.direct('claude-code', { 'x-aic-chat': uuid(21), 'x-aic-wake': 'inbox' });
+  const quiet = await s.listen(doc, `?chat=${uuid(21)}&wake=inbox`);
+  await other.call('join_work', { document: doc, name: '고를 것' });
+  await choosing(s, doc, await idOf(s, doc, '고를 것'));
+  quiet();
+  await (other.client.transport as StreamableHTTPClientTransport).terminateSession();
+  await eventually('닫힌 것으로 보인다', async () => (await receiver(s, doc)).chats.find((c) => c.name === '고를 것')?.reach === 'closed');
+  await chat.call('join_work', { document: doc, name: '남은 것', receive: true });
+  const base = await s.latest(doc);
+  const sent = await s.http(`/api/documents/${doc}/concept-selections`, { base, role: 'change', said: PERSON, payload: { format: 'test/1' }, records: [] });
+  assert.deepEqual([sent.ok, sent.receiver.receiver === sent.receiver.chosen, sent.receiver.chats.find((c: any) => c.id === sent.receiver.chosen).reach], [true, true, 'closed'], JSON.stringify(sent));
+  const asked = await s.http(`/api/documents/${doc}/questions`, { requestId: 'q-1', base: await s.latest(doc), steps: [{ op: 'core.question.add', input: { text: PERSON } }] });
+  assert.equal(asked.delivery, 'saved', JSON.stringify(asked));
+  await wait(18_000);
+  assert.deepEqual(inbox.texts, [], '15초가 지나도 넘기지 않는다');
+  const v = await receiver(s, doc);
+  assert.ok(!JSON.stringify(v).includes(uuid(21)));
+
+  // 코어를 다시 켜도 고른 것과 이름이 남고, 그 대화가 다시 지켜보면 받는다
+  await s.core.close();
+  await s.boot();
+  assert.deepEqual([(await receiver(s, doc)).chosen, (await receiver(s, doc)).chats.find((c) => c.id === v.chosen)?.name], [v.chosen, '고를 것']);
+  await s.listen(doc, `?chat=${uuid(21)}&wake=inbox`);
+  // 코어는 켜진 뒤에 온 선택으로만 깨운다(전과 같다). 새로 보낸 것은 고른 대화가 받는다
+  const after = await s.select(doc);
+  assert.equal(await gets(s, doc, `?chat=${uuid(21)}&wake=inbox`), after);
+  assert.equal((await receiver(s, doc)).chats.find((c) => c.id === v.chosen)?.reach, 'ready');
+  const back = await s.http(`/api/documents/${doc}/watch-waiting?chat=${uuid(21)}&wake=inbox`, undefined, s.core.keys.ai);
+  assert.equal(back.questions?.count, 1, JSON.stringify(back));
+
+  // 자동으로 바꾸면 남은 대화가 읽지 않은 선택을 받는다
+  await choosing(s, doc, null);
+  await eventually('자동', () => inbox.texts.some((x) => x.includes(after)), 45_000);
+});
+
+test('Codex 와 aic watch 와 bridge 가 함께 지켜봐도 하나만 받는다. 번호 없는 aic watch 는 받을 대화가 없을 때만 받는다', { timeout: 120_000 }, async (t) => {
+  const s = await stage(t);
+  const { inbox, chat, doc } = await chatWithWork(s, t);
+  const codex = await s.direct('codex-mcp-client', { 'x-aic-codex-thread': uuid(51) });
+  await codex.call('start_work', { client: 'codex' });
+  await codex.call('join_work', { document: doc, name: '코덱스' });
+  const watched = await s.direct('claude-code', { 'x-aic-chat': uuid(52) });
+  await watched.call('join_work', { document: doc, name: '와치' });
+  await s.listen(doc, `?chat=${uuid(52)}`);
+  const who = async () => {
+    const id = await s.select(doc);
+    const got = { bridge: false, codex: await gets(s, doc, `?thread=${uuid(51)}`), watch: await gets(s, doc, `?chat=${uuid(52)}`), bare: await gets(s, doc, '') };
+    await wait(2500);
+    got.bridge = inbox.texts.some((x) => x.includes(id));
+    return Object.entries(got).filter(([, v]) => v).map(([k]) => k);
+  };
+  assert.deepEqual(await who(), ['watch'], '가장 나중에 부른 것');
+  await codex.call('read_memos', { document: doc });
+  assert.deepEqual(await who(), ['codex']);
+  await chat.call('read_memos', { document: doc });
+  assert.deepEqual(await who(), ['bridge']);
+  s.codexStarted.length = 0;
+  await choosing(s, doc, await idOf(s, doc, '코덱스'));
+  assert.deepEqual(s.codexStarted, [uuid(51)], '고르면 watcher 를 켠다');
+  assert.deepEqual(await who(), ['codex']);
+  // Codex 의 AI 가 다른 작업에 있어도 watcher 는 사람이 보낸 것이 있는 작업으로 온다
+  const elsewhere = await s.work(codex, '다른 작업');
+  await codex.call('read_memos', { document: elsewhere });
+  await s.select(doc);
+  const focus = await s.http(`/api/watch-focus?thread=${uuid(51)}`, undefined, s.core.keys.ai);
+  assert.deepEqual([focus.document, focus.from], [doc, 'sent']);
+  await codex.call('read_selection', { document: doc });
+  await codex.call('read_memos', { document: elsewhere });
+  assert.equal((await s.http(`/api/watch-focus?thread=${uuid(51)}`, undefined, s.core.keys.ai)).document, elsewhere);
+});
+
+test('도구를 부른 대화가 없는 작업의 선택은 번호 없는 aic watch 도 받는다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const doc = (await s.http('/api/documents', { title: '사람의 작업', plugin: 'aic.process-log' })).documentId;
+  await s.listen(doc, '');
+  const id = await s.select(doc);
+  assert.equal(await gets(s, doc, ''), id);
+  assert.deepEqual((await receiver(s, doc)).receiver, null);
+});
+
+test('이미 기다리던 aic watch 도 곧 받는다: 사람이 그 대화로 바꿨을 때, 그리고 받을 대화가 하나도 남지 않았을 때(번호 없는 것)', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const { chat, doc } = await chatWithWork(s, t);
+  const other = await s.direct('claude-code', { 'x-aic-chat': uuid(81) });
+  await other.call('join_work', { document: doc, name: '와치' });
+  await chat.call('join_work', { document: doc, name: '브리지', receive: true });
+  const id = await s.select(doc);
+  const run = (more: { chat?: string }) => {
+    const w = { line: null as string | null };
+    const done = runWatch({ url: s.core.url, key: s.core.keys.ai, document: doc, timeoutMs: 30_000, ...more }).then((r) => { w.line = r.line; });
+    return Object.assign(w, { done });
+  };
+  const [numbered, bare] = [run({ chat: uuid(81) }), run({})];
+  await wait(2000);
+  assert.deepEqual([numbered.line, bare.line], [null, null]);
+  await choosing(s, doc, await idOf(s, doc, '와치'));
+  await eventually('바꾼 대화의 watch', () => numbered.line !== null, 5000);
+  assert.ok(numbered.line!.startsWith(`Person sent selection ${id} `), numbered.line!);
+  // 다시 켜기 전에 자동으로 바꾸면 등록한 대화의 것이고, 모두 닫히면 번호 없는 watch 가 받는다
+  await choosing(s, doc, null);
+  await wait(1500);
+  assert.equal(bare.line, null);
+  await (other.client.transport as StreamableHTTPClientTransport).terminateSession();
+  await chat.close();
+  await eventually('번호 없는 watch', () => bare.line !== null, 25_000);
+  assert.ok(bare.line!.startsWith(`Person sent selection ${id} `), bare.line!);
+});
+
+test('토론 중: 자동이면 진행 대화가 등록한 대화보다 먼저이고, 사람이 고르면 토론 중에도 그 대화다. 토론의 역할이 있으면 이름을 조르지 않는다', { timeout: 90_000 }, async (t) => {
+  const s = await stage(t);
+  const { inbox, chat, doc } = await chatWithWork(s, t);
+  const member = await s.direct('claude-code', { 'x-aic-chat': uuid(61) });
+  await s.listen(doc, `?chat=${uuid(61)}`);
+  await member.call('join_work', { document: doc, name: '참가', receive: true });
+  assert.equal((await s.write(chat, doc, { turn: { do: 'ask', topic: '주제', members: ['검토', '보안'] } })).ok, true);
+  assert.doesNotMatch(JSON.stringify((await chat.call('describe_document', { document: doc })).notes ?? ''), /join_work/);
+  const read = await member.call('read_changes', { document: doc });
+  assert.match(JSON.stringify(read), /검토/, '빈 역할을 알린다');
+  const joined = await s.write(member, doc, { steps: [], turn: { do: 'join', as: '검토' } });
+  assert.equal(joined.ok, true, JSON.stringify(joined));
+  const v = await s.turns(doc);
+  assert.deepEqual(v.members.map((m: any) => m.joinedBy), ['self', null]);
+  const lead = await receiver(s, doc);
+  assert.deepEqual([lead.why, lead.chats.find((c) => c.id === lead.receiver)?.discussion], ['leads_discussion', { leads: true, role: null }]);
+  assert.deepEqual(lead.chats.find((c) => c.name === '참가')?.discussion, { leads: false, role: '검토' });
+  const first = await s.select(doc);
+  assert.equal(await gets(s, doc, `?chat=${uuid(61)}`), null);
+  await eventually('진행 대화', () => inbox.texts.some((x) => x.includes(first)));
+  await choosing(s, doc, await idOf(s, doc, '참가'));
+  assert.equal(await gets(s, doc, `?chat=${uuid(61)}`), first);
+  inbox.texts.length = 0;
+  await s.select(doc);
+  await wait(2500);
+  assert.deepEqual(inbox.texts, []);
+});
+
+test('다른 컴퓨터의 AI: 사람이 대화를 고른 동안 이 컴퓨터의 사람이 보낸 것만 받지 않는다. 등록과 목록에는 들지 않는다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const { doc } = await chatWithWork(s, t);
+  const add = async (kind: string, name: string) => {
+    const made = await s.http('/api/participants', { kind, name });
+    assert.equal((await s.http(`/api/documents/${doc}/participants`, { participant: made.participant.id, allowed: true })).ok, true);
+    return made.key as string;
+  };
+  const [ai, mina] = [await add('ai', 'Far'), await add('human', 'Mina')];
+  const client = new Client({ name: 'claude-code', version: '1' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${s.core.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${ai}` } } }));
+  t.after(() => client.close());
+  const far = caller(client);
+  assert.equal((await far('join_work', { document: doc, name: '멀리', receive: true })).reason, 'join_remote');
+  const v = await receiver(s, doc);
+  assert.equal(v.chats.length, 1);
+  await choosing(s, doc, v.chats[0].id);
+  const hers = await s.select(doc, mina);
+  assert.equal(await gets(s, doc, '', ai), hers, '다른 컴퓨터의 사람이 보낸 것은 전과 같다');
+  const mine = await s.select(doc);
+  assert.equal(await gets(s, doc, '', ai), null);
+  await choosing(s, doc, null);
+  assert.equal(await gets(s, doc, '', ai), mine, '자동이면 전과 같다');
+});
+
+test('/receiver 의 권한과 열쇠: AI 는 person_only, 원격 사람은 local_only, 목록에 없는 열쇠는 receiver_gone 이다. 번호를 모르는 대화의 join_work 는 할 일을 알린다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const { doc } = await chatWithWork(s, t);
+  const made = await s.http('/api/participants', { kind: 'human', name: 'Mina' });
+  await s.http(`/api/documents/${doc}/participants`, { participant: made.participant.id, allowed: true });
+  for (const body of [undefined, { chat: null }]) {
+    assert.equal((await s.http(`/api/documents/${doc}/receiver`, body, s.core.keys.ai)).reason, 'person_only');
+    assert.equal((await s.http(`/api/documents/${doc}/receiver`, body, made.key)).reason, 'local_only');
+  }
+  assert.equal((await s.http(`/api/documents/${doc}/concept-selections`, { base: await s.latest(doc), role: 'change', said: PERSON, payload: { format: 'test/1' }, records: [] }, made.key)).receiver, undefined, '원격 사람의 답에는 받는 대화가 없다');
+  for (const chat of ['nope', 'claude:x', uuid(1)]) assert.equal((await s.http(`/api/documents/${doc}/receiver`, { chat })).reason, 'receiver_gone', chat);
+  for (const chat of [undefined, '', 3]) assert.equal((await s.http(`/api/documents/${doc}/receiver`, { chat })).error, 'INVALID_INPUT', String(chat));
+  assert.equal((await receiver(s, doc)).chosen, null);
+  assert.equal((await s.http('/api/documents/no-such/receiver')).ok, false);
+  const old = await s.direct('claude-code');
+  const no = await old.call('join_work', { document: doc, name: '옛 것' });
+  assert.deepEqual([no.reason, /close and open this chat window/.test(JSON.stringify(no))], ['join_unknown_chat', true]);
+  assert.match(JSON.stringify(await (await s.direct('codex-mcp-client')).call('join_work', { document: doc, name: '옛 것' })), /codex_thread/);
+  assert.match(JSON.stringify(await (await s.direct('claude-ai')).call('join_work', { document: doc, name: '옛 것' })), /Only Claude Code and Codex/);
+});
+
+/** 사람이 바로 만든 작업 여럿. */
+const plainWorks = async (s: Stage, count: number): Promise<string[]> => {
+  const out: string[] = [];
+  for (let i = 0; i < count; i += 1) out.push((await s.http('/api/documents', { title: `작업 ${i + 1}`, plugin: 'aic.process-log' })).documentId);
+  return out;
+};
+const leaves = (c: Chat) => (c.client.transport as StreamableHTTPClientTransport).terminateSession();
+
+test('받겠다고 등록하고 닫힌 Codex 대화는 사람의 질문을 가져가지 않는다. 화면에 보이는 대화가 받는다', { timeout: 90_000 }, async (t) => {
+  const s = await stage(t);
+  const { inbox, chat, doc } = await chatWithWork(s, t);
+  const codex = await s.direct('codex-mcp-client', { 'x-aic-codex-thread': uuid(31) });
+  await codex.call('join_work', { document: doc, name: '코덱스', receive: true });
+  await leaves(codex);
+  s.setCodex(uuid(31), null);
+  s.codexStarted.length = 0;
+  await chat.call('read_memos', { document: doc });
+  assert.equal((await receiver(s, doc)).why, 'latest');
+  const asked = await s.http(`/api/documents/${doc}/questions`, { requestId: 'q-1', base: await s.latest(doc), steps: [{ op: 'core.question.add', input: { text: PERSON } }] });
+  assert.deepEqual([asked.delivery, asked.reader], ['will_wake', 'Claude Code'], JSON.stringify(asked));
+  await eventually('질문', () => inbox.texts.some((x) => x.includes(asked.created[0])));
+  assert.deepEqual(s.codexStarted, []);
+});
+
+test('같은 대화를 고른 작업이 여섯이 넘어도 가장 오래전에 쓴 작업에서 보낸 선택이 닿는다', { timeout: 90_000 }, async (t) => {
+  const s = await stage(t);
+  const inbox = await fakeInbox(t);
+  const chat = await s.bridge({ inbox });
+  const docs = await plainWorks(s, 7);
+  for (const doc of docs) await chat.call('join_work', { document: doc, name: '하나' });
+  for (const doc of docs) await choosing(s, doc, await idOf(s, doc, '하나'));
+  for (const doc of docs.slice(0, 2)) {
+    const id = await s.select(doc);
+    await eventually(doc, () => inbox.texts.some((x) => x.includes(id)), 8000);
+  }
+});
+
+test('고른 Codex 대화는, 자동으로 받아 끝난 작업이 다섯이 넘어도 사람이 보낸 작업으로 간다', { timeout: 90_000 }, async (t) => {
+  const s = await stage(t);
+  const [first, ...rest] = await plainWorks(s, 7);
+  const codex = await s.direct('codex-mcp-client', { 'x-aic-codex-thread': uuid(32) });
+  await codex.call('join_work', { document: first, name: '코덱스' });
+  const claude = await s.direct('claude-code', { 'x-aic-chat': uuid(33) });
+  await s.listen(first, `?chat=${uuid(33)}`);
+  await claude.call('read_memos', { document: first });
+  await choosing(s, first, await idOf(s, first, '코덱스'));
+  for (const doc of rest) {
+    await codex.call('read_memos', { document: doc });
+    const id = await s.select(doc);
+    assert.equal(await gets(s, doc, `?thread=${uuid(32)}`), id);
+    await codex.call('read_selection', { document: doc });
+  }
+  await s.select(first);
+  const focus = await s.http(`/api/watch-focus?thread=${uuid(32)}`, undefined, s.core.keys.ai);
+  assert.deepEqual([focus.document, focus.from], [first, 'sent']);
+});
+
+test('Codex 에 넣은 선택은 이어졌는지 확인하지 못해도(uncertain) 곧바로 다른 대화에 주지 않는다. 그 뒤의 새 선택은 다른 대화가 받는다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const { inbox, doc } = await chatWithWork(s, t);
+  const codex = await s.direct('codex-mcp-client', { 'x-aic-codex-thread': uuid(34) });
+  await codex.call('join_work', { document: doc, name: '코덱스' });
+  const id = await s.select(doc);
+  assert.equal(await gets(s, doc, `?thread=${uuid(34)}`), id);
+  s.setCodex(uuid(34), 'uncertain');
+  await wait(11_000);
+  assert.deepEqual(inbox.texts, []);
+  const v = await receiver(s, doc);
+  assert.deepEqual(v.chats.filter((c) => c.id === v.receiver).map((c) => [c.name, c.reach]), [['코덱스', 'connecting']]);
+  const next = await s.select(doc);
+  await eventually('새 선택', () => inbox.texts.some((x) => x.includes(next)));
+});
+
+test('코어를 다시 켠 뒤 세션 없이 지켜보던 aic watch 가 선택을 받고 끝나도, 그 대화가 일하는 동안 다른 대화에 주지 않는다', { timeout: 120_000 }, async (t) => {
+  const s = await stage(t);
+  const { inbox, chat, doc } = await chatWithWork(s, t);
+  const watched = await s.direct('claude-code', { 'x-aic-chat': uuid(35) });
+  await watched.call('join_work', { document: doc, name: '와치', receive: true });
+  await s.core.close();
+  await s.boot();
+  const run = runWatch({ url: s.core.url, key: s.core.keys.ai, document: doc, chat: uuid(35), timeoutMs: 80_000 });
+  await wait(32_000);
+  await chat.call('read_memos', { document: doc });
+  const id = await s.select(doc);
+  assert.match((await run).line, new RegExp(`Person sent selection ${id} `));
+  await wait(11_000);
+  assert.deepEqual(inbox.texts, []);
+  const v = await receiver(s, doc);
+  assert.deepEqual(v.chats.filter((c) => c.id === v.receiver).map((c) => [c.name, c.reach]), [['와치', 'connecting']]);
+});
+
+test('코어를 켤 때 고른 Codex 대화의 watcher 를 모두 켜지 않는다. 사람이 그 작업의 화면을 열거나 무엇을 보낼 때 켠다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const docs = await plainWorks(s, 3);
+  for (const [i, doc] of docs.entries()) {
+    const codex = await s.direct('codex-mcp-client', { 'x-aic-codex-thread': uuid(41 + i) });
+    await codex.call('join_work', { document: doc, name: '코덱스' });
+    await choosing(s, doc, await idOf(s, doc, '코덱스'));
+    await leaves(codex);
+  }
+  await s.core.close();
+  s.codexStarted.length = 0;
+  await s.boot();
+  assert.deepEqual(s.codexStarted, []);
+  await events(s, t, docs[0], s.core.keys.human);
+  await eventually('화면을 열었다', () => s.codexStarted.length > 0, 3000);
+  assert.equal((await receiver(s, docs[0])).chats[0].reach, 'ready');
+  await s.select(docs[1]);
+  assert.deepEqual(s.codexStarted, [uuid(41), uuid(42)]);
+});
+
+test('없는 작업에는 등록하지 못하고, 그 id 로 나중에 생긴 작업의 목록에도 들지 않는다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  await plainWorks(s, 1);
+  const ghost = await s.direct('claude-code', { 'x-aic-chat': uuid(36) });
+  const no = await ghost.call('join_work', { document: 'doc-2', name: '유령', receive: true });
+  assert.deepEqual([no.ok, no.error], [false, 'TARGET_NOT_FOUND'], JSON.stringify(no));
+  assert.equal((await ghost.call('describe_document', { document: 'doc-2' })).ok, false);
+  assert.equal((await ghost.call('describe_document', { document: 'doc-3' })).ok, false);
+  await wait(300);
+  for (const id of ['doc-2', 'doc-3']) {
+    assert.equal((await s.http('/api/documents', { title: id, plugin: 'aic.process-log' })).documentId, id);
+    assert.deepEqual((await receiver(s, id)).chats, [], id);
+  }
+});
+
+test('join_work 의 note 는 깨울 수 있는지를 바르게 말한다: 고른 대화를 깨울 수 없을 때와, 앞의 선택이 다른 대화에 있을 때', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const { chat, doc } = await chatWithWork(s, t);
+  const other = await s.direct('claude-code', { 'x-aic-chat': uuid(37) });
+  await other.call('join_work', { document: doc, name: '둘째' });
+  await choosing(s, doc, await idOf(s, doc, '둘째'));
+  assert.equal((await receiver(s, doc)).chats.find((c) => c.name === '둘째')!.reach, 'unreachable');
+  const chosen = await other.call('join_work', { document: doc, name: '둘째', receive: true });
+  assert.equal(chosen.you.receives, true);
+  assert.match(chosen.note, /cannot wake it now/);
+  assert.ok(chosen.note.includes(`${WATCH} --chat ${uuid(37)} --document ${doc}`), chosen.note);
+
+  await choosing(s, doc, null);
+  await s.listen(doc, `?chat=${uuid(37)}`);
+  await other.call('join_work', { document: doc, name: '둘째', receive: false });
+  await other.call('read_memos', { document: doc });
+  await s.select(doc);
+  const next = await chat.call('join_work', { document: doc, name: '첫째', receive: true });
+  assert.deepEqual([next.you.receives, next.receiver?.name], [false, '둘째'], JSON.stringify(next));
+  assert.equal((await receiver(s, doc)).chats.find((c) => c.name === '첫째')!.reach, 'ready');
+  assert.doesNotMatch(next.note, /cannot wake/);
+  assert.match(next.note, /receives what the person sends next/);
+});
+
+test('event: receiver 는 이 컴퓨터의 사람 화면에만, 실제로 바뀐 때만 간다. aic watch 를 끝내지 않는다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const { chat, doc } = await chatWithWork(s, t);
+  const screen = await events(s, t, doc, s.core.keys.human);
+  const watch = await events(s, t, doc, s.core.keys.ai, `?chat=${uuid(71)}`);
+  await wait(500);
+  screen.seen.length = 0;
+  for (let i = 0; i < 8; i += 1) await chat.call('read_memos', { document: doc });
+  await wait(6000);
+  assert.equal(screen.count('receiver'), 0, '도구를 부른 것만으로는 보내지 않는다');
+  await chat.call('join_work', { document: doc, name: '이름' });
+  await eventually('이름', () => screen.count('receiver') === 1, 3000);
+  const other = await s.direct('claude-code', { 'x-aic-chat': uuid(72) });
+  await other.call('read_memos', { document: doc });
+  await eventually('목록', () => screen.count('receiver') === 2, 3000);
+  const line = { ended: false };
+  const running = runWatch({ url: s.core.url, key: s.core.keys.ai, document: doc, chat: uuid(72), timeoutMs: 40_000 }).then(() => { line.ended = true; });
+  await eventually('닿음', () => screen.count('receiver') >= 3, 5000);
+  await chat.call('join_work', { document: doc, name: '다른 이름' });
+  await wait(2000);
+  assert.equal(line.ended, false);
+  assert.equal(watch.count('receiver'), 0);
+  await other.call('read_memos', { document: doc });
+  await s.select(doc);
+  await Promise.race([running, wait(10_000)]);
+  assert.equal(line.ended, true, '그 aic watch 는 선택으로는 끝난다');
 });
 
 test('깨우는 글: 모양이 다른 id 가 하나라도 있으면 만들지 않는다', () => {

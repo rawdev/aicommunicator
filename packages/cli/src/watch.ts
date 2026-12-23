@@ -459,7 +459,7 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
 
   /**
    * 사람이 화면에서 마지막으로 연 작업(rawdev 2026-12-07). 코어의 /api/watch-focus 가 대화 번호 없이 주는 것이다. 열린 작업이 없거나 그 칸이 없는
-   * 옛 코어면 document 가 null 이다. --chat 의 대화가 아직 받지 않은 차례가 있으면 코어는 그 작업을 준다(from: turn). 질문함에서 그 대화를 깨울 것이 있는 작업도 같다(from: question). skipped 는 화면에 열렸지만 다른 AI 대화가 create_document 로 열어 코어가 주지 않은 작업이다(rawdev 2026-12-09).
+   * 옛 코어면 document 가 null 이다. --chat 의 대화가 아직 받지 않은 차례가 있으면 코어는 그 작업을 준다(from: turn). 질문함에서 그 대화를 깨울 것이 있는 작업(from: question)과 사람이 보낸 것을 그 대화가 받을 작업(from: sent)도 같다. skipped 는 화면에 열렸지만 다른 AI 대화가 create_document 로 열어 코어가 주지 않은 작업이다(rawdev 2026-12-09).
    */
   const screenWork = async (): Promise<{ document: string | null; skipped: string[] }> => {
     const res = await fetch(`${base}/api/watch-focus${chatQuery}`, { headers: headers(), signal });
@@ -467,7 +467,7 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
     if (!res.ok) return { document: null, skipped: [] };
     const r = (await res.json()) as { document?: unknown; from?: unknown; skipped?: unknown };
     const skipped = Array.isArray(r.skipped) ? r.skipped.filter((d): d is string => typeof d === 'string') : [];
-    return { document: (r.from === 'screen' || r.from === 'turn' || r.from === 'question') && typeof r.document === 'string' ? r.document : null, skipped };
+    return { document: (r.from === 'screen' || r.from === 'turn' || r.from === 'question' || r.from === 'sent') && typeof r.document === 'string' ? r.document : null, skipped };
   };
 
   /**
@@ -653,8 +653,8 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
   }
 }
 
-/** 지켜볼 작업을 정한 까닭. AI 가 도구를 부른 작업, 사람이 화면에서 연 작업, 토론의 차례가 온 작업, 질문함에서 이 대화를 깨울 작업. */
-export type WorkFrom = 'ai' | 'screen' | 'turn' | 'question';
+/** 지켜볼 작업을 정한 까닭. AI 가 도구를 부른 작업, 사람이 화면에서 연 작업, 토론의 차례가 온 작업, 질문함에서 이 대화를 깨울 작업, 사람이 화면에서 보낸 것을 이 대화가 받을 작업. */
+export type WorkFrom = 'ai' | 'screen' | 'turn' | 'question' | 'sent';
 
 /**
  * 이 Codex 대화의 AI 가 지금 일하는 작업을 코어에서 읽고(/api/watch-focus), 작업에 매이지 않는 알림 연결의 focus 알림마다 다시 읽는다.
@@ -662,6 +662,7 @@ export type WorkFrom = 'ai' | 'screen' | 'turn' | 'question';
  * 그것이 먼저이고, 그 뒤로는 화면에서 다른 작업을 열어도 바뀌지 않는다. 작업이나 from 이 바뀌면 change 를 부른다. 화면에서 고른 작업과 같은
  * 작업의 도구를 AI 가 불러도(from 만 바뀌어도) 알린다. 화면의 것은 옮기지 않고 AI 의 것은 옮기므로 부르는 쪽이 둘을 가린다(rawdev 2026-12-09).
  * 이 대화가 아직 받지 않은 토론의 차례가 있으면 코어는 그 작업을 먼저 준다(from: turn, turn-taking.md 5절 4번). 질문함에서 이 대화를 깨울 것이 있는 작업은 그다음이다(from: question, questions.md 4절 7번).
+ * 사람이 화면에서 보낸 것을 이 대화가 받을, 아직 읽지 않은 작업이 그다음이다(from: sent, chat-receiver.md 2절).
  * 옛 코어라 그 주소가 없으면 known(false) 를 부르고 그만둔다. 연결이 끊기면 다시 잇는다.
  * thread 대신 chat 을 주면 aic bridge 의 지켜보기다(turn-taking.md 5절). change 대신 works 가 지켜볼 작업들을 받고, start 는 이었을 때와 시작할 작업의
  * 알림마다 불린다. 다시 잇는 간격은 다섯 배까지 는다. 답에 inbox 칸이 없으면 옛 코어다.
@@ -693,7 +694,7 @@ export async function followFocus(
       return true;
     }
     const document = r.document ?? null;
-    const from = r.from === 'screen' || r.from === 'turn' || r.from === 'question' ? r.from : 'ai';
+    const from = r.from === 'screen' || r.from === 'turn' || r.from === 'question' || r.from === 'sent' ? r.from : 'ai';
     if (document && `${from} ${document}` !== last) {
       last = `${from} ${document}`;
       on.change?.(document, from);

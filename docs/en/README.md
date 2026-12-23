@@ -29,6 +29,8 @@ These documents describe how each feature works today. If you are new, start wit
 - [AI tools](design/ai-tools.md): the MCP tools the AI uses, starting work, waking the AI.
 - [Taking turns](design/turn-taking.md): how several AI chats write in turns in a discussion the person started, and
   the Chat Summary plugin.
+- [The receiving chat](design/chat-receiver.md): which AI chat gets what the person sends from the screen, and how an AI
+  registers itself in a work.
 - [Question box](design/questions.md): where the AI and the person leave questions and answers.
 - [External links](design/external-links.md) and [authentication and security of external links](design/external-links-auth.md):
   sending to, editing on and observing other services, OAuth and API keys.

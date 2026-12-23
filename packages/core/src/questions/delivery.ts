@@ -53,6 +53,10 @@ export class QuestionDeliveries {
   present: (chat: string) => boolean = () => false;
   /** 때가 되면 코어가 그 대화의 watcher 를 켜서 깨울 수 있는가. 쉬는 Codex 대화는 코어를 다시 켠 뒤 연결도 watcher 도 없다. 서버가 정한다. */
   startable: (chat: string) => boolean = () => false;
+  /** 사람이 이 작업에서 보낸 것을 받을 대화로 고른 것(chat-receiver.md 2절). 자동이면 null 이다. 서버가 정한다. */
+  chosen: (documentId: string) => string | null = () => null;
+  /** 자동일 때 도구를 부른 대화보다 먼저 볼 대화. 이 작업을 지켜보는 진행 대화와 받겠다고 등록한 대화다. 서버가 정한다. */
+  before: (documentId: string) => string[] = () => [];
   turns: QuestionTurns = { running: () => false, controlOf: () => null };
 
   constructor(o: { store?: QuestionStore; clock?: ShowClock; log?: (line: string) => void } = {}) {
@@ -103,7 +107,8 @@ export class QuestionDeliveries {
       if (e.do === 'asked') {
         if (e.by === 'ai') make(source.chat, source.chat && (this.turns.controlOf(documentId, source.chat) ?? source.chat));
         else {
-          this.put(make(null, this.turns.controlOf(documentId) ?? this.lastCaller(documentId)), e.question, e.by === 'person', null);
+          const mine = e.by === 'person';
+          this.put(make(null, mine ? this.receiverOf(documentId) : (this.turns.controlOf(documentId) ?? this.lastCaller(documentId))), e.question, mine, null);
         }
         continue;
       }
@@ -152,11 +157,36 @@ export class QuestionDeliveries {
     return (this.callers.get(documentId) ?? []).filter((c) => this.reachable(documentId, c)).at(-1) ?? null;
   }
 
+  /** 이 컴퓨터의 사람이 물은 것을 받을 대화. 사람의 선택과 같은 차례다(chat-receiver.md 2절). 고른 것은 닿지 않아도 그것이다. */
+  private receiverOf(documentId: string): string | null {
+    return this.chosen(documentId) ?? this.turns.controlOf(documentId) ?? this.before(documentId).find((c) => this.reachable(documentId, c) || this.startable(c)) ?? this.lastCaller(documentId);
+  }
+
+  /** 이 컴퓨터의 사람이 물은 것인가. 원격 사람의 질문은 깨울 때가 없다. */
+  private fromPerson(row: QuestionRow): boolean {
+    return row.item !== null && row.item.id === row.question && row.item.due !== null;
+  }
+
+  /** 사람이 받을 대화를 고르거나 바꿨다. 아직 아무도 받지 않은 사람의 질문을 새 대화로 옮긴다. 앞의 대화를 깨웠어도 받지 않았으면 옮긴다. */
+  receiverChanged(documentId: string): void {
+    const to = this.receiverOf(documentId);
+    const moved = this.rows.filter((r) => r.document === documentId && this.fromPerson(r) && !r.item!.done && r.item!.got.length === 0 && r.to !== to);
+    if (moved.length === 0) return;
+    for (const r of moved) {
+      r.to = to;
+      r.item!.handed = false;
+    }
+    this.save();
+    for (const r of moved) if (this.fired.has(r.item!)) this.tell(r);
+  }
+
   // ---- 읽는 대화 ----
 
   /** 받을 대화를 모르거나 그 대화가 없어졌는가. 그러면 이 작업을 먼저 읽는 대화가 받는다. */
   private lost(row: QuestionRow): boolean {
     if (row.to === null) return true;
+    // 사람이 고른 대화는 닿지 않아도 다른 대화로 넘기지 않는다. 다시 닿으면 그 대화가 받는다
+    if (this.fromPerson(row) && this.chosen(row.document) === row.to) return false;
     return !this.present(row.to) && !this.wakeable(row, row.to) && this.clock.now() >= this.startedAt + QUESTION_RETURN_MS;
   }
 

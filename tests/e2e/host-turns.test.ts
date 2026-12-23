@@ -67,8 +67,8 @@ class FakeNode {
 
 const NOW = Date.parse('2026-12-23T10:00:00Z');
 const party = (name: string, o: Partial<TurnPartyView> = {}): TurnPartyView => ({ name, app: null, wakeable: false, note: null, holds: false, quietSince: null, cursor: false, ...o });
-const member = (name: string, o: Partial<TurnMemberView> = {}): TurnMemberView => ({ ...party(name), joined: false, answers: 0, left: 5, agreed: null, dropped: null, pasteLine: `line for ${name}`, ...o });
-const ready = (name: string, app = 'Codex', o: Partial<TurnMemberView> = {}) => member(name, { app, joined: true, wakeable: true, ...o });
+const member = (name: string, o: Partial<TurnMemberView> = {}): TurnMemberView => ({ ...party(name), joined: false, joinedBy: null, answers: 0, left: 5, agreed: null, dropped: null, pasteLine: `line for ${name}`, ...o });
+const ready = (name: string, app = 'Codex', o: Partial<TurnMemberView> = {}) => member(name, { app, joined: true, joinedBy: 'line', wakeable: true, ...o });
 const view = (o: Partial<TurnsView> = {}): TurnsView => ({
   id: 'turn-1', state: 'waiting', topic: '모바일 앱을 만들 것인가', rounds: 5, round: 0, reason: null,
   at: { asked: '2026-12-23T09:50:00Z', started: null, ended: null },

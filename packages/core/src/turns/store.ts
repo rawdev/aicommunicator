@@ -43,6 +43,8 @@ export interface TurnMember extends TurnParty {
   agree: boolean | null;
   answeredGive: number;
   dropped: 'person' | 'quiet' | null;
+  /** 줄로 들어왔는가, AI 가 스스로 맡았는가. 나중에 생겨 옛 파일에는 없다. 없으면 줄로 들어온 것이다. */
+  joinedBy?: 'line' | 'self' | null;
 }
 
 /** 받아들인 요청 하나. saved 는 엔진에 글을 저장한 요청인가다. */
@@ -171,7 +173,7 @@ const isExchangeRow = shaped({
   post: orNull(isPost),
   answers: listOf(isPost),
   control: shaped(PARTY),
-  members: listOf(shaped({ ...PARTY, code: isText, answers: isNumber, agree: orNull(isFlag), answeredGive: isNumber, dropped: oneOf('person', 'quiet', null) })),
+  members: listOf(shaped({ ...PARTY, code: isText, answers: isNumber, agree: orNull(isFlag), answeredGive: isNumber, dropped: oneOf('person', 'quiet', null), joinedBy: oneOf('line', 'self', null, undefined) })),
   requests: listOf(shaped({ chat: isText, id: isText, do: oneOf('ask', 'join', 'give', 'answer', 'finish'), saved: isFlag, answer: isRow })),
 });
 const isExchange = (v: unknown): v is Exchange => isExchangeRow(v);

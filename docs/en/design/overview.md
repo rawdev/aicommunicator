@@ -146,6 +146,7 @@ The AI connects to the core over MCP from its own chat window. MCP is an HTTP co
 | [host-screen.md](host-screen.md) | Host screen layout, language, tips, things only the person does |
 | [ai-tools.md](ai-tools.md) | MCP tools and instructions, working order, waking |
 | [turn-taking.md](turn-taking.md) | Discussions in which several AI chats write in turns, and `aic.chat-summary` |
+| [chat-receiver.md](chat-receiver.md) | Which AI chat gets what the person sends from the screen, and `join_work` |
 | [questions.md](questions.md) | The question box, where the AI and the person leave questions and answers |
 | [external-links.md](external-links.md) | External links, vendor servers, costs |
 | [external-links-auth.md](external-links-auth.md) | Login for external links (OAuth and API keys), `secrets.json`, the security policy for outside text |

@@ -1,6 +1,7 @@
 // 상황 안내(draft_guide_split.md 3절, rawdev 2026-12-09). 안내문(GUIDE)에는 어느 응답보다 먼저 알아야 하는 규칙만 두고, 그 상황에서만 필요한
 // 규칙은 그 상황을 알리는 응답에 붙인다. 응답은 어느 대화창도 버리지 않고, 그 일이 일어난 대화에서만 읽힌다. 응답의 모양은 바꾸지 않는다. JSON 이면
 // 맨 앞의 notes 칸이고, 글이면 끝의 "Notes" 줄이다(mcp.ts 의 withNotes). 원격 AI 도 받으므로 이 컴퓨터의 경로를 넣지 않는다.
+import type { AppKind } from '../cursor/cursor.ts';
 import type { StartView } from '../workstart/workstart.ts';
 
 /** 이 길이 이하의 안내는 짧은 것이다. 상황이 생길 때마다 붙인다(3.3절). */
@@ -28,6 +29,9 @@ export const NOTES = {
   /** describe_document 의 work_folder(이 컴퓨터의 AI 만). */
   workFolder:
     'work_folder.path is this work\'s folder on this computer (if null, work_folder.default is made when a file is first written). It holds only files over 10MB, copies the person asks for and files made for a screen; AIC keeps the rest (outputs: Saved files in the Outputs tab); when asked where files are, say so and give the folder path. Write a file for a screen in its screen_folder.full_path (create it if needed; never a temp folder), then add it with add_file; if refused, read describe_document again. The person sets the folder and handles changed or missing files on the screen; AIC cannot restore a file kept only there, so ask the person to put it back. Do not change the folder unless asked, with one exception: right after you create a work with create_document, if you are working in a project folder (your working folder, not the user folder or a drive root), ask the person once whether this work should use it, and set it with set_work_folder only if they agree. One folder holds only one work, so if another work already uses that folder, suggest a subfolder such as <project folder>/aic/<work name> instead.',
+  /** 이름을 적지 않은 대화가 describe_document 를 불렀다(chat-receiver.md 3절). 토론의 역할을 가진 대화에는 붙이지 않는다. */
+  joinWork:
+    'Register this chat in this work once with join_work: a short name lets the person tell the chats apart on the screen. Add receive: true if your user works with you here on what they send from the screen.',
   /** 응답에 충돌이 있다. */
   conflict:
     'Conflict: tell the person. Without asking you may only withdraw yours (resolves, take: "theirs") or keep the person\'s change and add yours beside it (resolves with operations); say what you did. If any part of the person\'s change would be lost, ask first and put their answer in chosen_by_human.',
@@ -56,6 +60,35 @@ export const NOTES = {
   /** search_registry 가 찾은 것이 있다. */
   registry:
     'If one fits, say what it does, its owner and requires. Install only if the person asks or agrees: `aic plugin install <package>@<version> --yes --restart`, first reviewing a non-aic. one with `aic plugin inspect` (aic plugin guide 10). No terminal? Give the person that command. Then add_instance.',
+} as const;
+
+/** 등록한 대화가 사람이 보낸 것을 받는가와, 받지 않는 까닭. */
+export type JoinedWhy = 'receives' | 'receives_unwoken' | 'person_chose' | 'discussion' | 'next' | 'unreachable' | 'other';
+const joinWatch = (watch?: string) => (watch ? ` Start this command in the background (in PowerShell, put & at the very front): ${watch}` : '');
+/** join_work 의 답에 드는 note(chat-receiver.md 3절). watch 는 이 대화가 켤 aic watch 명령이고, 켤 필요가 없으면 없다. */
+export const JOIN_NOTES: Record<JoinedWhy, (watch?: string) => string> = {
+  receives: (watch) =>
+    watch
+      ? `You are registered, and this chat is the one that receives what the person sends from the screen of this work. AIC can wake it only while this command runs.${joinWatch(watch)}`
+      : 'You are registered, and AIC wakes this chat for what the person sends from the screen of this work.',
+  receives_unwoken: (watch) =>
+    `You are registered, and this chat is the one that receives what the person sends from the screen of this work, but AIC cannot wake it now.${joinWatch(watch)}${watch ? '' : ' Until it can, read what the person sent with read_selection when your user says so in this chat.'}`,
+  person_chose: () => 'You are registered, but the person chose another chat to receive what they send from the screen. Only the person changes that, on the screen. Do not try to change it, and do not ask for it unless your user brings it up.',
+  discussion: () => 'You are registered. While the discussion in this work waits or runs, its leading conversation receives what the person sends from the screen.',
+  next: (watch) => `You are registered. Another chat still has what the person sent last. This chat receives what the person sends next.${watch ? ` AIC can wake it only while this command runs.${joinWatch(watch)}` : ''}`,
+  unreachable: (watch) => `You are registered, but AIC cannot wake this chat now, so another chat may receive what the person sends.${joinWatch(watch)}`,
+  other: (watch) => `You are registered. receiver is the chat that gets what the person sends from the screen now. If your user works with you here on what they send, call join_work again with receive: true.${watch ? ` AIC cannot wake this chat yet: start this command in the background (in PowerShell, put & at the very front): ${watch}` : ''}`,
+};
+
+/** join_work 의 거절. 모두 아무것도 바뀌지 않았다. */
+export const JOIN_REFUSALS = {
+  remote: 'Only AI chats on the computer that runs AIC can register in a work. Nothing changed. Go on without it; you can still read what the person sends with read_selection',
+  unknownChat: (kind: AppKind) =>
+    kind === 'codex'
+      ? 'AIC does not know which Codex conversation this is. Nothing changed. Call start_work with codex_thread set to the shell environment variable CODEX_THREAD_ID, then call join_work again'
+      : kind === 'claude'
+        ? 'AIC does not know which Claude Code conversation this is, because this chat window uses an older AIC connection. Nothing changed. Ask your user to close and open this chat window again, then call join_work again'
+        : 'Only Claude Code and Codex conversations can register, because AIC cannot wake this chat app. Nothing changed. Go on without it',
 } as const;
 
 /**

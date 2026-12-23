@@ -27,6 +27,10 @@ interface Notice {
   kind: NoticeKind;
   order: string[];
   from: number;
+  /** 알림이 생길 때 먼저 받을 차례였던 대화. 화면이 누구를 지나쳤는지 보인다. */
+  first: string | null;
+  /** 차례가 된 적이 있는 대화와 그때. 모두 지나친 뒤 다시 골라도 그 대화를 처음부터 다시 기다리지 않는다. */
+  tried: Map<string, number>;
 }
 
 export class BridgeWatches {
@@ -40,9 +44,9 @@ export class BridgeWatches {
 
   /** 그 대화를 깨울 수 있는지가 바뀌었다. */
   onReach: (chat: string) => void = () => {};
-  /** 받을 대화가 다음으로 넘어갔다. 서버가 그 작업을 지켜보는 bridge 에 다시 읽게 한다. */
+  /** 받을 대화가 다음으로 넘어갔거나 남지 않았다. 서버가 그 작업을 지켜보는 이 컴퓨터의 AI 에 다시 읽게 한다. */
   onMoved: (documentId: string, kind: NoticeKind) => void = () => {};
-  /** 그 작업의 도구를 부른 대화(claude:<번호>, codex:<번호>, 번호를 모르는 대화). 가장 나중 것이 앞이다. 서버가 정한다. */
+  /** 그 작업에서 받을 차례의 대화(claude:<번호>, codex:<번호>, 번호를 모르는 대화). 받겠다고 등록한 것, 도구를 부른 것의 차례이고 나중 것이 앞이다. 서버가 정한다. */
   callers: (documentId: string) => string[] = () => [];
   /** bridge 가 깨우지 않는 대화가 그 알림을 스스로 받을 수 있는가. bridge 가 깨우는 대화면 null 이고, 그때는 연결로 본다. 서버가 정한다. */
   others: (documentId: string, chat: string) => boolean | null = () => null;
@@ -117,9 +121,19 @@ export class BridgeWatches {
 
   private keyOf = (documentId: string, kind: NoticeKind) => `${kind} ${documentId}`;
 
-  /** 알림이 생겼다. 그 작업의 도구를 가장 나중에 부른 대화가 받는다. 읽을 때마다 다시 고르지 않는다. */
-  arise(documentId: string, kind: NoticeKind): Notice {
-    const n: Notice = { document: documentId, kind, order: this.callers(documentId), from: this.clock.now() };
+  /** 알림이 생겼다. callers 의 맨 앞 대화가 받는다. 읽을 때마다 다시 고르지 않는다. */
+  arise(documentId: string, kind: NoticeKind): void {
+    this.put(documentId, kind, new Map());
+  }
+
+  /** 사람이 받을 대화를 바꿨다. 다음에 읽을 때 그때의 대화들에서 다시 고른다. */
+  again(documentId: string): void {
+    for (const kind of ['selection', 'switch'] as const) this.notices.delete(this.keyOf(documentId, kind));
+  }
+
+  private put(documentId: string, kind: NoticeKind, tried: Notice['tried']): Notice {
+    const order = this.callers(documentId);
+    const n: Notice = { document: documentId, kind, order, from: this.turnAt(tried, order[0]), first: order[0] ?? null, tried };
     const key = this.keyOf(documentId, kind);
     this.notices.delete(key);
     this.notices.set(key, n);
@@ -128,12 +142,38 @@ export class BridgeWatches {
     return n;
   }
 
+  /** 그 대화의 차례가 된 때. 처음이면 지금이고 적어 둔다. */
+  private turnAt(tried: Notice['tried'], chat: string | undefined): number {
+    const at = (chat !== undefined && tried.get(chat)) || this.clock.now();
+    if (chat !== undefined) tried.set(chat, at);
+    return at;
+  }
+
   /** 그 작업의 마지막 알림을 받을 대화. 없으면 null 이다. 남은 대화가 없으면 다음에 읽을 때 그때의 대화들에서 다시 고른다. */
   recipient(documentId: string, kind: NoticeKind): string | null {
     const known = this.notices.get(this.keyOf(documentId, kind));
-    const n = known?.order.length ? known : this.arise(documentId, kind);
+    const before = known?.order[0] ?? null;
+    const n = known?.order.length ? known : this.put(documentId, kind, known?.tried ?? new Map());
     this.pass(n);
-    return n.order[0] ?? null;
+    const now = n.order[0] ?? null;
+    // 다른 대화가 읽는 사이에 넘어갔으면 새로 받을 대화는 모른다. 다시 읽게 한다
+    if (now !== before) this.clock.later(() => { if (!this.closed) this.onMoved(documentId, kind); }, 0);
+    return now;
+  }
+
+  /** 그 작업의 마지막 알림에서 먼저 받을 차례였던 대화. */
+  firstOf(documentId: string, kind: NoticeKind): string | null {
+    return this.notices.get(this.keyOf(documentId, kind))?.first ?? null;
+  }
+
+  /** 지금 알림이 생기면 받을 대화. 알림을 만들지 않는다. */
+  next(documentId: string): string | null {
+    return this.callers(documentId).find((chat) => this.stays(documentId, chat, this.clock.now())) ?? null;
+  }
+
+  /** 지금 이 대화가 받을 차례인 알림이 있는 작업. 나중 것이 앞이다. */
+  worksOf(chat: string): string[] {
+    return [...new Set([...this.notices.values()].filter((n) => n.order[0] === chat).map((n) => n.document))].reverse();
   }
 
   /** 없어진 대화를 지나 다음 대화로 넘긴다. 넘겼으면 true 다. */
@@ -141,7 +181,7 @@ export class BridgeWatches {
     let moved = false;
     while (n.order.length > 0 && !this.stays(n.document, n.order[0], n.from)) {
       n.order.shift();
-      n.from = this.clock.now();
+      n.from = this.turnAt(n.tried, n.order[0]);
       moved = true;
     }
     return moved;
@@ -151,7 +191,7 @@ export class BridgeWatches {
     const now = this.clock.now();
     const other = this.others(documentId, chat);
     if (other) return true;
-    if (now - this.startedAt <= BRIDGE_RETURN_MS && !this.gone.has(chat)) return true;
+    if (this.returning(chat)) return true;
     if (other === false) return false;
     const c = this.chats.get(chat.slice('claude:'.length));
     if (!c || !this.fresh(c.all)) return false;
@@ -159,6 +199,11 @@ export class BridgeWatches {
     if (work?.open.size) return true;
     // 이 작업을 아직 지켜보지 않으면 차례가 된 때부터, 지켜보다 끊겼으면 끊긴 때부터 기다린다
     return now - (work?.endedAt ?? from) <= BRIDGE_GAP_MS;
+  }
+
+  /** 코어를 켠 지 얼마 되지 않아, 붙지 않은 그 대화가 아직 돌아올 수 있는가. 번호를 모르는 대화는 이 코어에 이미 붙은 것이라 기다리지 않는다. */
+  returning(chat: string): boolean {
+    return !chat.startsWith('session:') && this.clock.now() - this.startedAt <= BRIDGE_RETURN_MS && !this.gone.has(chat);
   }
 
   /** 이 코어에 붙었다가 닫힌 대화. 코어를 켠 뒤의 기다림에서 뺀다. */
@@ -169,17 +214,24 @@ export class BridgeWatches {
     this.gone.add(chat);
   }
 
+  hasLeft(chat: string): boolean {
+    return this.gone.has(chat);
+  }
+
   /** 그 대화가 도구를 불렀다. */
   back(chat: string): void {
     this.gone.delete(chat);
   }
 
-  /** 넘길 대화가 있는 동안 받을 대화가 없어졌는지 이따금 본다. 없어진 것에는 알림이 오지 않기 때문이다. */
+  /**
+   * 받을 대화가 있는 동안 그 대화가 없어졌는지 이따금 본다. 없어진 것에는 알림이 오지 않기 때문이다. 마지막 하나가 없어진 것도 알린다. 받을 대화를
+   * 정하지 못했을 때 받는 번호 없는 aic watch 가 다시 읽어야 한다.
+   */
   private look(): void {
-    if (this.closed || this.looking || ![...this.notices.values()].some((n) => n.order.length > 1)) return;
+    if (this.closed || this.looking || ![...this.notices.values()].some((n) => n.order.length > 0)) return;
     this.looking = this.clock.later(() => {
       this.looking = null;
-      for (const n of [...this.notices.values()]) if (n.order.length > 1 && this.pass(n)) this.onMoved(n.document, n.kind);
+      for (const n of [...this.notices.values()]) if (n.order.length > 0 && this.pass(n)) this.onMoved(n.document, n.kind);
       this.look();
     }, LOOK_MS);
   }

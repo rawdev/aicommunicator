@@ -74,7 +74,7 @@ export function turnRequest(raw: { do: TurnRequest['do']; topic?: string; member
       if (raw.topic === undefined || !raw.members) throw invalid('turn { do: "ask" } needs topic and members');
       return { do: 'ask', topic: raw.topic, members: raw.members, ...(raw.to ? { to: raw.to } : {}), ...(raw.rounds !== undefined ? { rounds: raw.rounds } : {}) };
     case 'join':
-      if (raw.as === undefined) throw invalid('turn { do: "join" } needs as, from the line the person copied');
+      if (raw.as === undefined) throw invalid('turn { do: "join" } needs as: the name and code from the line the person copied, or the name of a free role');
       return { do: 'join', as: raw.as };
     case 'give':
       if (!raw.to) throw invalid('turn { do: "give" } needs to, the names of the members');
@@ -232,6 +232,15 @@ export class Turns {
     return this.liveOf(documentId)?.control.chat ?? null;
   }
 
+  /** 기다리거나 도는 토론에서 이 대화의 몫(chat-receiver.md 5절). role 은 참가자의 이름이다. 토론에 들지 않았거나 빠졌으면 null 이다. */
+  partOf(documentId: string, chat: string): { leads: boolean; role: string | null } | null {
+    const e = this.liveOf(documentId);
+    const p = e ? partyOf(e, chat) : null;
+    if (!e || !p) return null;
+    if (!isMember(e, p)) return { leads: true, role: null };
+    return p.dropped === null ? { leads: false, role: p.name } : null;
+  }
+
   /** 그 대화가 든, 기다리거나 도는 토론의 작업. aic bridge 는 이 작업들을 늘 지켜본다. */
   worksOf(chat: string): string[] {
     return this.chats().filter((c) => c.chat === chat).map((c) => c.documentId);
@@ -268,7 +277,11 @@ export class Turns {
     const e = this.liveOf(documentId);
     const p = e && chat ? partyOf(e, chat) : null;
     if (e) {
-      if (!p) return this.answerOf(e, STATE_NOTES.outsider);
+      if (!p) {
+        // 번호를 모르는 대화는 맡지 못하므로 알리지 않는다
+        const free = chat && e.state === 'waiting' ? present(e).filter((m) => m.chat === null).map((m) => m.name) : [];
+        return this.answerOf(e, free.length ? STATE_NOTES.freeRoles(free) : STATE_NOTES.outsider);
+      }
       const control = !isMember(e, p);
       if (e.state === 'waiting') return this.answerOf(e, control ? STATE_NOTES.waitingControl : STATE_NOTES.waitingMember);
       if (p.turn) return this.answerOf(e, yourTurnNote(this.waitingTurn(e, p)));
@@ -311,6 +324,7 @@ export class Turns {
     const members = e.members.map((m): TurnMemberView => ({
       ...party(m),
       joined: m.chat !== null,
+      joinedBy: m.chat === null ? null : (m.joinedBy ?? 'line'),
       answers: m.answers,
       left: e.rounds - m.answers,
       agreed: m.agree,
@@ -406,6 +420,7 @@ export class Turns {
       m.dropped = 'person';
       m.chat = null;
       m.app = null;
+      m.joinedBy = null;
     });
     this.onChange(documentId, e.id);
   }
@@ -580,7 +595,7 @@ export class Turns {
       post: saving ? postOf(out as OperationOk) : { instance: work.editing, records: [] },
       answers: [],
       control: { ...party(app), chat, app },
-      members: members.map((name) => ({ ...party(name), code: newCode(), answers: 0, agree: null, answeredGive: 0, dropped: null })),
+      members: members.map((name) => ({ ...party(name), code: newCode(), answers: 0, agree: null, answeredGive: 0, dropped: null, joinedBy: null })),
       requests: [],
     };
     const answer = this.answerOf(e, TURN_NOTES.asked(this.watchFor(e, chat, caller)));
@@ -596,22 +611,32 @@ export class Turns {
     return { out: { ...out, turn: answer }, changed: e.id };
   }
 
+  /**
+   * 참가. as 가 이름과 코드면 사람이 붙여 넣은 줄이고, 앞서 맡은 대화를 바꾼다. 이름만이면 AI 가 아직 아무도 맡지 않은 역할을 스스로 맡는 것이다
+   * (chat-receiver.md 3절). 이름에 '-' 가 들 수 있어 코드가 맞는 것을 먼저 본다.
+   */
   private async join(documentId: string, caller: TurnCaller, chat: string, call: TurnCall, as: string, io: TurnIo): Promise<{ out: TurnReply; changed: string | null }> {
     if (call.steps > 0) throw invalid(TURN_REFUSALS.joinSteps);
     const out = await this.nothingSaved(io, 'join');
     const e = this.current(documentId);
     const cut = as.lastIndexOf('-');
-    const m = cut > 0 ? e.members.find((x) => same(x.name, as.slice(0, cut).trim()) && x.code === as.slice(cut + 1).trim()) : undefined;
+    const lined = cut > 0 ? e.members.find((x) => same(x.name, as.slice(0, cut).trim()) && x.code === as.slice(cut + 1).trim()) : undefined;
+    const m = lined ?? e.members.find((x) => same(x.name, as.trim()));
     if (!m || m.dropped === 'person') throw refuse('turn_name', TURN_REFUSALS.wrongLine);
     const now = partyOf(e, chat);
     if ((now && now !== m) || !this.holdsRole(e, caller.session, chat, false)) throw refuse('turn_name', TURN_REFUSALS.secondName);
     // 사람이 같은 줄을 두 번 붙여 넣을 수 있다. 이미 든 대화면 지금 상태를 답한다
     if (!now && e.state !== 'waiting') throw refuse('turn_not_member', TURN_REFUSALS.notMember);
+    if (!lined && m.chat !== null && m.chat !== chat) throw refuse('turn_role_taken', TURN_REFUSALS.roleTaken(m.name, present(e).filter((x) => x.chat === null).map((x) => x.name)));
+    // 스스로 맡은 대화에 사람이 줄을 붙여 넣으면 사람이 정한 것이 된다. 이름만 다시 보낸 것은 바꾸지 않는다
+    const by = lined ? 'line' : now ? (m.joinedBy ?? 'line') : 'self';
+    const moved = !now || by !== (m.joinedBy ?? 'line');
     let answer: TurnAnswer;
     try {
       answer = this.change(e, (n) => {
         const me = n.members.find((x) => x.name === m.name)!;
         me.chat = chat;
+        me.joinedBy = by;
         me.app = appTitle(caller.app);
         const a = this.answerOf(n, TURN_NOTES.joined(me.name, this.watchFor(n, chat, caller)));
         n.requests.push({ chat, id: call.requestId, do: 'join', saved: false, answer: a });
@@ -622,7 +647,7 @@ export class Turns {
       throw refuse('turn_not_saved', TURN_REFUSALS.saveFailed);
     }
     this.holdsRole(e, caller.session, chat);
-    return { out: { ...out, turn: answer }, changed: now ? null : e.id };
+    return { out: { ...out, turn: answer }, changed: moved ? e.id : null };
   }
 
   /** 엔진을 거치지 않는 요청의 답. */

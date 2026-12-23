@@ -217,7 +217,9 @@ test('거절: 까닭마다 상태가 그대로이고 커서는 돌아간다', as
   await still(ask(['다른']), 'turn_waiting');
   await still(s.send(CONTROL, { do: 'give', to: ['검토'] }), 'turn_not_started');
   await still(s.send('codex:a', { do: 'join', as: '검토-wrong1' }), 'turn_name');
-  await still(s.send('codex:a', { do: 'join', as: '검토' }), 'turn_name');
+  // 코드 없는 이름은 빈 역할을 스스로 맡는 것이라 역할에 없는 이름만 거절한다(chat-receiver.md 3절)
+  await still(s.send('codex:a', { do: 'join', as: '없음' }), 'turn_name');
+  await still(s.send(CONTROL, { do: 'join', as: '검토' }), 'turn_name');
   await still(s.send('codex:a', { do: 'join', as: `검토-${s.code('검토')}` }, { steps: 1 }), 'INVALID_INPUT', 'INVALID_INPUT');
   await still(s.join(CONTROL, '검토'), 'turn_name');
   turnOf(await s.join('codex:a', '검토'));
@@ -647,4 +649,55 @@ test('참가자의 watch 에는 진행 대화를 깨울 수 있는 동안 사람
   assert.equal(s.turns.workFor('codex:검토'), null);
   s.turns.stop(DOC, s.turns.view(DOC)!.id);
   assert.deepEqual([s.turns.running('codex:검토'), s.turns.writerOf(DOC, 'codex:검토'), s.turns.chats()], [false, undefined, []]);
+});
+
+test('AI 가 빈 역할을 스스로 맡는다(chat-receiver.md 3절): 코드 없이 이름만 준다. 이미 맡은 역할은 거절하고, 사람이 붙여 넣은 줄은 바꾼다. [시작] 은 사람만이다', async () => {
+  const s = stage();
+  turnOf(await s.send(CONTROL, { do: 'ask', topic: '주제', members: ['QA-1', '검토'] }));
+  assert.deepEqual(s.turns.view(DOC)!.members.map((m) => m.joinedBy), [null, null]);
+  // 빈 역할과 맡는 방법은 번호를 아는 토론 밖의 대화에만 알린다
+  assert.match(s.turns.stateFor(DOC, 'codex:a')!.note, /"QA-1".*"검토"/);
+  assert.doesNotMatch(s.turns.stateFor(DOC, null)!.note, /QA-1/);
+  assert.doesNotMatch(s.turns.stateFor(DOC, CONTROL)!.note, /QA-1/);
+  const seen = s.turns.view(DOC)!.seen;
+  const joined = turnOf(await s.send('codex:a', { do: 'join', as: ' qa-1 ' }));
+  assert.match(joined.note, /You joined as "QA-1"/);
+  assert.deepEqual([joined.state, s.turns.view(DOC)!.members.map((m) => [m.joined, m.joinedBy])], ['waiting', [[true, 'self'], [false, null]]]);
+  assert.throws(() => s.start({ seen }), (e: unknown) => e instanceof AicError, '옛 화면의 [시작] 은 거절한다');
+  assert.match((await refused(s.send('codex:b', { do: 'join', as: 'QA-1' }), 'turn_role_taken')).message, /검토/);
+  await refused(s.send('codex:a', { do: 'join', as: '검토' }), 'turn_name');
+  await refused(s.send(CONTROL, { do: 'join', as: '검토' }), 'turn_name');
+  // 사람이 붙여 넣은 줄은 맡은 대화를 바꾼다. 앞의 대화는 밖이다
+  turnOf(await s.join('codex:b', 'QA-1'));
+  assert.equal(s.turns.view(DOC)!.members[0].joinedBy, 'line');
+  assert.equal(s.turns.partOf(DOC, 'codex:a'), null);
+  assert.deepEqual([s.turns.partOf(DOC, 'codex:b'), s.turns.partOf(DOC, CONTROL)], [{ leads: false, role: 'QA-1' }, { leads: true, role: null }]);
+  // 스스로 맡은 대화에 사람이 그 줄을 주면 사람이 정한 것이 되고 화면에 알린다
+  turnOf(await s.send('codex:a', { do: 'join', as: '검토' }));
+  const changes = s.changes.length;
+  turnOf(await s.join('codex:a', '검토'));
+  assert.deepEqual([s.turns.view(DOC)!.members[1].joinedBy, s.changes.length], ['line', changes + 1]);
+  assert.doesNotMatch(s.turns.stateFor(DOC, 'codex:c')!.note, /free/i, '빈 역할이 없으면 말하지 않는다');
+  s.start();
+  await refused(s.send('codex:c', { do: 'join', as: '검토' }), 'turn_not_member');
+});
+
+test('joinedBy 가 없는 옛 turns.json 을 그대로 읽고, 그때 들어온 것은 사람이 붙여 넣은 것으로 본다', async () => {
+  const store = new MemoryTurnStore();
+  const s = stage({ store });
+  turnOf(await s.send(CONTROL, { do: 'ask', topic: '주제', members: ['검토', '보안'] }));
+  turnOf(await s.join('codex:a', '검토'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-turns-old-'));
+  try {
+    const file = path.join(dir, 'turns.json');
+    const from = new FileTurnStore(file);
+    from.write(store.read());
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    for (const m of raw.exchanges[0].members) delete m.joinedBy;
+    fs.writeFileSync(file, JSON.stringify(raw));
+    const again = stage({ store: new FileTurnStore(file) });
+    assert.deepEqual(again.turns.view(DOC)!.members.map((m) => [m.name, m.joinedBy]), [['검토', 'line'], ['보안', null]]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

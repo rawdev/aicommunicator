@@ -528,6 +528,8 @@ export interface TurnPartyView {
 
 export interface TurnMemberView extends TurnPartyView {
   joined: boolean;
+  /** 어떻게 들어왔는가(chat-receiver.md 3절). line 은 사람이 붙여 넣은 줄, self 는 AI 가 빈 역할을 스스로 맡은 것이다. 아직 들어오지 않았으면 null 이다. */
+  joinedBy: 'line' | 'self' | null;
   /** 답한 횟수와 남은 횟수. */
   answers: number;
   left: number;
@@ -586,6 +588,37 @@ export interface AiActivityView {
     inbox?: number;
     chats: { codex: number; other: number };
   };
+}
+
+/** 사람이 화면에서 보낸 것을 받을 수 있는 대화 하나(chat-receiver.md 5절). 대화의 번호는 싣지 않는다. */
+export interface ReceiverChat {
+  /** 고를 때 보내는 열쇠. 작업마다 다르고 대화의 번호를 알 수 없다. 고를 수 없는 대화(번호를 모르는 것)면 null 이다. */
+  id: string | null;
+  /** AI 가 join_work 로 적은 이름. 없으면 null 이다. */
+  name: string | null;
+  app: string;
+  /** 이름이 없고 같은 앱의 대화가 둘 이상일 때의 번호. 작업에서 바뀌지 않는다. 아니면 null 이다. */
+  number: number | null;
+  /** ready: 바로 받는다. connecting: 연결을 확인하거나 다시 잇는 중이다. unreachable: 붙어 있지만 깨울 방법이 없다. closed: 닫혔다. */
+  reach: 'ready' | 'connecting' | 'unreachable' | 'closed';
+  /** 이 작업의 도구를 마지막으로 부른 때(ISO). 모르면 null 이다. */
+  lastAt: string | null;
+  /** 기다리거나 도는 토론에서의 몫. role 은 참가자의 이름이고 진행 대화면 null 이다. 토론에 들지 않았으면 이 칸이 null 이다. */
+  discussion: { leads: boolean; role: string | null } | null;
+}
+
+/** GET /api/documents/:id/receiver 의 답(chat-receiver.md 5절). 선택을 보낸 답의 receiver 도 이 모양이다. 이 컴퓨터의 사람에게만 준다. */
+export interface ReceiverView {
+  /** 사람이 고른 대화의 id. 자동이면 null 이다. */
+  chosen: string | null;
+  /** 지금 받을 대화의 id. 고른 것이 있으면 닿지 않아도 그것이다. 자동인데 받을 대화가 없거나 번호를 모르는 대화면 null 이다. */
+  receiver: string | null;
+  /** 자동이 receiver 를 고른 까닭. 고른 것이 있거나 받을 대화가 없으면 null 이다. */
+  why: 'leads_discussion' | 'asked' | 'latest' | null;
+  /** 자동이 지나친, 먼저 받을 차례였던 대화. 없으면 null 이다. */
+  passed: { id: string | null; name: string | null; app: string; number: number | null; reach: ReceiverChat['reach'] } | null;
+  /** 가장 최근에 이 작업을 쓴 것이 앞이다. */
+  chats: ReceiverChat[];
 }
 
 /**

@@ -23,6 +23,7 @@ import { highestPlugins, type StorageSlot } from './store/routing.ts';
 import { StorageCatalog, type StorageNote } from './store/storages.ts';
 import type { StoragePluginRow } from './store/store.ts';
 import { LINK_PACKAGE } from './switch/editing.ts';
+import { FileReceiverStore, Receivers } from './activity/receivers.ts';
 import { QuestionDeliveries } from './questions/delivery.ts';
 import { FileQuestionStore } from './questions/store.ts';
 import { FileTurnStore } from './turns/store.ts';
@@ -566,6 +567,8 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
     const turns = new Turns({ store: new FileTurnStore(path.join(opts.data, 'turns.json'), log), log });
     // 질문과 답을 전할 대화(questions.md 4절 6번). 대화의 번호가 작업을 따라가지 않게 turns.json 처럼 데이터 폴더에만 둔다
     const questions = new QuestionDeliveries({ store: new FileQuestionStore(path.join(opts.data, 'questions.json'), log), log });
+    // 사람이 보낸 것을 받을 대화(chat-receiver.md 4절). questions.json 과 같은 까닭으로 데이터 폴더에만 둔다
+    const receivers = new Receivers({ store: new FileReceiverStore(path.join(opts.data, 'receivers.json'), log), log });
     try {
       log(`External connections: ${connections.all().size} (${connections.file})`);
     } catch (e) {
@@ -614,6 +617,7 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
       relays,
       turns,
       questions,
+      receivers,
       hostUiDir: opts.hostUiDir,
       watchCommand: opts.watchCommand,
       setupCommand: opts.setupCommand,

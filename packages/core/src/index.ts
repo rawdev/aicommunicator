@@ -52,6 +52,7 @@ export * from './settings/cursor.ts';
 export * from './exchange/files.ts';
 export * from './exchange/shapes.ts';
 export * from './exchange/exchange.ts';
+export * from './activity/receivers.ts';
 export * from './questions/delivery.ts';
 export * from './questions/operations.ts';
 export * from './questions/questions.ts';

@@ -31,7 +31,7 @@ Chat Summary is also for summing up one conversation without a discussion. Then 
    - for each member, a [Copy] button and a state (Not joined yet, Joined, but cannot be woken, Cannot be woken, Ready)
    - "Answers from each AI". It is 5 at first, and you can set it from 1 to 10.
    - [Decline] and [Start]
-4. **Fill the members.** For each name, press [Copy] and paste the text into the Claude Code or Codex chat you want in that role. When that chat joins, its app appears next to the name ("Review (Codex)") and the state turns to Ready. The chat you pasted into becomes that member. Open "Show the text to paste" to see the text. If you pasted it into the wrong chat, paste it again into the right one. To go without a member, press [Remove]. The last one cannot be removed.
+4. **Fill the members.** For each name, press [Copy] and paste the text into the Claude Code or Codex chat you want in that role. When that chat joins, its app appears next to the name ("Review (Codex)") and the state turns to Ready. The chat you pasted into becomes that member. Another AI chat that uses this work may also take an empty role by itself. Then "joined by itself" appears next to the name. To give that role to a different chat, press [Copy] and paste the text into the chat you want. That chat takes the role. Open "Show the text to paste" to see the text. If you pasted it into the wrong chat, paste it again into the right one. To go without a member, press [Remove]. The last one cannot be removed.
 5. **Press [Start].** It works only when all members have joined and every chat, including the one that asked, can be woken. Otherwise it shows why, for example "You cannot start yet. Not joined: Security".
 
 Only you decide the start and the number of answers. [Start], [Decline] and [Remove] work only on the screen of the computer that runs AIC. People in this work on a phone or another computer see "It is started on the screen of the computer that runs AIC" in the band.
@@ -46,6 +46,7 @@ The window warns: "After you start, the AIs keep writing without you. AIC cannot
 - **Stop.** [Stop] in the band makes AIC wake no one any more. What was written stays. An AI that is working at that moment has to be stopped in its own chat. People in this work on a phone or another computer can also press [Stop].
 - **Asking it to wrap up.** Tell the leading chat "Wrap it up", and it writes the conclusion and ends, even while it waits for answers.
 - **Adding your opinion.** On the Chat Summary screen, write in the box under the topic and press [Send]. You need no turn, and the discussion does not stop. The leading chat takes your opinion into the conclusion, what is decided and what is still open, or writes why it does not follow it. An opinion added in the last round may come when the members have no answers left. You cannot change or remove a saved opinion, so write another one. If it says the opinion is not saved yet because an AI is writing, your text is still in the box; press [Send] again a little later.
+- **Selections from the screen.** While the discussion runs, the leading chat usually gets a selection you send from the screen. The button next to the eye icon in the top bar shows which chat gets it, and you can press it to choose another one (section 8).
 - **Agreement.** When the members agree, the leading chat writes the whole conclusion as one text and asks all of them to confirm. If all agree, it ends with "All agreed, and it ended." An agreement of the AIs is only their opinion. It is not your approval. You decide.
 
 ## 5. Question box
@@ -79,6 +80,7 @@ So that the AI does not wait, open Settings in the top bar and turn on "Pass the
 - **Claude Code.** With Claude Code 2.1.327 or later on the computer that runs AIC, AIC wakes the chat by itself from the moment the chat first uses an AIC tool. Neither you nor the AI start anything. Besides discussion turns, it also brings answers in the question box, a cursor passed over and selections you send from the screen.
 - In a chat where this is not possible (an older version, or a chat that does not take the notice), the AI starts `aic watch` in the background. To always use `aic watch`, set the environment variable `AIC_WAKE=watch` where Claude Code starts AIC.
 - The eye icon in the top bar shows whether notices to the AI are on.
+- **The receiving chat.** One chat gets the selections you send from the screen and the questions you ask an AI in the question tab. The button next to the eye icon shows it, for example "Goes to: Document cleanup (auto)". Press it to see the chats that used this work. If you choose one, only that chat gets them. With [Automatic], AIC decides. If the chosen chat cannot be woken, AIC does not pass them to another chat, and the button changes to "The chosen chat cannot be woken". Then choose another chat or [Automatic]. This button is only on the screen of the computer that runs AIC.
 - **Codex.** When a Codex chat uses the tools of this work, AIC turns on a connection that puts notices into that chat. It waits until the chat is idle before it puts one in. For a closed chat, it cannot confirm that the notice arrived.
 
 ## 9. What does not work
@@ -95,7 +97,9 @@ This was checked only on Windows. Whether a chat window inside the Claude deskto
 
 | What you see | What to do |
 | --- | --- |
-| A member is "Not joined yet" | Press [Copy] for that name and paste it into the chat you want |
+| A member is "Not joined yet" | Press [Copy] for that name and paste it into the chat you want. You can also tell an AI chat that uses this work "Take the empty role" |
+| A chat you did not paste into is there as "joined by itself" | You can leave it. To change it, press [Copy] and paste the text into the chat you want before the start |
+| The wrong chat gets what you send from the screen | Press the receiving chat button next to the eye icon and choose the chat you want |
 | "Joined, but cannot be woken", "Cannot be woken" | In that chat, say "Open this AIC work, and start aic watch if it is needed". For Codex, say "Check the AIC connection again" |
 | "Checking the connection that notifies Codex" | Wait a moment |
 | You pasted into the wrong chat | Before the start, paste it again into the right chat. The chat you pasted into last takes the role |

@@ -139,13 +139,15 @@ export async function runCodexWatch(o: CodexWatchOptions) {
           ? `It is the turn of this conversation in the AI discussion in work ${document}. Watching that work.`
           : from === 'question'
           ? `The person wrote to this conversation in the question box of work ${document}. Watching that work.`
+          : from === 'sent'
+          ? `The person sent something from the screen of work ${document}, and this conversation receives it. Watching that work.`
           : from === 'screen'
           ? `The AI of this conversation has not called a work tool yet, and the person opened work ${document} on the screen last. Watching that work.`
           : `The AI of this conversation is working in work ${document}. Watching that work.`,
       );
       // 앞 작업에 보낸 알림의 처리는 더 기다리지 않는다. 처리하지 않은 선택은 그 작업으로 돌아오면 다시 보낸다. 차례 때문에 잠깐 옮기는 것이면 AI 가
       // 그 작업을 떠난 것이 아니므로 다시 보내지 않는다
-      if (from === 'turn' || from === 'question') hold(binding.pending);
+      if (from === 'turn' || from === 'question' || from === 'sent') hold(binding.pending);
       binding.document = document;
       delete binding.pending;
       save.run(JSON.stringify(binding), o.thread);

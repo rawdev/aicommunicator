@@ -408,3 +408,72 @@ test('깨울 수 없는 대화 여럿이 뒤에 도구를 불러도, 사람의 �
   assert.equal(s.q.deliveryOf(DOC, ['ask2']).delivery, 'saved');
   s.q.close();
 });
+
+test('사람이 고른 대화(chat-receiver.md 2절): 사람의 질문은 그 대화만 받고, 닿지 않으면 넘기지 않고 저장만 하며, 다시 닿으면 전한다', () => {
+  const s = stage();
+  const asked = (id: string, by: 'person' | 'remote' = 'person') => s.save(null, [{ do: 'asked', question: id, by }]);
+  s.q.called(DOC, A);
+  s.q.called(DOC, B);
+  s.q.chosen = () => A;
+  s.world.talk = { control: B, members: [] };
+  asked('ask1');
+  assert.deepEqual(s.q.deliveryOf(DOC, ['ask1']), { delivery: 'will_wake', reader: 'Claude Code' });
+  s.time.advance(QUESTION_WAIT_MS);
+  assert.deepEqual(s.due, [`${DOC} ask1 ${A}`], '토론이 도는 동안에도 고른 대화다');
+  s.world.talk = null;
+  assert.deepEqual(s.read(A), ['ask1']);
+
+  s.world.open.delete(A);
+  s.world.awake.delete(A);
+  asked('ask2');
+  assert.deepEqual(s.q.deliveryOf(DOC, ['ask2']), { delivery: 'saved' });
+  s.time.advance(QUESTION_RETURN_MS * 2);
+  assert.deepEqual(s.read(B), [], '다른 대화가 읽어도 넘기지 않는다');
+  assert.equal(s.q.waitingFor(DOC, B, true), null);
+  s.world.open.add(A);
+  s.world.awake.add(A);
+  assert.deepEqual(s.q.waitingFor(DOC, A, true)?.ids, ['ask2']);
+  assert.deepEqual(s.read(A), ['ask2']);
+  // 물은 대화가 정해진 답과, 원격 사람의 질문은 그대로다
+  s.ask(B, 'ask3');
+  s.answer('ask3', 'ans3');
+  s.time.advance(QUESTION_WAIT_MS);
+  assert.equal(s.due.at(-1), `${DOC} ask3 ${B}`);
+  asked('ask4', 'remote');
+  assert.deepEqual(s.q.deliveryOf(DOC, ['ask4']), { delivery: 'saved' });
+});
+
+test('사람이 받을 대화를 바꾸면 아직 받지 않은 사람의 질문이 새 대화로 가고 곧 깨운다. 받은 것과 AI 가 물은 것은 그대로다', () => {
+  const s = stage();
+  const asked = (id: string) => s.save(null, [{ do: 'asked', question: id, by: 'person' }]);
+  let chosen: string | null = null;
+  s.q.chosen = () => chosen;
+  s.q.called(DOC, A);
+  asked('ask1');
+  s.ask(A, 'ask2');
+  s.answer('ask2', 'ans2');
+  s.time.advance(QUESTION_WAIT_MS);
+  assert.deepEqual(s.q.waitingFor(DOC, A, true)?.ids, ['ask1', 'ask2']);
+  chosen = X;
+  s.due.length = 0;
+  s.q.receiverChanged(DOC);
+  assert.deepEqual(s.due, [`${DOC} ask1 ${X}`], '때가 이미 지났으면 곧 깨운다');
+  assert.deepEqual(s.q.waitingFor(DOC, X, false)?.ids, ['ask1']);
+  assert.deepEqual(s.read(A), ['ask2']);
+  assert.deepEqual(s.read(X), ['ask1']);
+  chosen = B;
+  s.q.receiverChanged(DOC);
+  assert.deepEqual(s.read(B), [], '이미 받은 것은 옮기지 않는다');
+});
+
+test('자동이면 받겠다고 등록한 대화가 도구를 마지막에 부른 대화보다 먼저다. 닿지 않으면 지나간다', () => {
+  const s = stage();
+  const asked = (id: string) => s.save(null, [{ do: 'asked', question: id, by: 'person' }]);
+  s.q.before = () => [X, A];
+  s.q.called(DOC, B);
+  asked('ask1');
+  s.world.awake.delete(X);
+  asked('ask2');
+  s.time.advance(QUESTION_WAIT_MS);
+  assert.deepEqual(s.due, [`${DOC} ask1 ${X}`, `${DOC} ask2 ${A}`]);
+});
