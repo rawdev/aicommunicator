@@ -1,5 +1,6 @@
 // 여러 AI 대화가 번갈아 쓰기(turn-taking.md). 사람이 시작을 허락한 토론의 횟수, 차례, 멈추기, 깨우기만 안다. 글의 내용과 플러그인은 모른다. 엔진, HTTP,
 // MCP 를 부르지 않고, 저장과 커서와 알림은 부른 쪽이 준 것으로만 한다. AI 에게 가는 글은 text.ts 에 있다.
+import type { Language } from '../settings/language.ts';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { revisionSeq, type LimitedTurnsView, type OperationFail, type OperationOk, type RevisionId, type TurnAnswer, type TurnEndReason, type TurnMemberView, type TurnPartyView, type TurnPost, type TurnRequest, type TurnsView, type WaitingTurn } from '@aic/protocol';
 import type { CallContext } from '@aic/plugin-sdk';
@@ -144,6 +145,8 @@ export class Turns {
   unreachable: (documentId: string, chat: string) => string | null = () => null;
   /** 그 대화가 지금 붙어 있는가. watch 가 끝나 깨울 수 없는 동안에도 참이다. 서버가 정한다. */
   connected: (chat: string) => boolean = () => false;
+  /** 사람의 화면 언어. 붙여 넣는 한 줄이 쓴다. 서버가 정한다. */
+  language: () => Language = () => 'en';
 
   constructor(o: { store?: TurnStore; clock?: ShowClock; log?: (line: string) => void } = {}) {
     this.store = o.store ?? new MemoryTurnStore();
@@ -300,7 +303,7 @@ export class Turns {
       left: e.rounds - m.answers,
       agreed: m.agree,
       dropped: m.dropped,
-      pasteLine: e.state === 'waiting' && m.dropped === null ? pasteLine(documentId, m.name, m.code) : null,
+      pasteLine: e.state === 'waiting' && m.dropped === null ? pasteLine(documentId, m.name, m.code, this.language()) : null,
     }));
     return {
       id: e.id,

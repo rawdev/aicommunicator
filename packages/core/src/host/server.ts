@@ -366,6 +366,7 @@ export function startCoreServer(opts: {
    */
   // 화면의 언어(settings.json). 화면이 처음 그리기 전에 읽고, 사람이 바꾸면 열린 화면들이 settings 알림을 받고 다시 연다
   const languages = new LanguageSetting({ data: opts.data, fallback: opts.language });
+  turns.language = () => languages.language;
   // 사람이 쥔 커서를 AI 가 쓰려 할 때 바로 넘기는가(cursor.md 6절 8번)
   const cursorSetting = new CursorSetting({ data: opts.data });
   engine.cursorToAi = () => cursorSetting.toAi;

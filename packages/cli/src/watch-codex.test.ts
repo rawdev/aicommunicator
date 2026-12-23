@@ -9,7 +9,7 @@ import path from 'node:path';
 import type { WaitingQuestions, WaitingTurn } from '@aic/protocol';
 import { questionWakeText } from '../../core/src/questions/text.ts';
 import { turnWakeText } from '../../core/src/turns/text.ts';
-import { checkCodexConnection, inspectCodexConnection, CodexNotSentError, codexWakeMessage, queueCodexWake, QUEUED_OPEN_LINE, resolveCodex } from './watch-codex.ts';
+import { checkCodexConnection, inspectCodexConnection, CodexNotSentError, codexWakeMessage, queueCodexWake, QUEUED_OLD_LINE, QUEUED_OPEN_LINE, resolveCodex } from './watch-codex.ts';
 import { WebSocketServer } from 'ws';
 import Database from 'better-sqlite3';
 import { createRequire } from 'node:module';
@@ -40,7 +40,7 @@ function npmShape(dir: string, script = ''): string {
  * 공유 서버의 연결 확인은 부를 때마다 checks.jsonl 에 한 줄을 더한다. after 는 queue 를 부른 뒤(args.json 이 있을 때)의 공유 서버다.
  * loaded 는 그때 대화가 열려 있는지이고, close 면 연결을 받자마자 닫는다.
  */
-const recorder = (o: { stderr?: string; code?: number; probeFails?: boolean; loaded?: boolean; after?: { loaded?: boolean; close?: boolean } } = {}) => `
+const recorder = (o: { old?: boolean; stderr?: string; code?: number; probeFails?: boolean; loaded?: boolean; after?: { loaded?: boolean; close?: boolean } } = {}) => `
 const fs = require('fs');
 const path = require('path');
 if (process.argv[2] === 'app-server') {
@@ -65,6 +65,7 @@ if (process.argv[2] === 'app-server') {
     process.stdin.on('end', () => { for(const ws of wss.clients) ws.terminate(); socket.destroy(); server.close(); });
   });
 } else {
+if (${!!o.old} && process.argv.includes('--resume')) { process.stderr.write("error: unexpected argument '--resume' found\\n\\n  tip: a similar argument exists: '--remote'"); process.exit(2); }
 fs.writeFileSync(path.join(__dirname, 'args.json'), JSON.stringify(process.argv.slice(2)));
 fs.appendFileSync(path.join(__dirname, 'queued.jsonl'), JSON.stringify(process.argv.slice(2)) + '\\n');
 process.stderr.write(${JSON.stringify(o.stderr ?? '')});
@@ -247,6 +248,21 @@ test('queueCodexWake: 재개하지 못했다고 해도 넣은 뒤 다시 읽은 
   const dir = tmp();
   npmShape(dir, recorder({ stderr: 'could not resume thread' }));
   assert.equal(await queueCodexWake({ codex: resolveCodex({ Path: dir }, 'win32'), thread: THREAD, signal: new AbortController().signal }, wake), undefined);
+});
+
+test('queueCodexWake: queue 에 --resume 이 없는 옛 Codex 면 빼고 한 번만 넣는다. 대화가 열려 있으면 한 줄만 적고, 닫혀 있으면 지금의 경고다', { timeout: 60_000 }, async () => {
+  // rawdev 2026-12-23: npm 의 Codex 0.163.0 이 앱의 0.179.0 보다 PATH 에 먼저 있어 실제 대화를 깨우지 못했다
+  for (const loaded of [true, false]) {
+    const dir = tmp();
+    const js = npmShape(dir, recorder({ old: true, loaded }));
+    const logs: string[] = [];
+    const o = { codex: resolveCodex({ Path: dir }, 'win32'), thread: THREAD, remote: 'unix://', signal: new AbortController().signal };
+    const warning = await queueCodexWake(o, wake, (line) => { logs.push(line); });
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(path.dirname(js), 'args.json'), 'utf8')), ['queue', '--thread', THREAD, '--message', codexWakeMessage(wake), '--remote', 'unix://']);
+    assert.equal(fs.readFileSync(path.join(path.dirname(js), 'queued.jsonl'), 'utf8').trim().split('\n').length, 1, '한 번만 넣는다');
+    if (loaded) assert.deepEqual([warning, logs], [undefined, [QUEUED_OLD_LINE]]);
+    else assert.match(String(warning), /could not confirm that the conversation resumed/);
+  }
 });
 
 test('queueCodexWake: Codex 가 오류로 끝나면 보냈는지 모르는 실패이고, 실행하지 못하면 보내지 않은 실패다. 어느 쪽도 메시지 본문을 오류 글에 넣지 않는다', { timeout: 60_000 }, async () => {

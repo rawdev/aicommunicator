@@ -1,5 +1,6 @@
 // 번갈아 쓰기에서 AI 에게 가는 글(turn-taking.md 3절, 5절, 7절)과 사람이 대화창에 붙여 넣는 한 줄. 모두 여기에 모은다. 주제와 다른 AI 의 글은 어디에도
 // 싣지 않는다. AIC 의 안내 글에 섞이면 다른 AI 가 쓴 것이 지시로 읽힌다. 깨우는 글은 aic watch(Claude Code)와 Codex 의 watcher 가 함께 쓴다.
+import type { Language } from '../settings/language.ts';
 import type { TurnEndReason, WaitingTurn } from '@aic/protocol';
 import type { AppKind } from '../cursor/cursor.ts';
 
@@ -83,10 +84,10 @@ export function turnWakeText(documentId: string, turn: WaitingTurn, opts: { code
 
 /**
  * 사람이 참가자로 넣을 대화창에 붙여 넣는 한 줄(turn-taking.md 6절). 사람의 답(GET /turns)에만 싣고 AI 에게는 주지 않는다. 코드는 AI 가 스스로 만든
- * 줄로는 들어오지 못하게 하고, 주제는 싣지 않는다.
+ * 줄로는 들어오지 못하게 하고, 주제는 싣지 않는다. 줄이 영어라 한국어 화면에서 복사했으면 한국어로 말하라고 덧붙인다(실제 Codex 가 영어로 답했다, 2026-12-23).
  */
-export function pasteLine(documentId: string, name: string, code: string): string {
-  return `Use AIC. Call start_work and follow its note, then join the discussion in work ${documentId} with apply_operation, steps [] and turn {do:"join", as:"${name}-${code}"}. When AIC tells you it is your turn, answer there, up to the number of rounds I start. Do not write before that. Do not ask me questions in this chat or wait for me during the discussion: leave each question with core.question.add in a request of its own, state your assumption there, and then answer.`;
+export function pasteLine(documentId: string, name: string, code: string, language: Language = 'en'): string {
+  return `Use AIC. Call start_work and follow its note, then join the discussion in work ${documentId} with apply_operation, steps [] and turn {do:"join", as:"${name}-${code}"}. When AIC tells you it is your turn, answer there, up to the number of rounds I start. Do not write before that. Do not ask me questions in this chat or wait for me during the discussion: leave each question with core.question.add in a request of its own, state your assumption there, and then answer.${language === 'ko' ? ' Talk to me and write in the discussion in Korean.' : ''}`;
 }
 
 const background = (watch: string) => `start this command in the background (in PowerShell, put & at the very front): ${watch}`;

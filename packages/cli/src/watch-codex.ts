@@ -682,6 +682,9 @@ export async function checkCodexConnection(o: CodexConnection): Promise<void> {
 /** 재개하지 못했다고 했지만 넣은 뒤 다시 읽은 대화가 열려 있을 때 log 에 적는 줄. 상태가 아니라 기록이다. */
 export const QUEUED_OPEN_LINE = 'Queued in Codex. Codex said it could not resume the conversation, but the conversation is open in Codex, so Codex takes the notification from the queue.';
 
+/** 옛 Codex 라 재개하라는 말 없이 넣었고 대화가 열려 있을 때 log 에 적는 줄. */
+export const QUEUED_OLD_LINE = 'Queued in Codex without --resume, which this older Codex does not have. The conversation is open, so Codex takes the notification from the queue. Updating Codex also wakes closed conversations.';
+
 export async function queueCodexWake(o: CodexConnection, wake: WatchWake, log?: (message: string) => void, delivery?: CodexWakeDelivery) {
   // 확인 중 실패하면 queue를 부르기 전이라 확실히 미전송이다. queue 호출 후의 불확실한 실패와 구분한다.
   const whenIdle = delivery?.whenIdle;
@@ -707,9 +710,16 @@ export async function queueCodexWake(o: CodexConnection, wake: WatchWake, log?: 
   if (o.remote) args.push('--remote', o.remote);
   if (o.tokenEnv) args.push('--remote-auth-token-env', o.tokenEnv);
   let stderr: string;
+  let noResume = false;
   delivery?.markPending();
   try {
-    ({ stderr } = await exec(o.codex.command, args, { signal: o.signal, timeout: 30_000, windowsHide: true }));
+    const queue = (list: string[]) => exec(o.codex.command, list, { signal: o.signal, timeout: 30_000, windowsHide: true });
+    ({ stderr } = await queue(args).catch((error: NodeJS.ErrnoException & { stderr?: string }) => {
+      // 옛 Codex(0.163.0 에서 확인)의 queue 에는 --resume 이 없다. 인수를 읽다가 거절해 아무것도 넣지 않았으므로 빼고 한 번 더 부른다. 열려 있는 대화는 그래도 깨어난다
+      if (!/unexpected argument '--resume'/.test(error.stderr ?? '')) throw error;
+      noResume = true;
+      return queue(args.filter((a) => a !== '--resume'));
+    }));
   } catch (error) {
     const e = error as NodeJS.ErrnoException & { stderr?: string };
     // execFile 의 오류 문장에는 전달한 메시지 전체가 들어갈 수 있다.
@@ -721,13 +731,13 @@ export async function queueCodexWake(o: CodexConnection, wake: WatchWake, log?: 
     }
     throw new Error(`Could not confirm sending to Codex (${e.code ?? e.name}). ${e.stderr?.trim() || 'Check the Codex executable and connection.'}\nCheck the queue of the conversation. Resend with --retry-pending only if the notification is not there.`);
   }
-  if (/could not resume thread/i.test(stderr)) {
+  if (noResume || /could not resume thread/i.test(stderr)) {
     // 대화가 앱에 열려 있거나 앞 알림을 처리하는 중이어도 Codex 는 재개하지 못했다고 쓰지만, 앱은 대기열에서 가져가 처리한다(rawdev 2026-12-09, 거짓 경고).
     // 넣기 전의 확인보다 넣은 뒤가 지금 상태에 가까우므로 같은 연결로 한 번 더 읽기로만 확인한다. 열려 있으면 경고 대신 한 줄을 적는다.
     // 이 확인이 실패하면 던지지 않고 경고를 그대로 둔다. 이미 넣었으므로 보냈는지의 판단은 바뀌지 않고 다시 보내지도 않는다
     const loaded = await inspectCodexConnection(o).then((r) => r.loaded, () => null);
     if (loaded === true) {
-      log?.(QUEUED_OPEN_LINE);
+      log?.(noResume ? QUEUED_OLD_LINE : QUEUED_OPEN_LINE);
       return;
     }
     return 'Queued in Codex, but could not confirm that the conversation resumed. If you do not see the notification, open the same conversation yourself.';
