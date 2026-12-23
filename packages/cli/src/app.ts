@@ -20,6 +20,7 @@ import { runCommand, setup, which, type Client, type SetupEnv, type SetupResult 
 import { watchCommand } from './watch.ts';
 import { dropInboxEnv } from './claude-inbox.ts';
 import { manageCodexServer } from './codex-server.ts';
+import { launchHooks } from './launch-apps.ts';
 
 export interface AppOptions {
   layout: Layout;
@@ -225,6 +226,8 @@ export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore
         // AIC_NO_CODEX_WATCH 가 있으면 Codex 대화를 깨우는 명령을 켜지 않는다(시험이 같은 일을 이 프로세스 안에서 한다)
         ...(process.env.AIC_NO_CODEX_WATCH ? {} : { codexWatch }),
         ...(o.onStopRequest ? { requestStop: o.onStopRequest } : {}),
+        // 시작 창(start-app.md). 화면을 열지 않는 코어는 AI 앱도 열지 않는다
+        launch: launchHooks({ layout: o.layout, data: o.data, port: () => core.server.port, codexSend: !process.env.AIC_NO_CODEX_WATCH, ...(process.env.AIC_NO_BROWSER ? {} : { open: (address: string) => openInBrowser(address) }) }),
         ...(sharedServer ? { ensureCodexServer: () => sharedServer.ensure() } : {}),
         ...(o.coreLog ? { coreLog: o.coreLog } : {}),
         ...(dataWarning ? { dataFolderWarning: dataWarning } : {}),

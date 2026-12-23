@@ -1,14 +1,15 @@
 // aic bridge 가 Claude Code 대화를 스스로 깨운다(turn-taking.md 5절). Claude Code 는 자기가 켠 MCP 서버(이 bridge)에도 받은 편지함의 주소와 토큰을 준다.
 // 그 대화가 AIC 의 도구를 처음 부르면 코어의 알림을 듣기 시작하고, 이 대화에 온 것(토론의 차례, 질문함의 답, 넘어온 커서, 옮기기 제안, 사람의 선택,
-// 시작할 작업의 결과)을 짧은 글로 편지함에 넣는다. AI 가 aic watch 를 켜고 다시 켤 일이 없다.
+// 시작할 작업의 결과, 시작 창에서 이 대화를 고른 것)을 짧은 글로 편지함에 넣는다. AI 가 aic watch 를 켜고 다시 켤 일이 없다.
 // 코어를 켜지 않고, 코어가 꺼지면 대화가 닫힐 때까지 다시 잇는다. 넣지 못하거나 넣어도 대화가 움직이지 않으면 그만두고, 그 뒤에는 코어가 AI 에게
 // aic watch 를 알린다. 여기의 오류가 bridge 의 메시지 옮기기를 막지 않게 모두 안에서 잡는다. 편지함의 주소와 토큰은 어디에도 적지 않는다.
 import type { ChatWatchView } from '@aic/protocol';
 import { selectionWakeText } from '../../core/src/activity/wake-words.ts';
+import { launchWakeText } from '../../core/src/launch/address.ts';
 import { questionWakeText } from '../../core/src/questions/text.ts';
 import { turnWakeText } from '../../core/src/turns/text.ts';
 import type { ClaudeInbox } from './claude-inbox.ts';
-import { followFocus, observeChat, plainId, readChatWakes, type WatchWake } from './watch.ts';
+import { followFocus, observeChat, plainId, readChatWakes, tellLaunched, type WatchWake } from './watch.ts';
 
 /** 도구를 부른 작업 가운데 지켜보는 수. 토론이나 받을 답이 있는 작업은 여기에 넣지 않고 늘 더한다. */
 export const WATCHED_WORKS_MAX = 5;
@@ -69,6 +70,8 @@ export function bridgeWakeText(w: WatchWake): string | null {
       return `AIC: switch proposal ${w.id} in work ${work} waits for your answer. ${open} Read the person's changes with read_changes, get the base with read_concept, then answer with answer_switch. ${done}`;
     case 'selection':
       return `${selectionWakeText(work!, w.selection ?? { id: w.id, ...(w.remote ? { remote: true } : {}) }, open)} ${done}`;
+    case 'launch':
+      return launchWakeText(work);
     case 'start':
       if (w.status === 'created' && work) return `AIC: the person created work ${work} for the start ${w.id} you opened. Call describe_document for it and start working. ${done}`;
       if (w.status === 'resumed' && work) return `AIC: the person chose the existing work ${work} for the start ${w.id} you opened. Nothing new was created. ${open} Then call read_changes and read_concept. ${done}`;
@@ -171,7 +174,7 @@ export class BridgeWake {
       .catch(() => this.end('watching the core failed'));
   }
 
-  /** 이 대화가 연 시작할 작업의 결과. 아직 쓴 작업이 없어도 기다린다. 읽지 못하면 곧 다시 읽는다. */
+  /** 이 대화가 연 시작할 작업의 결과와, 사람이 시작 창에서 이 대화를 고른 것. 아직 쓴 작업이 없어도 기다린다. 읽지 못하면 곧 다시 읽는다. */
   private async readStart(): Promise<void> {
     if (this.startAgain) clearTimeout(this.startAgain);
     this.startAgain = null;
@@ -203,10 +206,11 @@ export class BridgeWake {
   private async put(w: WatchWake): Promise<void> {
     if (this.stopped) return;
     // 줄에서 기다리는 사이에 처리됐거나 바뀌었을 수 있다. 맞지 않거나 읽지 못했으면 놓는다. 아직 온 것이면 다시 읽을 때 새로 넣는다
-    const now = await this.read(w.kind === 'start' ? undefined : w.document).then(
+    const global = w.kind === 'start' || w.kind === 'launch';
+    const now = await this.read(global ? undefined : w.document).then(
       (wakes) => wakes.find((x) => x.key === w.key),
       () => {
-        if (w.kind === 'start' && !this.stopped) this.startAgain ??= setTimeout(() => void this.readStart(), this.timing.retryMs);
+        if (global && !this.stopped) this.startAgain ??= setTimeout(() => void this.readStart(), this.timing.retryMs);
         return undefined;
       },
     );
@@ -224,8 +228,20 @@ export class BridgeWake {
       }
     }
     if (this.stopped) return;
+    // 사람이 누른 것이라 답이 없어도 듣지 않는 편지함으로 보지 않는다. 거듭 누르거나 앱이 도구의 허락을 묻는 동안일 수 있다
+    if (w.kind === 'launch') return void this.tellPut(w.id);
     if (this.waitingCall) this.sentMeanwhile = true;
     else this.awaitCall();
+  }
+
+  /** 시작 창의 글을 넣었다고 알린다. 화면이 그것을 기다린다. */
+  private async tellPut(id: string): Promise<void> {
+    for (let i = 0; i < 3 && !this.stopped; i += 1) {
+      const url = this.o.address();
+      const key = this.o.key();
+      if (url !== null && key !== null && (await tellLaunched({ url, key, chat: this.o.chat, id, signal: this.stopping.signal }).then(() => true, () => false))) return;
+      await new Promise((r) => setTimeout(r, this.timing.retryMs).unref());
+    }
   }
 
   /**

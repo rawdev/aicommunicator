@@ -89,6 +89,9 @@ import {
 } from '../store/transfer.ts';
 import { Switches } from '../switch/switch.ts';
 import { QuestionDeliveries } from '../questions/delivery.ts';
+import { isStartApp, type StartApp } from '../launch/address.ts';
+import { Launch, startAppOf, type LaunchHooks, type OpenChat } from '../launch/launch.ts';
+import { LaunchNotices } from '../launch/notices.ts';
 import { isQuestionOp } from '../questions/operations.ts';
 import { screenAnswerLog } from '../questions/questions.ts';
 import { TURN_ROUNDS_MAX, Turns } from '../turns/turns.ts';
@@ -304,6 +307,8 @@ export function startCoreServer(opts: {
   session?: SessionHooks;
   /** 코어를 끄라는 요청(POST /api/stop, aic stop). 켠 쪽이 저장소를 닫은 뒤 끝낸다. 빼면 그 주소가 없다. */
   requestStop?: () => void;
+  /** 시작 창(start-app.md)이 쓰는 앱 찾기, 등록, 주소 열기. aic 로 켠 코어만 준다. 빼면 시작 창은 앱을 찾거나 열지 못한다. */
+  launch?: LaunchHooks;
   /** aic start를 다시 불렀을 때 공유 서버 연결을 복구한다. */
   ensureCodexServer?: () => Promise<{ status: string; note: string }>;
   /** 저장소의 폴더와 작업 폴더를 이 컴퓨터의 파일 관리자로 여는 방법(032 35.5절, work-folder.md 12절 27번). 빼면 화면에 [폴더 열기] 가 없다. */
@@ -392,6 +397,8 @@ export function startCoreServer(opts: {
   const globalListeners = new Set<http.ServerResponse>();
   // 그 가운데 사람 키의 연결. 사람의 화면이 지금 열려 있는지를 이것으로 본다(032 35절). aic watch 는 AI 키라 들지 않는다.
   const screens = new Set<http.ServerResponse>();
+  // 앱 하나를 고른 시작 창의 연결과 그 앱(start-app.md 2절). 그 앱이 시작하면 작업 화면이 될 창이라, 그 앱에게만 열린 화면으로 본다
+  const startWindows = new Map<http.ServerResponse, StartApp>();
   const starts = new WorkStarts(engine, opts.storages?.routed);
   const aiConnection = opts.aiConnection ?? newAiConnection();
   /**
@@ -538,6 +545,27 @@ export function startCoreServer(opts: {
    */
   const tellBridge = (chat: string) => {
     for (const res of bridgeGlobals.get(chat) ?? []) if (!res.writableEnded) res.write(`event: focus\ndata: ${chat}\n\n`);
+  };
+  // 시작 창에서 고른 대화에 넣을 시작하는 말(start-app.md 5절). 이 알림을 안다고 launch=1 을 붙인 연결에만 준다. 옛 bridge 와 옛 aic watch 는 받아도 넣지 못한다
+  const launches = new LaunchNotices();
+  const launchStreams = new Map<string, Set<http.ServerResponse>>();
+  const launchStream = (chat: string, url: URL, res: http.ServerResponse) => {
+    if (url.searchParams.get('launch') !== '1') return;
+    const mine = launchStreams.get(chat) ?? new Set<http.ServerResponse>();
+    launchStreams.set(chat, mine.add(res));
+    res.on('close', () => {
+      mine.delete(res);
+      if (mine.size === 0 && launchStreams.get(chat) === mine) launchStreams.delete(chat);
+    });
+  };
+  launches.reachable = (chat) => launchStreams.has(chat);
+  // watcher 가 붙어 있지 않으면 그 알림은 들어가지 않으므로 기다리지 않는다
+  launches.held = (chat) => {
+    const work = turns.workFor(chat) ?? questions.workFor(chat);
+    return work !== null && turns.unreachable(work, chat) === null;
+  };
+  launches.tell = (chat) => {
+    for (const res of launchStreams.get(chat) ?? []) if (!res.writableEnded) res.write('event: start\ndata: -\n\n');
   };
   /**
    * 그 번호의 Claude Code 대화가 아직 붙어 있는가. bridge 가 다시 이으면 세션은 바뀌어도 번호는 같다. 코어를 다시 켠 뒤 쉬는 대화는 세션이 없지만
@@ -1026,6 +1054,32 @@ export function startCoreServer(opts: {
     });
     return receivers.view(documentId, { callers, unknown, auto: autoReceiver(documentId) });
   };
+  // 시작 창(start-app.md)
+  const launch = new Launch({
+    ...(opts.launch ? { hooks: opts.launch } : {}),
+    ...(opts.data ? { data: opts.data } : {}),
+    notices: launches,
+    works: async () => new Map((await engine.storage.listDocuments()).map((d) => [d.id, d.title])),
+    attached: (chat) => [...sessions].some(([id, s]) => s.chat === chat && liveSession(id) && attached(s)),
+    // 대화마다 마지막으로 쓴 작업의 것 하나. 이름과 깨울 수 있는지는 받는 대화의 목록을 따른다
+    chats: (works) => {
+      const open = new Map<string, OpenChat>();
+      for (const [id, s] of sessions) {
+        const chat = s.local && s.chat ? turnChatOf(s.chat) : null;
+        const work = s.chat?.work;
+        const app = chat ? startAppOf(s.chat!.client ?? '', appName(s.ai)) : null;
+        if (!chat || !work || !app || !works.has(work) || !liveSession(id)) continue;
+        const c = receiverView(work).chats.find((x) => x.reach === 'ready' && x.id !== null && receivers.chatOf(work, x.id) === chat);
+        const sendable = chat.startsWith('codex:') ? opts.launch?.sendCodex !== undefined : launches.reachable(chat);
+        if (c) open.set(chat, { chat, sendable, app, name: c.name, number: c.number, work: works.get(work)!, lastAt: c.lastAt });
+      }
+      return [...open.values()].sort((a, b) => (b.lastAt ?? '').localeCompare(a.lastAt ?? ''));
+    },
+    busy: () => ({
+      discussion: turns.chats().some((c) => turns.running(c.chat)),
+      writing: [...sessions.values()].some((s) => s.chat?.work && engine.cursors.heldByAi(s.chat.work) !== null),
+    }),
+  });
   /**
    * 받을 대화, 닿는지, 이름, 목록이 바뀌었으면 이 컴퓨터의 사람 화면에 알린다. 도구를 부를 때마다 바뀌는 때와 차례는 견주지 않는다. AI 의 연결에는 보내지
    * 않는다. 연결이 닿지 않게 되는 것은 시간이 지나서 바뀌므로 화면이 열려 있는 동안 이따금 본다.
@@ -1364,7 +1418,7 @@ export function startCoreServer(opts: {
       ...(opts.toolUsage ? { toolUsage: opts.toolUsage } : {}),
       ...(req.socket.remoteAddress ? { ip: req.socket.remoteAddress } : {}),
       session: {
-        screens: () => screens.size,
+        screens: (client: string) => screens.size + [...startWindows.values()].filter((app) => app === startAppOf(client, appName(clientName))).length,
         ...(opts.session?.openScreen ? { openScreen: () => opts.session!.openScreen!(port) } : {}),
         ...(opts.session?.codexWatch ? { codexWatch: (thread: string) => opts.session!.codexWatch!(thread, port) } : {}),
         ...(opts.session?.coreLog ? { coreLog: opts.session.coreLog } : {}),
@@ -1373,6 +1427,10 @@ export function startCoreServer(opts: {
         screenWorks,
         noteClient: (client: string) => {
           chat.client = client;
+          if (!local) return;
+          launch.noteStart(chat, client, appName(clientName));
+          const known = turnChatOf(chat);
+          if (known) launches.started(known);
         },
         codexThread: () => chat.codexThread,
         turnChat: () => turnChatOf(chat),
@@ -1384,6 +1442,7 @@ export function startCoreServer(opts: {
         },
         noteWork: (document: string) => {
           chat.work = document;
+          launch.noteWork(chat, document);
           if (local) noteCaller(chat, transport.sessionId, participant, document);
         },
         inbox: () => inboxState(chat),
@@ -1852,10 +1911,13 @@ export function startCoreServer(opts: {
     res.write(': connected\n\n');
     globalListeners.add(res);
     keepStream(participant, res);
-    if (human) screens.add(res);
+    const app = url.searchParams.get('start');
+    if (human && isStartApp(app)) startWindows.set(res, app);
+    else if (human) screens.add(res);
     // aic bridge 의 지켜보기 연결. 이것이 살아 있는 동안 그 대화를 깨울 수 있다
     const { chat, inbox } = watcherOf(req, url, participant);
     if (!human && inbox) {
+      if (localCaller(req, participant)) launchStream(`claude:${chat}`, url, res);
       const mine = bridgeGlobals.get(chat!) ?? new Set<http.ServerResponse>();
       bridgeGlobals.set(chat!, mine.add(res));
       const ended = bridges.open(chat!, null);
@@ -1868,6 +1930,7 @@ export function startCoreServer(opts: {
     req.on('close', () => {
       globalListeners.delete(res);
       screens.delete(res);
+      startWindows.delete(res);
     });
     return undefined;
   };
@@ -2290,6 +2353,13 @@ export function startCoreServer(opts: {
       broadcast('settings', 'cursor');
       return json(res, 200, { ok: true, cursorToAi: b.toAi });
     }
+    // 시작 창(start-app.md). 이 컴퓨터의 앱을 찾고 여는 일이라 이 컴퓨터의 사람만 부른다
+    if (url.pathname === '/api/launch' || url.pathname.startsWith('/api/launch/')) {
+      if (await isAi(participant)) throw new AicError('PERMISSION_DENIED', 'Only the person uses the start app', 'person_only');
+      if (!localCaller(req, participant)) return localOnly(res);
+      const r = await launch.handle(req.method ?? 'GET', url.pathname.slice('/api/launch'.length), () => body(req));
+      return r ? json(res, r.status, r.body) : json(res, 404, { error: 'not found' });
+    }
     if (url.pathname === '/api/settings/language') {
       if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
       if (await isAi(participant)) return json(res, 403, { error: 'The person chooses the screen language on the screen' });
@@ -2463,7 +2533,12 @@ export function startCoreServer(opts: {
       if (chat && !inbox && bridges.alive(chat)) return json(res, 200, { ok: true, start: null, waiting: null, inbox: true });
       // bridge 에는 그 대화가 연 것만 준다. 연 대화가 닫혔어도 다른 대화에 주지 않는다
       const mine: StartMine = inbox ? (opener) => opener?.chat === chat : startOwner(thread, chat);
-      return json(res, 200, { ok: true, start: startFor(starts.outcomeFor(participant, url.pathname === '/api/waiting', mine), local), waiting: startFor(starts.waitingFor(participant, mine), local) });
+      // 시작 창에서 이 대화를 골랐다(start-app.md 5절). bridge 는 넣은 뒤 그 번호를 launched 로 알린다. 아직 받지 않은 차례와 질문함의 알림이 먼저다
+      const known = `claude:${chat}`;
+      const put = url.searchParams.get('launched');
+      if (inbox && local && put) launches.delivered(known, put);
+      const launched = inbox && local && url.searchParams.get('launch') === '1' && !turns.workFor(known) && !questions.workFor(known) ? launches.waiting(known) : null;
+      return json(res, 200, { ok: true, ...(launched ? { launch: launched } : {}), start: startFor(starts.outcomeFor(participant, url.pathname === '/api/waiting', mine), local), waiting: startFor(starts.waitingFor(participant, mine), local) });
     }
     // 원격 참여자에게는 들어올 수 있는 작업만 싣는다(cursor.md 13절 10번)
     if (url.pathname === '/api/documents' && req.method === 'GET') return json(res, 200, await enterable(participant, await engine.storage.listDocuments()));
@@ -3079,7 +3154,11 @@ export function startCoreServer(opts: {
           // [Allow] 로 이 watch 의 대화에 넘어온 커서(rawdev 2026-12-09). aic watch(/waiting)는 한 번만 가져가고, Codex 의 watcher(/watch-waiting)는
           // 그 대화가 이 작업에 요청을 보내 사라질 때까지 본다
           const cursor = engine.cursors.allowedWake(ctx.documentId, ctx.participant, cursorOwner(ctx.participant, thread, chat), m[2] === 'waiting');
-          return json(res, 200, { ok: true, ...given, start: startFor(starts.outcomeFor(ctx.participant, m[2] === 'waiting', mine), ctx.local !== false), cursor });
+          const start = startFor(starts.outcomeFor(ctx.participant, m[2] === 'waiting', mine), ctx.local !== false);
+          // 시작 창에서 이 대화를 골랐다(start-app.md 5절). 다른 알림이 하나도 없을 때만 준다. aic watch 는 이 글을 내고 끝나므로 넣은 것으로 적는다
+          const launched = chat && ctx.local !== false && m[2] === 'waiting' && url.searchParams.get('launch') === '1' && !given.proposal && !given.selection && !start && !cursor ? launches.waiting(`claude:${chat}`) : null;
+          if (launched) launches.delivered(`claude:${chat}`, launched.id);
+          return json(res, 200, { ok: true, ...given, start, cursor, ...(launched ? { launch: launched } : {}) });
         }
       case 'activity': {
         // 화면의 기다림 상자(032 22절 4번). 이 작업의 AI 참여자마다 메모리의 활동을 붙인다.
@@ -3186,6 +3265,7 @@ export function startCoreServer(opts: {
             res.on('close', () => watchStreams.delete(res));
           }
           if (inbox) res.on('close', bridges.open(inbox, ctx.documentId));
+          if (chat && ctx.local !== false) launchStream(`claude:${chat}`, url, res);
           const reachChanged = () => {
             receiverSoon();
             if (chat) turnReachChanged((c) => c.documentId === ctx.documentId && c.chat === `claude:${chat}`);
@@ -3242,6 +3322,9 @@ export function startCoreServer(opts: {
     if (req.method === 'GET' && url.pathname === '/lang-en.js') return sendFile(res, path.join(hostUiDir, 'lang-en.js'), HOST_CSP);
     // 휴대폰에서 접속하기 창의 QR 코드를 이 브라우저 안에서 만든다. 바깥 서비스에 주소(사람의 접속 구분자가 든다)를 보내지 않는다
     if (req.method === 'GET' && url.pathname === '/qr.js') return sendFile(res, path.join(hostUiDir, 'qr.js'), HOST_CSP);
+    // 시작 창(start-app.md)
+    const startFile = /^\/(start\.html|start\.js|start-lang-en\.js)$/.exec(url.pathname);
+    if (req.method === 'GET' && startFile) return sendFile(res, path.join(hostUiDir, startFile[1]), HOST_CSP);
     const pluginFile = /^\/plugin\/([^/]+)\/ui\/([\w.-]+)$/.exec(url.pathname);
     if (req.method === 'GET' && pluginFile) {
       const plugin = plugins.get(decodeURIComponent(pluginFile[1]));
@@ -3372,6 +3455,7 @@ export function startCoreServer(opts: {
           turns.close();
           questions.close();
           bridges.close();
+          launches.close();
           shutting = true;
           clearInterval(receiverLook);
           if (receiverTimer) clearTimeout(receiverTimer);

@@ -36,7 +36,7 @@ AI 와 AIC 의 통신은 MCP 하나다. CLI 는 AI 가 쓰는 통로가 아니�
 | `run.json` | 켜진 코어의 프로세스 번호, 포트, 주소, 올린 플러그인. 꺼질 때 지운다 |
 | `core.log` | 뒤에서 켠 코어의 기록 |
 | `connections.json`, `secrets.json` | 외부 연결의 정의와 비밀값 |
-| `settings.json` | 화면 언어와, AI 가 요청하면 커서를 넘기는 설정(`cursorToAi`, [커서](cursor.md) 6절 8번) |
+| `settings.json` | 화면 언어와, AI 가 요청하면 커서를 넘기는 설정(`cursorToAi`, [커서](cursor.md) 6절 8번), 시작 창에서 마지막에 고른 앱(`startApp`, [시작 창](start-app.md) 2절) |
 | `turns.json` | 여러 AI 의 토론을 사람이 허락한 상태와 차례([번갈아 쓰기](turn-taking.md) 8절). DB 와 내보내기에는 넣지 않는다 |
 | `questions.json` | 질문함의 질문을 어느 대화가 물었고 답이 전해졌는지([질문함](questions.md) 4절). 질문과 답의 글은 없다. DB 와 내보내기에는 넣지 않는다 |
 | `receivers.json` | 작업마다 사람이 고른 받는 대화와, AI 가 스스로 등록한 이름([받는 대화](chat-receiver.md) 4절). DB 와 내보내기에는 넣지 않는다 |
@@ -70,6 +70,7 @@ AI 와 AIC 의 통신은 MCP 하나다. CLI 는 AI 가 쓰는 통로가 아니�
 | `aic start [--background]` | 코어(저장, 화면, MCP)를 켠다. 창을 닫거나 Ctrl+C 를 누르면 꺼진다. `--background` 면 뒤에서 켜고 바로 돌아온다. 같은 데이터 폴더로 이미 켜져 있으면 새로 켜지 않고 주소를 알린다. `--db <DSN>`, `--connections <파일>`, `--secrets <파일>` 을 받는다 |
 | `aic stop` | 뒤에서 켠 코어에 끄는 요청(`POST /api/stop`, 사람의 접속 구분자)을 보낸다. 코어가 저장소를 닫고 스스로 끝나며, WAL 이 본 파일에 합쳐져 `aic.sqlite` 가 혼자 열리는 파일이 된다. 요청을 받지 않는 옛 코어는 신호로 끈다 |
 | `aic open [--print]` | 화면을 브라우저로 연다. 코어가 꺼져 있으면 뒤에서 켠다. `--print` 면 주소만 낸다 |
+| `aic app` | AI 앱과 대화를 고르는 시작 창을 연다. 코어가 꺼져 있으면 뒤에서 켠다. `aic app install` 은 그 창을 여는 AIC 아이콘을 만들고 `aic app remove` 는 지운다([시작 창](start-app.md)) |
 | `aic status [--json]` | 켜져 있는지, 주소, 데이터 폴더, 올린 플러그인과 버전(사람이 설치한 것은 `[installed]`)을 보인다. 답해야 할 플러그인 알림이 있으면 끝에 적는다 |
 | `aic setup <대화창>` | AI 대화창에 MCP 서버 `aic` 를 등록한다(5절) |
 | `aic bridge` | 표준 입출력 대화창을 코어의 HTTP MCP 에 잇는다. 대화창이 부르는 명령이다(6절). Claude Code 대화는 스스로 깨우기도 한다(6.3절) |

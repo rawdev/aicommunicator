@@ -128,6 +128,9 @@ AI 대화 앱을 다시 켜고 AI 에게 "AIC 로 발표 자료를 만들자" �
 폴더는 Windows 에서 `%USERPROFILE%\.aic`(예전에 설치해 `%LOCALAPPDATA%\aic` 가 이미 있으면 그 폴더), macOS 와
 Linux 에서 `~/.aic` 입니다.
 
+아이콘으로 시작하고 싶으면 `aic app install` 을 실행합니다. 바탕 화면에 AIC 아이콘이 생깁니다(macOS 는
+`~/Applications`, Linux 는 앱 목록). 두 번 누르고 Claude 나 ChatGPT 를 고르면 AIC 가 대화를 열어 줍니다.
+
 AI 에게 설치를 맡길 수도 있습니다. 이 줄을 AI 에게 주세요.
 
 ```text

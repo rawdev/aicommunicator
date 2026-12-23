@@ -347,6 +347,11 @@ export interface WaitingRead {
    * 가져가고, Codex 의 watcher(/watch-waiting)는 그 대화가 받을 때까지 본다. 이 칸이 없는 옛 코어는 질문으로 깨우지 않는다.
    */
   questions?: WaitingQuestions | null;
+  /**
+   * 사람이 시작 창에서 이 대화를 골라 넣을 시작하는 말(start-app.md 5절). launch=1 을 붙인 읽기에만, 다른 알림이 없을 때 있다. aic bridge 는 작업에 매이지 않는
+   * 읽기로 받고, aic watch(/waiting)는 한 번만 가져간다.
+   */
+  launch?: WaitingLaunch | null;
   /** aic bridge 가 이 대화를 스스로 깨우고 있어 aic watch --chat 에 아무것도 주지 않았다. 그 명령은 필요 없으므로 끝난다. */
   inbox?: true;
 }
@@ -361,6 +366,12 @@ export interface ChatWatchView {
   due: string[];
   /** aic bridge 가 지금 이 대화를 스스로 깨우고 있는가. */
   inbox: boolean;
+}
+
+/** 글은 정해져 있어 싣지 않는다. document 는 그 대화가 들어올 작업이고, 정하지 않았으면 없다. */
+export interface WaitingLaunch {
+  id: string;
+  document?: string;
 }
 
 /** ids 는 질문의 id 를 열 개까지, count 는 모두의 수다. at 은 깨울 때이고 같은 묶음을 알아보는 데 쓴다. */

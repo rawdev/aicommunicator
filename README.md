@@ -131,6 +131,9 @@ shows no work. If the screen does not open, or it says there is no connection ID
 opens the screen with the connection ID. Your data folder is `%USERPROFILE%\.aic` on Windows (an older install keeps using
 `%LOCALAPPDATA%\aic` if it is already there) and `~/.aic` on macOS and Linux.
 
+If you like to start from an icon, run `aic app install`. It puts an AIC icon on your desktop (`~/Applications` on macOS,
+the application menu on Linux). Double-click it, pick Claude or ChatGPT, and AIC opens a chat for you.
+
 You can also let your AI install it. Give it this line:
 
 ```text

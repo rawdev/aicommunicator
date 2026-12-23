@@ -30,6 +30,7 @@
 - [외부 연결](design/external-links.md)과 [외부 연결의 인증과 보안](design/external-links-auth.md): 다른
   서비스로 보내고 고치고 관찰하기, OAuth 와 API 키.
 - [플러그인 구조](design/plugin-system.md): manifest, 논리가 도는 곳, 화면의 격리, 설명서.
+- [시작 창과 바탕 화면 아이콘](design/start-app.md): 아이콘을 두 번 눌러 AI 앱과 대화를 고르고 시작하는 방법.
 - [설치와 aic 명령](design/install-and-cli.md): 설치 패키지, 코어 시작, 새 버전과 내린 플러그인 알림.
 - [플러그인 등록 사이트](design/registry.md): 올리기, 버전, 내리기 절차.
 

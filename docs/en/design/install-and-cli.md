@@ -38,7 +38,7 @@ Change it with the environment variable `AIC_HOME` or `--data`. When starting fr
 | `run.json` | The process number, port, address and loaded plugins of the running core. Deleted when it stops |
 | `core.log` | The log of a core started in the background |
 | `connections.json`, `secrets.json` | External connection definitions and secret values |
-| `settings.json` | The screen language, and the setting that passes the cursor when an AI asks (`cursorToAi`, [cursor](cursor.md) section 6 item 8) |
+| `settings.json` | The screen language, and the setting that passes the cursor when an AI asks (`cursorToAi`, [cursor](cursor.md) section 6 item 8), and the app last chosen in the start window (`startApp`, [the start window](start-app.md) section 2) |
 | `turns.json` | The permission the person gave for a discussion between AIs, and whose turn it is ([taking turns](turn-taking.md) section 8). Not put in the DB or in exports |
 | `questions.json` | Which conversation asked each question in the question box, and whether the answer was delivered ([question box](questions.md) section 4). It has no text of questions or answers. Not put in the DB or in exports |
 | `receivers.json` | For each work, the receiving chat the person chose and the names the AIs registered by themselves ([the receiving chat](chat-receiver.md) section 4). Not put in the DB or in exports |
@@ -72,6 +72,7 @@ All commands take `--port` and `--data`. Help is `aic help` and the version is `
 | `aic start [--background]` | Starts the core (storage, screen, MCP). Closing the window or pressing Ctrl+C stops it. With `--background` it starts in the background and returns right away. If it is already running with the same data folder, it does not start a new one and reports the address. Takes `--db <DSN>`, `--connections <file>` and `--secrets <file>` |
 | `aic stop` | Sends a stop request (`POST /api/stop`, person's connection ID) to the core started in the background. The core closes the storage and ends on its own, and the WAL is merged into the main file so `aic.sqlite` becomes a file that opens on its own. An old core that does not accept the request is stopped with a signal |
 | `aic open [--print]` | Opens the screen in the browser. If the core is off, it starts it in the background. With `--print` it only prints the address |
+| `aic app` | Opens the start window, where the person picks an AI app and a chat. If the core is off, it starts it in the background. `aic app install` makes an AIC icon that opens that window, and `aic app remove` removes it ([the start window](start-app.md)) |
 | `aic status [--json]` | Shows whether it is running, the address, the data folder, and the loaded plugins and versions (those the person installed are marked `[installed]`). If there are plugin notices to answer, they are listed at the end |
 | `aic setup <chat app>` | Registers the MCP server `aic` with an AI chat app (section 5) |
 | `aic bridge` | Connects a standard input/output chat app to the core's HTTP MCP. This is the command the chat app calls (section 6). It also wakes a Claude Code conversation by itself (section 6.3) |

@@ -36,6 +36,7 @@ import { askCoreForCodexWatch, inspectCodexConnection, queueCodexWake, resolveCo
 import { codexSandboxAccount, codexShellNextSteps, codexThreadId } from '../../core/src/data-folder.ts';
 import { askCoreToEnsureCodexServer } from './codex-server.ts';
 import { chatOf, CODEX_THREAD } from '../../core/src/host/start-guide.ts';
+import { installIcon, openStartApp, removeIcon, showStartError } from './start-app.ts';
 import {
   advisoryNoticeLines,
   advisoryQuestionLines,
@@ -79,6 +80,11 @@ Usage
                                Start the core and the screen
   aic stop                     Stop a core started in the background
   aic open [--print]           Open the screen in your browser. Starts the core in the background if it is not running
+  aic app                      Open the start window, where you pick Claude or ChatGPT and start a chat. Starts the core in
+                               the background if it is not running
+  aic app install              Put an AIC icon on the desktop that runs aic app (Windows: desktop, macOS: ~/Applications,
+                               Linux: the application menu). Running it again only refreshes the icon
+  aic app remove               Remove that icon. It removes only an icon that aic app install made
   aic status [--json]          Show whether the core is running, its address, and the plugin list
   aic usage [--days <N>] [--work <id>] [--json]
                                Show how many characters the AI's tool calls sent and received in the last N days
@@ -412,6 +418,35 @@ async function cmdOpen(l: Layout, args: string[]) {
   const url = screenUrl(info.url, keys.human);
   console.log(`Screen: ${url}`);
   if (!values.print) openBrowser(url);
+}
+
+/** 시작 창과 그 아이콘(start-app.md). */
+async function cmdApp(l: Layout, args: string[]) {
+  const { values, positionals } = parseArgs({ args, options: COMMON, allowPositionals: true });
+  const { port, data } = common(values);
+  const icon = { layout: l, port, data, ...(process.env.AIC_APP_DIR ? { dir: path.resolve(process.env.AIC_APP_DIR) } : {}) };
+  switch (positionals[0]) {
+    case undefined:
+      try {
+        const opened = await openStartApp(l, port, data);
+        console.log(opened ? 'Opened the AIC start window.' : 'AIC is running. The start window was not opened, because AIC_NO_BROWSER is set.');
+      } catch (e) {
+        // 아이콘으로 켜면 이 출력이 보이지 않으므로 화면으로도 알린다
+        const file = showStartError((e as Error).message, data);
+        fail(`${(e as Error).message}\nThe same text is in ${file}`);
+      }
+      return;
+    case 'install':
+      console.log(`The AIC icon is ready: ${await installIcon(icon)}\nDouble-click it to start AIC. If you later move or reinstall Node.js or AIC and the icon does nothing, run aic app install again.`);
+      return;
+    case 'remove': {
+      const file = removeIcon(icon);
+      console.log(file ? `Removed the AIC icon: ${file}` : 'There is no AIC icon to remove.');
+      return;
+    }
+    default:
+      fail(`Unknown command: aic app ${positionals[0]}. Use aic app, aic app install or aic app remove.`, 2);
+  }
 }
 
 async function cmdStatus(args: string[]) {
@@ -1245,6 +1280,8 @@ async function main() {
       return cmdStop(rest);
     case 'open':
       return cmdOpen(l, rest);
+    case 'app':
+      return cmdApp(l, rest);
     case 'status':
       return cmdStatus(rest);
     case 'usage':

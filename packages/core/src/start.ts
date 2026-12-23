@@ -9,6 +9,7 @@ import { computerId, WorkFolders } from './files/folder.ts';
 import { ToolUsageLog, toolUsageForcedOff } from './mcp/tool-usage.ts';
 import type { PickFolder } from './host/pick-folder.ts';
 import type { AiConnection, CodexWatchStart } from './host/start-guide.ts';
+import type { LaunchHooks } from './launch/launch.ts';
 import { advisoryAiLine, PluginAdvisories } from './registry/advisories.ts';
 import { registryClient, registryUrl } from './registry/client.ts';
 import { readInstalled, readPluginFolders, type InstalledRecord } from './registry/installed.ts';
@@ -83,6 +84,8 @@ export interface StartOptions {
   dataFolderWarning?: string;
   /** 코어를 끄라는 요청(POST /api/stop, aic stop). 켠 쪽이 close 를 부르고 프로세스를 끝낸다. */
   requestStop?: () => void;
+  /** 시작 창(start-app.md)이 쓰는 앱 찾기, 등록, 주소 열기. aic 로 켤 때만 준다. */
+  launch?: LaunchHooks;
   ensureCodexServer?: () => Promise<{ status: string; note: string }>;
   /**
    * 저장소를 열 때 없는 플러그인을 받는 곳(032 2.4절 10번). 빼면 플러그인 관리 사이트에서 받는다. 시험은
@@ -637,6 +640,7 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
         ...(opts.dataFolderWarning ? { dataFolderWarning: opts.dataFolderWarning } : {}),
       },
       requestStop: opts.requestStop,
+      launch: opts.launch,
       ensureCodexServer: opts.ensureCodexServer,
       openFolder: opts.openFolder,
       pickFolder: opts.pickFolder,

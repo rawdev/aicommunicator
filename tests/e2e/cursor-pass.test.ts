@@ -178,8 +178,10 @@ test('토론이 도는 동안: 사람이 [고치기] 로 쥐고 있어도 차례
   const doc = await s.work(a);
   await s.set(true);
   const stop = new AbortController();
-  t.after(() => stop.abort());
-  const listen = (n: number) => fetch(`${s.core.url}/api/documents/${doc}/events?chat=${uuid(n)}`, { headers: { authorization: `Bearer ${s.core.keys.ai}` }, signal: stop.signal });
+  t.after(() => { stop.abort(); held.length = 0; });
+  // 응답을 붙잡아 둔다. 놓으면 Node 가 메모리를 정리할 때 연결을 닫아, 듣고 있던 대화가 사라진다
+  const held: Response[] = [];
+  const listen = async (n: number) => held.push(await fetch(`${s.core.url}/api/documents/${doc}/events?chat=${uuid(n)}`, { headers: { authorization: `Bearer ${s.core.keys.ai}` }, signal: stop.signal }));
   await listen(1);
   assert.equal((await s.write(a, doc, { turn: { do: 'ask', topic: '주제', members: ['검토'], rounds: 2 } })).ok, true);
   const turns = async () => (await s.http(`/api/documents/${doc}/turns`)).turns;

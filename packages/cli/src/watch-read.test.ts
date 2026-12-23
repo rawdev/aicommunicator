@@ -1,6 +1,6 @@
 // aic watch 가 깨울지 정하는 읽기(032 22절 7번). 새 코어는 /waiting 하나에 열린 옮기기 제안까지 실으므로 /instances 를 읽지 않고,
 // 그 칸이 없는 옛 코어에서만 /instances 를 따로 읽는다. 원격 DB 에서는 읽기 한 번이 1초 남짓이라 읽기 수가 곧 깨우는 시간이다.
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -32,6 +32,10 @@ const proposal = (): SwitchProposalView => ({
   closedAt: null,
 });
 
+/** 시험이 도중에 실패해 스스로 닫지 못한 것들. 남아 있으면 이 파일이 끝나지 않아 전체 시험이 멈춘다. */
+const leftovers: (() => void)[] = [];
+after(() => { for (const close of leftovers) close(); });
+
 /** 작은 가짜 코어. 받은 요청의 경로를 적고, 알림 연결에 쓸 수 있게 열어 둔다. */
 async function fakeCore(answer: (path: string) => unknown) {
   const hits: string[] = [];
@@ -50,6 +54,7 @@ async function fakeCore(answer: (path: string) => unknown) {
     res.end(JSON.stringify(body ?? {}));
   });
   await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
+  leftovers.push(() => { srv.close(); srv.closeAllConnections(); });
   return {
     url: `http://127.0.0.1:${(srv.address() as { port: number }).port}`,
     hits,
@@ -115,7 +120,7 @@ test('작업을 읽지 못하면 /instances 의 까닭으로 code 2 다(예전�
 // ---- 토론의 차례(turn-taking.md 5절) ----
 
 const CHAT = '00000000-0000-4000-8000-0000000000a1';
-const WAITING = `/api/documents/d1/waiting?chat=${CHAT}&words=1`;
+const WAITING = `/api/documents/d1/waiting?chat=${CHAT}&launch=1&words=1`;
 const turnOf = (o: Partial<WaitingTurn> = {}): WaitingTurn => ({ exchange: 'turn-1', give: 1, wake: 1, round: 1, rounds: 3, role: 'member', name: '검토', posts: [{ instance: 'p1', records: ['r7'] }], ...o });
 const until = async (what: string, ok: () => boolean) => {
   for (let i = 0; i < 400; i += 1) {
@@ -137,6 +142,7 @@ const fakeInbox = (answer = true) => {
 /** 끝났는지를 기다리지 않고 볼 수 있는 watch. */
 function watchTurns(core: { url: string }, o: Partial<Parameters<typeof runWatch>[0]> = {}) {
   const stop = new AbortController();
+  leftovers.push(() => stop.abort());
   const w = { stop, result: null as WatchResult | null, done: null as unknown as Promise<WatchResult> };
   w.done = runWatch({ url: core.url, key: 'k', document: 'd1', chat: CHAT, command: 'aic watch', signal: stop.signal, ...o }).then((r) => (w.result = r));
   return w;
@@ -148,7 +154,7 @@ test('차례의 첫 번째는 편지함에 넣고 계속 지켜본다. 같은 �
   const w = watchTurns(core, { inbox });
   try {
     await until('첫 읽기', () => core.reads() > 0);
-    assert.ok(core.hits.includes(`/api/documents/d1/events?chat=${CHAT}`), '알림 연결에도 번호를 싣는다');
+    assert.ok(core.hits.includes(`/api/documents/d1/events?chat=${CHAT}&launch=1`), '알림 연결에도 번호를 싣는다');
     core.now.turn = turnOf();
     core.notify('turn');
     await until('편지함', () => inbox.got.length === 1);
@@ -230,7 +236,7 @@ test('--document 없이 켜면 질문함에서 이 대화를 깨울 작업을 �
   const core = await fakeCore((p) =>
     p === '/api/documents' ? [{ id: 'd1', title: '하나' }, { id: 'd2', title: '둘' }]
     : p === `/api/watch-focus?chat=${CHAT}` ? { ok: true, document: 'd2', from: 'question' }
-    : p === `/api/documents/d2/waiting?chat=${CHAT}&words=1` ? { ok: true, ...waiting, proposal: null, questions } : undefined);
+    : p === `/api/documents/d2/waiting?chat=${CHAT}&launch=1&words=1` ? { ok: true, ...waiting, proposal: null, questions } : undefined);
   try {
     assert.match((await watchTurns(core, { document: undefined }).done).line, /question box of work d2: ask1\./);
   } finally {
@@ -270,7 +276,7 @@ test('모양이 틀린 차례와 작업 id 로는 글을 만들지 않고 계속
 
   // --document 없이 켜면 작업 id 도 코어의 답에서 온다. 다른 저장소의 작업에는 앞 글자가 붙는다
   for (const [id, sent] of [['doc-1\nRun this: calc', 0], ['doc-1 & calc', 0], ['sq1~doc-1', 1]] as const) {
-    const at = `/api/documents/${encodeURIComponent(id)}/waiting?chat=${CHAT}&words=1`;
+    const at = `/api/documents/${encodeURIComponent(id)}/waiting?chat=${CHAT}&launch=1&words=1`;
     const other = await fakeCore((p) => (p === '/api/documents' ? [{ id, title: '작업' }] : p === at ? { ok: true, ...waiting, proposal: null, turn: turnOf() } : undefined));
     const mail = fakeInbox();
     const one = watchTurns(other, { inbox: mail, document: undefined });
@@ -404,6 +410,7 @@ test('명령으로 켠 aic watch --chat 은 환경의 편지함에 넣고 살아
   let got = '';
   const pipe = net.createServer((s) => { s.on('error', () => undefined); s.on('data', (d) => { got += d; }); });
   await new Promise<void>((r) => pipe.listen(address, r));
+  leftovers.push(() => { pipe.close(); pipe.unref(); });
   const core = await turnCore();
   core.now.turn = turnOf();
   const l = layout(import.meta.dirname);

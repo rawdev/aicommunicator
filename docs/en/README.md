@@ -35,6 +35,7 @@ These documents describe how each feature works today. If you are new, start wit
 - [External links](design/external-links.md) and [authentication and security of external links](design/external-links-auth.md):
   sending to, editing on and observing other services, OAuth and API keys.
 - [Plugin structure](design/plugin-system.md): manifest, where logic runs, screen isolation, manuals.
+- [The start window and the desktop icon](design/start-app.md): double-click an icon, pick an AI app and a chat, and start.
 - [Installation and the aic command](design/install-and-cli.md): the install package, starting the core, notices about
   new versions and withdrawn plugins.
 - [Plugin registry site](design/registry.md): publishing, versions, the withdrawal procedure.
