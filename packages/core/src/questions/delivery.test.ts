@@ -49,17 +49,20 @@ function stage(o: { store?: QuestionStore; clock?: ReturnType<typeof fakeClock> 
   const time = o.clock ?? fakeClock();
   const logs: string[] = [];
   const q = new QuestionDeliveries({ store: o.store ?? new MemoryQuestionStore(), clock: time.clock, log: (l) => logs.push(l) });
-  const world = { open: new Set([A, B, X]), awake: new Set([A, B, X]), talk: null as { control: string; members: string[] } | null };
+  const world = { open: new Set([A, B, X]), awake: new Set([A, B, X]), start: new Set<string>(), talk: null as { control: string; members: string[] } | null };
   q.present = (chat) => world.open.has(chat);
   q.reachable = (_doc, chat) => world.awake.has(chat);
+  q.startable = (chat) => world.start.has(chat);
   const inTalk = (chat: string) => world.talk !== null && [world.talk.control, ...world.talk.members].includes(chat);
   q.turns = { running: inTalk, controlOf: (_doc, chat) => (world.talk && (chat === undefined || inTalk(chat)) ? world.talk.control : null) };
   const due: string[] = [];
   q.onDue = (doc, question, chat) => due.push(`${doc} ${question} ${chat}`);
+  const moved: string[] = [];
+  q.onWork = (chat) => moved.push(`${chat} ${q.workFor(chat)}`);
   const save = (chat: string | null, effects: QuestionEffect[], doc = DOC, storage = 'Default') => q.saved(doc, { storage, createdAt: CREATED, chat }, effects);
   const ask = (chat: string | null, question: string, doc = DOC) => save(chat, [{ do: 'asked', question, by: 'ai' }], doc);
   const answer = (question: string, id: string, more: Partial<Extract<QuestionEffect, { do: 'answered' }>> = {}, chat: string | null = null, doc = DOC) =>
-    save(chat, [{ do: 'answered', question, answer: id, how: 'screen', by: 'person', askedBy: 'ai', ...more }], doc);
+    save(chat, [{ do: 'answered', question, answer: id, how: 'screen', by: 'person', askedBy: 'ai', inUse: true, ...more }], doc);
   const ids = (chat: string | null, reading = false, doc = DOC) => [...q.pendingFor(doc, chat, reading).keys()];
   /** 도구의 답에 실어 받게 한다. */
   const read = (chat: string | null, reading = true, doc = DOC) => {
@@ -67,7 +70,7 @@ function stage(o: { store?: QuestionStore; clock?: ReturnType<typeof fakeClock> 
     q.received(doc, chat, given);
     return [...given.keys()];
   };
-  return { q, time, world, logs, due, save, ask, answer, ids, read };
+  return { q, time, world, logs, due, moved, save, ask, answer, ids, read };
 }
 
 test('물은 대화만 깨운다: 10초 안의 답 셋은 마지막 답의 10초 뒤에 한 번이고, watch 를 다시 켜도 또 깨우지 않는다', () => {
@@ -216,7 +219,7 @@ test('토론: 도는 동안 깨우지 않고 물은 참가자와 진행 대화�
   for (const chat of [A, B]) assert.equal(s.q.waitingFor(DOC, chat, true), null);
   assert.deepEqual(s.read(B, false), ['ask1', 'ask2'], '물은 참가자');
   assert.ok(s.q.waitingFor(DOC, X, true));
-  s.q.turnsChanged(DOC);
+  s.q.turnsChanged();
   assert.equal(s.due.length, 1, '아직 돈다');
   // 진행 대화가 토론 동안 하나를 받았다
   const given = s.q.pendingFor(DOC, A, false);
@@ -224,12 +227,87 @@ test('토론: 도는 동안 깨우지 않고 물은 참가자와 진행 대화�
   given.delete('ask2');
   s.q.received(DOC, A, given);
   s.world.talk = null;
-  s.q.turnsChanged(DOC);
+  s.q.turnsChanged();
   assert.deepEqual(s.due.slice(1), [`${DOC} ask2 ${A}`]);
   assert.equal(s.q.waitingFor(DOC, B, true), null);
   assert.deepEqual(s.q.waitingFor(DOC, A, true)!.ids, ['ask2']);
-  s.q.turnsChanged(DOC);
+  s.q.turnsChanged();
   assert.equal(s.due.length, 2, '가져간 뒤에는 다시 알리지 않는다');
+});
+
+test('쓰는 답이 바뀌지 않는 답은 전할 것을 바꾸지 않는다: 사람이 화면에서 한 답이 그대로 깨우고, 받은 뒤에는 새 것으로 보이지 않는다', () => {
+  const s = stage();
+  s.ask(A, 'ask1');
+  s.ask(A, 'ask2');
+  for (const id of ['ask1', 'ask2']) s.answer(id, `ans-${id}`);
+  s.answer('ask1', 'ans3', { how: 'ai', by: 'ai', inUse: false }, B);
+  s.answer('ask2', 'ans4', { by: 'remote', inUse: false });
+  assert.equal(s.q.deliveryOf(DOC, ['ans-ask1']).delivery, 'will_wake');
+  s.time.advance(QUESTION_WAIT_MS);
+  assert.deepEqual(s.q.waitingFor(DOC, A, true)?.ids, ['ask1', 'ask2']);
+  assert.deepEqual([...s.q.pendingFor(DOC, A, false)], [['ask1', 'ans-ask1'], ['ask2', 'ans-ask2']]);
+  s.read(A);
+  s.answer('ask1', 'ans5', { how: 'ai', by: 'ai', inUse: false }, B);
+  assert.deepEqual(s.ids(A, true), []);
+});
+
+test('다른 작업의 토론이 도는 동안 미룬 답은 그 토론이 끝나면 알린다', () => {
+  const s = stage();
+  s.ask(A, 'ask1');
+  s.world.talk = { control: A, members: [B] };
+  s.answer('ask1', 'ans1');
+  s.time.advance(QUESTION_WAIT_MS);
+  assert.deepEqual(s.due, []);
+  s.world.talk = null;
+  // doc-2 의 토론이 끝났다
+  s.q.turnsChanged();
+  assert.deepEqual(s.due, [`${DOC} ask1 ${A}`]);
+});
+
+test('Codex 가 볼 작업이 바뀔 때마다 한 번 알린다: 때가 됨, 받음, 토론, 새 답, 지움', () => {
+  const s = stage();
+  s.ask(X, 'ask1');
+  s.ask(X, 'ask1', 'doc-2');
+  s.ask(A, 'ask2');
+  s.answer('ask1', 'ans1');
+  s.time.advance(1000);
+  s.answer('ask1', 'ans1', {}, null, 'doc-2');
+  s.answer('ask2', 'ans2');
+  assert.deepEqual(s.moved, []);
+  s.time.advance(QUESTION_WAIT_MS);
+  assert.deepEqual(s.moved, [`${X} ${DOC}`]);
+  s.read(X);
+  assert.deepEqual(s.moved.splice(0), [`${X} ${DOC}`, `${X} doc-2`]);
+  s.world.talk = { control: X, members: [] };
+  s.q.turnsChanged();
+  s.world.talk = null;
+  s.q.turnsChanged();
+  assert.deepEqual(s.moved.splice(0), [`${X} null`, `${X} doc-2`]);
+  s.answer('ask1', 'ans2', { how: 'assumed' }, null, 'doc-2');
+  assert.deepEqual(s.moved.splice(0), [`${X} null`]);
+  s.answer('ask1', 'ans3');
+  s.time.advance(QUESTION_WAIT_MS);
+  s.q.workGone(DOC);
+  assert.deepEqual(s.moved, [`${X} ${DOC}`, `${X} null`]);
+});
+
+test('코어가 watcher 를 켤 수 있는 쉬는 Codex 대화는 없어진 것이 아니다. 켜지 못했으면 먼저 읽는 대화가 받는다', () => {
+  const s = stage();
+  s.ask(X, 'ask1');
+  s.ask(X, 'ask2');
+  s.world.open.delete(X);
+  s.world.awake.delete(X);
+  s.world.start.add(X);
+  s.time.advance(QUESTION_RETURN_MS);
+  s.answer('ask1', 'ans1');
+  s.answer('ask2', 'ans2', { by: 'remote' });
+  assert.deepEqual(s.q.deliveryOf(DOC, ['ans1']), { delivery: 'will_wake', reader: 'Codex' });
+  assert.deepEqual(s.read(B), ['ask2'], '깨우지 않는 답은 watcher 를 켜지 않으므로 먼저 읽는 대화가 받는다');
+  s.time.advance(QUESTION_WAIT_MS);
+  assert.deepEqual(s.due, [`${DOC} ask1 ${X}`]);
+  s.world.start.delete(X);
+  assert.equal(s.q.deliveryOf(DOC, ['ans1']).delivery, 'saved');
+  assert.deepEqual(s.read(B), ['ask1']);
 });
 
 test('코어를 다시 켜도 물은 대화와 깨울 때가 남고, 가져간 것은 다시 깨우지 않는다. 없어진 작업의 것은 지운다', async () => {
@@ -260,6 +338,18 @@ test('코어를 다시 켜도 물은 대화와 깨울 때가 남고, 가져간 �
     assert.deepEqual(again.ids(A, true), []);
     again.q.forgetStorage('Default');
     assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).questions, []);
+
+    // 도구를 마지막에 부른 대화도 남는다. 사람의 질문이 다시 켠 뒤에도 지켜보는 그 대화에 간다
+    for (const chat of [A, X, B, 'claude:c', 'claude:d', 'claude:e', A, B, B]) again.q.called(DOC, chat);
+    again.q.called('doc-2', A);
+    again.q.workGone('doc-2');
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).callers, [[DOC, ['claude:c', 'claude:d', 'claude:e', A, B]]]);
+    const third = stage({ store: new FileQuestionStore(file), clock: time });
+    third.world.awake.delete(B);
+    third.save(null, [{ do: 'asked', question: 'ask9', by: 'person' }]);
+    assert.deepEqual(third.q.deliveryOf(DOC, ['ask9']), { delivery: 'will_wake', reader: 'Claude Code' });
+    time.advance(QUESTION_WAIT_MS);
+    assert.deepEqual(third.due, [`${DOC} ask9 ${A}`]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -274,16 +364,20 @@ test('읽지 못하는 questions.json 과 틀린 줄은 버리고 한 줄로 알
     const logs: string[] = [];
     const store = new FileQuestionStore(file, (l) => logs.push(l));
     fs.writeFileSync(file, JSON.stringify({ format: 'aic-questions/1', questions: [...bad, good] }));
-    assert.deepEqual(store.read(), [good]);
+    assert.deepEqual(store.read(), { questions: [good], callers: [] }, 'callers 가 없는 옛 파일도 읽는다');
+    fs.writeFileSync(file, JSON.stringify({ format: 'aic-questions/1', questions: [good], callers: [[DOC, [A]], [DOC, A], [3, []], null] }));
+    assert.deepEqual(store.read(), { questions: [good], callers: [[DOC, [A]]] });
+    fs.writeFileSync(file, JSON.stringify({ format: 'aic-questions/1', questions: [good], callers: 'x' }));
+    assert.deepEqual(store.read().questions, [good]);
     for (const text of ['{', '[]', JSON.stringify({ format: 'other', questions: [good] })]) {
       fs.writeFileSync(file, text);
-      assert.deepEqual(store.read(), []);
+      assert.deepEqual(store.read(), { questions: [], callers: [] });
     }
     assert.equal(logs.length, 4);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
-  const s = stage({ store: { read: () => [], write: () => { throw new Error('disk full'); } } });
+  const s = stage({ store: { read: () => ({ questions: [], callers: [] }), write: () => { throw new Error('disk full'); } } });
   s.ask(A, 'ask1');
   s.answer('ask1', 'ans1');
   assert.deepEqual(s.read(A), ['ask1']);

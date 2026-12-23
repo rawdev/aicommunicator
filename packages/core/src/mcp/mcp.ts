@@ -28,6 +28,7 @@ import { StoreBusyError } from '../store/store.ts';
 import { editingInstance, LINK_PACKAGE } from '../switch/editing.ts';
 import type { Switches } from '../switch/switch.ts';
 import { QuestionDeliveries } from '../questions/delivery.ts';
+import { isQuestionOp } from '../questions/operations.ts';
 import { mixedQuestions } from '../questions/questions.ts';
 import { QUESTION_NOTE_MAX, QUESTION_NOTES } from '../questions/text.ts';
 import { questionText } from '../questions/view.ts';
@@ -1413,6 +1414,9 @@ export function buildMcpServer(
           const wait = cursorWait(out);
           if (wait) turns.refusedByCursor(c.documentId, chat, wait);
           missedCursor(out);
+          // 질문은 AI 의 기준을 바꾸지 않는다(questions.md 3절). 질문의 revision 을 다음 기준으로 쓰면, 그 앞에 사람이 쓴 것을 모른 채 차례를 넘기거나
+          // 토론을 끝낸다(person_wrote_after_base). 그래서 revision 에는 보낸 기준을 그대로 싣는다
+          if (out.ok && steps.length && steps.every((s) => isQuestionOp(s.op))) return { ...out, revision: base_revision, question_revision: out.revision };
           return out;
         }
         // 번갈아 쓰기의 요청(turn-taking.md 3절). 끝나면 성공이든 거절이든 커서를 돌려준다

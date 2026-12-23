@@ -1,6 +1,6 @@
 // 질문함을 읽는 모양과 AI 가 읽는 글(questions.md 2절 4번, 5절). 누구의 말인지는 record 에 적힌 이름이 아니라 revision 의 참여자로 정하고, 글이 줄을 바꿔
 // 코어의 말을 흉내 내지 못하게 줄바꿈 뒤를 들여 쓴다.
-import type { AnswerContent, AnswerView, QuestionBy, QuestionContent, QuestionView, RecordId } from '@aic/protocol';
+import type { AnswerHow, AnswerView, QuestionBy, QuestionView, QuestionWriter, RecordId } from '@aic/protocol';
 import { HUMAN_ID } from '../auth/auth.ts';
 import { outsideText } from '../link/outside.ts';
 import { counted } from '../plural.ts';
@@ -9,11 +9,23 @@ import type { DocTx } from '../store/store.ts';
 
 const numberOf = (id: RecordId) => Number(id.replace(/\D/g, ''));
 
-/** 저장된 질문과 답 모두. 물은 차례이고, 이 작업을 가져오기 전에 쓴 것은 이 컴퓨터 사람의 것으로 보지 않는다. */
+/** 보이는 이름의 길이. 넘으면 자른다. */
+const NAME_MAX = 200;
+const HOWS: readonly AnswerHow[] = ['screen', 'assumed', 'chat', 'ai'];
+const isText = (v: unknown): v is string => typeof v === 'string';
+/** record 의 내용의 칸. 가져온 파일의 내용은 무엇이든 될 수 있어, 읽는 쪽이 칸마다 형식을 보고 쓴다. */
+const fieldsOf = (content: unknown) => (typeof content === 'object' && content !== null ? content : {}) as Record<string, unknown>;
+/** 줄을 나누는 글자, 제어 글자, 방향을 바꾸는 글자가 없는 한 줄. */
+const oneLine = (text: string) => text.replace(/[\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]+/gu, ' ');
+
+/**
+ * 저장된 질문과 답 모두. 물은 차례이고, 이 작업을 가져오기 전에 쓴 것은 이 컴퓨터 사람의 것으로 보지 않는다. 가져온 파일의 내용은 검사하지 않은 것이라 펼치지
+ * 않고 칸마다 이름과 형식을 보고 만든다. 형식이 틀린 칸은 빼거나 빈 것으로 두고, 던지지 않는다. 던지면 그 작업을 읽지 못한다.
+ */
 export async function questionViews(tx: DocTx): Promise<QuestionView[]> {
-  const questions = (await tx.commonRecordsOfType('question')).filter((r) => r.owner === null);
+  const questions = (await tx.commonRecordsOfType('question')).filter((r) => r.owner === null && /^ask\d+$/.test(r.id));
   if (questions.length === 0) return [];
-  const answers = (await tx.commonRecordsOfType('answer')).filter((r) => r.owner === null).sort((a, b) => numberOf(a.id) - numberOf(b.id));
+  const answers = (await tx.commonRecordsOfType('answer')).filter((r) => r.owner === null && /^ans\d+$/.test(r.id)).sort((a, b) => numberOf(a.id) - numberOf(b.id));
   const rows = await tx.revisionRows([...new Set([...questions, ...answers].map((r) => r.rev))]);
   const humans = new Set((await tx.participants()).filter((p) => p.kind === 'human').map((p) => p.id));
   const importedAt = (await tx.document())?.importedAt;
@@ -23,16 +35,41 @@ export async function questionViews(tx: DocTx): Promise<QuestionView[]> {
     const by = !row?.participant || !humans.has(row.participant) ? 'ai' : row.participant === HUMAN_ID && !imported ? 'person' : 'remote';
     return { by, ...(imported ? { imported } : {}) };
   };
+  const wrote = (c: Record<string, unknown>, rev: string, by: QuestionBy): { from: QuestionWriter; at: string } => {
+    const from = fieldsOf(c.from);
+    const name = isText(from.name) ? [...oneLine(from.name)].slice(0, NAME_MAX).join('').trim() : '';
+    const app = isText(from.app) ? [...oneLine(from.app)].slice(0, NAME_MAX).join('').trim() : '';
+    return {
+      from: { kind: by === 'ai' ? 'ai' : 'human', name: name || 'no name', ...(app ? { app } : {}) },
+      at: isText(c.at) && !Number.isNaN(Date.parse(c.at)) ? c.at : (rows.get(rev)?.createdAt ?? ''),
+    };
+  };
   const of = new Map<RecordId, AnswerView[]>();
   for (const a of answers) {
-    const c = a.content as AnswerContent;
-    of.set(c.question, [...(of.get(c.question) ?? []), { id: a.id, ...c, revision: a.rev, ...facts(a.rev) }]);
+    const c = fieldsOf(a.content);
+    if (!isText(c.question)) continue;
+    const who = facts(a.rev);
+    const how = HOWS.find((h) => h === c.how) ?? (who.by === 'ai' ? 'ai' : 'screen');
+    of.set(c.question, [...(of.get(c.question) ?? []), { id: a.id, question: c.question, ...(isText(c.text) ? { text: c.text } : {}), ...wrote(c, a.rev, who.by), how, revision: a.rev, ...who }]);
   }
   return questions
     .sort((a, b) => numberOf(a.id) - numberOf(b.id))
     .map((q) => {
+      const c = fieldsOf(q.content);
+      const who = facts(q.rev);
       const list = of.get(q.id) ?? [];
-      return { id: q.id, ...(q.content as QuestionContent), revision: q.rev, ...facts(q.rev), answers: list, answer: usedAnswer(list) };
+      return {
+        id: q.id,
+        text: isText(c.text) ? c.text : '',
+        to: c.to === 'person' || c.to === 'ai' ? c.to : who.by === 'ai' ? 'person' : 'ai',
+        ...wrote(c, q.rev, who.by),
+        ...(isText(c.assumed) ? { assumed: c.assumed } : {}),
+        ...(Array.isArray(c.options) && c.options.length > 0 && c.options.every(isText) ? { options: c.options as string[] } : {}),
+        revision: q.rev,
+        ...who,
+        answers: list,
+        answer: usedAnswer(list),
+      };
     });
 }
 
@@ -63,7 +100,8 @@ function answerText(q: QuestionView, a: AnswerView): string {
 /** 질문 하나의 글. all 이면 답을 모두, 아니면 쓰는 답만 싣는다. note 는 답 뒤에 붙이는 코어의 말이다. */
 export function questionText(q: QuestionView, opts: { all?: boolean; note?: string } = {}): string {
   const lines = [`- ${q.id} from ${whoText(q)} to ${q.to === 'person' ? 'the person' : 'the AIs'}${q.answer ? '' : ', not answered yet'}: ${indented(q.text, q.imported)}`];
-  if (q.options?.length) lines.push(`  Choices: ${q.options.map((o, i) => `${i + 1}) ${indented(o, q.imported)}`).join(' ')}`);
+  // 보기는 한 줄에 이어지므로 따옴표로 감싸, 보기의 글이 다음 보기나 코어의 말로 읽히지 않게 한다
+  if (q.options?.length) lines.push(`  Choices: ${q.options.map((o, i) => `${i + 1}) ${q.imported ? indented(o, true) : JSON.stringify(oneLine(o))}`).join(' ')}`);
   if (q.assumed !== undefined) lines.push(`  Until the answer comes: ${indented(q.assumed, q.imported)}`);
   for (const a of q.answers) {
     if (!opts.all && a.id !== q.answer) continue;

@@ -32,22 +32,28 @@ export interface QuestionRow {
   item: QuestionItem | null;
 }
 
+/** 파일에 두는 것 모두. callers 는 작업마다 그 작업의 도구를 부른 대화이고 마지막에 부른 것이 끝이다. */
+export interface QuestionFile {
+  questions: QuestionRow[];
+  callers: Array<[document: string, chats: string[]]>;
+}
+
 export interface QuestionStore {
-  read(): QuestionRow[];
-  write(all: QuestionRow[]): void;
+  read(): QuestionFile;
+  write(all: QuestionFile): void;
 }
 
 const FORMAT = 'aic-questions/1';
 
 /** 메모리에만 둔다. 시험과 데이터 폴더가 없는 코어에 쓴다. */
 export class MemoryQuestionStore implements QuestionStore {
-  all: QuestionRow[] = [];
+  all: QuestionFile = { questions: [], callers: [] };
 
-  read(): QuestionRow[] {
+  read(): QuestionFile {
     return structuredClone(this.all);
   }
 
-  write(all: QuestionRow[]): void {
+  write(all: QuestionFile): void {
     this.all = structuredClone(all);
   }
 }
@@ -59,25 +65,26 @@ export class FileQuestionStore implements QuestionStore {
     private readonly log: (line: string) => void = () => {},
   ) {}
 
-  read(): QuestionRow[] {
-    if (!fs.existsSync(this.file)) return [];
+  read(): QuestionFile {
+    if (!fs.existsSync(this.file)) return { questions: [], callers: [] };
     try {
-      const raw = JSON.parse(fs.readFileSync(this.file, 'utf8')) as { format?: unknown; questions?: unknown };
+      // callers 는 나중에 생겨 옛 파일에는 없다. 없거나 틀리면 빈 것으로 둔다. 사람의 다음 질문을 받을 대화를 모를 뿐이다
+      const raw = JSON.parse(fs.readFileSync(this.file, 'utf8')) as { format?: unknown; questions?: unknown; callers?: unknown };
       if (raw.format !== FORMAT || !Array.isArray(raw.questions)) throw new Error('unknown format');
       const all = raw.questions.filter(isQuestionRow);
       if (all.length < raw.questions.length) this.log(`questions.json: ignored ${raw.questions.length - all.length} damaged row(s)`);
-      return all;
+      return { questions: all, callers: Array.isArray(raw.callers) ? raw.callers.filter(isCaller) : [] };
     } catch (e) {
       this.log(`questions.json could not be read, so earlier answers wake no AI. They are still in the works: ${(e as Error).message}`);
-      return [];
+      return { questions: [], callers: [] };
     }
   }
 
-  write(all: QuestionRow[]): void {
+  write(all: QuestionFile): void {
     const tmp = `${this.file}.${process.pid}.${Date.now()}.tmp`;
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      fs.writeFileSync(tmp, `${JSON.stringify({ format: FORMAT, questions: all }, null, 2)}\n`);
+      fs.writeFileSync(tmp, `${JSON.stringify({ format: FORMAT, ...all }, null, 2)}\n`);
       fs.renameSync(tmp, this.file);
     } finally {
       fs.rmSync(tmp, { force: true });
@@ -86,6 +93,7 @@ export class FileQuestionStore implements QuestionStore {
 }
 
 const isText = (v: unknown): v is string => typeof v === 'string';
+const isCaller = (v: unknown): v is [string, string[]] => Array.isArray(v) && v.length === 2 && isText(v[0]) && Array.isArray(v[1]) && v[1].every(isText);
 const isTime = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
 function isQuestionRow(v: unknown): v is QuestionRow {

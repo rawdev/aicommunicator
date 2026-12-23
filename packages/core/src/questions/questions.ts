@@ -11,7 +11,8 @@ import { questionViews } from './view.ts';
 /** 저장된 뒤에 부르는 쪽(MCP 와 화면의 주소)에 알리는 것. 어느 대화에 전할지 정하는 데 쓴다(delivery.ts). */
 export type QuestionEffect =
   | { do: 'asked'; question: RecordId; by: 'person' | 'remote' | 'ai' }
-  | { do: 'answered'; question: RecordId; answer: RecordId; how: AnswerHow; by: 'person' | 'remote' | 'ai'; askedBy: 'human' | 'ai' }
+  /** inUse 는 이 답이 쓰는 답이 되는가다(2절 4번). 사람이 화면에서 한 답 뒤에 온 다른 사람이나 AI 의 답은 아니다. */
+  | { do: 'answered'; question: RecordId; answer: RecordId; how: AnswerHow; by: 'person' | 'remote' | 'ai'; askedBy: 'human' | 'ai'; inUse: boolean }
   | { do: 'removed'; question: RecordId };
 
 /**
@@ -42,6 +43,7 @@ interface Known {
 /**
  * 질문 조작만 든 요청을 공통 history 에 revision 하나로 적는다. 요청의 모양과 섞지 않았는지는 부르는 쪽(engine.apply)이 먼저 본다. 요약과 원인에는 id 와 정한
  * 낱말만 두고 글을 싣지 않는다(5절). 기준이 이 참여자의 끝보다 앞서도 받는다. 더하기만 하므로 조금 전의 화면에서 쓴 답을 다시 쓰게 할 까닭이 없다.
+ * 다른 참여자의 변경은 합치지 않는다. 개념 화면에 쓰지 않으므로, 상관없는 화면의 플러그인이 없어도 묻고 답할 수 있어야 한다.
  */
 export async function applyQuestions(engine: Engine, ctx: RequestContext, req: OperationRequest): Promise<OperationResponse> {
   const mixed = mixedQuestions(req, ctx.turn !== undefined);
@@ -68,6 +70,7 @@ export async function applyQuestions(engine: Engine, ctx: RequestContext, req: O
       ctx.onQuestions?.(effects, createdAt);
       engine.onCommit(ctx.documentId, out.revision);
     },
+    { merge: false },
   );
 }
 
@@ -93,22 +96,25 @@ async function planQuestions(engine: Engine, ctx: RequestContext, tx: DocTx, req
     const v = input[key];
     if (typeof v !== 'string' || v.trim() === '') throw bad(`${key} must be text`);
     if ([...v].length > max) throw bad(`${key} is too long (${[...v].length} characters, limit ${max})`);
-    if (ids[v] !== undefined) throw bad(`"${v}" is the same as a temporary name in this request, so it cannot be written as text`);
+    if (Object.hasOwn(ids, v)) throw bad(`"${v}" is the same as a temporary name in this request, so it cannot be written as text`);
     return v;
   };
   const target = (input: Record<string, unknown>): Known => {
     const raw = input.question;
-    const id = typeof raw === 'string' ? (ids[raw] ?? raw) : '';
+    const id = typeof raw === 'string' ? (Object.hasOwn(ids, raw) ? ids[raw]! : raw) : '';
     const q = state.get(id);
     if (!q) throw new AicError('TARGET_NOT_FOUND', `Question ${typeof raw === 'string' && /^[$\w]{1,40}$/.test(raw) ? raw : '(no id)'} is not in this work`, 'question_unknown');
     return q;
   };
   const answer = async (q: Known, how: AnswerHow, text?: string) => {
+    // 사람의 말은 답으로 치면 AI 가 답하지 않은 질문이 답이 있는 것으로 보인다. 덧붙일 것은 새로 묻는다. 사람끼리의 답도 아직 다루지 않는다
+    if (human && q.askedBy === 'human') throw new AicError('INVALID_STATE', `${q.id} is a question that a person left for the AIs, so an AI answers it. To add something, ask a new question. This request saved nothing`, 'question_from_person');
     const id = await tx.nextId('ans');
     const content: AnswerContent = { question: q.id, ...(text !== undefined ? { text } : {}), from, how, at };
     changes.push({ record: id, type: 'answer', owner: null, before: null, after: content });
+    const inUse = by === 'person' || !q.answers.some((a) => a.byPerson);
     q.answers.push({ id, byPerson: by === 'person' });
-    effects.push({ do: 'answered', question: q.id, answer: id, how, by, askedBy: q.askedBy });
+    effects.push({ do: 'answered', question: q.id, answer: id, how, by, askedBy: q.askedBy, inUse });
     return id;
   };
 
@@ -119,7 +125,7 @@ async function planQuestions(engine: Engine, ctx: RequestContext, tx: DocTx, req
     const extra = Object.keys(input).filter((k) => !fields.includes(k));
     if (extra.length) throw bad(`${step.op} does not take ${extra.join(', ')}. It takes ${fields.join(', ')}`);
     if (step.as !== undefined && step.op !== 'core.question.add') throw bad(`${step.op} does not take as`);
-    if (step.as !== undefined && ids[step.as]) throw bad(`The temporary name ${step.as} is used twice`);
+    if (step.as !== undefined && Object.hasOwn(ids, step.as)) throw bad(`The temporary name ${step.as} is used twice`);
     switch (step.op) {
       case 'core.question.add': {
         const text = textOf(input, 'text', QUESTION_TEXT_MAX);

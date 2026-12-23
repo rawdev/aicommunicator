@@ -54,7 +54,7 @@ import { appTitle, Cursors, type CursorParty, type RequestConnection } from '../
 import { Presence } from '../cursor/presence.ts';
 import { REMOTE_PREFIX } from '../auth/participants.ts';
 import { NOT_ON_WORK_LIST, WorkAccess } from '../auth/work-access.ts';
-import { History, snapshotOf, toPendingChange, type StateView } from '../history/history.ts';
+import { History, liveRevisions, snapshotOf, toPendingChange, type StateView } from '../history/history.ts';
 import { causeOps, CORE_EXTRACTOR, CORE_OPERATION_DESCRIPTIONS, CoreReject, coreRefs, coreTargets, isCoreRecord, planCore, type CoreState, type LinkContent } from '../memo/memo.ts';
 import { CorrectionError, Merge, type MergeResult } from '../merge/merge.ts';
 import { applyQuestions, type QuestionEffect } from '../questions/questions.ts';
@@ -93,7 +93,7 @@ import {
 import { CONNECTION_NAME, fixedConnections, isRelayConnection, type ConnectionBook, type ConnectionDef } from '../link/connections.ts';
 import { pluginDocs, pluginIcon } from '../manual/files.ts';
 import { ScreenPicks } from '../concept/picks.ts';
-import { noteRelayPackages } from '../link/relay-marks.ts';
+import { noteRelayPackages, relayCauses } from '../link/relay-marks.ts';
 import { counted } from '../plural.ts';
 
 export interface RequestContext {
@@ -1143,9 +1143,13 @@ export class Engine {
    */
   private async checkPersonWrote(tx: DocTx, base: RevisionId, instance: RecordId): Promise<void> {
     const people = new Set((await tx.participants()).filter((p) => p.kind === 'human').map((p) => p.id));
-    const later = (await tx.allRevisions(revisionSeq(base))).filter((r) => r.kind !== 'merge' && r.participant !== null && people.has(r.participant));
+    // 사람이 되돌려 거둔 것은 읽을 것이 남지 않는다
+    const later = liveRevisions(await tx.allRevisions(revisionSeq(base))).filter((r) => r.kind !== 'merge' && r.participant !== null && people.has(r.participant));
     const changesOf = await tx.changesOfRevisions(later.map((r) => r.id));
-    const wrote = later.filter((r) => changesOf.get(r.id)?.some((c) => c.owner === instance)).map((r) => r.id);
+    const written = later.filter((r) => changesOf.get(r.id)?.some((c) => c.owner === instance)).map((r) => r.id);
+    // 화면이 중개기에서 받은 것은 사람의 의견이 아니다(relay.md). 화면이 때마다 받아 적으면 새 기준으로도 끝없이 거절된다
+    const received = await relayCauses(tx, written);
+    const wrote = written.filter((id) => !received.has(id));
     if (wrote.length === 0) return;
     throw new AicError(
       'INVALID_STATE',
@@ -2102,14 +2106,17 @@ export class Engine {
 
   /**
    * 1번부터 6번까지. 어디서든 거절되면 저장 작업을 버린다. 응답에 revision 이 없는 사건(begin_generation)도 같은 순서를
-   * 지난다. notify 가 없으면 저장이 끝난 뒤 응답의 revision 을 알린다.
+   * 지난다. notify 가 없으면 저장이 끝난 뒤 응답의 revision 을 알린다. merge 가 false 면 다른 참여자의 변경을 합치지 않고, 이 요청의 기준도 합치기에 쓴
+   * 기준으로 적지 않는다(질문함). 적으면 같은 참여자의 다른 대화가 그보다 앞선 기준으로 쓴 글이 base_regressed 로 거절된다.
    */
   async event<T extends { ok: true }>(
     ctx: RequestContext,
     req: { requestId: string; base: RevisionId } & object,
     work: (tx: DocTx, plugin: PluginGetter, merged: MergeResult) => Promise<T>,
     notify?: (out: T) => void,
+    opts: { merge?: boolean } = {},
   ): Promise<T | OperationFail> {
+    const merging = opts.merge !== false;
     const hash = createHash('sha256').update(canonicalJson(req)).digest('hex');
     let replay = false;
     try {
@@ -2128,14 +2135,14 @@ export class Engine {
         const plugin = this.lazyPlugin(tx, ctx);
         // 3. 합치기. 보정 요청은 부딪힌 곳을 스스로 처리하므로 합치지 않는다.
         const resolving = 'resolves' in req && Array.isArray(req.resolves) && req.resolves.length > 0;
-        const merged: MergeResult = resolving
+        const merged: MergeResult = resolving || !merging
           ? { applied: [], conflicts: [], notices: [], records: [] }
           : await this.merge.mergeUpTo(tx, ctx.participant, req.base);
         // 합치기가 플러그인 record 를 들였으면 그 검증에는 그 인스턴스의 플러그인이 있어야 한다(029 4.1절).
         await this.checkMergedPlugins(tx, plugin, merged);
         // 4, 5, 6.
         const out = await work(tx, plugin, merged);
-        await tx.saveRequest(ctx.participant, req.requestId, hash, out, req.base);
+        await tx.saveRequest(ctx.participant, req.requestId, hash, out, merging ? req.base : 'h0');
         return out;
       });
       if (!replay) {

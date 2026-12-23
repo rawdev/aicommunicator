@@ -5,8 +5,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { runCodexWatch } from '../../packages/cli/src/watch-codex.ts';
 import { runWatch, type WatchResult } from '../../packages/cli/src/watch.ts';
 import { newAiConnection, type AiConnection } from '../../packages/core/src/host/start-guide.ts';
 import { startCore, type RunningCore } from '../../packages/core/src/start.ts';
@@ -122,6 +125,11 @@ const reachable = async (s: Stage, doc: string, n: number) => {
   await wait(400);
   assert.equal(w.result, null, JSON.stringify(w.result));
   return w;
+};
+/** 이 시험이 끝날 때까지 시계를 ms 만큼 앞당긴다. 코어를 켠 뒤 3분을 기다리지 않고 지난 것으로 한다. 타이머는 그대로다. */
+const later = (t: TestContext, ms: number) => {
+  const now = Date.now;
+  t.mock.method(Date, 'now', () => now() + ms);
 };
 /** 도구의 답 어디에든(글, note, notes) 그 말이 있는가. */
 const says = (r: unknown, text: string) => JSON.stringify(r).includes(text);
@@ -297,6 +305,169 @@ test('토론: 참가자의 질문은 차례를 넘기지 않고, 섞으면 거�
   assert.ok(!says(await control('read_changes', { document: doc }), ANSWER));
   await wait(300);
   assert.equal(wm2.result?.line.includes('question box') ?? false, false, '참가자는 깨우지 않는다');
+});
+
+test('질문의 답은 보낸 기준을 다음 기준으로 돌려준다: 물은 뒤에도 그 앞에 사람이 쓴 글을 모른 채 토론을 끝내지 못한다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const [control, member] = [await s.claude(1), await s.claude(2)];
+  const doc = await s.work(control);
+  await reachable(s, doc, 1);
+  const text = [{ op: 'log.add', input: { title: '글', decided: '의견' } }];
+  const send = (base: string, list: unknown[], more: Record<string, unknown> = {}) => control('apply_operation', { document: doc, request_id: id(), base_revision: base, steps: list, ...more });
+  const question = [{ op: 'core.question.add', input: { text: '물을 것', assumed: '가정' } }];
+  assert.equal((await send(await s.latest(doc), text, { turn: { do: 'ask', topic: '주제', members: ['검토'], rounds: 2 } })).ok, true);
+  const turns = async () => (await s.http(`/api/documents/${doc}/turns`)).turns;
+  const as = /as:"([^"]+)"/.exec((await turns()).members[0].pasteLine)![1];
+  assert.equal((await s.steps(member, doc, [], { turn: { do: 'join', as } })).ok, true);
+  await reachable(s, doc, 2);
+  await eventually('시작할 수 있다', async () => (await turns()).startable);
+  const v = await turns();
+  assert.equal((await s.http(`/api/documents/${doc}/turns`, { action: 'start', id: v.id, seen: v.seen })).turns.state, 'running');
+  assert.equal((await s.steps(member, doc, text, { turn: { do: 'answer' } })).ok, true);
+
+  const base = await s.latest(doc);
+  assert.equal((await s.http(`/api/documents/${doc}/operations`, { requestId: id(), base, steps: [{ op: 'log.add', input: { title: '사람의 글', decided: '의견' } }] })).ok, true);
+  let next = base;
+  for (let i = 0; i < 2; i += 1) {
+    const asked = await send(next, question);
+    assert.deepEqual([asked.ok, asked.revision], [true, base], JSON.stringify(asked));
+    assert.ok(Number(asked.question_revision.slice(1)) > Number(base.slice(1)));
+    next = asked.revision;
+  }
+  assert.equal((await send(next, text, { turn: { do: 'finish' } })).reason, 'person_wrote_after_base');
+  // 다시 읽은 기준은 질문의 revision 뒤다. 또 물어도 그 기준으로 끝난다
+  await control('read_changes', { document: doc });
+  const read = await s.latest(doc);
+  next = (await send(read, question)).revision;
+  assert.equal(next, read);
+  const closed = await send(next, text, { turn: { do: 'finish' } });
+  assert.equal(closed.ok, true, JSON.stringify(closed));
+  // 질문이 아닌 요청은 전처럼 새 revision 이 다음 기준이다
+  const other = await send(await s.latest(doc), text);
+  assert.deepEqual([other.revision, other.question_revision], [await s.latest(doc), undefined]);
+});
+
+test('다른 작업의 토론에 든 대화의 답은 그 토론이 끝나면 watch 를 깨운다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const [control, member] = [await s.claude(1), await s.claude(2)];
+  const [doc, talk] = [await s.work(control), await s.work(control, '토론')];
+  const mine = await reachable(s, doc, 1);
+  await reachable(s, talk, 1);
+  const q = await s.ask(control, doc);
+  const text = [{ op: 'log.add', input: { title: '글', decided: '의견' } }];
+  assert.equal((await s.steps(control, talk, text, { turn: { do: 'ask', topic: '주제', members: ['검토'], rounds: 2 } })).ok, true);
+  const turns = async () => (await s.http(`/api/documents/${talk}/turns`)).turns;
+  const act = async (action: string) => { const v = await turns(); return s.http(`/api/documents/${talk}/turns`, { action, id: v.id, seen: v.seen }); };
+  const as = /as:"([^"]+)"/.exec((await turns()).members[0].pasteLine)![1];
+  assert.equal((await s.steps(member, talk, [], { turn: { do: 'join', as } })).ok, true);
+  await reachable(s, talk, 2);
+  await eventually('시작할 수 있다', async () => (await turns()).startable);
+  assert.equal((await act('start')).turns.state, 'running');
+  assert.equal((await s.answer(doc, q)).delivery, 'next_turn');
+  await wait(10_500);
+  assert.equal(mine.result, null, '도는 동안에는 깨우지 않는다');
+  assert.equal((await act('stop')).ok, true);
+  await eventually('토론이 끝나면 깨운다', () => mine.result !== null);
+  assert.match(mine.result!.line, /question box of work .*: ask1\./);
+});
+
+test('Codex 의 watcher 는 볼 작업이 바뀔 때마다 옮겨 간다: 한 작업의 답을 받으면 다른 작업의 답을, 답이 없어지면 일하던 작업을 본다', { timeout: 90_000 }, async (t) => {
+  const s = await stage(t);
+  const [a, codex] = [await s.claude(1), await s.ai('codex-mcp-client')];
+  const [x, y] = [await s.work(a, '첫째'), await s.work(a, '둘째')];
+  const meta = { threadId: uuid(41) };
+  await codex('start_work', { client: 'codex', codex_thread: uuid(41) }, meta);
+  const [qy, qx] = [await s.ask(codex, y, {}, meta), await s.ask(codex, x, {}, meta)];
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-codex-watch-'));
+  const stop = new AbortController();
+  const sent: string[] = [];
+  const logs: string[] = [];
+  const done = runCodexWatch({
+    url: s.core.url, key: s.core.keys.ai, thread: uuid(41), data, signal: stop.signal, log: (l) => logs.push(l),
+    send: async (wake, delivery) => {
+      if (delivery.whenIdle && !(await delivery.whenIdle.isCurrent())) return;
+      delivery.markPending();
+      sent.push(`${wake.kind} ${wake.document}`);
+    },
+  });
+  t.after(async () => {
+    stop.abort();
+    await done.catch(() => undefined);
+    fs.rmSync(data, { recursive: true, force: true });
+  });
+  await wait(1000);
+  await s.answer(x, qx);
+  await wait(300);
+  await s.answer(y, qy);
+  await wait(11_000);
+  assert.deepEqual(sent, [`question ${x}`], logs.join('\n'));
+  // 일하던 작업(x)의 도구를 불러 답을 받는다. 일하는 작업은 그대로여도 볼 작업은 y 로 바뀌었다
+  assert.ok(says(await codex('read_changes', { document: x }, meta), ANSWER));
+  await eventually('다른 작업의 답으로 깨운다', () => sent.includes(`question ${y}`));
+  // 받기 전에 사람이 [가정대로] 를 누르면 깨울 것이 없어진다. 일하던 작업으로 돌아와 그 작업의 선택을 본다
+  assert.equal((await s.screen(y, 'accept', { question: qy })).ok, true);
+  const watching = async () => (await s.http(`/api/documents/${x}/activity`)).ai.some((v: any) => v.wakes?.codex.length > 0);
+  await eventually('일하던 작업으로 돌아온다', watching);
+});
+
+test('코어를 다시 켠 뒤: 쉬는 Codex 대화의 답은 깨운다고 답하고 다른 대화에 주지 않으며, 사람의 질문은 도구를 마지막에 부른 대화의 watch 를 깨운다', { timeout: 90_000 }, async (t) => {
+  const s = await stage(t);
+  const [a, codex] = [await s.claude(1), await s.ai('codex-mcp-client')];
+  const doc = await s.work(a);
+  const meta = { threadId: uuid(41) };
+  const q = await s.ask(codex, doc, {}, meta);
+  await a('read_changes', { document: doc });
+  await s.down();
+  await s.boot();
+  // 코어를 켠 지 3분이 지난 것으로 한다. 그 뒤에는 붙지 않은 대화를 없어진 것으로 본다
+  later(t, 4 * 60_000);
+  const mine = await reachable(s, doc, 1);
+  const sent = await s.answer(doc, q);
+  assert.deepEqual([sent.delivery, sent.reader], ['will_wake', 'Codex']);
+  const b = await s.claude(2);
+  assert.ok(!says(await b('read_changes', { document: doc }), 'New in the question box'));
+  const asked = await s.screen(doc, 'add', { text: '환불은?' });
+  assert.deepEqual([asked.delivery, asked.reader], ['will_wake', 'Claude Code'], 'b 는 지켜보지 않으므로 그 앞에 부른 a 가 받는다');
+  assert.match((await mine.done).line, /question box of work .*: ask2\./);
+  assert.ok(s.watched.includes(uuid(41)), '때가 되면 watcher 를 켠다');
+  assert.ok(says(await (await s.ai('codex-mcp-client'))('read_changes', { document: doc }, meta), ANSWER));
+});
+
+test('강제로 꺼진 bridge 의 대화는 없어진 것으로 보고 그 답을 먼저 읽는 대화에 준다. 쉬기만 하는 bridge 의 것은 그대로 둔다', { timeout: 90_000 }, async (t) => {
+  const idle = process.env.AIC_PRESENCE_IDLE_MS;
+  process.env.AIC_PRESENCE_IDLE_MS = '1500';
+  t.after(() => {
+    if (idle === undefined) delete process.env.AIC_PRESENCE_IDLE_MS;
+    else process.env.AIC_PRESENCE_IDLE_MS = idle;
+  });
+  const s = await stage(t);
+  later(t, 4 * 60_000);
+  const bridge = async () => {
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: ['--import', import.meta.resolve('tsx'), fileURLToPath(new URL('../../packages/stdio-bridge/src/index.ts', import.meta.url))],
+      env: { ...process.env, AIC_URL: `${s.core.url}/mcp`, AIC_KEY: s.core.keys.ai } as Record<string, string>,
+      stderr: 'pipe',
+    });
+    const client = new Client({ name: 'claude-code', version: '1' });
+    await client.connect(transport);
+    t.after(() => client.close().catch(() => undefined));
+    const call: Ai = async (tool, args) => JSON.parse(((await client.callTool({ name: tool, arguments: args })) as { content: Array<{ text: string }> }).content[0].text);
+    return { call, kill: () => process.kill(transport.pid!, 'SIGKILL') };
+  };
+  const [killed, resting, b] = [await bridge(), await bridge(), await s.claude(2)];
+  const doc = await s.work(b);
+  const [q1, q2] = [await s.ask(killed.call, doc, { text: '꺼질 대화의 질문' }), await s.ask(resting.call, doc, { text: '쉬는 대화의 질문' })];
+  killed.kill();
+  await wait(3000);
+  await s.answer(doc, q1, '꺼진 대화의 답');
+  await s.answer(doc, q2, '쉬는 대화의 답');
+  const read = await b('read_changes', { document: doc });
+  assert.ok(says(read, '꺼진 대화의 답'), JSON.stringify(read));
+  assert.ok(!says(read, '쉬는 대화의 답'), JSON.stringify(read));
+  const next = await resting.call('list_documents', {});
+  assert.equal(next.isError, undefined);
+  assert.ok(says(await s.steps(resting.call, doc, [{ op: 'log.add', input: { title: '하던 일', decided: '이어서' } }]), '쉬는 대화의 답'));
 });
 
 test('Codex: 때가 되면 watcher 를 켜고 그 작업을 보게 하며, 그 대화가 받으면 사라진다', { timeout: 60_000 }, async (t) => {

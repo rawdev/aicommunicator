@@ -451,8 +451,8 @@ export function startCoreServer(opts: {
   // ai 는 그 대화가 initialize 에서 알린 clientInfo.name 이다. 사용 보고를 켠 동안 그 대화가 부를 때마다 그날의 AI 앱 이름에 넣는다(usage-stats.ts)
   // local 은 이 컴퓨터에서 연결한 기본 참여자의 세션인가다. chat 의 codexThread 는 그 대화의 Codex 대화 번호(start_work 가 받았거나 코어가 이은 것)이고,
   // work 는 그 대화가 마지막으로 작업 도구를 부른 작업이다(rawdev 2026-12-09). lastAt 은 그 세션의 마지막 요청(ms)이다(rawdev 2026-12-11). 모두
-  // 메모리에만 둔다
-  const sessions = new Map<string, { transport: StreamableHTTPServerTransport; server: McpServer; participant: ParticipantId; ai?: unknown; local?: boolean; chat?: Chat; lastAt: number }>();
+  // 메모리에만 둔다. streams 는 그 세션의 열린 알림 흐름(GET /mcp)의 수이고 streamEndedAt 은 마지막으로 닫힌 때다
+  const sessions = new Map<string, { transport: StreamableHTTPServerTransport; server: McpServer; participant: ParticipantId; ai?: unknown; local?: boolean; chat?: Chat; lastAt: number; streams: number; streamEndedAt: number }>();
   // 커서를 쥔 AI 대화(MCP 세션)의 연결이 아직 열려 있는가(032 33절 12번). 닫힌 대화가 쥔 커서는 다른 대화가 가져간다
   engine.cursors.connectionOpen = (session) => sessions.has(session);
   /**
@@ -719,12 +719,20 @@ export function startCoreServer(opts: {
   turns.onChange = (documentId, exchange) => {
     engine.onNotice(documentId, 'turn', exchange);
     turnCodex(exchange);
-    questions.turnsChanged(documentId);
+    questions.turnsChanged();
   };
   // 질문함(questions.md 4절). 전할 때가 되면 그 작업의 aic watch 가 다시 묻게 하고, Codex 대화면 watcher 를 켜고 볼 작업을 다시 읽게 한다
   questions.turns = turns;
   questions.reachable = (documentId, chat) => turns.unreachable(documentId, chat) === null;
-  questions.present = (chat) => [...sessions.values()].some((s) => s.chat && turnChatOf(s.chat) === chat);
+  // bridge 는 알림 흐름을 늘 열어 두고 끊기면 곧 다시 연다. 강제로 꺼진 bridge 는 세션을 닫지(DELETE) 못하지만 흐름은 끊긴다. 흐름 없이 오래 요청이 없으면
+  // 없어진 대화다. 요청이 없는 것만으로는 가리지 않는다. 그냥 쉬는 대화창이다
+  questions.present = (chat) => [...sessions.values()].some((s) => s.chat && turnChatOf(s.chat) === chat && (s.streams > 0 || !idleSession({ lastAt: Math.max(s.lastAt, s.streamEndedAt) })));
+  questions.startable = (chat) => {
+    if (!chat.startsWith('codex:') || !opts.session?.codexWatch) return false;
+    const status = aiConnection.codexWatches?.find((w) => w.thread === chat.slice('codex:'.length))?.status;
+    return status === undefined || status === 'connecting';
+  };
+  questions.onWork = (chat) => broadcast('focus', chat.slice('codex:'.length));
   questions.onDue = (documentId, question, chat) => {
     engine.onNotice(documentId, 'question', question);
     if (!chat.startsWith('codex:')) return;
@@ -832,6 +840,13 @@ export function startCoreServer(opts: {
       existing.lastAt = Date.now();
       // 어제 연결해 오늘도 쓰는 대화도 오늘의 AI 앱 이름에 든다. 꺼져 있으면 아무것도 적지 않는다
       opts.usage?.sawAi(existing.ai);
+      if (req.method === 'GET') {
+        existing.streams += 1;
+        res.once('close', () => {
+          existing.streams -= 1;
+          existing.streamEndedAt = Date.now();
+        });
+      }
       if (req.method !== 'POST') return existing.transport.handleRequest(req, res, undefined);
       const { text, value } = await rawBody(req);
       // 도구 호출의 인자가 도착한 날 글 크기(rawdev 2026-12-09, tool-usage.ts). 적는 코어만 잰다. 날 글은 두지 않고 요청 id 마다의 두 수만
@@ -912,7 +927,7 @@ export function startCoreServer(opts: {
       sessionIdGenerator: () => randomUUID(),
       enableJsonResponse: true,
       onsessioninitialized: (id) => {
-        sessions.set(id, { transport, server, participant, ai: clientName, local, chat, lastAt: Date.now() });
+        sessions.set(id, { transport, server, participant, ai: clientName, local, chat, lastAt: Date.now(), streams: 0, streamEndedAt: 0 });
         void noteMcpSession(participant);
         // Codex 의 연결이 열릴 때마다 코어의 기록에 한 줄 남긴다. 깨울 때 새 세션이 생기는지, 대화 번호를 알았는지를 rawdev 가 기록으로 본다
         if (bridgeThread) noteThread(id, bridgeThread, 'from the bridge (CODEX_THREAD_ID)');

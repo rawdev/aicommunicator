@@ -11,6 +11,9 @@ export const QUESTION_WAIT_MS = 10_000;
 export const QUESTION_RETURN_MS = 3 * 60 * 1000;
 /** 깨우는 답에 싣는 질문의 수. 나머지는 수만 적는다. */
 const WAITING_IDS_MAX = 10;
+/** 도구를 부른 대화를 적어 두는 수. 작업마다 마지막 몇, 작업은 마지막에 부른 몇 개다. */
+const CALLERS_MAX = 5;
+const CALLER_WORKS_MAX = 50;
 
 /** 저장한 요청의 사정. chat 은 그 요청을 보낸 AI 대화이고 사람이면 null 이다. */
 export interface QuestionSource {
@@ -33,17 +36,23 @@ export class QuestionDeliveries {
   private readonly startedAt: number;
   /** 이미 때를 알린 것. 다시 켜면 비므로 아직 전하지 않은 것을 다시 알린다. */
   private readonly fired = new WeakSet<QuestionItem>();
-  /** 작업마다 도구를 부른 대화. 마지막에 부른 것이 끝이다. 사람의 질문을 받을 대화를 고른다. 메모리에만 둔다. */
-  private readonly callers = new Map<string, string[]>();
+  /** 작업마다 도구를 부른 대화. 마지막에 부른 것이 끝이다. 사람의 질문을 받을 대화를 고른다. 코어를 다시 켜도 지켜보는 대화가 받도록 파일에도 둔다. */
+  private readonly callers: Map<string, string[]>;
+  /** Codex 대화마다 마지막에 알린 workFor 의 결과. */
+  private readonly works = new Map<string, string | null>();
   private timer: (() => void) | null = null;
   private closed = false;
 
   /** 전할 때가 됐다. 서버가 watch 와 Codex 의 watcher 에 알린다. */
   onDue: (documentId: string, question: RecordId, chat: string) => void = () => {};
+  /** 그 Codex 대화가 볼 작업(workFor)이 바뀌었다. 서버가 watcher 에 다시 읽게 한다. 알리지 않으면 앞의 작업에 머물러 다른 작업의 선택을 놓친다. */
+  onWork: (chat: string) => void = () => {};
   /** 그 대화를 이 작업에서 지금 깨울 수 있는가. 서버가 정한다. */
   reachable: (documentId: string, chat: string) => boolean = () => false;
   /** 그 대화의 연결이 지금 있는가. 서버가 정한다. */
   present: (chat: string) => boolean = () => false;
+  /** 때가 되면 코어가 그 대화의 watcher 를 켜서 깨울 수 있는가. 쉬는 Codex 대화는 코어를 다시 켠 뒤 연결도 watcher 도 없다. 서버가 정한다. */
+  startable: (chat: string) => boolean = () => false;
   turns: QuestionTurns = { running: () => false, controlOf: () => null };
 
   constructor(o: { store?: QuestionStore; clock?: ShowClock; log?: (line: string) => void } = {}) {
@@ -51,15 +60,21 @@ export class QuestionDeliveries {
     this.clock = o.clock ?? realClock;
     this.log = o.log ?? (() => {});
     this.startedAt = this.clock.now();
-    this.rows = this.store.read();
+    const saved = this.store.read();
+    this.rows = saved.questions;
+    this.callers = new Map(saved.callers);
   }
 
   // ---- 저장된 것 ----
 
   /** AI 대화가 이 작업의 도구를 불렀다. */
   called(documentId: string, chat: string): void {
-    const list = (this.callers.get(documentId) ?? []).filter((c) => c !== chat);
-    this.callers.set(documentId, [...list, chat]);
+    const list = this.callers.get(documentId) ?? [];
+    if (list.at(-1) === chat) return;
+    this.callers.delete(documentId);
+    this.callers.set(documentId, [...list.filter((c) => c !== chat), chat].slice(-CALLERS_MAX));
+    if (this.callers.size > CALLER_WORKS_MAX) this.callers.delete(this.callers.keys().next().value!);
+    this.save();
   }
 
   /** 질문함이 바뀌었다. */
@@ -83,10 +98,12 @@ export class QuestionDeliveries {
         continue;
       }
       if (e.askedBy === 'human') {
-        // 사람의 질문은 AI 가 답하면 더 전할 것이 없다. 사람이 덧붙인 것은 아직 읽지 않은 질문과 함께 읽는다
-        if (row?.item && e.by === 'ai') row.item.done = true;
+        // 사람의 질문은 AI 만 답하고(question_from_person), AI 가 답하면 더 전할 것이 없다
+        if (row?.item) row.item.done = true;
         continue;
       }
+      // 쓰는 답이 바뀔 때만 새로 전한다. 사람이 화면에서 한 답 뒤에 다른 AI 나 원격 사람이 답해도, 전할 것은 그대로 사람의 답이다
+      if (!e.inUse) continue;
       this.put(row ?? make(null, null), e.answer, e.by === 'person' && e.how === 'screen', source.chat);
     }
     this.save();
@@ -113,7 +130,12 @@ export class QuestionDeliveries {
   private when(row: QuestionRow): QuestionDelivery {
     if (!row.item || row.item.done || row.item.due === null || row.to === null) return 'saved';
     if (this.turns.running(row.to)) return 'next_turn';
-    return this.reachable(row.document, row.to) ? 'will_wake' : 'saved';
+    return this.wakeable(row, row.to) ? 'will_wake' : 'saved';
+  }
+
+  /** 지금 깨울 수 있거나 때가 되면 watcher 를 켜서 깨울 수 있는가. 깨울 때가 없는 것은 watcher 를 켜지 않으므로 켤 수 있는지를 보지 않는다. */
+  private wakeable(row: QuestionRow, chat: string): boolean {
+    return this.reachable(row.document, chat) || (row.item !== null && row.item.due !== null && this.startable(chat));
   }
 
   private lastCaller(documentId: string): string | null {
@@ -125,7 +147,7 @@ export class QuestionDeliveries {
   /** 받을 대화를 모르거나 그 대화가 없어졌는가. 그러면 이 작업을 먼저 읽는 대화가 받는다. */
   private lost(row: QuestionRow): boolean {
     if (row.to === null) return true;
-    return !this.present(row.to) && !this.reachable(row.document, row.to) && this.clock.now() >= this.startedAt + QUESTION_RETURN_MS;
+    return !this.present(row.to) && !this.wakeable(row, row.to) && this.clock.now() >= this.startedAt + QUESTION_RETURN_MS;
   }
 
   /** 이 대화가 지금 받을 것인가. 깨우지 않는 것과 받을 대화가 없는 것은 작업을 읽는 도구(reading)의 답에만 싣는다. */
@@ -181,9 +203,21 @@ export class QuestionDeliveries {
     return this.rows.filter((r) => this.ready(r, chat)).sort((a, b) => a.item!.due! - b.item!.due!)[0]?.document ?? null;
   }
 
-  /** 이 작업의 토론이 바뀌었다. 끝났으면 도는 동안 깨우지 않은 것을 진행 대화에 전한다. */
-  turnsChanged(documentId: string): void {
-    for (const r of this.rows) if (r.document === documentId && r.item && this.fired.has(r.item)) this.tell(r);
+  /** 어느 작업의 토론이 바뀌었다. 끝났으면 도는 동안 깨우지 않은 것을 전한다. 도는 토론에 든 대화는 다른 작업의 답으로도 깨우지 않았으므로 작업을 가리지 않는다. */
+  turnsChanged(): void {
+    for (const r of this.rows) if (r.item && this.fired.has(r.item)) this.tell(r);
+    this.tellWorks();
+  }
+
+  /** 볼 작업이 바뀐 Codex 대화를 알린다. Claude Code 의 aic watch 는 작업마다 따로 있어 알릴 것이 없다. */
+  private tellWorks(): void {
+    for (const chat of new Set([...this.works.keys(), ...this.rows.flatMap((r) => (r.to?.startsWith('codex:') ? [r.to] : []))])) {
+      const work = this.workFor(chat);
+      if (work === (this.works.get(chat) ?? null)) continue;
+      if (work === null) this.works.delete(chat);
+      else this.works.set(chat, work);
+      this.onWork(chat);
+    }
   }
 
   private tell(r: QuestionRow): void {
@@ -203,13 +237,14 @@ export class QuestionDeliveries {
     const due = this.rows.filter((r) => r.item && r.item.due !== null && r.item.due <= now && !this.fired.has(r.item));
     for (const r of due) this.fired.add(r.item!);
     for (const r of due) this.tell(r);
+    this.tellWorks();
     this.schedule();
   }
 
   // ---- 작업과 코어의 수명 ----
 
   workGone(documentId: string): void {
-    this.remove((r) => r.document === documentId);
+    this.remove((r) => r.document === documentId, documentId);
   }
 
   /** 저장소를 목록에서 뺐다. 같은 이름의 새 저장소에 붙지 않게 한다. */
@@ -217,9 +252,11 @@ export class QuestionDeliveries {
     this.remove((r) => r.storage === storage);
   }
 
-  private remove(gone: (r: QuestionRow) => boolean): void {
+  /** document 를 주면 그 작업의 도구를 부른 대화도 지운다. */
+  private remove(gone: (r: QuestionRow) => boolean, document?: string): void {
     const kept = this.rows.filter((r) => !gone(r));
-    if (kept.length === this.rows.length) return;
+    const forgot = document !== undefined && this.callers.delete(document);
+    if (kept.length === this.rows.length && !forgot) return;
     this.rows = kept;
     this.save();
   }
@@ -230,7 +267,7 @@ export class QuestionDeliveries {
       const work = await find(document);
       if (this.closed) return;
       if (work === 'unknown') continue;
-      this.remove((r) => r.document === document && (!work || work.trashed || work.createdAt !== r.documentCreatedAt || work.storage !== r.storage));
+      this.remove((r) => r.document === document && (!work || work.trashed || work.createdAt !== r.documentCreatedAt || work.storage !== r.storage), !work || work.trashed ? document : undefined);
     }
     this.schedule();
   }
@@ -238,10 +275,11 @@ export class QuestionDeliveries {
   /** 쓰지 못해도 메모리로 이어 가고 다음 바뀜에 다시 쓴다. 잃어도 답은 작업에 있다. */
   private save(): void {
     try {
-      this.store.write(this.rows);
+      this.store.write({ questions: this.rows, callers: [...this.callers] });
     } catch (e) {
       this.log(`questions.json could not be written: ${(e as Error).message}`);
     }
+    this.tellWorks();
     this.schedule();
   }
 
