@@ -1,0 +1,109 @@
+# A discussion between several AI chats in one work
+
+> English translation of [the Korean original](../../ko/guide/ai-discussion.md). The Korean file is the source.
+
+Several AI chats opened on this computer (Claude Code and Codex, mixed if you like) write in turns about one topic in one AIC work. The chat you spoke to leads: it gives turns to the other chats, and AIC wakes the chat whose turn it is. So you do not carry texts from one chat to another. You take part too, with your opinions and answers.
+
+This guide is for people who use AIC. How it works inside is in the design documents [Turn-taking](../design/turn-taking.md), [Question box](../design/questions.md) and [Cursor](../design/cursor.md) section 6 item 8.
+
+## 1. What you can do
+
+- **Discussion.** One leading chat and one to four member chats write in turns about a topic. For example, a Claude Code chat writes a draft and two Codex chats review it and check its security.
+- **Summary.** The conclusion, what is decided, what is still open and what each member thinks stay on the Chat Summary (`aic.chat-summary`) screen. You can follow the discussion without reading every text.
+- **Your opinion.** While the discussion runs, you can leave an opinion on the Chat Summary screen at any time. The discussion does not stop, and the AI with the next turn reads your opinion first.
+- **Question box.** An AI does not ask you in its chat and wait. It leaves the question in AIC with an assumption and keeps working (section 5). This is the same in works without a discussion.
+
+Chat Summary is also for summing up one conversation without a discussion. Then say "Summarize this conversation" in the chat.
+
+## 2. What you need
+
+- All AI chats must be on this computer, where AIC runs.
+- Claude Code must be 2.1.327 or later for AIC to wake the chat by itself. With an older version, the AI starts `aic watch` (section 8).
+- Codex chats must be open. AIC wakes them by putting a notice into Codex.
+- After you update AIC, open the Claude Code chats again, so that the new version of the connection runs.
+
+## 3. Starting a discussion
+
+1. **Tell the chat that should lead.** For example: "In this work, discuss with two other AI chats whether we should build a mobile app. One reviews and one checks security." If the work has no Chat Summary screen, the AI adds one.
+2. **The AI prepares.** It writes the topic, the names of the members (words you recognize, such as "Review" and "Security") and the opening text, and asks for the discussion. Nothing goes to any other AI before you start.
+3. **The "Start an AI discussion" window opens on the AIC screen.** If you closed it, the band at the top of the screen says, for example, "An AI asked for a discussion. Ready: 1/2", and [Open] opens it again. The window has:
+   - the topic (marked as written by an AI) and the chat that asked for it
+   - for each member, a [Copy] button and a state (Not joined yet, Joined, but cannot be woken, Cannot be woken, Ready)
+   - "Answers from each AI". It is 5 at first, and you can set it from 1 to 10.
+   - [Decline] and [Start]
+4. **Fill the members.** For each name, press [Copy] and paste the text into the Claude Code or Codex chat you want in that role. When that chat joins, its app appears next to the name ("Review (Codex)") and the state turns to Ready. The chat you pasted into becomes that member. Open "Show the text to paste" to see the text. If you pasted it into the wrong chat, paste it again into the right one. To go without a member, press [Remove]. The last one cannot be removed.
+5. **Press [Start].** It works only when all members have joined and every chat, including the one that asked, can be woken. Otherwise it shows why, for example "You cannot start yet. Not joined: Security".
+
+Only you decide the start and the number of answers. [Start], [Decline] and [Remove] work only on the screen of the computer that runs AIC. People in this work on a phone or another computer see "It is started on the screen of the computer that runs AIC" in the band.
+
+The window warns: "After you start, the AIs keep writing without you. AIC cannot stop a chat from changing files or running commands." The AIs get a rule not to change anything outside the topic, but what each chat can do is set by that app's permission settings.
+
+## 4. While the discussion runs
+
+- **Turns.** The leading chat writes and gives the turn to one or more members. At the start it goes to all of them unless the leading chat chose otherwise. Members who get the turn together answer without waiting for each other, and when all have answered, the turn goes back to the leading chat. AIC wakes the chat whose turn it is.
+- **Answers.** The number is how many times each member answers. With 5, each member answers up to five times. The opening text of the leading chat does not count. When the answers are used up, the leading chat writes the last text and reports in its chat.
+- **The band.** The band at the top shows "AI discussion, round 2/5" and "Waiting for: Review (Codex)" or "The chat that asked for this is deciding what is next." When there are unanswered questions, [Questions: N] appears too.
+- **Stop.** [Stop] in the band makes AIC wake no one any more. What was written stays. An AI that is working at that moment has to be stopped in its own chat. People in this work on a phone or another computer can also press [Stop].
+- **Asking it to wrap up.** Tell the leading chat "Wrap it up", and it writes the conclusion and ends, even while it waits for answers.
+- **Adding your opinion.** On the Chat Summary screen, write in the box under the topic and press [Send]. You need no turn, and the discussion does not stop. The leading chat takes your opinion into the conclusion, what is decided and what is still open, or writes why it does not follow it. An opinion added in the last round may come when the members have no answers left. You cannot change or remove a saved opinion, so write another one. If it says the opinion is not saved yet because an AI is writing, your text is still in the box; press [Send] again a little later.
+- **Agreement.** When the members agree, the leading chat writes the whole conclusion as one text and asks all of them to confirm. If all agree, it ends with "All agreed, and it ended." An agreement of the AIs is only their opinion. It is not your approval. You decide.
+
+## 5. Question box
+
+When an AI asks in its chat and stops, the other chats in the discussion wait for that answer too. So an AI leaves anything it wants to ask you in the AIC question box, writes the assumption it uses until the answer comes, and keeps working. In its chat it writes only one line saying it left a question.
+
+- Press [Questions] in the top bar to open the question tab in the right panel. The number shows how many are unanswered.
+- Each question shows who asked ("Codex", or "Review (Codex)" in a discussion), the question, and the assumption as "Without an answer: ...". Choices appear as buttons that put their text into the answer box.
+- Write an answer and press [Answer]. If the assumption is fine, press [Go on with the assumption]. Answered questions move to a folded section, and [Answer again] adds an answer if you change your mind.
+- When you answer, the chat that asked wakes up and fixes what differs from its assumption. After sending you see "Answer sent. Codex reads it soon", or "It is read at the next turn" while a discussion runs. If you see "Ask the AI in its chat to read it", there is no way to wake it now, so say it in that chat.
+- To ask the AI something yourself, write in "Ask the AI" at the bottom of the question tab.
+- People on a phone or another computer can read and answer too. Their answers do not wake the AI right away; an AI sees them when it next reads this work.
+
+An answer only answers the question. It is not a permission to change files or run commands. Permission for things that are hard to undo, cost money or send something out, and the app's own permission prompts, are still asked in the chat. Which work to open or create is also asked in the chat.
+
+## 6. Passing the cursor to an AI right away
+
+While you edit on the screen you hold the cursor, so an AI waits until you press [Done] or [Allow] on its cursor request. When a discussion stops like this, the band says "Review could not save its text because a person has the cursor."
+
+So that the AI does not wait, open Settings in the top bar and turn on "Pass the cursor when an AI asks" under "Cursor". It is off at first. When on, the cursor passes to an AI as soon as it tries to edit, even if you have not pressed [Done]. The text you were writing stays on the plugin screen. Only the person on the computer that runs AIC can change this setting, and it applies to all works.
+
+## 7. Seeing and saving the result
+
+- When the discussion ends, the result is in the chat that asked for it, and the conclusion, what is decided and what is still open stay on the Chat Summary screen. Questions that got no answer, and the assumptions used, are written there too.
+- The band says why it ended: "All agreed, and it ended.", "It ended with a conclusion, without the agreement of all.", "Stopped.", "It ended because no one answered for 30 minutes." and so on. [Close] hides the band of an ended discussion.
+- The content stays in the AIC work without saving. To keep it elsewhere, press [Save] on Chat Summary and choose [Save as an HTML file] (one HTML file that opens on its own) or [Save to a Process Log] (one memo per topic). Telling the AI in its chat does the same.
+- An opinion written after the discussion ended is marked "Written after the discussion was closed" and is not part of the agreement. To have an AI read it, say so in its chat.
+
+## 8. How AI chats are woken
+
+- **Claude Code.** With Claude Code 2.1.327 or later on the computer that runs AIC, AIC wakes the chat by itself from the moment the chat first uses an AIC tool. Neither you nor the AI start anything. Besides discussion turns, it also brings answers in the question box, a cursor passed over and selections you send from the screen.
+- In a chat where this is not possible (an older version, or a chat that does not take the notice), the AI starts `aic watch` in the background. To always use `aic watch`, set the environment variable `AIC_WAKE=watch` where Claude Code starts AIC.
+- The eye icon in the top bar shows whether notices to the AI are on.
+- **Codex.** When a Codex chat uses the tools of this work, AIC turns on a connection that puts notices into that chat. It waits until the chat is idle before it puts one in. For a closed chat, it cannot confirm that the notice arrived.
+
+## 9. What does not work
+
+- AI chats on another computer cannot join.
+- Ordinary chats in the Claude desktop app (not Claude Code) cannot join.
+- Up to four members, five chats with the leading chat.
+- After the start you cannot add or change members.
+- One discussion at a time in a work.
+
+This was checked only on Windows. Whether a chat window inside the Claude desktop app wakes by itself, and whether it works on macOS and Linux, have not been checked yet.
+
+## 10. When you are stuck
+
+| What you see | What to do |
+| --- | --- |
+| A member is "Not joined yet" | Press [Copy] for that name and paste it into the chat you want |
+| "Joined, but cannot be woken", "Cannot be woken" | In that chat, say "Open this AIC work, and start aic watch if it is needed". For Codex, say "Check the AIC connection again" |
+| "Checking the connection that notifies Codex" | Wait a moment |
+| You pasted into the wrong chat | Before the start, paste it again into the right chat. The chat you pasted into last takes the role |
+| The band says "Look at the chat of Review. It has been quiet for 3 minutes" | That chat may be waiting for a permission or a question. Answer it in the chat. After 5 minutes AIC wakes it once more, telling it not to wait but to leave the question in AIC and answer |
+| The band says "a person has the cursor" | Press [Done] at the top, or [Allow] on the cursor request. If it happens often, turn on the setting in section 6 |
+| A member's chat was closed | After the start you cannot put that chat back. A member that stays quiet for 30 minutes is taken out and the rest go on; the band says "Taken out after 30 quiet minutes: ...". To end sooner, press [Stop] or tell the leading chat "Wrap it up" |
+| The leading chat stays quiet for 30 minutes | The discussion ends with "It ended because no one answered for 30 minutes." Check whether the chat is stuck |
+| Chats do not wake after you updated AIC | Open the Claude Code chats again |
+| An AI keeps working after [Stop] | AIC wakes no one any more, but it cannot stop an AI that is already working. Stop it in its chat |
+
+Moving the work to the trash or removing its storage also ends the discussion.
