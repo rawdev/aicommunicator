@@ -1,0 +1,63 @@
+# Chat Summary
+
+Chat Summary (`aic.chat-summary`) is a concept screen for understanding AI conversations quickly. It shows two things in the same form: the summary of one conversation, and a discussion that several AI conversations write in turns. The AIs write, and the person reads and adds an opinion to any topic. The design is in section 9 of [turn-taking.md](../../docs/ko/design/turn-taking.md) (Korean).
+
+The plugin does not run the turns. The core decides whose turn it is, wakes the conversations and shows the [Start] and [Stop] buttons. The plugin only stores what a request with the `turn` field of `apply_operation` brings, with the writer, the time and the agreement that the core states.
+
+The detailed manual for people and AI is [docs/manual.md](docs/manual.md). A record of a discussion is [samples/app-discussion.json](samples/app-discussion.json). Open them with [설명서] (Manual) and [예제 읽기] (Read sample) in the plugin window of the AIC screen.
+
+## Getting started
+
+The core program loads the built package by itself. In a freshly cloned repository, build it first with `npm run build:plugin`.
+
+- For one conversation, tell the AI "Summarize this conversation in AIC". It adds this screen with `create_document` or `add_instance` and writes a topic with a summary.
+- For a discussion, tell the AI "Discuss this with several AI chats". It writes the opening text, and AIC asks you to choose the other conversations and press [Start].
+
+This plugin needs an AIC with turns, which tells a plugin who sends a request. On an older AIC the operations that write text are refused with that reason.
+
+## What is on the screen
+
+- **Topics**, the newest first. Each shows the conclusion, what is decided, what is still open and what each participant thinks. If texts came after the summary, it says how many.
+- **Add your opinion** is a one-line box under the summary of each topic. It grows as you write, and Ctrl+Enter or [Send] saves it. No turn is needed and a running discussion does not stop. An opinion that the summary does not cover yet is shown above the box.
+- **Original texts** are folded under each topic.
+- Click a topic or a text to select it, and Ctrl+click (Cmd+click on Mac) to add more. A small box appears at the top to tell the AI about them. Esc clears the selection.
+- **[Save]** offers an HTML file or a Process Log. Both send a request to the AI, which does the work. The content also stays in the AIC work without saving.
+- The screen text is Korean when you chose Korean for the AIC screen, English otherwise. What the AIs wrote is not translated.
+
+## Records
+
+| Record | Holds |
+| --- | --- |
+| topic | Title and order |
+| summary | One for each topic, rewritten in place: conclusion, decided, still open, the view of each participant, how many texts it covers, and the ids of the opinions of the person that it deals with |
+| say | A text of a discussion, or an opinion of the person. Texts are only added. A mark says that the writer agreed, or closed the discussion. A text of the person never has a mark |
+
+The writer name, the app and the time are taken only from the core. An AI that tries to give them is refused, so one AI cannot write in the name of another or of the person. For the same reason this screen does not import data.
+
+## Operations
+
+| Operation | Input | What it does |
+| --- | --- | --- |
+| `topic.add` | `title` | Adds a topic. In a discussion only with turn `ask` |
+| `topic.say` | `topic`, `text`, `opinions` | Adds a text. An AI needs the `turn` field in the same request. The person writes on the screen without a turn |
+| `summary.set` | `topic`, `conclusion`, `agreed`, `open`, `views`, `opinions` | Writes or rewrites the summary. In a discussion only with turn `give` and `finish` |
+| `topic.remove` | `topic` | Removes a topic with everything in it |
+
+In a request with `turn`, `topic.say` comes before the other operations. So a turn cannot pass with a summary only.
+
+`opinions` lists the ids of the opinions of the person that the AI has read and dealt with. `topic.say` with turn `ask`, `give` or `finish`, and `summary.set`, are refused when a new opinion is not listed. The refusal shows the opinion and the ids to send, so the same request with those ids passes.
+
+Questions to the person are not kept here. The AI leaves them with `core.question.add` of the AIC core.
+
+## Saving elsewhere
+
+- **HTML file** (`save_output`, format `html`): one page with the summaries, the opinions of the person, and the texts. It has no script and no outside address, and what the AIs wrote is put in as plain text.
+- **Data** (`export_data`): one item for each topic that has a summary, with `title`, `decided` and `why`. These are the fields and limits of a Process Log memo, so `import_data` there needs no map, and importing again updates the same memo. The opinions of the person are in `why`. The texts of the AIs are not included, and the answer says so.
+
+## Tests
+
+```bash
+node --import tsx --import ./tests/test-env.mjs --test packages/plugin-chat-summary/src/*.test.ts tests/e2e/chat-summary.test.ts
+```
+
+`logic.test.ts` runs the operations, reads, the HTML file and the data on the real core engine and the isolated runner. `screen.test.ts` loads the screen script on a fake DOM against the core's real reads and operations. `lang.test.ts` checks the Korean dictionary. `chat-summary.test.ts` runs a whole discussion over MCP and saves it as HTML and into a Process Log. `check/sample.make.mjs` makes the sample again, and `check/screen.check.mjs` opens the screen in a real browser and takes pictures.

@@ -1,0 +1,351 @@
+// 대화 요약 화면(ui/index.html)의 스크립트를 통째로 돌리고 DOM 과 호스트만 바꿔 끼운다(작업 과정 기록의 screen.test.ts 와 같은 방식).
+// 개념 읽기와 조작, 선택은 코어의 실제 Reads, Engine, ConceptScreens 가 답한다. 버튼의 누름은 화면이 단 click 처리기를 그대로 부른다.
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import { world } from '../../../tests/conformance/helpers.ts';
+import { ConceptScreens } from '../../core/src/concept/concept.ts';
+// @ts-expect-error 형이 없는 확인용 파일이다
+import { discuss } from '../check/discussion.mjs';
+import { chatSummary } from './load.ts';
+
+const html = fs.readFileSync(new URL('../ui/index.html', import.meta.url), 'utf8');
+const SCRIPT = html.slice(html.lastIndexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>'));
+
+class FakeNode {}
+class FakeEl extends FakeNode {
+  children: unknown[] = [];
+  attrs = new Map<string, string>();
+  dataset: Record<string, string> = {};
+  handlers = new Map<string, (e: unknown) => unknown>();
+  hidden = false;
+  title = '';
+  textContent = '';
+  value = '';
+  className = '';
+  scrolled = 0;
+  style: Record<string, string> = {};
+  scrollHeight = 40;
+  classList = { add() {}, remove() {}, toggle() {} };
+  constructor(public tag: string) { super(); }
+  get tagName() { return this.tag.toUpperCase(); }
+  append(...c: unknown[]) { this.children.push(...c); }
+  replaceChildren(...c: unknown[]) { this.children = c; }
+  setAttribute(k: string, v: string) {
+    this.attrs.set(k, v);
+    if (k.startsWith('data-')) this.dataset[k.slice(5)] = v;
+  }
+  getAttribute(k: string) { return this.attrs.get(k) ?? null; }
+  addEventListener(type: string, fn: (e: unknown) => unknown) { this.handlers.set(type, fn); }
+  querySelector(sel: string): FakeEl | null {
+    const m = /^\[data-(\w+)="(.*)"\]$/.exec(sel);
+    return m ? (findAll(this, (e) => e.dataset[m[1]] === m[2])[0] ?? null) : null;
+  }
+  querySelectorAll(tag: string): FakeEl[] { return findAll(this, (e) => e.tag === tag); }
+  focus() {}
+  scrollIntoView() { this.scrolled += 1; }
+}
+const text = (n: unknown): string => (typeof n === 'string' ? n : n instanceof FakeEl ? n.children.map(text).join('') : '');
+function findAll(n: unknown, pred: (e: FakeEl) => boolean, out: FakeEl[] = []): FakeEl[] {
+  if (!(n instanceof FakeEl)) return out;
+  if (pred(n)) out.push(n);
+  for (const c of n.children) findAll(c, pred, out);
+  return out;
+}
+
+/** 지어낸 토론(check/discussion.mjs)이 있는 작업의 화면. extra 이면 요약 뒤에 글 둘이 더 있다. */
+async function setup(t: TestContext, opts: { build?: (w: Awaited<ReturnType<typeof world>>) => Promise<unknown>; edit?: boolean; caps?: Record<string, unknown>; view?: { value: unknown }; refuse?: Record<string, unknown>; empty?: boolean; extra?: boolean } = {}) {
+  const edit = opts.edit ?? true;
+  const w = await world('sqlite::memory:', [chatSummary]);
+  t.after(() => w.storage.close());
+  if (opts.build) await opts.build(w);
+  else if (!opts.empty) await discuss({ engine: w.engine, storage: w.storage, documentId: w.documentId, ai: w.ai.participant, human: w.human.participant, extra: opts.extra });
+  const screens = new ConceptScreens(w.engine, w.reads);
+  // 호스트가 이 브라우저에 두는 보기 상태. 화면을 다시 올려도 남는다
+  const view = opts.view ?? { value: null };
+  const calls: Array<{ method: string; params: any; result: any }> = [];
+  const posted: Array<Record<string, any>> = [];
+  const parent: Record<string, unknown> = {};
+  let listener: ((e: unknown) => void) | null = null;
+  let last: Promise<unknown> = Promise.resolve();
+  let n = 0;
+  const answers: Record<string, (p: any) => Promise<unknown>> = {
+    readConcept: async () => ({ ok: true, ...(await w.reads.readConcept(w.human, null, null, { forScreen: true })), renderToken: `t${(n += 1)}` }),
+    capabilities: async () => ({ edit, conceptSelection: edit, conceptPick: edit, ...(opts.caps ?? {}) }),
+    shareSelection: (p) => screens.shareSelection(w.human, null, p),
+    setPick: (p) => screens.setPick(w.human, null, p),
+    readViewState: async () => ({ ok: true, value: JSON.parse(JSON.stringify(view.value)) }),
+    saveViewState: async (p) => { view.value = JSON.parse(JSON.stringify(p.value)); return { ok: true, saved: true }; },
+    applyOperation: async (req) => opts.refuse ?? w.engine.apply({ ...w.human, writer: { kind: 'human', name: 'Person' } }, { requestId: `ui-${(n += 1)}`, ...req }),
+  };
+  parent.postMessage = (msg: Record<string, any>) => {
+    if (typeof msg.method !== 'string') return void posted.push(msg);
+    const answer = answers[msg.method];
+    assert.ok(answer, `화면이 모르는 부름 ${msg.method} 을 보냈다`);
+    last = answer(msg.params).then(
+      (result) => { calls.push({ method: msg.method, params: msg.params, result }); listener!({ source: parent, data: { aic: 1, id: msg.id, result } }); },
+      (err: Error) => listener!({ source: parent, data: { aic: 1, id: msg.id, error: err.message } }),
+    );
+  };
+  const els = new Map<string, FakeEl>();
+  const onDocument = new Map<string, (e: unknown) => void>();
+  const timers: Array<() => void> = [];
+  const root = { lang: '' };
+  const env = vm.createContext({
+    parent, Node: FakeNode, CSS: { escape: (x: string) => x }, setTimeout: (fn: () => void, ms?: number) => { if (!ms) timers.push(fn); return 0; }, clearTimeout: () => {}, console, TextEncoder,
+    document: {
+      documentElement: root, activeElement: null, addEventListener: (type: string, fn: (e: unknown) => void) => { onDocument.set(type, fn); },
+      getElementById: (id: string) => {
+        if (!els.has(id)) els.set(id, new FakeEl('div'));
+        return els.get(id);
+      },
+      createElement: (tag: string) => new FakeEl(tag),
+    },
+    window: { addEventListener: (type: string, fn: (e: unknown) => void) => { if (type === 'message') listener = fn; } },
+  });
+  vm.runInContext(SCRIPT, env);
+  const stage = els.get('stage')!;
+  const settle = async () => {
+    for (let i = 0; i < 20; i += 1) {
+      await last;
+      await new Promise((r) => setImmediate(r));
+    }
+  };
+  const button = (label: string, within: FakeEl = stage) => findAll(within, (e) => e.tag === 'button' && text(e) === label)[0];
+  const press = async (label: string, within?: FakeEl) => {
+    const b = button(label, within);
+    assert.ok(b, `[${label}] 이 없다`);
+    await b.handlers.get('click')!({});
+    await settle();
+  };
+  const box = (id: string) => findAll(stage, (e) => e.dataset.target === id)[0];
+  /** 화면의 칸을 누른다. 실제 브라우저의 closest 처럼 그 칸이 답한다. */
+  const click = async (id: string, keys: Record<string, boolean> = {}) => {
+    stage.handlers.get('click')!({ target: { closest: (sel: string) => (sel === '[data-target]' ? box(id) : null) }, ...keys });
+    await settle();
+  };
+  const send = (data: Record<string, unknown>) => listener!({ source: parent, data: { aic: 1, ...data } });
+  await vm.runInContext('refresh()', env);
+  await settle();
+  /** 문서에 일어난 일(pointerdown 따위). 바로 뒤로 미룬 일은 flush 로 돌린다. */
+  const happen = (type: string) => onDocument.get(type)!({});
+  const flush = () => { for (const fn of timers.splice(0)) fn(); };
+  /** 주제의 의견 칸. */
+  const field = (id = 'tp1') => findAll(stage, (e) => e.tag === 'textarea' && e.dataset.field === id)[0];
+  const type = (value: string, id = 'tp1') => field(id).handlers.get('input')!({ target: Object.assign(field(id), { value }) });
+  return { w, view, field, type, happen, flush, calls, posted, stage, els, root, press, button, box, click, send, settle, of: (m: string) => calls.filter((c) => c.method === m), toast: () => els.get('toast')!.textContent };
+}
+
+test('위에는 요약과 의견 칸이 보이고 원문은 접혀 있다. 다 그리면 표를 돌려준다', async (t) => {
+  const s = await setup(t);
+  assert.deepEqual(JSON.parse(JSON.stringify(s.posted)), [{ aic: 1, event: 'ready', rendered: true, supports: ['show'] }, { aic: 1, event: 'rendered', token: 't1' }].map((x) => (x.token ? { ...x, token: s.posted[1].token } : x)));
+  const all = text(s.stage);
+  const order = ['Should we build', 'No app this year. Make the mobile', 'Decided', 'Still open', 'What each one thinks', 'Review', 'Summary by Claude Code (AI)', 'Send', 'Original texts (9)'].map((x) => all.indexOf(x));
+  assert.ok(order.every((x, i) => x >= 0 && (i === 0 || x > order[i - 1])), `${order.join(' ')}\n${all}`);
+  assert.equal(s.field().getAttribute('placeholder'), 'Add your opinion');
+  assert.equal(s.field().getAttribute('rows'), 1);
+  assert.doesNotMatch(all, /I do not agree yet|There is no budget for|after the summary|not in the summary/);
+  await s.press('Original texts (9)');
+  assert.match(text(s.stage), /Review \(AI, Codex\)[^]*I do not agree yet[^]*Person, [^(]*There is no budget for[^]*Agrees with the AI that asked for the discussion[^]*Closed\. Everyone who answered agreed to the text this AI wrote before this one/);
+  await s.press('Original texts (9)');
+  assert.doesNotMatch(text(s.stage), /I do not agree yet/);
+});
+
+test('요약 뒤에 글이 더 있으면 그 수를 말하고, 빈 화면은 할 말을 알려 준다', async (t) => {
+  const s = await setup(t, { extra: true });
+  assert.match(text(s.stage), /2 texts after the summary/);
+  const none = await setup(t, { empty: true });
+  assert.match(text(none.stage), /Nothing here yet\. Ask the AI to summarize a conversation/);
+  assert.equal(none.button('Save'), undefined);
+});
+
+test('의견 남기기: topic.say 하나가 가고 사람의 글로 보인다. 닫힌 토론 뒤의 글이면 그렇게 적는다. 빈 글과 긴 글은 보내지 않는다', async (t) => {
+  const s = await setup(t);
+  await s.press('Send');
+  assert.equal(s.toast(), 'Write your opinion first');
+  s.type('가'.repeat(4001));
+  await s.press('Send');
+  assert.match(s.toast(), /too long\. Up to 4000/);
+  assert.equal(s.of('applyOperation').length, 0);
+  s.type('  Try it in one shop\nfirst  ');
+  assert.equal(s.field().style.height, '42px', '쓴 만큼 늘어난다');
+  await s.press('Send');
+  assert.deepEqual(JSON.parse(JSON.stringify(s.of('applyOperation')[0].params.steps)), [{ op: 'topic.say', input: { topic: 'tp1', text: 'Try it in one shop\nfirst' } }]);
+  assert.equal(s.toast(), 'Opinion saved. If a discussion is running, the AIs read it at their next turn. If not, tell the AI in its chat to read it');
+  assert.match(text(s.stage), /Opinions not in the summary yetPerson, [^(]*\. Written after the discussion was closedTry it in one shop/);
+  assert.equal(s.field().value, '');
+  // 원문을 펴도 같은 글이 두 번 나오지 않는다
+  await s.press('Original texts (10)');
+  assert.equal(text(s.stage).split('Try it in one shop').length, 2);
+  // Ctrl+Enter 로도 보낸다. Enter 는 줄바꿈이다
+  s.type('Second');
+  s.field().handlers.get('keydown')!({ key: 'Enter', preventDefault() {} });
+  await s.settle();
+  assert.equal(s.of('applyOperation').length, 1);
+  s.field().handlers.get('keydown')!({ key: 'Enter', ctrlKey: true, preventDefault() {} });
+  await s.settle();
+  assert.equal(s.of('applyOperation').length, 2);
+});
+
+test('고르기: 누르면 고르고 Ctrl+클릭으로 더하며, 고른 것과 말이 AI 에게 간다. 고르기만 해도 알린다', async (t) => {
+  const s = await setup(t);
+  await s.press('Original texts (9)');
+  assert.equal(s.els.get('quickTalk')!.hidden, true);
+  await s.click('tp1');
+  await s.click('sy2', { ctrlKey: true });
+  assert.equal(s.els.get('quickTalk')!.hidden, false);
+  assert.equal(s.els.get('quickCount')!.textContent, '2 selected');
+  assert.deepEqual(JSON.parse(JSON.stringify(s.of('setPick').at(-1)!.params.records)), ['tp1', 'sy2']);
+  s.els.get('quickSaid')!.value = 'Explain this';
+  s.els.get('quickSend')!.handlers.get('click')!({});
+  await s.settle();
+  const sent = s.of('shareSelection')[0];
+  assert.equal(sent.result.ok, true, JSON.stringify(sent.result));
+  assert.equal(sent.params.said, 'Explain this');
+  assert.match(sent.params.payload.labels.sy2, /^Review \(AI, Codex\): I do not agree yet/);
+  await s.click('sy2');
+  assert.equal(s.els.get('quickCount')!.textContent, '1 selected');
+  await s.click('sy2');
+  assert.equal(s.els.get('quickTalk')!.hidden, true);
+});
+
+test('[저장]: 두 가지 모두 AI 에게 부탁하는 말이 된다. Process Log 는 고른 주제만', async (t) => {
+  const s = await setup(t);
+  assert.equal(s.button('Save as an HTML file'), undefined);
+  await s.press('Save');
+  await s.press('Save as an HTML file');
+  assert.equal(s.button('Save as an HTML file'), undefined, '보내면 닫힌다');
+  await s.click('tp1');
+  await s.press('Save');
+  await s.press('Save to a Process Log');
+  assert.deepEqual(s.of('shareSelection').map((c) => [c.result.ok, c.params.said, [...c.params.records]]), [
+    [true, 'Save this Chat Summary screen as an HTML file.', ['tp1']],
+    [true, 'Save these topics to a Process Log in this work.', ['tp1']],
+  ]);
+  assert.equal(s.of('applyOperation').length, 0);
+});
+
+test('읽기만 하는 보기와 선택을 받지 않는 호스트에서는 저장과 고르기가 없고, 보기에는 의견 칸도 없다', async (t) => {
+  for (const opts of [{ edit: false }, { caps: { conceptSelection: false } }]) {
+    const s = await setup(t, opts);
+    assert.equal(s.button('Save'), undefined);
+    await s.click('tp1');
+    assert.equal(s.els.get('quickTalk')!.hidden, true);
+    assert.equal(s.field() === undefined, opts.edit === false);
+    assert.match(text(s.stage), /No app this year/);
+  }
+});
+
+test('AI 가 보인 곳(show): 접힌 글이면 펴고 칠하며 한 번 스크롤한다. show-clear 가 오면 지운다', async (t) => {
+  const s = await setup(t);
+  assert.equal(s.box('sy4'), undefined);
+  s.send({ event: 'show', id: 's1', targets: ['sy4'] });
+  assert.match(s.box('sy4').className, /ai-show/);
+  assert.equal(s.box('sy4').scrolled, 1);
+  // 사람이 다시 접을 수 있다
+  await s.press('Original texts (9)');
+  assert.equal(s.box('sy4'), undefined);
+  await s.press('Original texts (9)');
+  s.send({ event: 'show-clear', id: 's1' });
+  assert.doesNotMatch(s.box('sy4').className, /ai-show/);
+  s.send({ event: 'focus', targets: ['sm1'] });
+  assert.match(s.box('tp1').className, /focus/, '요약은 주제로 본다');
+});
+
+test('language 가 ko 이면 화면 글이 한국어이고 AI 의 글은 그대로다. 글은 글자로만 넣는다', async (t) => {
+  const s = await setup(t, { caps: { language: 'ko' } });
+  assert.equal(s.root.lang, 'ko');
+  assert.match(text(s.stage), /정한 것[^]*보내기[^]*원문 9개/);
+  assert.equal(s.field().getAttribute('placeholder'), '의견 남기기');
+  const code = SCRIPT.replace(/^\s*\/\/.*$/gm, '');
+  assert.doesNotMatch(code, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|createContextualFragment|srcdoc/);
+});
+
+// ---- 부딪힘. 실제 코어로 만든다. 사람이 의견을 쓰는 사이에, 그것을 보지 못한 AI 가 그 주제를 지운다 ----
+
+type World = Awaited<ReturnType<typeof world>>;
+const step = (op: string, input: Record<string, unknown>, as?: string) => ({ op, ...(as ? { as } : {}), input });
+const write = async (w: World, who: 'ai' | 'human', base: string, steps: unknown[], turn?: unknown) => {
+  const writer = who === 'ai' ? { kind: 'ai', name: 'Claude Code', app: 'Claude Code' } : { kind: 'human', name: 'Person' };
+  const r = await w.apply({ ...w[who], writer, ...(turn ? { turn } : {}) } as unknown as typeof w.ai, base, steps as never);
+  assert.equal(r.ok, true, JSON.stringify(r));
+};
+
+test('부딪힘: AI 가 지운 주제에 의견을 둘 썼으면 칸 하나로 함께 풀린다. 내 것으로 하면 주제와 의견이 돌아온다', async (t) => {
+  for (const [label, left] of [['Keep mine', ['Opening', 'One', 'Two']], ['Keep the other', null]] as const) {
+    const s = await setup(t, {
+      build: async (w) => {
+        await write(w, 'ai', await w.latest(), [step('topic.add', { title: 'Mobile app' }, '$t'), step('topic.say', { topic: '$t', text: 'Opening' })], { do: 'ask' });
+        const base = await w.latest();
+        for (const x of ['One', 'Two']) await write(w, 'human', await w.latest(), [step('topic.say', { topic: 'tp1', text: x })]);
+        await write(w, 'ai', base, [step('topic.remove', { topic: 'tp1' })]);
+        await write(w, 'human', await w.latest(), [step('topic.add', { title: 'Another' })]);
+      },
+    });
+    const now = async () => (await s.w.reads.readConcept(s.w.human, null, null, { forScreen: true })) as any;
+    assert.ok((await now()).conflicts.length >= 2, '이 시험은 함께 풀 부딪힘 둘을 본다');
+    assert.equal(findAll(s.stage, (e) => e.className === 'conflict').length, 1);
+    await s.press(label);
+    const c = await now();
+    assert.equal(c.conflicts.length, 0, s.toast());
+    const topic = (c.withOthers ?? c.body).topics.find((x: any) => x.id === 'tp1');
+    assert.deepEqual(topic?.says.map((x: any) => x.text) ?? null, left);
+  }
+});
+
+// ---- 쓰는 중인 의견 ----
+
+test('누르는 동안에는 다시 그리지 않는다. 한글 조합이 끝나며 그리면 누르던 버튼이 바뀌어 의견이 가지 않는다', async (t) => {
+  const s = await setup(t);
+  const input = s.field();
+  const sendButton = s.button('Send');
+  input.handlers.get('compositionstart')!({});
+  s.send({ event: 'change' });
+  await s.settle();
+  assert.equal(s.button('Send'), sendButton, '조합 중에는 그리지 않는다');
+  s.happen('pointerdown');
+  input.handlers.get('compositionend')!({ target: { value: '찬성' } });
+  assert.equal(s.button('Send'), sendButton, '누르는 동안에도 같은 버튼이다');
+  s.happen('pointerup');
+  const sent = sendButton.handlers.get('click')!({});
+  s.flush();
+  await sent;
+  await s.settle();
+  assert.equal(s.of('applyOperation')[0].params.steps[0].input.text, '찬성');
+  assert.notEqual(s.button('Send'), sendButton, '뗀 뒤에는 미룬 것을 그린다');
+});
+
+test('쓰던 의견은 AI 가 글을 더해도, 커서가 AI 에게 넘어가 화면을 다시 올려도 남는다. 그때 보내면 저장하지 않았다고 알리고 글은 그대로다', async (t) => {
+  const view = { value: null as unknown };
+  const s = await setup(t, { view, caps: { viewState: true } });
+  s.type('My draft');
+  await write(s.w, 'ai', await s.w.latest(), [step('topic.say', { topic: 'tp1', text: 'New text' })], { do: 'answer' });
+  s.send({ event: 'change' });
+  await s.settle();
+  assert.match(text(s.stage), /Original texts \(10\)/);
+  assert.equal(s.field().value, 'My draft');
+  // 커서가 AI 에게 있는 주 화면이다(relay 는 주 화면에만 참이다). 화면은 새로 올라왔고 다른 버튼은 없다
+  for (const [reason, says] of [['cursor_with_ai', /An AI is writing now, so your opinion is not saved yet\. It stays here/], ['cursor_with_other_person', /Another person is editing now/]] as const) {
+    const busy = await setup(t, { view, edit: false, caps: { viewState: true, relay: true }, refuse: { ok: false, error: 'INVALID_STATE', reason, summary: 'core text' } });
+    assert.equal(busy.button('Save'), undefined);
+    assert.equal(busy.field().value, 'My draft');
+    await busy.press('Send');
+    assert.match(busy.toast(), says);
+    assert.equal(busy.field().value, 'My draft');
+  }
+  // 저장하면 둔 것도 지운다
+  const free = await setup(t, { view, caps: { viewState: true } });
+  assert.equal(free.field().value, 'My draft');
+  await free.press('Send');
+  assert.equal(free.field().value, '');
+  assert.equal(view.value, null);
+});
+
+test('보기 상태의 한도를 넘는 초안은 먼저 쓴 것부터 뺀다', async (t) => {
+  const s = await setup(t, { caps: { viewState: true }, build: async (w) => write(w, 'ai', await w.latest(), [1, 2].map((i) => step('topic.add', { title: `T${i}` }))) });
+  s.type('가'.repeat(3000), 'tp1');
+  s.type('나'.repeat(3000), 'tp2');
+  await s.settle();
+  assert.deepEqual((s.view.value as any).drafts.map((d: string[]) => d[0]), ['tp2']);
+});

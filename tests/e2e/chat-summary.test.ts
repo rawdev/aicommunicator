@@ -1,0 +1,154 @@
+// 대화 요약(aic.chat-summary, turn-taking.md 9절)을 실제 코어의 차례와 함께 지난다. 토론을 묻고, 사람이 시작하고, 참가자가 답하고, 그 사이에 사람이
+// 의견을 쓰고, 합의로 끝나고, HTML 파일과 Process Log 로 저장한다. 두 번째 저장은 같은 메모를 고친다. 차례의 규칙은 turns.test.ts 가 본다.
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { newAiConnection } from '../../packages/core/src/host/start-guide.ts';
+import { startCore } from '../../packages/core/src/start.ts';
+import { choose } from './start-helper.ts';
+
+process.env.AIC_NO_BROWSER = '1';
+const packages = path.resolve(import.meta.dirname, '../../packages');
+const uuid = (n: number) => `00000000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`;
+type Call = (tool: string, args: Record<string, unknown>) => Promise<any>;
+
+async function stage(t: TestContext) {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-chat-summary-'));
+  const core = await startCore({ port: 0, data, language: 'en', pluginDirs: [packages], watchCommand: 'aic-test watch --port 1', aiConnection: newAiConnection(), openScreen: () => true, log: () => {}, error: () => {} });
+  const clients: Client[] = [];
+  const watches: AbortController[] = [];
+  t.after(async () => {
+    for (const w of watches) w.abort();
+    for (const c of clients) await c.close().catch(() => undefined);
+    await core.close();
+    fs.rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  });
+  const http = async (p: string, body?: unknown) => {
+    const res = await fetch(core.url + p, { method: body === undefined ? 'GET' : 'POST', headers: { authorization: `Bearer ${core.keys.human}`, 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    return (await res.json()) as any;
+  };
+  const chat = async (n: number): Promise<Call> => {
+    const client = new Client({ name: 'claude-code', version: '1' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${core.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${core.keys.ai}`, 'x-aic-chat': uuid(n) } } }));
+    clients.push(client);
+    return async (tool, args) => {
+      const r = (await client.callTool({ name: tool, arguments: args })) as { content: Array<{ text?: string }> };
+      const text = r.content.map((c) => c.text ?? '').join('\n');
+      return text.startsWith('{') ? JSON.parse(text) : { text };
+    };
+  };
+  /** 그 대화의 aic watch 처럼 알림을 듣는다. */
+  const watch = async (doc: string, n: number) => {
+    const stop = new AbortController();
+    watches.push(stop);
+    const res = await fetch(`${core.url}/api/documents/${doc}/events?chat=${uuid(n)}`, { headers: { authorization: `Bearer ${core.keys.ai}` }, signal: stop.signal });
+    void (async () => { for await (const _ of res.body as any); })().catch(() => undefined);
+  };
+  return { core, http, chat, watch };
+}
+
+test('대화 요약: 묻기에서 합의까지, 토론 중에 쓴 사람의 의견, 거절된 차례, HTML 저장, Process Log 로 두 번 저장', { timeout: 120_000 }, async (t) => {
+  const s = await stage(t);
+  const control = await s.chat(1);
+  const started = await control('start_work', { client: 'claude-code' });
+  assert.match(started.notes.join(' '), /discussion screen in list_plugins.*read_tool_guide \{ tools: \["apply_operation"\] \}/);
+  assert.doesNotMatch(started.notes.join(' '), /aic\./, '코어의 글에 플러그인의 이름이 없다');
+  const found = (await control('list_plugins', {})).plugins.find((p: any) => /discuss/i.test(JSON.stringify([p.purpose, p.asks])));
+  assert.equal(found.package, 'aic.chat-summary');
+
+  const doc = (await choose(s.core.url, s.core.keys.human, await control('create_document', { title: 'App plan', plugin: 'aic.chat-summary' }))).documentId as string;
+  await s.watch(doc, 1);
+  let n = 0;
+  const latest = async () => (await s.http(`/api/documents/${doc}/instances`)).latest as string;
+  const send = async (who: Call, turn: unknown, steps: unknown[]) => who('apply_operation', { document: doc, request_id: `c-${(n += 1)}`, base_revision: await latest(), steps, ...(turn ? { turn } : {}) });
+  const good = (r: any) => (assert.equal(r.ok, true, JSON.stringify(r)), r);
+  const say = (topic: string, text: string, opinions?: string[]) => ({ op: 'topic.say', input: { topic, text, ...(opinions ? { opinions } : {}) } });
+  const summary = (topic: string, conclusion: string, agreed: string[] = []) => ({ op: 'summary.set', input: { topic, conclusion, agreed } });
+  const turns = async () => (await s.http(`/api/documents/${doc}/turns`)).turns;
+
+  // 묻기. 주제와 첫 글과 첫 요약이 한 요청이다
+  const names = ['Review', 'Numbers'];
+  const asked = good(await send(control, { do: 'ask', topic: 'Mobile app', members: names, rounds: 3 }, [{ op: 'topic.add', as: '$t', input: { title: 'Mobile app' } }, say('$t', 'Opening'), summary('$t', 'Open')]));
+  const tp = asked.ids.$t as string;
+  const members: Call[] = [];
+  for (const [i, m] of ((await turns()).members as any[]).entries()) {
+    const who = await s.chat(i + 2);
+    members.push(who);
+    good(await send(who, { do: 'join', as: /as:"([^"]+)"/.exec(m.pasteLine)![1] }, []));
+    await s.watch(doc, i + 2);
+  }
+  for (let i = 0; i < 100 && !(await turns()).startable; i += 1) await new Promise((r) => setTimeout(r, 30));
+  const act = async (action: string) => { const v = await turns(); return s.http(`/api/documents/${doc}/turns`, { action, id: v.id, seen: v.seen }); };
+  assert.equal((await act('start')).turns?.state, 'running');
+
+  // 참가자의 차례. 글이 없는 요청과 요약은 거절되고 차례는 그대로다
+  assert.match((await send(members[0], { do: 'answer' }, [say(tp, 'x'), summary(tp, 'Mine')])).summary, /Members do not write the summary/);
+  assert.match((await send(members[0], null, [say(tp, 'x')])).summary, /turn field/);
+  assert.deepEqual((await turns()).waiting, names);
+  good(await send(members[0], { do: 'answer' }, [say(tp, 'The form comes first')]));
+
+  // 토론이 도는 중에 사람이 의견을 쓴다. 차례가 없어도 되고, 커서를 쥔 채 두지 않아 토론이 멈추지 않는다
+  const human = async (text: string) => good(await s.http(`/api/documents/${doc}/operations`, { requestId: `h-${(n += 1)}`, base: await latest(), steps: [say(tp, text)] }));
+  assert.match((await human('There is no budget')).summary, /added an opinion \(sy3\) to topic \(tp1\)/);
+  assert.equal((await turns()).state, 'running');
+  assert.deepEqual((await turns()).waiting, ['Numbers']);
+  // 다음에 읽는 AI 는 방금 쓴 의견을 끝의 목록에서, 누가 쓴 뒤에는 맨 앞에서 읽는다
+  assert.match((await members[1]('read_concept', { document: doc })).text, /If "Changes by other participants" at the end has a text of the person[\s\S]*Changes by other participants not yet[\s\S]*There is no budget/);
+  good(await send(members[1], { do: 'answer' }, [say(tp, 'Three months')]));
+  const first = (await control('read_concept', { document: doc, scope: 'sy4' })).text as string;
+  assert.match(first, /^[^\n]*New from the person, not in the summary yet[^\n]*\n- \(sy3\)[^\n]*: There is no budget\n/m);
+  assert.ok(first.indexOf('There is no budget') < first.indexOf('Three months'), first);
+
+  // 모르고 끝내면 한 번 거절되고 차례는 그대로다. 읽었다고 적으면 된다
+  const blind = await send(control, { do: 'finish' }, [say(tp, 'Build it'), summary(tp, 'Build it')]);
+  assert.equal(blind.ok, false);
+  assert.match(blind.summary, /\(sy3\) "There is no budget"[\s\S]*opinions: \["sy3"\] in topic\.say[\s\S]*still your turn/);
+  assert.equal((await turns()).state, 'running');
+
+  // 결론을 모두에게 주고, 모두 동의하고, 합의로 끝난다
+  good(await send(control, { do: 'give', to: names }, [say(tp, 'Conclusion: web first', ['sy3']), summary(tp, 'Web first', ['Short form'])]));
+  assert.doesNotMatch((await control('read_concept', { document: doc })).text, /New from the person/);
+  for (const m of members) good(await send(m, { do: 'answer', agree: true }, [say(tp, 'Agree')]));
+  // 의견이 진행 대화가 읽은 뒤에 오면 옛 기준의 finish 를 코어가 거절한다. 다시 읽고 다룬 의견을 적으면 지나간다
+  const read = await latest();
+  const late = /\((sy\d+)\)/.exec((await human('One more wish')).summary)![1];
+  const closing = (opinions?: string[]) => [say(tp, 'All agree', opinions), summary(tp, 'Web first, then decide', ['Short form', 'Measure three months'])];
+  const stale = await control('apply_operation', { document: doc, request_id: 'late-1', base_revision: read, steps: closing(), turn: { do: 'finish' } });
+  assert.deepEqual([stale.ok, stale.reason], [false, 'person_wrote_after_base'], JSON.stringify(stale));
+  assert.doesNotMatch(stale.summary, /One more wish/);
+  assert.equal((await turns()).state, 'running');
+  assert.match((await control('read_concept', { document: doc })).text, /One more wish/);
+  const end = good(await send(control, { do: 'finish' }, closing([late])));
+  assert.equal(end.turn.reason, 'agreed');
+  const whole = (await control('read_concept', { document: doc, scope: tp })).text as string;
+  assert.match(whole, /in topic \(tp1\) by Review \(AI, Claude Code\)[^\n]*\n {4}The form comes first/);
+  assert.equal(whole.split('[agrees with the last text of the conversation that asked for the discussion, not with other members]').length, 3);
+  assert.match(whole, /\[closing text\. Everyone who answered agreed to the text this AI wrote before it, not to this text\]\n {4}All agree/);
+
+  // HTML 파일
+  const saved = await control('save_output', { document: doc, format: 'html' });
+  assert.equal(saved.ok, true, JSON.stringify(saved));
+  const file = await (await fetch(`${s.core.url}/api/documents/${doc}/outputs/${saved.output}/file`, { headers: { authorization: `Bearer ${s.core.keys.human}` } })).text();
+  for (const part of ['Web first, then decide', 'There is no budget', 'The form comes first', 'Closed. Everyone who answered agreed to the text this AI wrote before this one', "script-src 'none'"]) assert.ok(file.includes(part), part);
+  assert.doesNotMatch(file, /<script/i);
+
+  // Process Log 로. 사람의 화면을 옮기지 않고 instance 를 주어 들인다. 두 번째에는 요약이 바뀌어 같은 메모가 고쳐진다
+  good(await control('add_instance', { document: doc, request_id: `c-${(n += 1)}`, base_revision: await latest(), package: 'aic.process-log' }));
+  const store = async () => {
+    const out = await control('export_data', { document: doc, instance: 'p1', scope: { records: [tp] } });
+    assert.deepEqual([out.shape, out.counts?.items, out.notIncluded?.[0].what], ['list', 1, 'original texts of the discussion'], JSON.stringify(out));
+    good(await control('import_data', { document: doc, instance: 'p2', data: out.data, request_id: `c-${(n += 1)}`, base_revision: await latest(), instructions: { place: { mode: 'append' } } }));
+    return ((await control('read_concept', { document: doc, instance: 'p2', scope: 'lg1' })).text as string);
+  };
+  const stored = await store();
+  assert.match(stored, /Mobile app[\s\S]*Web first, then decide[\s\S]*- Measure three months[\s\S]*Opinions of the person:[\s\S]*UTC: There is no budget/);
+  good(await send(control, null, [summary(tp, 'Changed conclusion')]));
+  const second = await store();
+  assert.match(second, /Changed conclusion/);
+  assert.doesNotMatch(second, /Web first, then decide/);
+  await assert.doesNotReject(async () => assert.doesNotMatch((await control('read_concept', { document: doc })).text, /lg2/));
+});

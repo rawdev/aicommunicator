@@ -1,0 +1,260 @@
+// 실제 코어와 실제 호스트 화면으로 대화 요약 화면을 연다. 지어낸 토론(discussion.mjs)을 영어와 한국어, 밝은 화면과 어두운 화면, 넓은 창과 좁은 창으로
+// 보고, 의견을 남기고, 원문을 펴고, 골라서 AI 에게 보내고, [저장] 의 부탁을 보내고, 저장한 HTML 을 연다. npm test 에는 넣지 않는다.
+//   node --import tsx packages/plugin-chat-summary/check/screen.check.mjs
+// 카메라의 check/core.check.mjs 와 같은 틀이다. 코어는 이 프로세스 안에서 메모리 안의 SQLite 와 포트 0 으로 켠다(4320 서버와 data/ 는 쓰지 않는다).
+// Edge 나 Chrome 이 필요하다(AIC_BROWSER). AIC_SHOTS 에 폴더를 주면 화면을 찍어 둔다.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { AI_ID, Auth, Engine, HUMAN_ID, openStorage, PluginRunner, Reads } from '../../core/src/index.ts';
+import { startCoreServer } from '../../core/src/host/server.ts';
+import { ConceptScreens } from '../../core/src/concept/concept.ts';
+import { Generations } from '../../core/src/generation/generation.ts';
+import { discuss } from './discussion.mjs';
+
+const pluginDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const shots = process.env.AIC_SHOTS ?? null;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const tmp = fs.mkdtempSync(path.join(process.env.AIC_CHECK_TMP ?? os.tmpdir(), 'aic-chat-summary-screen-'));
+const browserPath = [process.env.AIC_BROWSER, 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/usr/bin/chromium', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].filter(Boolean).find((p) => fs.existsSync(p));
+if (!browserPath) { console.error('Edge 나 Chrome 을 찾지 못했다. AIC_BROWSER 에 경로를 적는다'); process.exit(2); }
+
+// ---- 코어. 말마다 서버 하나와 작업 하나 ----
+const runner = await PluginRunner.create();
+const plugin = runner.load(pluginDir);
+const plugins = new Map([[plugin.manifest.id, plugin]]);
+const cores = {};
+for (const language of ['en', 'ko']) {
+  const storage = await openStorage('sqlite::memory:');
+  const auth = new Auth(storage);
+  await auth.ensureDefaults();
+  const key = await auth.issue(HUMAN_ID);
+  const engine = new Engine(storage, runner, plugins);
+  const reads = new Reads(engine);
+  const server = await startCoreServer({ engine, auth, plugins, port: 0, language });
+  const { documentId } = await engine.createDocument({ documentId: '', participant: AI_ID, tool: { name: 'check' } }, { title: language === 'ko' ? '모바일 앱 계획' : 'Mobile app plan', plugin: 'aic.chat-summary' });
+  const ai = { documentId, participant: AI_ID, tool: { name: 'check' } };
+  await discuss({ engine, storage, documentId, ai: AI_ID, human: HUMAN_ID, language, extra: language === 'ko' });
+  cores[language] = { storage, server, key, engine, reads, ai, screens: new ConceptScreens(engine, reads), generations: new Generations(engine, reads) };
+}
+
+// ---- 브라우저 ----
+const profile = path.join(tmp, 'profile');
+const browser = spawn(browserPath, ['--headless=new', '--disable-gpu', '--no-first-run', `--user-data-dir=${profile}`, '--remote-debugging-port=0', 'about:blank'], { stdio: 'ignore' });
+let list;
+for (let i = 0; i < 150; i += 1) {
+  try {
+    const port = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0];
+    list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+    if (list.find((t) => t.type === 'page')) break;
+  } catch {}
+  await sleep(100);
+}
+const ws = new WebSocket(list.find((t) => t.type === 'page').webSocketDebuggerUrl);
+await new Promise((r) => { ws.onopen = r; });
+let seq = 0;
+const waits = new Map();
+const sessions = new Set();
+const problems = [];
+const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+  const i = (seq += 1);
+  waits.set(i, (m) => (m.error ? reject(new Error(`${method}: ${m.error.message}`)) : resolve(m.result)));
+  ws.send(JSON.stringify({ id: i, method, params, ...(sessionId ? { sessionId } : {}) }));
+});
+let theme = 'light';
+const setTheme = async (value) => {
+  theme = value;
+  for (const s of [undefined, ...sessions]) await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] }, s).catch(() => {});
+  await sleep(300);
+};
+ws.onmessage = (e) => {
+  const m = JSON.parse(e.data);
+  if (m.id) { waits.get(m.id)?.(m); waits.delete(m.id); return; }
+  if (m.method === 'Target.attachedToTarget') {
+    const s = m.params.sessionId;
+    sessions.add(s);
+    for (const x of ['Runtime.enable', 'Log.enable', 'Page.enable']) send(x, {}, s).catch(() => {});
+    send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] }, s).catch(() => {});
+    send('Target.setAutoAttach', { autoAttach: true, flatten: true, waitForDebuggerOnStart: false }, s).catch(() => {});
+  }
+  if (m.method === 'Target.detachedFromTarget') sessions.delete(m.params.sessionId);
+  if (m.method === 'Runtime.exceptionThrown') problems.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
+  if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') problems.push(m.params.args.map((a) => a.value ?? a.description).join(' '));
+  // 검사의 코어는 사용 통계를 두지 않아 AIC 화면이 읽는 /api/usage-stats 가 404 다. 플러그인과 상관없다(카메라의 check 와 같다)
+  if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error' && !/favicon|\/api\/usage-stats$/.test(m.params.entry.url ?? '')) problems.push(`${m.params.entry.text}${m.params.entry.url ? ` (${m.params.entry.url})` : ''}`);
+};
+for (const x of ['Runtime.enable', 'Page.enable', 'Log.enable']) await send(x);
+await send('Target.setAutoAttach', { autoAttach: true, flatten: true, waitForDebuggerOnStart: false });
+const size = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+
+async function waitFor(fn, what, ms = 15000) {
+  const end = Date.now() + ms;
+  let last;
+  while (Date.now() < end) {
+    try { const v = await fn(); if (v) return v; } catch (e) { last = e; }
+    await sleep(100);
+  }
+  throw new Error(`기다리다 끝남: ${what}${last ? ` (${last.message})` : ''}`);
+}
+const main = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.value;
+/** 플러그인 화면 안에서 식을 셈한다. */
+async function frame(expression) {
+  for (const s of [undefined, ...sessions]) {
+    let tree;
+    try { tree = await send('Page.getFrameTree', {}, s); } catch { continue; }
+    const frames = [];
+    const walk = (n) => { frames.push(n.frame); for (const c of n.childFrames ?? []) walk(c); };
+    walk(tree.frameTree);
+    for (const f of frames.filter((x) => /\/plugin\/aic\.chat-summary\/ui\//.test(x.url))) {
+      try {
+        const { executionContextId } = await send('Page.createIsolatedWorld', { frameId: f.id, worldName: 'check' }, s);
+        const r = await send('Runtime.evaluate', { expression, contextId: executionContextId, returnByValue: true, awaitPromise: true }, s);
+        if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+        return r.result.value;
+      } catch (e) {
+        if (/Cannot find|No frame|not found/i.test(e.message)) continue;
+        throw e;
+      }
+    }
+  }
+  throw new Error('frame 을 찾지 못했다');
+}
+const text = () => frame(`document.getElementById('stage').innerText`);
+const shows = (re) => waitFor(async () => re.test(await text()), String(re));
+/** 요소의 가운데를 실제 마우스로 누른다. */
+async function click(expr, modifiers = 0) {
+  const b = await waitFor(() => frame(`(() => { const b = ${expr}; if (!b) return null; b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return { x: r.left + Math.min(r.width / 2, 60), y: r.top + Math.min(r.height / 2, 14) }; })()`), expr);
+  const f = await main(`(() => { const b = document.getElementById('view').getBoundingClientRect(); return { x: b.left, y: b.top }; })()`);
+  const at = { x: f.x + b.x, y: f.y + b.y, modifiers };
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at });
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button: 'left', buttons: 1, clickCount: 1 });
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button: 'left', clickCount: 1 });
+  await sleep(250);
+}
+const button = (label) => `[...document.querySelectorAll('button')].find((b) => b.textContent === ${JSON.stringify(label)})`;
+const toTop = () => frame(`(document.scrollingElement.scrollTop = 0, true)`);
+/** 가로로 넘치는 것이 없는지 본다. */
+const fits = async () => assert.ok(await frame(`document.documentElement.scrollWidth <= window.innerWidth`), '가로로 넘친다');
+async function shot(name) {
+  if (!shots) return;
+  fs.mkdirSync(shots, { recursive: true });
+  await sleep(200);
+  const r = await send('Page.captureScreenshot', { format: 'png' });
+  fs.writeFileSync(path.join(shots, `chat-summary-${name}.png`), Buffer.from(r.data, 'base64'));
+}
+const selection = async (c) => (await c.generations.readAnySelection(c.ai, null)).text;
+
+const results = [];
+async function step(name, fn) {
+  try {
+    await fn();
+    results.push(`통과: ${name}`);
+  } catch (e) {
+    results.push(`실패: ${name}: ${e.message}`);
+    process.exitCode = 1;
+  }
+}
+
+try {
+  const { en, ko } = cores;
+  await size(1400, 1000);
+  await send('Page.navigate', { url: `${en.server.url}/#key=${en.key}` });
+
+  await step('영어, 밝은 화면: 요약과 한 줄의 의견 칸이 보이고 원문은 접혀 있다', async () => {
+    await shows(/No app this year[\s\S]*Send[\s\S]*Original texts \(9\)/);
+    assert.ok(await frame(`document.querySelector('textarea').offsetHeight`) < 40, '의견 칸은 한 줄로 시작한다');
+    await fits();
+    await shot('01-en-light');
+  });
+  await step('어두운 화면', async () => {
+    await setTheme('dark');
+    await shot('02-en-dark');
+    await setTheme('light');
+  });
+  await step('원문을 편다. 사람의 의견도 사람의 이름으로 있다', async () => {
+    await click(button('Original texts (9)'));
+    assert.match(await text(), /Review \(AI, Codex\)[\s\S]*There is no budget for an app[\s\S]*Closed\. Everyone who answered agreed/);
+    await frame(`(document.querySelector('[data-target="sy2"]').scrollIntoView(), true)`);
+    await shot('03-en-texts');
+  });
+  await step('글을 고르면 위에 칸이 뜨고, 말과 함께 AI 에게 간다. Ctrl 로 더 고른다', async () => {
+    await click(`document.querySelector('[data-target="sy2"] .text')`);
+    await click(`document.querySelector('[data-target="sy4"] .text')`, 2);
+    assert.equal(await frame(`document.getElementById('quickCount').textContent`), '2 selected');
+    await shot('04-en-selected');
+    await click(`document.getElementById('quickSaid')`);
+    await send('Input.insertText', { text: 'Compare these two' });
+    await click(`document.getElementById('quickSend')`);
+    const got = await waitFor(async () => { const x = await selection(en); return /Compare these two/.test(x) && x; }, 'AI 가 읽은 선택');
+    assert.match(got, /\(sy2\) Text sy2 by Review \(AI, Codex\)[\s\S]*\(sy4\)/);
+    await click(`document.querySelector('[data-target="sy2"] .text')`);
+    await click(`document.querySelector('[data-target="sy2"] .text')`);
+    await click(button('Original texts (9)'));
+    await toTop();
+  });
+  await step('[Save]: 두 가지가 나오고, 누르면 부탁이 AI 에게 간다', async () => {
+    await click(button('Save'));
+    await shot('05-en-save');
+    await click(button('Save to a Process Log'));
+    await waitFor(async () => /Save these topics to a Process Log in this work\./.test(await selection(en)), '저장 부탁');
+  });
+  await step('의견을 쓰면 칸이 늘어나고, 보내면 사람의 글로 저장되고 AI 들이 읽는다고 알린다', async () => {
+    await click(`document.querySelector('textarea')`);
+    await send('Input.insertText', { text: 'Ask the shop manager first.\nThen test it in one shop.\nTell me the cost.' });
+    assert.ok(await frame(`document.querySelector('textarea').offsetHeight`) > 60, '쓴 만큼 늘어난다');
+    await shot('06-en-writing');
+    await click(button('Send'));
+    await waitFor(async () => /at their next turn/.test(await frame(`document.getElementById('toast').textContent`)), '알림');
+    assert.match(await text(), /Opinions not in the summary yet[\s\S]*Written after the discussion was closed[\s\S]*Ask the shop manager first/);
+    assert.equal(await frame(`document.querySelector('textarea').value`), '');
+    await shot('07-en-opinion');
+  });
+  await step('저장한 HTML: 혼자 열리고 요약과 원문이 있으며 오류가 없다', async () => {
+    const saved = await en.screens.saveOutputByAi(en.ai, null, { format: 'html' });
+    const res = await fetch(`${en.server.url}/api/documents/${en.ai.documentId}/outputs/${saved.output}/file`, { headers: { authorization: `Bearer ${en.key}` } });
+    const file = path.join(tmp, 'saved.html');
+    fs.writeFileSync(file, await res.text());
+    await size(1000, 1000);
+    await send('Page.navigate', { url: pathToFileURL(file).href });
+    await waitFor(async () => /No app this year/.test(await main('document.body.innerText')), '저장한 파일');
+    await main(`document.querySelector('details').open = true`);
+    assert.match(await main('document.body.innerText'), /Ask the shop manager[\s\S]*Closed\. Everyone who answered agreed/);
+    await shot('08-saved-html');
+  });
+
+  await size(1400, 1000);
+  await send('Page.navigate', { url: `${ko.server.url}/#key=${ko.key}` });
+  await step('한국어: 화면 글이 한국어이고 요약 뒤의 글 수가 보인다', async () => {
+    await shows(/정한 것[\s\S]*남은 것[\s\S]*요약 뒤에 글 2개[\s\S]*보내기[\s\S]*원문 8개/);
+    await fits();
+    await shot('09-ko-light');
+  });
+  await step('한국어, 좁은 창과 어두운 화면', async () => {
+    await size(400, 860);
+    // 호스트의 안내 칸(팁, AI 연결)을 닫아 플러그인 화면이 넓게 보이게 한다
+    await main(`[...document.querySelectorAll('button')].filter((b) => b.textContent.trim() === '닫기' && b.offsetParent).forEach((b) => b.click())`);
+    await sleep(500);
+    await fits();
+    await shot('10-ko-phone');
+    await setTheme('dark');
+    await shot('11-ko-phone-dark');
+    await setTheme('light');
+  });
+  assert.equal(problems.length, 0, `브라우저 오류: ${problems.join(' / ')}`);
+} catch (e) {
+  results.push(`실패: ${e.message}`);
+  process.exitCode = 1;
+} finally {
+  console.log(results.join('\n'));
+  // 브라우저에게 스스로 끝내라고 먼저 말한다. Windows 에서는 kill 만으로 Edge 가 남을 수 있다(카메라의 check 와 같다)
+  await Promise.race([send('Browser.close').catch(() => {}), sleep(1500)]);
+  ws.close();
+  browser.kill();
+  for (const c of Object.values(cores)) { await c.server.close(); await c.storage.close(); }
+  await sleep(300);
+  try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }); } catch {}
+}
+process.exit(process.exitCode ?? 0);
