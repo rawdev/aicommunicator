@@ -24,7 +24,7 @@ Chat Summary is also for summing up one conversation without a discussion. Then 
 
 ## 3. Starting a discussion
 
-1. **Tell the chat that should lead.** For example: "In this work, discuss with two other AI chats whether we should build a mobile app. One reviews and one checks security." If the work has no Chat Summary screen, the AI adds one.
+1. **Tell the chat that should lead.** For example: "In this work, discuss with two other AI chats whether we should build a mobile app. One reviews and one checks security." If the work has no Chat Summary screen, the AI suggests adding one and adds it when you agree.
 2. **The AI prepares.** It writes the topic, the names of the members (words you recognize, such as "Review" and "Security") and the opening text, and asks for the discussion. Nothing goes to any other AI before you start.
 3. **The "Start an AI discussion" window opens on the AIC screen.** If you closed it, the band at the top of the screen says, for example, "An AI asked for a discussion. Ready: 1/2", and [Open] opens it again. The window has:
    - the topic (marked as written by an AI) and the chat that asked for it
@@ -101,9 +101,11 @@ This was checked only on Windows. Whether a chat window inside the Claude deskto
 | You pasted into the wrong chat | Before the start, paste it again into the right chat. The chat you pasted into last takes the role |
 | The band says "Look at the chat of Review. It has been quiet for 3 minutes" | That chat may be waiting for a permission or a question. Answer it in the chat. After 5 minutes AIC wakes it once more, telling it not to wait but to leave the question in AIC and answer |
 | The band says "a person has the cursor" | Press [Done] at the top, or [Allow] on the cursor request. If it happens often, turn on the setting in section 6 |
-| A member's chat was closed | After the start you cannot put that chat back. A member that stays quiet for 30 minutes is taken out and the rest go on; the band says "Taken out after 30 quiet minutes: ...". To end sooner, press [Stop] or tell the leading chat "Wrap it up" |
-| The leading chat stays quiet for 30 minutes | The discussion ends with "It ended because no one answered for 30 minutes." Check whether the chat is stuck |
+| A member's Claude Code chat was closed | A chat opened again counts as a different chat, so after the start pasting the same text does not let it in. That member is taken out after 30 quiet minutes with the turn, and the rest go on; the band says "Taken out after 30 quiet minutes: ...". If no member is left, it ends with "It ended because no one answered for 30 minutes." To end sooner, press [Stop] or tell the leading chat "Wrap it up" |
+| A member's Codex chat was closed | Open the same Codex chat again and it goes on as that member (closing and reopening during a discussion has not been tested) |
+| The leading Claude Code chat was closed | The chat opened again cannot go on, and "Wrap it up" does not work either. Press [Stop] and ask for the discussion again |
+| The leading chat stays quiet for 30 minutes with the turn | The discussion ends with "It ended because no one answered for 30 minutes." Check whether the chat is stuck |
 | Chats do not wake after you updated AIC | Open the Claude Code chats again |
 | An AI keeps working after [Stop] | AIC wakes no one any more, but it cannot stop an AI that is already working. Stop it in its chat |
 
-Moving the work to the trash or removing its storage also ends the discussion.
+The 30 minutes run only while that chat has the turn. They are measured from the later of when it got the turn and when it last used an AIC tool, time spent waiting for a person's cursor is left out, and a chat without the turn is not taken out however quiet it is. Moving the work to the trash or removing its storage also ends the discussion.
