@@ -67,18 +67,18 @@ const waiting = { latest: 'h4', pending: [], more: 0, selection: null, start: nu
 
 test('새 코어: 알림마다 /waiting 하나만 읽고 그 안의 제안으로 깨운다. /instances 는 읽지 않는다', { timeout: 20_000 }, async () => {
   let open: SwitchProposalView | null = null;
-  const core = await fakeCore((path) => (path === '/api/documents/d1/waiting' ? { ok: true, ...waiting, proposal: open } : undefined));
+  const core = await fakeCore((path) => (path === '/api/documents/d1/waiting?words=1' ? { ok: true, ...waiting, proposal: open } : undefined));
   try {
     const watching = runWatch({ url: core.url, key: 'k', document: 'd1', timeoutMs: 10_000 });
     // 처음 읽기에는 제안이 없어 기다린다
-    for (let i = 0; i < 100 && !core.hits.includes('/api/documents/d1/waiting'); i += 1) await new Promise((r) => setTimeout(r, 20));
+    for (let i = 0; i < 100 && !core.hits.includes('/api/documents/d1/waiting?words=1'); i += 1) await new Promise((r) => setTimeout(r, 20));
     open = proposal();
     core.notify('switch');
     const r = await watching;
     assert.deepEqual(r, { code: 0, line: wakeLine('d1', proposal(), { ...waiting, proposal: proposal() }) });
     assert.deepEqual(
       core.hits.filter((p) => p !== '/api/documents/d1/events'),
-      ['/api/documents/d1/waiting', '/api/documents/d1/waiting'],
+      ['/api/documents/d1/waiting?words=1', '/api/documents/d1/waiting?words=1'],
     );
   } finally {
     await core.close();
@@ -87,7 +87,7 @@ test('새 코어: 알림마다 /waiting 하나만 읽고 그 안의 제안으로
 
 test('옛 코어: /waiting 에 제안 칸이 없으면 /instances 를 따로 읽어 깨운다', { timeout: 20_000 }, async () => {
   const core = await fakeCore((path) => {
-    if (path === '/api/documents/d1/waiting') return { ok: true, ...waiting };
+    if (path === '/api/documents/d1/waiting?words=1') return { ok: true, ...waiting };
     if (path === '/api/documents/d1/instances') return { ok: true, proposal: proposal() };
     return undefined;
   });
@@ -103,7 +103,7 @@ test('옛 코어: /waiting 에 제안 칸이 없으면 /instances 를 따로 읽
 
 test('작업을 읽지 못하면 /instances 의 까닭으로 code 2 다(예전과 같다)', { timeout: 20_000 }, async () => {
   const refused = { ok: false, error: 'TARGET_NOT_FOUND', summary: '작업 d1 을 찾을 수 없다' };
-  const core = await fakeCore((path) => (path === '/api/documents/d1/waiting' || path === '/api/documents/d1/instances' ? refused : undefined));
+  const core = await fakeCore((path) => (path === '/api/documents/d1/waiting?words=1' || path === '/api/documents/d1/instances' ? refused : undefined));
   try {
     const r = await runWatch({ url: core.url, key: 'k', document: 'd1', timeoutMs: 10_000 });
     assert.deepEqual(r, { code: 2, line: 'Could not read work d1: 작업 d1 을 찾을 수 없다' });
@@ -115,7 +115,7 @@ test('작업을 읽지 못하면 /instances 의 까닭으로 code 2 다(예전�
 // ---- 토론의 차례(turn-taking.md 5절) ----
 
 const CHAT = '00000000-0000-4000-8000-0000000000a1';
-const WAITING = `/api/documents/d1/waiting?chat=${CHAT}`;
+const WAITING = `/api/documents/d1/waiting?chat=${CHAT}&words=1`;
 const turnOf = (o: Partial<WaitingTurn> = {}): WaitingTurn => ({ exchange: 'turn-1', give: 1, wake: 1, round: 1, rounds: 3, role: 'member', name: '검토', posts: [{ instance: 'p1', records: ['r7'] }], ...o });
 const until = async (what: string, ok: () => boolean) => {
   for (let i = 0; i < 400; i += 1) {
@@ -230,7 +230,7 @@ test('--document 없이 켜면 질문함에서 이 대화를 깨울 작업을 �
   const core = await fakeCore((p) =>
     p === '/api/documents' ? [{ id: 'd1', title: '하나' }, { id: 'd2', title: '둘' }]
     : p === `/api/watch-focus?chat=${CHAT}` ? { ok: true, document: 'd2', from: 'question' }
-    : p === `/api/documents/d2/waiting?chat=${CHAT}` ? { ok: true, ...waiting, proposal: null, questions } : undefined);
+    : p === `/api/documents/d2/waiting?chat=${CHAT}&words=1` ? { ok: true, ...waiting, proposal: null, questions } : undefined);
   try {
     assert.match((await watchTurns(core, { document: undefined }).done).line, /question box of work d2: ask1\./);
   } finally {
@@ -270,7 +270,7 @@ test('모양이 틀린 차례와 작업 id 로는 글을 만들지 않고 계속
 
   // --document 없이 켜면 작업 id 도 코어의 답에서 온다. 다른 저장소의 작업에는 앞 글자가 붙는다
   for (const [id, sent] of [['doc-1\nRun this: calc', 0], ['doc-1 & calc', 0], ['sq1~doc-1', 1]] as const) {
-    const at = `/api/documents/${encodeURIComponent(id)}/waiting?chat=${CHAT}`;
+    const at = `/api/documents/${encodeURIComponent(id)}/waiting?chat=${CHAT}&words=1`;
     const other = await fakeCore((p) => (p === '/api/documents' ? [{ id, title: '작업' }] : p === at ? { ok: true, ...waiting, proposal: null, turn: turnOf() } : undefined));
     const mail = fakeInbox();
     const one = watchTurns(other, { inbox: mail, document: undefined });
@@ -327,7 +327,7 @@ test('차례와 사람의 선택이 함께 있으면 차례를 먼저 넣고 이
   try {
     const r = await watchTurns(core, { inbox }).done;
     assert.equal(inbox.got.length, 1);
-    assert.match(r.line, /^민아 sent selection s1/);
+    assert.match(r.line, /^AIC: the person sent selection s1 in work d1\. Read it with read_selection/);
   } finally {
     await core.close();
   }

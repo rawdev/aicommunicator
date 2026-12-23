@@ -712,6 +712,43 @@ test('read_changes 를 읽는 사이에 차례가 오거나 토론이 끝나면 
   assert.deepEqual([ended.state, ended.reason], ['ended', 'stopped']);
 });
 
+test('차례인 대화의 read_changes 가 토론의 글을 읽지 못하거나 화면이 한도를 넘어도 turn 줄은 그대로 주고, 기준 대신 read_concept 를 말한다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const { members: [a, b], doc } = await running(s);
+  const real = Reads.prototype.readTurn;
+  t.after(() => { Reads.prototype.readTurn = real; });
+  Reads.prototype.readTurn = () => Promise.reject(new Error('gone'));
+  const failed = (await a.call('read_changes', { document: doc })).text as string;
+  assert.match(failed, /its texts could not be included here\. Read the discussion screen and the base revision with read_concept\.\n\nturn: \{.*Read the whole screen with read_concept/);
+  Reads.prototype.readTurn = real;
+  // 실패한 읽기는 실은 것이 아니다
+  const read = (await a.call('read_changes', { document: doc })).text as string;
+  assert.ok(read.includes('base_revision for your text') && read.includes(TEXT));
+
+  // 읽는 사이에 토론이 끝나면 싣지 않는다
+  let reads!: Reads;
+  Reads.prototype.readTurn = async function (this: Reads, ...args: Parameters<typeof real>) {
+    reads = this;
+    const got = await real.apply(this, args);
+    await s.act(doc, 'stop');
+    return got;
+  } as typeof real;
+  const ended = (await b.call('read_changes', { document: doc })).text as string;
+  assert.match(ended, /turn: \{"state":"ended"/);
+  assert.ok(!ended.includes('base_revision for your text'));
+  Reads.prototype.readTurn = real;
+
+  // 화면 전체가 한도를 넘으면 읽지 않은 기준을 주지 않는다. 화면을 주는 읽기는 그대로 된다
+  const ctx = { documentId: doc, participant: 'ai-1', tool: { name: 'test' } };
+  const long = await reads.readTurn(ctx, [{ instance: 'p1', records: [] }], 100);
+  assert.equal(long.whole, false);
+  assert.match(long.text, /too many to include here\. Read it with read_concept \{ instance: "p1" \} and use the base revision of that answer/);
+  assert.ok(!long.text.includes('base_revision for your text') && !long.text.includes(TEXT));
+  await assert.rejects(reads.readTurn(ctx, [{ instance: 'p9', records: ['x1'] }], 24_000));
+  // 그사이 지운 record 는 빼고 나머지를 싣는다
+  assert.match((await reads.readTurn(ctx, [{ instance: 'p1', records: ['zz9'] }], 24_000)).text, /Not included here: zz9\./);
+});
+
 test('답을 다시 보내도 그 뒤에 받은 차례의 알림은 남는다', { timeout: 60_000 }, async (t) => {
   const s = await stage(t);
   const { control, members: [a], doc } = await running(s, ['검토']);

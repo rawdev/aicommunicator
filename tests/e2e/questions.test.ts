@@ -134,7 +134,7 @@ const later = (t: TestContext, ms: number) => {
 /** 도구의 답 어디에든(글, note, notes) 그 말이 있는가. */
 const says = (r: unknown, text: string) => JSON.stringify(r).includes(text);
 
-test('두 대화 가운데 물은 대화만 한 번 깨우고, 답은 그 대화의 다음 도구에 한 번 실린다. 깨우는 글과 요약과 기록에 글이 없다', { timeout: 90_000 }, async (t) => {
+test('두 대화 가운데 물은 대화만 한 번 깨우고, 답은 그 대화의 다음 도구에 한 번 실린다. 깨우는 글에는 사람의 답만 있고 요약과 기록에는 글이 없다', { timeout: 90_000 }, async (t) => {
   const s = await stage(t);
   const [a, b] = [await s.claude(1), await s.claude(2)];
   const doc = await s.work(a);
@@ -151,7 +151,10 @@ test('두 대화 가운데 물은 대화만 한 번 깨우고, 답은 그 대화
   assert.ok(Date.now() - at > 8000, '10초를 모은다');
   assert.equal(woken.code, 0);
   assert.match(woken.line, new RegExp(`^This command has ended\\..*: aic watch --chat ${uuid(1)} --document ${doc}\\nAIC: the person wrote in the question box of work ${doc}: ask1\\.\\n`));
-  for (const text of [QUESTION, ANSWER, '카드만 넣는다', '결제']) assert.ok(!woken.line.includes(text));
+  // 사람이 화면에 쓴 답은 바로 싣는다. AI 가 쓴 질문과 가정, [가정대로] 는 싣지 않는다
+  assert.ok(woken.line.includes(`\nYour user answered ask1: ${JSON.stringify(ANSWER)}`), woken.line);
+  assert.ok(!woken.line.includes('ask2'));
+  for (const text of [QUESTION, '카드만 넣는다', '결제', '둘째 질문']) assert.ok(!woken.line.includes(text));
   // 다시 켠 watch 는 이미 전한 것으로 또 끝나지 않는다. 다른 대화의 watch 도 그대로다
   const again = await reachable(s, doc, 1);
   assert.deepEqual([again.result, other.result], [null, null]);
@@ -487,6 +490,9 @@ test('Codex: 때가 되면 watcher 를 켜고 그 작업을 보게 하며, 그 �
   assert.deepEqual([(await focus()).document, (await focus()).from], [doc, 'question']);
   assert.ok(s.watched.length > before, 'watcher 를 다시 켠다');
   for (let i = 0; i < 2; i += 1) assert.deepEqual((await s.waiting(doc, `?thread=${uuid(41)}`, 'watch-waiting')).questions.ids, [q], '받을 때까지 보인다');
+  // 달라고 하지 않은 읽기에는 말을 주지 않는다. 옛 watcher 는 받은 것을 모두 파일에 적는다
+  assert.equal('words' in (await s.waiting(doc, `?thread=${uuid(41)}`, 'watch-waiting')).questions, false);
+  assert.deepEqual((await s.waiting(doc, `?thread=${uuid(41)}&words=1`, 'watch-waiting')).questions.words, [{ id: q, kind: 'answer', text: ANSWER }]);
   assert.ok(says(await codex('read_changes', { document: doc }, meta), ANSWER));
   assert.equal((await s.waiting(doc, `?thread=${uuid(41)}`, 'watch-waiting')).questions, null);
   assert.equal((await focus()).from, 'ai');

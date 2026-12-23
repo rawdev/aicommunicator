@@ -7,6 +7,7 @@
 // 그 대화가 질문함에 남긴 질문에 사람이 답한 것과 사람이 그 대화에 물은 것도 알린다(questions.md 4절).
 import path from 'node:path';
 import type { ChatWatchView, SwitchProposalView, WaitingCursor, WaitingQuestions, WaitingRead, WaitingSelection, WaitingTurn } from '@aic/protocol';
+import { saysWords, selectionWakeText, WAKE_RECORDS_MAX, type WakeSelection } from '../../core/src/activity/wake-words.ts';
 import { questionWakeText } from '../../core/src/questions/text.ts';
 import { WAKE_INBOX } from '../../core/src/host/start-guide.ts';
 import { turnWakeText } from '../../core/src/turns/text.ts';
@@ -44,8 +45,8 @@ export const WATCH_RETRY_MS = 180_000;
 
 export type WatchWake =
   | { kind: 'switch' | 'cursor'; key: string; id: string; document: string }
-  /** remote 는 이 컴퓨터의 사람이 아니라 다른 참여자가 보낸 선택이다. */
-  | { kind: 'selection'; key: string; id: string; document: string; remote?: true }
+  /** remote 는 이 컴퓨터의 사람이 아니라 다른 참여자가 보낸 선택이다. selection 은 깨우는 글에 말을 실어도 되는 선택과, 이 AI 가 다른 컴퓨터에 있어 보낸 이의 이름을 적는 선택에만 있다. */
+  | { kind: 'selection'; key: string; id: string; document: string; remote?: true; selection?: WakeSelection }
   | { kind: 'turn'; key: string; id: string; document: string; turn: WaitingTurn }
   | { kind: 'question'; key: string; id: string; document: string; questions: WaitingQuestions }
   | { kind: 'start'; key: string; id: string; document?: string; status: StartOutcome['status'] };
@@ -128,23 +129,29 @@ function isWaitingQuestions(q: WaitingQuestions): boolean {
   return Array.isArray(q.ids) && q.ids.length > 0 && q.ids.length <= 10 && q.ids.every((id) => /^ask\d{1,9}$/.test(String(id))) && count(q.count) && typeof q.at === 'string' && q.at.length <= 40;
 }
 
+/** 깨우는 글에 실어도 되는 말의 칸인가. 글은 따옴표에 넣으므로 길이와 내용은 보지 않는다. */
+const areWaitingWords = (words: unknown, q: WaitingQuestions) =>
+  Array.isArray(words) && words.length <= q.ids.length && words.every((w) => q.ids.includes(w?.id) && (w.kind === 'answer' || w.kind === 'question') && typeof w.text === 'string');
+
+/** 깨우는 글(selectionWakeText)에 말을 실어도 되는 모양인가. */
+const isWaitingSelection = (s: WaitingSelection) =>
+  plainId(s.id) && plainId(s.where) && (s.kind === 'concept' || s.kind === 'artifact') && (s.said === null || typeof s.said === 'string') &&
+  Array.isArray(s.records) && s.records.length <= WAKE_RECORDS_MAX && s.records.every(plainId) && count(s.recordCount);
+
 /** 한 줄로 모은다. */
 const oneLine = (s: string) => s.replace(/\s*\n\s*/g, ' ');
 
 /**
- * 사람이 선택과 말을 보냈을 때 깨우는 글(rawdev 2026-11-18). 사람의 선택은 AI 에게 하는 지시라서 옮기기 제안처럼 깨운다.
- * 사람의 아직 합쳐지지 않은 변경이 있으면 함께 싣는다. read_selection 은 그 변경을 얹은 화면과 같은 상태로 설명한다.
+ * 사람이 선택과 말을 보냈을 때 깨우는 글(rawdev 2026-11-18). 사람의 선택은 AI 에게 하는 지시라서 옮기기 제안처럼 깨운다. aic bridge 와 Codex 의 watcher 와
+ * 같은 글에, 아직 보지 않은 변경의 수와 다시 켜라는 말을 더한다. 변경의 요약은 플러그인이 만든 글이라 싣지 않고 read_changes 로 읽게 한다(rawdev 2026-12-23).
  */
 export function selectionWakeLine(documentId: string, s: WaitingSelection, waiting: WaitingRead): string {
-  const where = s.kind === 'concept' ? `pointed at on screen ${s.where}` : `picked in artifact ${s.where}`;
-  const said = s.said ? `, said: "${oneLine(s.said)}"` : ', nothing said';
-  const head = `${s.name} sent selection ${s.id} (work ${documentId}, ${where}${said}).`;
   const total = waiting.pending.length + waiting.more;
-  const lines = [total === 0 ? head : `${head} ${total} change(s) you have not seen yet:`];
-  for (const c of waiting.pending) lines.push(`- ${c.revision} ${c.name}: ${oneLine(c.summary)}`);
-  if (waiting.more > 0) lines.push(`- Read the other ${waiting.more} with read_changes.`);
-  lines.push(`Read selection ${s.id} with read_selection and do what the person said. Tell the person what you did in one or two sentences, then ${runAgain(documentId)}`);
-  return lines.join('\n');
+  return [
+    selectionWakeText(documentId, s),
+    ...(total ? [`There are ${total} change(s) you have not seen yet. Read them with read_changes before you change the work.`] : []),
+    `When you are done, ${runAgain(documentId)}`,
+  ].join('\n');
 }
 
 /**
@@ -192,10 +199,12 @@ const startWake = (s: StartOutcome): WatchWake => ({
 
 type WaitingAnswer = WaitingRead & { start?: StartOutcome | null };
 
-/** 차례와 질문은 대화창에 그대로 들어가는 글이 되므로 모양이 다르면 버린다. */
+/** 차례와 질문은 대화창에 그대로 들어가는 글이 되므로 모양이 다르면 버린다. 사람의 말의 칸만 다르면 그 칸만 버리고 id 로 깨운다. */
 function cleanWaiting(documentId: string, w: WaitingAnswer): WaitingAnswer {
   if (w.turn && !(plainId(documentId) && isWaitingTurn(w.turn))) delete w.turn;
   if (w.questions && !(plainId(documentId) && isWaitingQuestions(w.questions))) delete w.questions;
+  if (w.questions && w.questions.words !== undefined && !areWaitingWords(w.questions.words, w.questions)) delete w.questions.words;
+  if (w.selection?.records !== undefined && !(plainId(documentId) && isWaitingSelection(w.selection))) delete w.selection.records;
   return w;
 }
 
@@ -211,7 +220,7 @@ function wakesIn(documentId: string, waiting: WaitingAnswer, p: SwitchProposalVi
     wakes.push({ kind: 'switch', key: JSON.stringify(['switch', documentId, p.id, p.createdAt, p.humanBase, p.aiAnswer?.base]), id: p.id, document: documentId });
   }
   if (waiting.start) wakes.push(startWake(waiting.start));
-  if (s) wakes.push({ kind: 'selection', key: JSON.stringify(['selection', documentId, s.id, s.at]), id: s.id, document: documentId, ...(s.remote ? { remote: true as const } : {}) });
+  if (s) wakes.push({ kind: 'selection', key: JSON.stringify(['selection', documentId, s.id, s.at]), id: s.id, document: documentId, ...(s.remote ? { remote: true as const } : {}), ...(saysWords(s) ? { selection: { id: s.id, kind: s.kind, where: s.where, said: s.said, records: s.records, recordCount: s.recordCount } } : s.elsewhere ? { selection: { id: s.id, name: s.name, elsewhere: true as const } } : {}) });
   return wakes;
 }
 
@@ -242,6 +251,9 @@ async function withinLimit<T>(signal: AbortSignal, read: (signal: AbortSignal) =
   }
 }
 
+/** 알림을 읽을 때 붙이는 표시. 질문함의 답에 사람의 말도 달라는 것이다. 이것을 붙이는 쪽은 그 말을 파일에 적지 않는다. */
+const WORDS_QUERY = 'words=1';
+
 /** aic bridge 의 지켜보기(turn-taking.md 5절)가 붙이는 표시. 코어가 그 대화를 bridge 가 깨우는 것으로 적는다. */
 const inboxQuery = (chat: string) => `?chat=${encodeURIComponent(chat)}&wake=${WAKE_INBOX}`;
 
@@ -252,7 +264,7 @@ const inboxQuery = (chat: string) => `?chat=${encodeURIComponent(chat)}&wake=${W
 export async function readChatWakes(o: { url: string; key: string; chat: string; document?: string; signal: AbortSignal }): Promise<WatchWake[]> {
   const at = o.document === undefined ? '/api/watch-waiting' : `/api/documents/${encodeURIComponent(o.document)}/watch-waiting`;
   const w = await withinLimit(o.signal, async (signal) => {
-    const res = await fetch(`${o.url.replace(/\/+$/, '')}${at}${inboxQuery(o.chat)}`, { headers: { authorization: `Bearer ${o.key}` }, signal });
+    const res = await fetch(`${o.url.replace(/\/+$/, '')}${at}${inboxQuery(o.chat)}&${WORDS_QUERY}`, { headers: { authorization: `Bearer ${o.key}` }, signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return (await res.json()) as WaitingAnswer & { ok: boolean };
   });
@@ -328,7 +340,11 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
   const headers = () => ({ authorization: `Bearer ${typeof o.key === 'function' ? (o.key() ?? '') : o.key}` });
   // Codex 대화의 watcher 는 대화 번호를 붙여, 그 대화가 연 시작할 작업의 결과만 받는다(rawdev 2026-12-09)
   const chatQuery = !observe && o.chat ? `?chat=${encodeURIComponent(o.chat)}` : '';
-  const waitingPath = observe?.chat ? `watch-waiting${inboxQuery(o.chat!)}` : observe ? `watch-waiting${observe.thread ? `?thread=${encodeURIComponent(observe.thread)}` : ''}` : `waiting${chatQuery}`;
+  const waitingPath = observe?.chat
+    ? `watch-waiting${inboxQuery(o.chat!)}&${WORDS_QUERY}`
+    : observe
+      ? `watch-waiting?${observe.thread ? `thread=${encodeURIComponent(observe.thread)}&` : ''}${WORDS_QUERY}`
+      : `waiting${chatQuery ? `${chatQuery}&` : '?'}${WORDS_QUERY}`;
   /** aic watch 가 이미 알린 차례. */
   let toldTurn = o.seenTurn;
   /** 이미 알렸지만 아직 처리되지 않은 것이 있는가. 처리에는 알림이 오지 않으므로 그동안 이따금 다시 읽는다. */

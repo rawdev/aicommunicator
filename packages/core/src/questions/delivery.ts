@@ -1,6 +1,6 @@
 // 질문과 답을 어느 대화가 언제 알게 되는가(questions.md 4절). 답마다 받을 대화가 하나이고, 그 대화의 다음 도구 답에 실리거나 aic watch 가 깨운다. 깨우는 것은
 // 이 컴퓨터의 사람이 화면에 쓴 답과 질문뿐이다. 도는 토론에 든 대화는 깨우지 않는다. 토론의 차례가 할 일을 정하기 때문이다.
-import type { QuestionDelivery, RecordId, WaitingQuestions } from '@aic/protocol';
+import type { QuestionDelivery, QuestionView, RecordId, WaitingQuestions, WaitingWords } from '@aic/protocol';
 import { realClock, type ShowClock } from '../show/show.ts';
 import type { QuestionEffect } from './questions.ts';
 import { MemoryQuestionStore, type QuestionItem, type QuestionRow, type QuestionStore } from './store.ts';
@@ -236,6 +236,21 @@ export class QuestionDeliveries {
       this.save();
     }
     return { ids: list.slice(0, WAITING_IDS_MAX).map((r) => r.question), count: list.length, at: new Date(Math.max(...list.map((r) => r.item!.due!))).toISOString() };
+  }
+
+  /**
+   * 깨우는 글에 싣는 말(questions.md 4절). 깨우는 바로 그 답이나 질문이고 이 컴퓨터의 사람이 화면에 쓴 것만이다. 그사이 바뀌었거나 다른 사람의 것이면 빼고, 그러면
+   * id 만으로 깨운다. 실었다고 받은 것으로 적지 않는다.
+   */
+  wordsFor(documentId: string, ids: readonly RecordId[], views: readonly QuestionView[]): WaitingWords[] {
+    return ids.flatMap((id): WaitingWords[] => {
+      const item = this.rows.find((r) => r.document === documentId && r.question === id)?.item;
+      const q = views.find((v) => v.id === id);
+      if (!item || item.due === null || !q) return [];
+      if (item.id === id) return q.by === 'person' && !q.imported ? [{ id, kind: 'question', text: q.text }] : [];
+      const a = q.answers.find((x) => x.id === item.id);
+      return a && a.id === q.answer && a.by === 'person' && a.how === 'screen' && !a.imported && a.text ? [{ id, kind: 'answer', text: a.text }] : [];
+    });
   }
 
   /** 그 대화를 깨울 것이 있는 작업. 여럿이면 먼저 때가 된 것이다. Codex 의 watcher 가 이 작업으로 옮겨 온다. */

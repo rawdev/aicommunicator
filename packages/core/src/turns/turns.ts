@@ -272,8 +272,15 @@ export class Turns {
     return e && p && isMember(e, p) && p.dropped === null ? { kind: 'ai', name: p.name, ...(p.app ? { app: p.app } : {}) } : undefined;
   }
 
-  /** read_changes 의 turn 줄. 기다리거나 도는 토론이 있거나, 끝난 것을 이 대화가 아직 모를 때만 있다. */
-  stateFor(documentId: string, chat: string | null): TurnAnswer | null {
+  /** 이 대화가 지금 쥔 차례. 깨웠는지와 받았는지는 보지 않는다. read_changes 가 읽을 글을 함께 싣는 데 쓴다(turn-taking.md 5절 5번). */
+  heldBy(documentId: string, chat: string): WaitingTurn | null {
+    const e = this.liveOf(documentId);
+    const p = e?.state === 'running' ? partyOf(e, chat) : null;
+    return e && p?.turn ? this.waitingTurn(e, p) : null;
+  }
+
+  /** read_changes 의 turn 줄. 기다리거나 도는 토론이 있거나, 끝난 것을 이 대화가 아직 모를 때만 있다. given 은 그 답에 토론의 화면을 실었는가다. */
+  stateFor(documentId: string, chat: string | null, given = false): TurnAnswer | null {
     const e = this.liveOf(documentId);
     const p = e && chat ? partyOf(e, chat) : null;
     if (e) {
@@ -284,7 +291,7 @@ export class Turns {
       }
       const control = !isMember(e, p);
       if (e.state === 'waiting') return this.answerOf(e, control ? STATE_NOTES.waitingControl : STATE_NOTES.waitingMember);
-      if (p.turn) return this.answerOf(e, yourTurnNote(this.waitingTurn(e, p)));
+      if (p.turn) return this.answerOf(e, yourTurnNote(this.waitingTurn(e, p), given ? 'given' : 'read_concept'));
       if (!control && (p as TurnMember).dropped) return this.answerOf(e, TURN_REFUSALS.droppedOut);
       return this.answerOf(e, control ? STATE_NOTES.controlWaits : STATE_NOTES.memberWaits);
     }
@@ -797,7 +804,7 @@ export class Turns {
       const received = !quiet && t.seen < t.wake && startedAt >= t.wokeAt;
       t.since = Math.max(t.since, this.clock.now());
       if (received) t.seen = t.wake;
-      const note = !t.told && !quiet ? yourTurnNote(this.waitingTurn(e, p)) : null;
+      const note = !t.told && !quiet ? yourTurnNote(this.waitingTurn(e, p), 'read_changes') : null;
       if (!quiet) t.told = true;
       // 때는 메모리에 정확히 두고 파일에는 이따금 적는다. 다시 켠 뒤 처리된 차례로 또 깨우지 않게 받은 것은 바로 적는다
       if (received || this.clock.now() - this.savedCallsAt >= CALL_SAVE_MS) this.quietly(e, () => {});

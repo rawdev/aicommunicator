@@ -10,6 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import Database from 'better-sqlite3';
 import type { WaitingCursor, WaitingQuestions, WaitingTurn } from '@aic/protocol';
 import { codexShellNextSteps } from '../../core/src/data-folder.ts';
+import { selectionWakeText, WAKE_WORDS_MARK } from '../../core/src/activity/wake-words.ts';
 import { questionWakeText } from '../../core/src/questions/text.ts';
 import { turnWakeText } from '../../core/src/turns/text.ts';
 import { cursorWakeKey, followFocus, observeWatch, questionWakeKey, turnWakeKey, type WatchOptions, type WatchWake, type WorkFrom } from './watch.ts';
@@ -55,6 +56,17 @@ interface CodexWakeDelivery {
   markPending: () => void;
   /** 대화가 쉴 때까지 기다렸다가 아직 유효할 때만 넣는 알림(커서의 허락, 토론의 차례, 질문함의 답). what 은 오류 글에 쓰는 이름이다. */
   whenIdle?: { what: string; isCurrent: () => Promise<boolean>; waiting: () => void };
+}
+
+/** codex-watch.sqlite 에 적는 알림. 사람의 말은 적지 않는다. */
+function withoutWords(wake: WatchWake): WatchWake {
+  if (wake.kind === 'selection') {
+    const { selection: _selection, ...rest } = wake;
+    return rest;
+  }
+  if (wake.kind !== 'question') return wake;
+  const { words: _words, ...questions } = wake.questions;
+  return { ...wake, questions };
 }
 
 const IDLE_WHAT = { cursor: 'cursor approval', turn: 'discussion turn', question: 'question box' } as const;
@@ -222,6 +234,7 @@ export async function runCodexWatch(o: CodexWatchOptions) {
         }
 
         const wake = result.wake!;
+        const kept = withoutWords(wake);
         const previous = binding.pending;
         let marked = false;
         let waitingForTurn = false;
@@ -230,7 +243,7 @@ export async function runCodexWatch(o: CodexWatchOptions) {
           // Put the wake on disk just before queueing. Waiting for a turn is not a send attempt.
           markPending: () => {
             hold(previous);
-            binding.pending = wake;
+            binding.pending = kept;
             save.run(JSON.stringify(binding), o.thread);
             marked = true;
           },
@@ -255,7 +268,7 @@ export async function runCodexWatch(o: CodexWatchOptions) {
         } catch (error) {
           if (!marked && signal.aborted) continue;
           // Preserve ambiguous send attempts across restart and clear ones that never reached Codex.
-          if (binding.pending === wake && (error as { notSent?: unknown }).notSent === true) {
+          if (binding.pending === kept && (error as { notSent?: unknown }).notSent === true) {
             // 보내지 못했으므로 앞에서 처리를 기다리던 알림으로 되돌린다
             if (previous) binding.pending = previous;
             else delete binding.pending;
@@ -367,7 +380,7 @@ export function codexWakeMessage(wake: WatchWake, thread?: string): string {
   const intro = 'The AIC screen sent a notification to this conversation. Read the current state with the AIC MCP tools and handle the event only if it is still valid. You do not need a separate watch command. If the AIC MCP tools are not in your tool list, reuse an aic bridge session you already opened for this work or open one, and keep it open while you wait for cursor approval. When finished, release any cursor you hold with done: true, then close the bridge cleanly.';
   switch (wake.kind) {
     case 'selection':
-      return `${intro}\nRead selection ${id} of work ${document} with read_selection, follow the words sent with it from the screen, and then say what you did.`;
+      return `${intro}\n${selectionWakeText(wake.document, wake.selection ?? { id: wake.id, ...(wake.remote ? { remote: true } : {}) })}`;
     case 'switch':
       return `${intro}\nThis is switch proposal ${id} of work ${document}. Check the new base with read_changes and read_concept, and answer with answer_switch.`;
     case 'start':
@@ -644,14 +657,14 @@ export async function queueCodexWake(o: CodexConnection, wake: WatchWake, log?: 
     }));
   } catch (error) {
     const e = error as NodeJS.ErrnoException & { stderr?: string };
-    // execFile 의 오류 문장에는 전달한 메시지 전체가 들어갈 수 있다.
+    // execFile 의 오류 문장에는 전달한 메시지 전체가 들어갈 수 있다. Codex 가 그 메시지를 되풀이해 적었으면 사람의 말 앞에서 끊어, 오류의 글에 말이 남지 않게 한다
     if (typeof e.code === 'string' && NOT_STARTED.has(e.code)) {
       throw new CodexNotSentError(`Could not run Codex, so the notification was not sent (${e.code}). Tried: ${o.codex.from}. ${o.codex.hint ?? `To use a different Codex: ${SET_CODEX_BIN}`}\nRunning this again sends the notification again.`);
     }
     if (o.remote && /failed to connect to remote app server/i.test(e.stderr ?? '') && /os error 10061|ECONNREFUSED|connection refused/i.test(e.stderr ?? '')) {
       throw new CodexNotSentError(`The selected Codex server refused the connection before queueing; no notification was sent.\n${CONNECT_HELP}`);
     }
-    throw new Error(`Could not confirm sending to Codex (${e.code ?? e.name}). ${e.stderr?.trim() || 'Check the Codex executable and connection.'}\nCheck the queue of the conversation. Resend with --retry-pending only if the notification is not there.`);
+    throw new Error(`Could not confirm sending to Codex (${e.code ?? e.name}). ${e.stderr?.split(WAKE_WORDS_MARK)[0].trim() || 'Check the Codex executable and connection.'}\nCheck the queue of the conversation. Resend with --retry-pending only if the notification is not there.`);
   }
   if (noResume || /could not resume thread/i.test(stderr)) {
     // 대화가 앱에 열려 있거나 앞 알림을 처리하는 중이어도 Codex 는 재개하지 못했다고 쓰지만, 앱은 대기열에서 가져가 처리한다(rawdev 2026-12-09, 거짓 경고).

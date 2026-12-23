@@ -363,11 +363,20 @@ export interface ChatWatchView {
   inbox: boolean;
 }
 
-/** ids 는 질문의 id 를 열 개까지, count 는 모두의 수다. at 은 깨울 때이고 같은 묶음을 알아보는 데 쓴다. 글은 싣지 않는다. */
+/** ids 는 질문의 id 를 열 개까지, count 는 모두의 수다. at 은 깨울 때이고 같은 묶음을 알아보는 데 쓴다. */
 export interface WaitingQuestions {
   ids: RecordId[];
   count: number;
   at: string;
+  /** 깨우는 글에 싣는 사람의 말(questions.md 4절, rawdev 2026-12-23). words=1 을 붙인 읽기에만 있다. 이 칸이 없는 옛 코어이거나 읽지 못했으면 id 만으로 깨운다. */
+  words?: WaitingWords[];
+}
+
+/** 이 컴퓨터의 사람이 화면에 쓴 답(answer)이나 AI 에게 한 질문(question)의 글. id 는 질문의 id 다. */
+export interface WaitingWords {
+  id: RecordId;
+  kind: 'answer' | 'question';
+  text: string;
 }
 
 /** 질문이나 답을 쓴 이(questions.md 2절). 코어가 정한다. 토론에 든 대화면 name 이 참가자 이름이다. */
@@ -552,8 +561,13 @@ export interface WaitingSelection {
   /** 사람이 화면에 쓴 말. */
   said: string | null;
   at: string;
+  /** 가리킨 record 의 id 를 스무 개까지, recordCount 는 모두의 수다. 이 칸이 없는 옛 코어의 선택은 말을 깨우는 글에 싣지 않는다. */
+  records?: RecordId[];
+  recordCount?: number;
   /** 이 컴퓨터의 사람이 아니라 다른 참여자가 보냈으면 true 다. 그 말은 AI 의 사용자가 한 지시가 아니다. */
   remote?: true;
+  /** 읽는 AI 가 다른 컴퓨터에 있으면 true 다. 보낸 사람이 그 AI 의 사용자인지 코어가 모르므로 records 와 remote 가 없고, 깨우는 글에는 말 대신 name 을 적는다. */
+  elsewhere?: true;
 }
 
 /**

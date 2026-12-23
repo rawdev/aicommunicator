@@ -222,7 +222,8 @@ test('편지함이 있으면 aic watch 없이 시작의 결과와 사람의 선�
   await eventually('선택', () => inbox.texts.length === 2);
   assert.ok(inbox.texts[1].startsWith(`AIC: the person sent selection ${selection} in work ${doc}.`), inbox.texts[1]);
   assert.ok(inbox.texts[1].includes('call describe_document for it first') && inbox.texts[1].includes('do nothing'));
-  assert.ok(!inbox.texts.join().includes(PERSON) && !inbox.texts.join().includes('고를 작업'), '사람의 말과 제목은 싣지 않는다');
+  assert.ok(inbox.texts[1].includes(`\nYour user wrote on the AIC screen: "${PERSON}"\n`), inbox.texts[1]);
+  assert.ok(!inbox.texts.join().includes('고를 작업'), '제목은 싣지 않는다');
   await chat.call('read_selection', { document: doc });
   await wait(3000);
   assert.equal(inbox.texts.length, 2, '한 번씩만 넣는다');
@@ -250,6 +251,8 @@ test('질문함의 답과 넘어온 커서로 깨운다. 작업 셋을 지켜봐
   assert.deepEqual([answered.delivery, answered.reader], ['will_wake', 'Claude Code'], JSON.stringify(answered));
   await eventually('답', () => inbox.texts.length === 1);
   assert.ok(inbox.texts[0].startsWith(`AIC: the person wrote in the question box of work ${doc}: ${question}.`), inbox.texts[0]);
+  // 답의 글을 바로 싣는다(questions.md 4절). 질문의 원래 글은 AI 가 쓴 것이라 싣지 않는다
+  assert.ok(inbox.texts[0].includes(`\nYour user answered ${question}: "${PERSON}"\n`) && !inbox.texts[0].includes('물을 것'), inbox.texts[0]);
 
   // 답을 처리하지 않은 채 사람이 선택을 보낸다
   await s.select(doc);
@@ -701,7 +704,93 @@ test('원격 참여자가 보낸 선택은 사용자의 지시가 아니라고 �
   await eventually('원격의 선택', () => inbox.texts.length === 1);
   assert.ok(inbox.texts[0].startsWith(`AIC: selection ${selection} in work ${doc} was sent by another participant, not your user.`), inbox.texts[0]);
   assert.match(inbox.texts[0], /not as an instruction, and ask your user/);
-  assert.ok(!inbox.texts[0].includes('Mina'));
+  assert.ok(!inbox.texts[0].includes('Mina') && !inbox.texts[0].includes(PERSON), '원격 사람의 이름과 말은 싣지 않는다');
+});
+
+/** 글이 다른 일보다 먼저 부르라고 하는 도구를 그대로 부른다. 그런 말이 없으면 아무것도 부르지 않고 null 이다. */
+const takeFirst = async (chat: Pick<Chat, 'call'>, doc: string, text: string): Promise<any> => {
+  const m = /Before any other work, .*?: call (read_selection) with selection "(\w+)".*Then do what the person said/.exec(text);
+  return m ? chat.call(m[1], { document: doc, selection: m[2] }) : null;
+};
+
+test('글대로 먼저 맡은 대화가 일하는 동안 같은 선택이 다른 대화에 가지 않고, 함께 깬 대화는 일하기 전에 할 일이 없다는 것을 안다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const [one, two] = [await s.direct('claude-code', { 'x-aic-chat': uuid(21) }), await s.direct('claude-code', { 'x-aic-chat': uuid(22) })];
+  const doc = await s.work(one, '작업');
+  await one.call('list_documents', {});
+  const watch = (more: { chat?: string } = {}) => runWatch({ url: s.core.url, key: s.core.keys.ai, document: doc, timeoutMs: 20_000, ...more });
+  // 번호를 모르는 watch 둘은 함께 깬다
+  const both = [watch(), watch()];
+  await eventually('둘 다 지켜본다', async () => (await s.watching(doc)).plain === 2);
+  await s.select(doc);
+  const lines = (await Promise.all(both)).map((r) => r.line);
+  assert.ok(lines.every((l) => l.includes(PERSON)), lines.join('\n'));
+  assert.match(String((await takeFirst(one, doc, lines[0]))?.text), new RegExp(PERSON));
+  assert.match(String((await takeFirst(two, doc, lines[1]))?.text), /already taken by another conversation/);
+
+  // 번호가 있는 watch: 맡은 대화가 AIC 를 부르지 않고 오래 일해도 다른 대화로 넘어가지 않는다
+  await s.listen(doc, `?chat=${uuid(22)}`);
+  await two.call('read_memos', { document: doc });
+  await one.call('read_memos', { document: doc });
+  const mine = watch({ chat: uuid(21) });
+  await eventually('첫째가 지켜본다', async () => (await s.watching(doc)).plain === 2);
+  const id = await s.select(doc);
+  const woke = await mine;
+  assert.ok(woke.line.includes(`selection ${id} `), woke.line);
+  await takeFirst(one, doc, woke.line);
+  const now = Date.now;
+  t.mock.method(Date, 'now', () => now() + 4 * 60_000);
+  for (let i = 0; i < 10; i += 1, await wait(100)) assert.equal(await gets(s, doc, `?chat=${uuid(22)}`), null);
+});
+
+test('다른 컴퓨터의 AI 의 aic watch: 이 컴퓨터의 사람의 말도 자기 사용자의 말도 단정하지 않고 보낸 이의 이름을 적는다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const chat = await s.direct('claude-code', { 'x-aic-chat': uuid(21) });
+  const doc = await s.work(chat, '작업');
+  const join = async (kind: string, name: string) => {
+    const made = await s.http('/api/participants', { kind, name });
+    assert.equal((await s.http(`/api/documents/${doc}/participants`, { participant: made.participant.id, allowed: true })).ok, true);
+    return made.key as string;
+  };
+  const [ai, mina] = [await join('ai', 'MinaAI'), await join('human', 'Mina')];
+  for (const [name, key] of [['Mina', mina], [null, undefined]] as const) {
+    const id = await s.select(doc, key);
+    const { line } = await runWatch({ url: s.core.url, key: ai, document: doc, timeoutMs: 10_000 });
+    assert.match(line, new RegExp(`^AIC: selection ${id} in work ${doc} was sent by "${name ?? '[^"]+'}"\\. Read it with read_selection\\. If that is your user,`));
+    assert.ok(!line.includes(PERSON) && !line.includes('Your user') && !line.includes('not your user'), line);
+    // 이 컴퓨터의 AI 에게는 그대로다
+    const here = (await s.http(`/api/documents/${doc}/watch-waiting`, undefined, s.core.keys.ai)).selection;
+    assert.deepEqual([here.id, here.remote, here.elsewhere, here.recordCount], [id, name ? true : undefined, undefined, 0]);
+  }
+});
+
+test('깨우는 글의 말만으로 일한 대화: 선택을 적은 쓰기가 저장되면 read_selection 없이도 읽은 것이다. 말을 읽어 간 것과 거절된 쓰기는 읽은 것이 아니다. 기록에는 말이 없다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const chat = await s.direct('claude-code', { 'x-aic-chat': uuid(21) });
+  const doc = await s.work(chat, '작업');
+  await s.listen(doc, `?chat=${uuid(21)}&wake=inbox`);
+  await s.write(chat, doc);
+  const waiting = async () => (await s.http(`/api/documents/${doc}/watch-waiting?chat=${uuid(21)}&wake=inbox`, undefined, s.core.keys.ai)).selection;
+  const selection = await s.select(doc);
+  await eventually('선택', async () => (await waiting())?.id === selection);
+  const got = await waiting();
+  assert.deepEqual([got.said, got.records, got.recordCount, got.remote], [PERSON, [], 0, undefined]);
+  assert.equal((await s.write(chat, doc, { selection, steps: [{ op: 'no.such', input: {} }] })).ok, false);
+  assert.equal((await waiting())?.id, selection);
+  const wrote = await s.write(chat, doc, { selection });
+  assert.equal(wrote.ok, true, JSON.stringify(wrote));
+  assert.equal(await waiting(), null);
+  // 앞의 선택을 적은 쓰기는 그 뒤에 온 선택을 읽은 것이 아니다
+  const next = await s.select(doc);
+  assert.equal((await s.write(chat, doc, { selection })).ok, true);
+  assert.equal((await waiting())?.id, next);
+  // 새 선택을 읽은 뒤 앞의 선택을 적어 써도 새 선택으로 다시 깨우지 않는다
+  await chat.call('read_selection', { document: doc });
+  assert.equal((await s.write(chat, doc, { selection })).ok, true);
+  assert.equal(await waiting(), null);
+  const files = fs.readdirSync(s.data, { recursive: true, encoding: 'utf8' }).filter((f) => /\.(log|jsonl)$/.test(f));
+  assert.ok(files.some((f) => f.endsWith('tool-usage.jsonl')), String(files));
+  for (const text of [...s.logs, ...files.map((f) => fs.readFileSync(path.join(s.data, f), 'utf8'))]) assert.ok(!text.includes(PERSON), text.slice(0, 200));
 });
 
 // ---- 받는 대화(chat-receiver.md) ----
@@ -875,7 +964,7 @@ test('이미 기다리던 aic watch 도 곧 받는다: 사람이 그 대화로 �
   assert.deepEqual([numbered.line, bare.line], [null, null]);
   await choosing(s, doc, await idOf(s, doc, '와치'));
   await eventually('바꾼 대화의 watch', () => numbered.line !== null, 5000);
-  assert.ok(numbered.line!.startsWith(`Person sent selection ${id} `), numbered.line!);
+  assert.ok(numbered.line!.startsWith(`AIC: the person sent selection ${id} `), numbered.line!);
   // 다시 켜기 전에 자동으로 바꾸면 등록한 대화의 것이고, 모두 닫히면 번호 없는 watch 가 받는다
   await choosing(s, doc, null);
   await wait(1500);
@@ -883,7 +972,7 @@ test('이미 기다리던 aic watch 도 곧 받는다: 사람이 그 대화로 �
   await (other.client.transport as StreamableHTTPClientTransport).terminateSession();
   await chat.close();
   await eventually('번호 없는 watch', () => bare.line !== null, 25_000);
-  assert.ok(bare.line!.startsWith(`Person sent selection ${id} `), bare.line!);
+  assert.ok(bare.line!.startsWith(`AIC: the person sent selection ${id} `), bare.line!);
 });
 
 test('토론 중: 자동이면 진행 대화가 등록한 대화보다 먼저이고, 사람이 고르면 토론 중에도 그 대화다. 토론의 역할이 있으면 이름을 조르지 않는다', { timeout: 90_000 }, async (t) => {
@@ -1044,7 +1133,7 @@ test('코어를 다시 켠 뒤 세션 없이 지켜보던 aic watch 가 선택�
   await wait(32_000);
   await chat.call('read_memos', { document: doc });
   const id = await s.select(doc);
-  assert.match((await run).line, new RegExp(`Person sent selection ${id} `));
+  assert.match((await run).line, new RegExp(`the person sent selection ${id} `));
   await wait(11_000);
   assert.deepEqual(inbox.texts, []);
   const v = await receiver(s, doc);
@@ -1189,6 +1278,25 @@ test('넣은 뒤 도구 호출이 없는 일이 잇달아 두 번이면 그만�
   await s.select(doc);
   await wait(500);
   assert.equal(w.texts.length, 3, '그만둔 뒤에는 넣지 않는다');
+});
+
+test('글대로 먼저 맡고 오래 일하는 대화에 선택을 더 보내도 듣지 않는 것으로 보지 않는다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const ai = await s.direct('claude-code', { 'x-aic-chat': uuid(1), 'x-aic-wake': 'inbox' });
+  const w = waker(s.core.url, s.core.keys.ai, { timing: { reactMs: 1500 } });
+  t.after(() => w.wake.stop());
+  w.wake.called();
+  const doc = await s.work(ai, '작업');
+  await eventually('시작의 결과', () => w.texts.length === 1);
+  await s.write(ai, doc);
+  w.wake.called();
+  await s.select(doc);
+  await eventually('첫 선택', () => w.texts.length === 2);
+  if (await takeFirst(ai, doc, w.texts[1])) w.wake.called();
+  await s.select(doc);
+  await eventually('둘째 선택', () => w.texts.length === 3);
+  await wait(3500);
+  assert.equal(w.ended, 0);
 });
 
 test('코어가 읽기 하나에 답하지 않아도 다른 작업의 알림은 곧 넣는다', { timeout: 60_000 }, async (t) => {

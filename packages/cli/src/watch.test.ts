@@ -503,11 +503,11 @@ test('같은 DB 를 쓰는 다른 코어로 보낸 선택으로는 깨우지 않
     const first = await sendSelection(a, doc, 'A 로 보냄');
     assert.equal((await watch(b)).code, 4, '다른 코어로 보낸 선택으로 깨웠다');
     const woke = await watch(a);
-    assert.ok(woke.line.startsWith(`Person sent selection ${first} (work ${doc},`), woke.line);
+    assert.ok(woke.line.startsWith(`AIC: the person sent selection ${first} in work ${doc}.`), woke.line);
     const second = await sendSelection(b, doc, 'B 로 보냄');
     assert.equal((await watch(a)).code, 4, '다른 코어로 보낸 선택으로 깨웠다');
     const other = await watch(b);
-    assert.ok(other.line.startsWith(`Person sent selection ${second} (work ${doc},`), other.line);
+    assert.ok(other.line.startsWith(`AIC: the person sent selection ${second} in work ${doc}.`), other.line);
   } finally {
     await ai.close();
     await a.stop();
@@ -538,8 +538,9 @@ test('runWatch 와 실제 코어: 사람이 선택과 말을 보내면 깨우고
     const first = await point('여기를 고쳐');
     const woke = await watching;
     assert.equal(woke.code, 0, woke.line);
-    assert.equal(woke.line.split('\n')[0], `Person sent selection ${first} (work ${doc}, pointed at on screen p1, said: "여기를 고쳐").`);
-    assert.ok(woke.line.endsWith(`Read selection ${first} with read_selection and do what the person said. Tell the person what you did in one or two sentences, then run this command again with --document ${doc}.`), woke.line);
+    // 사람의 말을 따옴표에 넣어 바로 싣는다(turn-taking.md 5절 10번)
+    assert.deepEqual(woke.line.split('\n').slice(0, 3), [`AIC: the person sent selection ${first} in work ${doc}.`, 'Your user wrote on the AIC screen: "여기를 고쳐"', 'They pointed at screen p1.']);
+    assert.ok(woke.line.endsWith(`\nWhen you are done, run this command again with --document ${doc}.`), woke.line);
 
     // 읽기 전에 다시 켜면 바로 깨운다. read_selection 으로 읽은 뒤에는 깨우지 않는다
     assert.equal((await runWatch({ url, key, document: doc, timeoutMs: 5_000 })).code, 0);
@@ -547,15 +548,14 @@ test('runWatch 와 실제 코어: 사람이 선택과 말을 보내면 깨우고
     assert.match(read.content[0].text, new RegExp(`^Selection ${first} \\(current selection\\), `));
     assert.deepEqual(await runWatch({ url, key, document: doc, timeoutMs: 800 }), { code: 4, line: `While waiting, there was no switch proposal to answer, no new selection, and no result for a work to start. It was watching work ${doc}; when you run it again, add --document ${doc}.` });
 
-    // 사람이 바꾼 뒤 새 선택을 보내면 그 변경의 요약을 함께 싣는다
+    // 사람이 바꾼 뒤 새 선택을 보내면 그 변경의 수를 함께 싣는다. 요약은 플러그인이 만든 글이라 싣지 않는다
     const memo = await human(started, `/api/documents/${doc}/operations`, { requestId: 'h-memo', base: await latest(), steps: [{ op: 'core.memo.add', input: { text: '사람의 메모' } }] });
     assert.equal(memo.ok, true, JSON.stringify(memo));
     const second = await point('이것도');
     const again = await runWatch({ url, key, document: doc, timeoutMs: 5_000 });
     assert.equal(again.code, 0, again.line);
-    const lines = again.line.split('\n');
-    assert.ok(lines[0].startsWith(`Person sent selection ${second}`) && lines[0].endsWith('1 change(s) you have not seen yet:'), again.line);
-    assert.match(lines[1], new RegExp(`^- ${memo.revision} Person: `));
+    assert.ok(again.line.startsWith(`AIC: the person sent selection ${second} `) && again.line.includes('There are 1 change(s) you have not seen yet. Read them with read_changes'), again.line);
+    assert.ok(!again.line.includes('사람의 메모') && !again.line.includes('Person:'), again.line);
 
     // AI 의 확인을 기다리는 옮기기 제안이 함께 열려 있으면 제안이 먼저다. 그런 제안은 옛 코어가 남긴 것뿐이라 저장소에서 흉내 낸다
     const proposed = await call(ai, 'propose_switch', { document: doc, request_id: 'ai-prop', base_revision: await latest(), to: 'p2' });
@@ -607,7 +607,7 @@ test('runWatch 와 실제 코어: 사람이 화면에서 고르기만 한 것으
     assert.equal(shared.ok, true, JSON.stringify(shared));
     const woke = await runWatch({ url, key, document: doc, timeoutMs: 5_000 });
     assert.equal(woke.code, 0, woke.line);
-    assert.ok(woke.line.startsWith(`Person sent selection ${shared.selection}`), woke.line);
+    assert.ok(woke.line.startsWith(`AIC: the person sent selection ${shared.selection} `), woke.line);
   } finally {
     await ai.close();
     await started.stop();
@@ -687,7 +687,10 @@ test('watch-codex 는 다시 켜도 같은 알림을 한 번만 보내고 AIC �
     const selectionWake = await delivered(3);
     assert.ok(logs.includes(resumeWarning), '재개 경고를 보인 뒤에도 다음 알림을 보낸다');
     assert.equal(selectionWake.id, selected.selection);
-    assert.doesNotMatch(codexWakeMessage(selectionWake), /echo test/);
+    // 사람의 말은 셸을 거치지 않고 따옴표 안에 그대로 들어가며, 다시 켤 때 쓰는 파일에는 남지 않는다
+    assert.ok(codexWakeMessage(selectionWake).includes(`\nYour user wrote on the AIC screen: ${JSON.stringify('문자 그대로 $(echo test) & "여기"')}\n`));
+    for (const f of fs.readdirSync(data).filter((x) => x.startsWith('codex-watch'))) assert.ok(!fs.readFileSync(path.join(data, f)).includes('echo test'), f);
+    assert.ok(!JSON.stringify([logs, states]).includes('echo test'));
     const read = (await ai.callTool({ name: 'read_selection', arguments: { document: doc, selection: selectionWake.id } })) as { content: Array<{ text: string }> };
     assert.match(read.content[0].text, /\$\(echo test\) & "여기"/);
     const next = await call(ai, 'create_document', { title: '취소 시험', plugin: 'aic.story' });
@@ -922,11 +925,11 @@ test('--document 없이 켠 aic watch 는 작업이 여럿이면 사람이 화�
     const sb = await sendSelection(started, B, 'B 의 여기');
     const woke = await watching;
     assert.equal(woke.code, 0, woke.line);
-    assert.ok(woke.line.startsWith(`Person sent selection ${sb} (work ${B},`), woke.line);
+    assert.ok(woke.line.startsWith(`AIC: the person sent selection ${sb} in work ${B}.`), woke.line);
     await ai.callTool({ name: 'read_selection', arguments: { document: B } });
 
     // 깨우는 글은 다시 켤 때 그 작업을 --document 로 붙이라고 한다(rawdev 2026-12-09)
-    assert.ok(woke.line.endsWith(`then run this command again with --document ${B}.`), woke.line);
+    assert.ok(woke.line.endsWith(`When you are done, run this command again with --document ${B}.`), woke.line);
 
     // 지켜보는 동안 사람이 A 를 열어도 B 에 머문다(rawdev 2026-12-09). 같은 코어의 다른 AI 대화가 화면에 연 작업으로 가지 않게 하려는 것이다.
     // A 에서 보낸 선택으로는 깨우지 않고 B 에서 보낸 선택으로 깨운다
@@ -941,11 +944,11 @@ test('--document 없이 켠 aic watch 는 작업이 여럿이면 사람이 화�
     const sb2 = await sendSelection(started, B, 'B 의 다른 곳');
     const stayedWoke = await staying;
     assert.equal(stayedWoke.code, 0, stayedWoke.line);
-    assert.ok(stayedWoke.line.startsWith(`Person sent selection ${sb2} (work ${B},`), stayedWoke.line);
+    assert.ok(stayedWoke.line.startsWith(`AIC: the person sent selection ${sb2} in work ${B}.`), stayedWoke.line);
     await ai.callTool({ name: 'read_selection', arguments: { document: B } });
     // 새로 켠 watch 는 그때 화면에서 마지막으로 연 A 를 고르고 아직 읽지 않은 A 의 선택으로 깨운다
     const fresh = await runWatch({ url, key, timeoutMs: 5_000 });
-    assert.ok(fresh.line.startsWith(`Person sent selection ${sa} (work ${A},`), fresh.line);
+    assert.ok(fresh.line.startsWith(`AIC: the person sent selection ${sa} in work ${A}.`), fresh.line);
     await ai.callTool({ name: 'read_selection', arguments: { document: A } });
 
     // --document 로 정한 watch 는 사람이 다른 작업을 열어도 옮기지 않는다
@@ -1650,7 +1653,7 @@ test('토론 중 사람의 선택은 진행 대화의 aic watch 만 깨운다. �
 
     const first = await pick('방향을 바꿔');
     await waitFor(() => watches[0].line !== null, '진행 대화');
-    assert.ok(watches[0].line!.startsWith(`Person sent selection ${first} `), watches[0].line!);
+    assert.ok(watches[0].line!.startsWith(`AIC: the person sent selection ${first} `), watches[0].line!);
     await waitFor(async () => (await turnsOf(started, doc)).control.note === 'watch_missing', '진행 대화의 watch 가 끊긴 것을 앎');
     await sleep(3000);
     assert.deepEqual([watches[1].line, watches[2].line], [null, null]);
@@ -1662,7 +1665,7 @@ test('토론 중 사람의 선택은 진행 대화의 aic watch 만 깨운다. �
     assert.deepEqual([watches[1].line, watches[2].line], [null, null]);
     watches.push(chatWatch(started, doc, chatId(1)));
     await waitFor(() => watches[3].line !== null, '다시 켠 진행 대화');
-    assert.ok(watches[3].line!.startsWith(`Person sent selection ${second} `));
+    assert.ok(watches[3].line!.startsWith(`AIC: the person sent selection ${second} `));
     assert.deepEqual([watches[1].line, watches[2].line], [null, null]);
   } finally {
     for (const w of watches) w.stop.abort();

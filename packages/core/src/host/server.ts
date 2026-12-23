@@ -30,6 +30,8 @@ import type {
   SettleReportsRequest,
   SwitchAction,
   SwitchProposalView,
+  WaitingQuestions,
+  WaitingSelection,
 } from '@aic/protocol';
 import { Activity } from '../activity/activity.ts';
 import { BridgeWatches, type NoticeKind } from '../activity/bridges.ts';
@@ -3035,6 +3037,15 @@ export function startCoreServer(opts: {
           const p = waiting.proposal;
           // 사람의 선택과 옮기기 제안은 받을 대화에만 준다(chat-receiver.md 2절)
           const watcher: Watcher = { local: ctx.local !== false, turn: turnChat, thread, inbox };
+          /**
+           * 깨우는 글에 실을 사람의 말을 붙인다(questions.md 4절). 읽지 못하면 id 만 준다. words=1 을 붙이지 않은 읽기에도 id 만 준다. 옛 Codex watcher 는 받은
+           * 칸을 모두 codex-watch.sqlite 에 적어 말이 파일에 남는다.
+           */
+          const withWords = async (q: WaitingQuestions | null): Promise<WaitingQuestions | null> => {
+            if (!q || url.searchParams.get('words') !== '1') return q;
+            const read = await reads.readQuestions(ctx, true).catch(() => null);
+            return read ? { ...q, words: questions.wordsFor(ctx.documentId, q.ids, read.questions) } : q;
+          };
           const got = (kind: NoticeKind) =>
             kind === 'switch' ? !!p && receives(ctx.documentId, watcher, kind, switchKey(p), fromElsewhere(p)) : !!fresh && receives(ctx.documentId, watcher, kind, `selection ${fresh.id}`, fresh.remote === true);
           // bridge 가 스스로 깨우는 대화의 aic watch 에는 아무것도 주지 않는다. 그 명령은 끝난다
@@ -3047,7 +3058,7 @@ export function startCoreServer(opts: {
               proposal: got('switch') ? p : null,
               selection: got('selection') ? fresh : null,
               turn: turns.waitingFor(ctx.documentId, turnChat),
-              questions: questions.waitingFor(ctx.documentId, turnChat, false),
+              questions: await withWords(questions.waitingFor(ctx.documentId, turnChat, false)),
               cursor: engine.cursors.allowedWake(ctx.documentId, ctx.participant, cursorOwner(ctx.participant, null, chat), false),
               start: startFor(starts.outcomeFor(ctx.participant, false, (opener) => opener?.chat === chat), ctx.local !== false),
             });
@@ -3057,10 +3068,13 @@ export function startCoreServer(opts: {
           const turn = turnChat ? turns.waitingFor(ctx.documentId, turnChat) : null;
           const sent = { switch: got('switch'), selection: got('selection') };
           if (thread && turnChat) for (const kind of ['switch', 'selection'] as const) if (sent[kind] && codexHanded.get(`${kind} ${ctx.documentId}`)?.chat !== turnChat) codexHanded.set(`${kind} ${ctx.documentId}`, { chat: turnChat, at: Date.now() });
-          const given = { ...waiting, proposal: sent.switch ? p : null, selection: sent.selection ? fresh : null, ...(turnChat ? { turn, questions: null } : {}) };
+          // remote 는 이 컴퓨터의 AI 에게만 맞는 표시다. 다른 컴퓨터의 AI 에게는 누구의 사용자인지 모른다고 적고 말을 싣는 칸을 뺀다
+          const { records: _records, recordCount: _recordCount, remote: _remote, ...unsure } = fresh ?? ({} as WaitingSelection);
+          const shown = fresh && !watcher.local ? { ...unsure, elsewhere: true as const } : fresh;
+          const given = { ...waiting, proposal: sent.switch ? p : null, selection: sent.selection ? shown : null, ...(turnChat ? { turn, questions: null } : {}) };
           if (turn) return json(res, 200, { ok: true, ...given, start: null, cursor: null });
           // 질문함의 답과 사람의 질문(questions.md 4절). 차례처럼 한 번에 하나만 깨우므로 있으면 시작의 결과와 커서는 다음에 준다
-          const asked = turnChat ? questions.waitingFor(ctx.documentId, turnChat, m[2] === 'waiting') : null;
+          const asked = turnChat ? await withWords(questions.waitingFor(ctx.documentId, turnChat, m[2] === 'waiting')) : null;
           if (asked) return json(res, 200, { ok: true, ...given, start: null, cursor: null, questions: asked });
           // [Allow] 로 이 watch 의 대화에 넘어온 커서(rawdev 2026-12-09). aic watch(/waiting)는 한 번만 가져가고, Codex 의 watcher(/watch-waiting)는
           // 그 대화가 이 작업에 요청을 보내 사라질 때까지 본다

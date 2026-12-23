@@ -1,4 +1,5 @@
 // 읽기는 이벤트가 아니므로 저장 작업 안에서 읽기만 한다(017 4.6절).
+import { createHash } from 'node:crypto';
 import {
   BRIEF_ID,
   canonicalJson,
@@ -25,6 +26,7 @@ import {
   type Scope,
   type SwitchCause,
   type SwitchProposalView,
+  type TurnPost,
   type WaitingRead,
 } from '@aic/protocol';
 import { SNIPPET_AROUND, textSnippet, type DataDeclaration, type Description, type OperationDescription, type ProjectFail, type ProjectResult } from '@aic/plugin-sdk';
@@ -59,6 +61,7 @@ import {
 import { READ_CONTENT_LIMITS } from '../concept/concept.ts';
 import { COMMON, pairKey, type ChangeRow, type DocTx, type RevisionRow, type StoredRecord } from '../store/store.ts';
 import { counted } from '../plural.ts';
+import { TURN_READ } from '../turns/text.ts';
 import { writtenBeforeImport } from './imported.ts';
 import { questionSection, questionText, questionViews, type QuestionReader } from '../questions/view.ts';
 
@@ -82,6 +85,26 @@ type BriefSince = {
   imported: boolean;
   stale: boolean;
 };
+
+/** readConcept 의 선택. 뜻은 그 함수에 적는다. */
+export interface ConceptReadOptions {
+  forScreen?: boolean;
+  memos?: MemoMode;
+  briefLine?: boolean;
+  brief?: boolean;
+  listed?: ReadonlySet<RevisionId>;
+  questions?: QuestionReader;
+}
+
+/** readTurn 의 답. reads 는 글에 온전히 실은 화면의 읽기다. */
+export interface TurnRead {
+  base: RevisionId;
+  state: string;
+  /** 화면 전체를 실었는가. */
+  whole: boolean;
+  reads: ConceptRead[];
+  text: string;
+}
 
 export interface ConceptRead {
   /** 읽는 참여자. 화면이 부딪힘의 어느 쪽이 내 것인지 가른다. */
@@ -748,9 +771,13 @@ export class Reads {
     ctx: RequestContext,
     scope: Scope | null = null,
     instance: RecordId | null = null,
-    opts: { forScreen?: boolean; memos?: MemoMode; briefLine?: boolean; brief?: boolean; listed?: ReadonlySet<RevisionId>; questions?: QuestionReader } = {},
+    opts: ConceptReadOptions = {},
   ): Promise<ConceptRead> {
-    return this.tx(ctx, async (tx) => {
+    return this.tx(ctx, async (tx) => (await this.conceptIn(tx, ctx, scope, instance, opts)).read);
+  }
+
+  /** readConcept 의 몸. own 은 읽기 글 가운데 플러그인이 만든 내용이다. */
+  private async conceptIn(tx: DocTx, ctx: RequestContext, scope: Scope | null, instance: RecordId | null, opts: ConceptReadOptions): Promise<{ read: ConceptRead; own: string }> {
       // 사람이 커서를 가져간 뒤 AI 가 개념이나 변경을 다시 읽으면 다시 쓸 수 있다(032 33절). 읽는 AI 대화(참여자와 MCP 연결)의 것만 푼다
       this.engine.cursors.reread(ctx.documentId, ctx.participant, ctx.connection);
       const id = await this.engine.conceptInstance(tx, instance);
@@ -850,7 +877,7 @@ export class Reads {
         const { shown } = await this.scopedMemos(tx, view, memoMode === 'scope' ? inScope : null);
         memos.push(...(await this.memoViews(tx, view, shown.map((m) => m.id))));
       }
-      return {
+      const read: ConceptRead = {
         me: ctx.participant,
         base,
         scope: projected.scopeLabel,
@@ -874,7 +901,80 @@ export class Reads {
         ...outside,
         ...(briefLine ? { briefLine } : {}),
       };
+      return { read, own: projected.text };
+  }
+
+  /**
+   * 토론에서 자기 차례인 대화의 read_changes 에 싣는 글(turn-taking.md 5절 5번, rawdev 2026-12-23). 토론의 화면 전체와 새 글(posts 의 record)을 read_concept 와
+   * 같은 읽기로 한 저장 작업에서 읽어, 글과 기준이 같은 때의 것이 되게 한다. 합쳐 maxChars 까지다. 화면 전체가 먼저이고, 새 글은 드는 데까지 온전히 싣고
+   * 나머지는 id 만 적는다. 화면이 들지 않으면 읽지 않은 기준을 주지 않는다. state 는 화면의 내용이 같은지 견주는 값이고, 읽는 쪽에 보이는 다른 참여자의
+   * 변경도 든다.
+   */
+  readTurn(ctx: RequestContext, posts: readonly TurnPost[], maxChars: number, opts: ConceptReadOptions = {}): Promise<TurnRead> {
+    return this.tx(ctx, async (tx) => {
+      const ids = [...new Set(posts.map((p) => p.instance).filter((id) => id !== ''))];
+      const reads: ConceptRead[] = [];
+      const state = createHash('sha256');
+      const parts: string[] = [];
+      let left = maxChars;
+      let whole = true;
+      for (const id of ids.length ? ids : [null]) {
+        const { read, own } = await this.conceptIn(tx, ctx, null, id, opts);
+        state.update(canonicalJson([read.instance, own, read.body ?? null, read.withOthers ?? null]));
+        if (read.text.length > left) {
+          whole = false;
+          parts.push(TURN_READ.tooLong(read.text.length, read.instance));
+          continue;
+        }
+        left -= read.text.length;
+        reads.push(read);
+        parts.push(read.text);
+      }
+      for (const id of ids) {
+        const records = [...new Set(posts.filter((p) => p.instance === id).flatMap((p) => p.records))];
+        const got = await this.wholeTexts(tx, ctx, id, records, left);
+        left -= got.text.length;
+        if (got.records.length) parts.push(`${TURN_READ.texts(id, got.records)}\n${got.text}`);
+        const rest = records.filter((r) => !got.records.includes(r));
+        if (rest.length) parts.push(TURN_READ.left(id, rest));
+      }
+      const base = (await tx.latestRevision())!;
+      return { base, state: state.digest('hex'), whole, reads, text: [TURN_READ.opinions, ...(whole ? [TURN_READ.base(base, ids[0] ?? null)] : []), ...parts].join('\n\n') };
     });
+  }
+
+  /**
+   * 한 화면의 record 들을 좁혀 읽은 글. maxChars 안에 드는 것만 앞에서부터 온전히 싣는다. 읽지 못하는 record(그사이 지운 것)는 빼고 나머지를 읽는다. 플러그인이
+   * 여러 id 를 함께 받아야 같은 말을 되풀이하지 않으므로, 모두를 한 번에 읽어 보고 들지 않을 때만 하나씩 늘린다.
+   */
+  private async wholeTexts(tx: DocTx, ctx: RequestContext, instance: RecordId, ids: RecordId[], maxChars: number): Promise<{ records: RecordId[]; text: string }> {
+    const { plugin } = await this.conceptPlugin(tx, instance);
+    const view = await this.engine.history.view(tx, ctx.participant);
+    const pending = (await this.engine.history.pendingRevisions(tx, ctx.participant)).map(toPendingChange);
+    const files = await pluginFileFacts(tx, view, instance);
+    const textOf = async (targets: RecordId[]): Promise<string | null> => {
+      try {
+        const got = projectOf(this.engine.runner.call(plugin, 'project', [pluginSnapshot(view, instance, files), { targets }, pluginPending(pending, instance)]));
+        // 중개기에서 받은 데이터로 만든 글은 read_concept 처럼 바깥 자료로 감싼다(relay.md 8.2절)
+        const inScope = new Set(got.records ?? targets);
+        const marks = await relayMarks(tx, [...view.values()].filter((r) => r.owner === instance && !isCoreRecord(r) && inScope.has(r.id)));
+        const text = marks.size ? [...relayHeadline(marks, await relayRelations(tx, view, marks)), relayWrapped(got.text)].join('\n') : got.text;
+        return text.length <= maxChars ? text : null;
+      } catch {
+        return null;
+      }
+    };
+    const all = ids.length ? await textOf(ids) : '';
+    if (all !== null) return { records: ids, text: all };
+    let records: RecordId[] = [];
+    let text = '';
+    for (const id of ids) {
+      const more = await textOf([...records, id]);
+      if (more === null) continue;
+      records = [...records, id];
+      text = more;
+    }
+    return { records, text };
   }
 
   /** 작업의 링크(코어 record link), id 차례. */
@@ -1094,8 +1194,8 @@ export class Reads {
   }
 
   /** 화면의 질문 탭이 읽는 질문과 답(questions.md 3절). 모두 싣고 기준 revision 을 함께 준다. */
-  readQuestions(ctx: RequestContext): Promise<QuestionsRead> {
-    return this.tx(ctx, async (tx) => ({ base: (await tx.latestRevision())!, questions: await questionViews(tx) }));
+  readQuestions(ctx: RequestContext, readOnly = false): Promise<QuestionsRead> {
+    return this.tx(ctx, async (tx) => ({ base: (await tx.latestRevision())!, questions: await questionViews(tx) }), readOnly);
   }
 
   /**

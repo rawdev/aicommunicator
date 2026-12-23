@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import path from 'node:path';
 import { McpServer, type ToolCallback } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import type { OperationRequest, OperationStep, ParticipantId } from '@aic/protocol';
+import type { OperationRequest, OperationStep, ParticipantId, WaitingTurn } from '@aic/protocol';
 import type { Activity } from '../activity/activity.ts';
 import { Tips } from '../activity/tips.ts';
 import { ConceptScreens, READ_IMAGE_SIDE } from '../concept/concept.ts';
@@ -32,7 +32,7 @@ import { isQuestionOp } from '../questions/operations.ts';
 import { mixedQuestions } from '../questions/questions.ts';
 import { QUESTION_NOTE_MAX, QUESTION_NOTES } from '../questions/text.ts';
 import { questionText } from '../questions/view.ts';
-import { START_NO_SCREEN } from '../turns/text.ts';
+import { START_NO_SCREEN, TURN_READ } from '../turns/text.ts';
 import { cursorWait, turnRequest, Turns, TURN_ROUNDS_MAX, type TurnFacts } from '../turns/turns.ts';
 import type { PluginManager } from '../registry/manager.ts';
 import { updateLines, type UpdateResult } from '../registry/updates.ts';
@@ -175,6 +175,9 @@ export const INBOX_GUIDE = `Waking you
 
 /** start_work 가 aic bridge 의 지켜보기 연결을 기다리는 시간. bridge 는 첫 도구 호출을 보내기 바로 앞에 잇기 시작한다. */
 const INBOX_WAIT_MS = 2000;
+
+/** read_changes 의 답 하나에 싣는 토론의 글의 글자 수(turn-taking.md 5절 5번). */
+const TURN_TEXTS_MAX = 24_000;
 
 type ReplyContent = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string };
 
@@ -670,6 +673,14 @@ export function buildMcpServer(
       throw new AicError('INVALID_STATE', selectionTakenLine(selection), 'selection_taken');
     }
   };
+  /**
+   * 그 선택을 적은 쓰기가 저장됐으면 읽은 것이다. 깨우는 글에 사람의 말이 있어 read_selection 을 부르지 않은 대화를 같은 선택으로 다시 깨우지 않는다
+   * (turn-taking.md 5절 10번, rawdev 2026-12-23). 그사이 온 새 선택이 있으면 그대로 두어 깨운다.
+   */
+  const doneByWrite = async (documentId: string, selection: string | undefined) => {
+    const activity = opts?.activity;
+    if (selection && activity && (await aiCaller()) && activity.wakesFor(documentId, participant, selection)) activity.sawSelection(documentId, participant, selection);
+  };
   const tips = opts?.tips ?? new Tips();
   /**
    * 도구를 올린다. server.registerTool 과 같고 모든 도구에 tip 칸을 붙인다(rawdev 2026-11-26). AI 참여자가 적은 팁만 코어의 팁 목록에
@@ -736,6 +747,8 @@ export function buildMcpServer(
     if (!set) listedPending.set(documentId, (set = new Set()));
     return set;
   };
+  // 이 연결에서 작업마다 마지막으로 read_changes 에 실은 토론의 글. 어느 차례의 것이고 그때 화면이 어땠는가다
+  const turnGiven = new Map<string, { key: string; state: string }>();
   // 한 번도 켜지 않은 watch 를 이 연결에서 이미 알린 작업. MCP 서버는 연결(MCP 세션)마다 따로 만든다. aic watch 는 작업 하나를 지켜보므로
   // 작업마다 한 번 알린다(rawdev 2026-12-07). 둘째 작업으로 옮긴 AI 가 그 작업의 watch 를 켜지 않은 것을 모르기 때문이다
   const neverWatchedNoted = new Set<string>();
@@ -1363,6 +1376,30 @@ export function buildMcpServer(
       answered(async () => (await reads.readMemoPage(await ctx(document, { tool: 'read_memos', doing, done }), { ids, query, offset, limit })).text),
   );
 
+  /**
+   * 이 대화가 차례를 쥐었으면 read_changes 의 답에 함께 싣는 토론의 글(turn-taking.md 5절 5번, rawdev 2026-12-23). 읽는 사이에 차례가 끝났으면 싣지 않고, 다음
+   * 차례가 왔으면 한 번 더 읽는다. 같은 차례에 이미 실었고 화면이 그대로면 한 줄만 준다. 읽지 못해도 read_changes 는 그대로 답한다.
+   */
+  const turnTexts = async (c: RequestContext, chat: string): Promise<{ text: string; given: boolean } | null> => {
+    const keyOf = (t: WaitingTurn | null) => t && `${t.exchange}:${t.give}`;
+    for (let i = 0; i < 2; i += 1) {
+      const held = turns.heldBy(c.documentId, chat);
+      if (!held) return null;
+      const key = keyOf(held);
+      const listed = listedOf(c.documentId);
+      const reader = { mine: questions.pendingFor(c.documentId, chat, true), others: questions.othersFor(c.documentId, chat) };
+      const read = await reads.readTurn(c, held.posts, TURN_TEXTS_MAX, { brief: true, listed, questions: reader }).catch(() => null);
+      if (keyOf(turns.heldBy(c.documentId, chat)) !== key) continue;
+      if (!read) return { text: TURN_READ.failed, given: false };
+      const before = turnGiven.get(c.documentId);
+      if (before?.key === key && before?.state === read.state) return { text: TURN_READ.same(read.base, read.whole), given: true };
+      turnGiven.set(c.documentId, { key: key!, state: read.state });
+      for (const r of read.reads) for (const revision of [...r.myPending.map((p) => p.revision), ...(r.countedPending ?? [])]) listed.add(revision);
+      return { text: read.text, given: true };
+    }
+    return turns.heldBy(c.documentId, chat) ? { text: TURN_READ.failed, given: false } : null;
+  };
+
   registerTool(
     'read_changes',
     {
@@ -1389,15 +1426,18 @@ export function buildMcpServer(
         // 번갈아 쓰기의 지금 상태(turn-taking.md 5절 5번). 이 답은 글이라 맨 끝에 한 줄로 싣는다. 끝난 것을 알린 뒤에는 다시 싣지 않는다. 읽는 사이에 온
         // 차례와 끝도 말하도록 읽은 뒤에 보고, 말한 것만 받은 것으로 적는다
         const chat = turnChat();
-        const turn = local ? turns.stateFor(c.documentId, chat) : null;
+        const texts = local && chat ? await turnTexts(c, chat) : null;
+        const turn = local ? turns.stateFor(c.documentId, chat, texts?.given) : null;
+        // 토론의 글은 Security 절 뒤, turn 줄 앞에 둔다
+        const discussion = texts ? `\n\n${texts.text}` : '';
         const turnLine = turn ? `\n\nturn: ${JSON.stringify(turn)}` : '';
         if (turn && chat) turns.called(c.documentId, chat, Date.now());
         if (!securityShown && SECURITY_SECTION) {
           securityShown = true;
           // 작업 개요가 맨 위에 오는 약속을 지키려고 끝에 붙인다
-          return `${read.text}\n\n${SECURITY_SECTION}\n(These rules are also in the server instructions. Full instructions: read_tool_guide { tools: ["instructions"] }.)${turnLine}`;
+          return `${read.text}\n\n${SECURITY_SECTION}\n(These rules are also in the server instructions. Full instructions: read_tool_guide { tools: ["instructions"] }.)${discussion}${turnLine}`;
         }
-        return `${read.text}${turnLine}`;
+        return `${read.text}${discussion}${turnLine}`;
       }),
   );
 
@@ -1462,7 +1502,9 @@ export function buildMcpServer(
         const chat = turnChat();
         const save = async (facts: TurnFacts, onReplay?: RequestContext['onReplay']) => {
           await claimForWrite(c.documentId, selection);
-          return engine.apply({ ...c, ...facts, ...(onReplay ? { onReplay } : {}) }, request);
+          const saved = await engine.apply({ ...c, ...facts, ...(onReplay ? { onReplay } : {}) }, request);
+          if (saved.ok) await doneByWrite(c.documentId, selection);
+          return saved;
         };
         const request: OperationRequest = {
           requestId: request_id,
@@ -1538,6 +1580,8 @@ export function buildMcpServer(
           },
         );
         missedCursor(out);
+        // 사람이 쓴 것을 모른 채 보냈다. 다음 read_changes 는 이미 실었다고 하지 않고 다시 싣는다
+        if ('reason' in out && out.reason === 'person_wrote_after_base') turnGiven.delete(c.documentId);
         return out;
       }),
   );
@@ -1932,6 +1976,7 @@ export function buildMcpServer(
         // 미리 보기 뒤에는 사람이 만든 것을 바꾸기 전에 묻고, 실제로 들인 뒤에는 읽어 확인하고 알린다(draft_guide_split.md 2.3절 Moving data 3, 5번)
         const r = (out && typeof out === 'object' ? out : {}) as { ok?: unknown; preview?: unknown };
         if (r.ok !== true) return out;
+        if (r.preview !== true) await doneByWrite(c.documentId, selection);
         return fronted(r, notesFor([r.preview === true ? 'importPreview' : 'importDone']));
       }),
   );

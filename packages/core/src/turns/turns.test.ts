@@ -602,17 +602,21 @@ test('사람의 화면에 가는 모양과 깨우는 글에 대화 번호, 주�
   const lines = text.split('\n');
   assert.match(lines[0], /^AIC: it is your turn .*doc-1\. If read_changes says it is not your turn now, do nothing\.$/);
   assert.match(lines[1], /start_work .*"T-1"/);
-  // 고른 record 만 읽으면 사람의 새 답과 여는 글을 놓친다. 화면 전체를 먼저 읽히고, 쓸 화면도 말한다. 편집 화면은 다른 화면일 수 있다
-  assert.match(text, /Read first: read_changes for work doc-1, then read_concept of the whole screen, without scope \(instance "p1"\)\. It also has your user's new answers\. .*in full: read_concept with scope set to the records say-11\./);
+  // read_changes 한 번이면 되고, 싣지 못한 것만 read_concept 로 읽는다. 쓸 화면도 말한다. 편집 화면은 다른 화면일 수 있다
+  assert.match(text, /Read first: read_changes for work doc-1\. Its answer has the whole discussion screen \(instance "p1"\), the new texts in full \(records say-11\), your user's new answers and the base_revision for your text\. Use read_concept only for what the answer does not have\./);
   assert.match(text, /write your answer with apply_operation on work doc-1, instance "p1", and turn \{ do: "answer" \}/);
-  assert.match(s.tool('codex:thread-1')!, /Read the whole screen with read_concept \(instance "p1"\).*apply_operation with instance "p1" and turn \{ do: "answer" \}/);
+  assert.equal(s.turns.heldBy(DOC, 'codex:thread-1')!.give, w.give);
+  assert.equal(s.turns.heldBy(DOC, CONTROL), null);
+  assert.match(s.turns.stateFor(DOC, 'codex:thread-1')!.note, /Read the whole screen with read_concept \(instance "p1"\)/);
+  assert.match(s.turns.stateFor(DOC, 'codex:thread-1', true)!.note, /Read the discussion screen in this answer, and with read_concept only what it does not have/);
+  assert.match(s.tool('codex:thread-1')!, /Read the discussion with read_changes.*apply_operation with instance "p1" and turn \{ do: "answer" \}/);
   turnOf(await s.send('codex:thread-1', { do: 'answer' }));
   const back = turnWakeText(DOC, s.turns.waitingFor(DOC, CONTROL)!);
-  assert.match(back, /\(instance "p1"\).*scope set to the records say-12\./);
+  assert.match(back, /\(instance "p1"\).*\(records say-12\)/);
   assert.match(back, /apply_operation on work doc-1, instance "p1": turn \{ do: "give", to: \[names\] \}/);
   // 답이 여럿이어도 화면은 한 번만 적는다. 글이 없는 차례면 읽을 record 를 적지 않는다
-  assert.match(turnWakeText(DOC, { ...w, role: 'control', posts: [{ instance: 'p2', records: ['a1'] }, { instance: 'p2', records: ['a2', 'a3'] }] }), /\(instance "p2"\).*scope set to the records a1, a2, a3\./);
-  assert.doesNotMatch(turnWakeText(DOC, { ...w, posts: [{ instance: 'p2', records: [] }] }), /scope set to/);
+  assert.match(turnWakeText(DOC, { ...w, role: 'control', posts: [{ instance: 'p2', records: ['a1'] }, { instance: 'p2', records: ['a2', 'a3'] }] }), /\(instance "p2"\).*\(records a1, a2, a3\)/);
+  assert.doesNotMatch(turnWakeText(DOC, { ...w, posts: [{ instance: 'p2', records: [] }] }), /in full/);
   const second = turnWakeText(DOC, { ...w, wake: 2 });
   assert.ok(!/reminder/.test(text) && /reminder.*do not wait: leave the question with core\.question\.add in a request of its own, state your assumption there, and answer now/.test(second));
   // 질문으로 토론이 멈추지 않게 하는 규칙은 AI 에게 가는 글마다 있다. 가정은 허락이 아니다

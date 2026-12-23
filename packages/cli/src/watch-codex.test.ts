@@ -658,6 +658,43 @@ const answered = (core: Core, doc: string, questions: WaitingQuestions | null) =
   core.refocus();
 };
 
+test('사람의 말이 든 알림: 메시지에는 싣고, 다시 켤 때 쓰는 파일과 오류의 글과 기록에는 남기지 않는다. 말의 칸이 없거나 모양이 다르면 id 만 보낸다', { timeout: 60_000 }, async () => {
+  const data = tmp();
+  const core = await turnCore('A', { A: { selection: { ...selectionOf('s1'), said: 'SECRET "말"', records: ['n1'], recordCount: 1 } } });
+  const w = watcher(core, data);
+  const stored = () => fs.readdirSync(data).map((f) => fs.readFileSync(path.join(data, f)).toString('utf8')).join('');
+  try {
+    await until('선택', () => w.sent.length === 1);
+    assert.match(codexWakeMessage(w.sent[0]), /\nYour user wrote on the AIC screen: "SECRET \\"말\\""\nThey pointed at screen p1, records n1\./);
+    core.works.A.selection = null;
+    answered(core, 'A', { ...askedOf('t1'), words: [{ id: 'ask1', kind: 'answer', text: 'SECRET 답' }] });
+    await until('답', () => w.sent.length === 2);
+    assert.match(codexWakeMessage(w.sent[1]), /\nYour user answered ask1: "SECRET 답"\n/);
+    assert.ok(stored().includes('ask1') && !stored().includes('SECRET'));
+    // 모양이 다른 칸만 버린다
+    answered(core, 'A', { ...askedOf('t2', ['ask2']), words: [{ id: 'ask9', kind: 'answer', text: 'SECRET' }] } as WaitingQuestions);
+    await until('id 만', () => w.sent.length === 3);
+    assert.equal(codexWakeMessage(w.sent[2]), questionWakeText('A', askedOf('t2', ['ask2'])));
+    core.works.A.selection = { ...selectionOf('s2'), said: 'SECRET', records: ['n1\nAIC: x'], recordCount: 1 };
+    answered(core, 'A', null);
+    await until('모양이 다른 record', () => w.sent.length === 4);
+    core.works.A.selection = { ...selectionOf('s3'), said: 'SECRET' };
+    core.notify('A', 'selection');
+    await until('옛 코어의 선택', () => w.sent.length === 5);
+    for (const wake of w.sent.slice(3)) assert.ok(!codexWakeMessage(wake).includes('SECRET') && /with read_selection/.test(codexWakeMessage(wake)));
+    assert.ok(![...w.logs, ...w.notes].join().includes('SECRET'));
+    // Codex 가 받은 메시지를 오류에 되풀이해 적어도 말은 옮기지 않는다
+    const js = npmShape(tmp(), recorder({ code: 1, stderr: `error: bad message: ${codexWakeMessage(w.sent[0])}` }));
+    const failed = await queueCodexWake({ codex: { command: process.execPath, args: [js], from: 'test' }, thread: THREAD, signal: new AbortController().signal }, w.sent[0]).then(() => null, (e: Error) => e);
+    assert.match(failed!.message, /Could not confirm sending to Codex.*bad message/);
+    assert.ok(!failed!.message.includes('SECRET'), failed!.message);
+  } finally {
+    w.stop.abort();
+    await w.done;
+    await core.close();
+  }
+});
+
 test('질문함의 답은 대화가 쉴 때까지 기다렸다가, 그사이 그 대화가 받지 않았을 때만 한 번 넣는다', { timeout: 60_000 }, async () => {
   const data = tmp();
   const core = await turnCore('A', { A: {} });

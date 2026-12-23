@@ -52,7 +52,7 @@ AI 는 자기 대화창(Claude Code, Claude Desktop, Codex, Gemini CLI 등)에�
 | 도구 | 하는 일 |
 | --- | --- |
 | `read_concept` | 개념 화면을 글로 읽는다. 첫 줄은 지금 편집 인스턴스이고, 기준 revision, 내 아직 공통에 들지 않은 변경, 다른 참여자의 변경, 알림, 부딪힘을 함께 준다. `scope`, `instance`, `form`(`text`, `json`), `memos`(7절). `link` 를 주면 화면 대신 그 링크가 가리키는 record 만 화면마다 묶어 읽고, `instance` 를 함께 주면 그 화면의 것만 읽는다(7절 10번). 질문함에 질문이 있으면 메모 칸 앞에 질문 칸이 붙는다([질문함](questions.md) 5절) |
-| `read_changes` | 마지막으로 읽은 뒤의 새 변경과 전부터 남은 내 변경을 나눠 준다. 일을 시작할 때 먼저 부른다. 답은 기준이 아니고 기준은 `read_concept` 로 얻는다(이 말은 2026-12-10 에 답의 머리 줄에서 도구 설명으로 옮겼다). `since` 없이 부르면 작업 개요가 있을 때 맨 위에 싣고 그 뒤의 변경만 준다(7절 8번). 여러 AI 의 토론이 있으면 끝에 지금 상태를 `turn:` 한 줄로 싣는다([번갈아 쓰기](turn-taking.md) 5절) |
+| `read_changes` | 마지막으로 읽은 뒤의 새 변경과 전부터 남은 내 변경을 나눠 준다. 일을 시작할 때 먼저 부른다. 답은 기준이 아니고 기준은 `read_concept` 로 얻는다(이 말은 2026-12-10 에 답의 머리 줄에서 도구 설명으로 옮겼다). `since` 없이 부르면 작업 개요가 있을 때 맨 위에 싣고 그 뒤의 변경만 준다(7절 8번). 여러 AI 의 토론이 있으면 끝에 지금 상태를 `turn:` 한 줄로 싣는다. 자기 차례인 대화에는 그 앞에 토론의 화면 전체와 새 글과 쓸 때의 기준을 24,000자까지 함께 실어 `read_concept` 를 따로 부르지 않게 한다(rawdev 2026-12-23, [번갈아 쓰기](turn-taking.md) 5절 1번) |
 | `read_memos` | 메모함을 쪽으로 나눠 읽거나 찾는다(`ids`, `query`, `offset`, `limit`). `ids` 에 질문의 id(`ask3`)를 주면 그 질문과 답 전체를 준다 |
 | `read_selection` | 사람이 결과물에서 고르거나 개념 화면에서 가리켜 보낸 선택. 선택을 빼면 지금 선택과 화면에서 고르기만 하고 보내지 않은 것(`Picked on screen now (not sent)`)도 준다. 보낸 선택은 같은 AI 의 대화 가운데 먼저 읽은 대화가 맡는다(5.6절) |
 | `read_image` | 그림을 내는 화면(SVG 그리기, 마인드맵 등)을 PNG 그림으로 받는다. 코어가 그리므로 사람의 화면이 닫혀 있어도 된다. `size` 는 16 부터 1024, 기본 512. `revision` 을 주면 그때의 그림이다 |
@@ -171,7 +171,7 @@ MCP 서버는 쉬고 있는 AI 를 다시 부를 수 없다. 사람은 AI 가 �
 ### 5.2 무엇에 깨어나나
 
 1. **AI 의 답이 필요한 옮기기 제안.** 상태가 `waiting_ai` 이고 AI 의 마지막 답이 반대가 아닌 것이다. 명령은 기준 revision 과 AI 가 아직 보지 않은 변경의 요약을 한 줄로 내고 끝난다. 사람의 변경이 없으면 AI 는 그 기준으로 `answer_switch` 를 바로 한 번 부르고, 있으면 요약을 보고 판단하며 더 볼 때만 `read_changes` 를 부른다. 도구 호출이 셋에서 하나로 준다.
-2. **AI 가 아직 `read_selection` 으로 읽지 않은 사람의 선택.** 읽은 선택으로는 다시 깨우지 않고, 코어가 켜지기 전에 만든 선택으로도 깨우지 않는다. 제안과 선택이 함께 있으면 제안이 먼저다.
+2. **AI 가 아직 `read_selection` 으로 읽지 않은 사람의 선택.** 읽은 선택으로는 다시 깨우지 않고, 코어가 켜지기 전에 만든 선택으로도 깨우지 않는다. 제안과 선택이 함께 있으면 제안이 먼저다. 이 컴퓨터의 사람이 쓴 말은 깨우는 글에 바로 싣고, 그 선택을 `selection` 에 적은 쓰기가 저장되면 읽은 것으로 본다(rawdev 2026-12-23, [번갈아 쓰기](turn-taking.md) 5절 10번). 아직 보지 않은 변경은 수만 적는다.
 3. **`create_document` 창의 결과.** 사람이 고르거나 취소하면 명령이 결과와 작업 id 를 알리고 끝난다.
 4. **[허락] 으로 이 대화에 넘어온 커서(종류 `cursor`, rawdev 2026-12-09).** AI 가 `cursor_with_person` 으로 거절되어 요청을 남기고 턴을 끝냈는데 사람이 [허락] 을 누르면, 커서는 그 대화에 있지만 AI 는 모른다. 명령은 `<이름> allowed your request for the cursor on work <작업>, so you now hold the cursor. Continue the change you were asked to make. If nothing is left to do, call any tool of this work with done: true right away so the person can edit.` 에 다시 켜라는 글을 붙여 내고 끝난다. 5번과 6번 다음이고 1번부터 3번보다 먼저다. 받은 대화만 깨운다. Codex 대화의 watcher 와 `--chat` 이 붙은 명령은 대화 번호로, 대화 번호 없는 `aic watch` 는 그 AI 의 접속 구분자의 Codex 가 아닌 MCP 세션이 하나뿐일 때만 받는다. 가르지 못하면 아무도 깨우지 않는다([cursor.md](cursor.md) 6절 5번).
 5. **토론에서 이 대화의 차례(종류 `turn`, rawdev 2026-12-23).** 모든 깨우기보다 먼저다. Claude Code 에서는 첫 번째로 깨울 때 대화창의 받은 편지함에 글을 넣고 명령은 끝나지 않는다. 편지함을 쓸 수 없거나 다시 깨우는 것이면 다른 깨우기처럼 한 번 내고 끝난다([번갈아 쓰기](turn-taking.md) 5절).
