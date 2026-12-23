@@ -1,4 +1,4 @@
-// aic app(start-app.md)의 아이콘, 앱 찾기, 등록 확인, 오류 화면, 전에 쓰던 Codex 대화. 아이콘은 임시 폴더에만 만들고, 앱과 브라우저는 열지 않는다. 이
+// aic app(start-app.md)의 아이콘, 앱 찾기, 등록 확인, 오류 화면, 관리 창의 다시 켜기. 아이콘은 임시 폴더에만 만들고, 앱과 브라우저는 열지 않는다. 이
 // 컴퓨터의 실제 설정 파일도 읽지 않는다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,9 +8,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { findApps, isRegistered, launchHooks, listCodexChats, registerClient, type LaunchEnv } from './launch-apps.ts';
+import { findApps, isRegistered, launchHooks, registerClient, type LaunchEnv } from './launch-apps.ts';
 import { DEFAULT_PORT, defaultDataDir, layout } from './paths.ts';
-import { appBrowser, appCommand, headlessConsole, icnsOf, icoOf, ICON_MARK, installIcon, linuxEntry, macFiles, openStartApp, removeIcon, showStartError, withoutKeys } from './start-app.ts';
+import { appBrowser, appCommand, headlessConsole, icnsOf, icoOf, ICON_MARK, installIcon, linuxEntry, macFiles, openManager, removeIcon, showStartError, withoutKeys } from './start-app.ts';
 
 const exec = promisify(execFile);
 const l = layout(path.dirname(fileURLToPath(import.meta.url)));
@@ -162,13 +162,12 @@ test('등록은 설정 파일의 aic 항목으로 본다. 읽지 못하는 파�
   const home = temp();
   try {
     const e = computer(home);
-    const file = { 'claude-code': path.join(home, '.claude.json'), 'claude-desktop': path.join(home, 'roaming', 'Claude', 'claude_desktop_config.json'), codex: path.join(home, '.codex', 'config.toml') } as const;
+    const file = { 'claude-code': path.join(home, '.claude.json'), codex: path.join(home, '.codex', 'config.toml') } as const;
     for (const f of Object.values(file)) fs.mkdirSync(path.dirname(f), { recursive: true });
-    for (const c of ['claude-code', 'claude-desktop', 'codex'] as const) assert.equal(isRegistered(c, e), false, c);
+    for (const c of ['claude-code', 'codex'] as const) assert.equal(isRegistered(c, e), false, c);
     fs.writeFileSync(file['claude-code'], '\uFEFF{"mcpServers":{"aic":{}},"projects":{}}');
-    fs.writeFileSync(file['claude-desktop'], '{"mcpServers":{"aic2":{}}}');
     fs.writeFileSync(file.codex, 'model = "x"\n# [mcp_servers.aic]\n[mcp_servers.aic2]\ncommand = "x"\n');
-    assert.deepEqual([isRegistered('claude-code', e), isRegistered('claude-desktop', e), isRegistered('codex', e)], [true, false, false]);
+    assert.deepEqual([isRegistered('claude-code', e), isRegistered('codex', e)], [true, false]);
     fs.writeFileSync(file['claude-code'], '{broken');
     fs.writeFileSync(file.codex, '[a]\r\n[mcp_servers.aic]\r\ncommand = "x"\r\n');
     assert.deepEqual([isRegistered('claude-code', e), isRegistered('codex', e)], [false, true]);
@@ -189,9 +188,8 @@ test('앱과 등록에 따라 새 대화를 여는 방법을 정한다', async (
     const desktop = path.join(home, 'roaming', 'Claude', 'claude_desktop_config.json');
     fs.mkdirSync(path.dirname(desktop), { recursive: true });
     fs.writeFileSync(desktop, '{"mcpServers":{"aic":{}}}');
-    assert.deepEqual((await findApps(computer(home, { apps: ['claude'] }))).claude, { installed: true, registered: true, route: 'claude-chat' });
-    // 지운 앱의 설정 파일이 남아 있어도 등록된 것으로 보지 않는다
-    assert.equal((await findApps(computer(home, { commands: ['claude'] }))).claude.registered, false);
+    // Claude Desktop 에만 등록했으면 연결하지 않은 것이다. 그 앱의 일반 대화는 토론에 참가하지 못한다
+    assert.deepEqual((await findApps(computer(home, { apps: ['claude'] }))).claude, { installed: true, registered: false, route: 'claude-code' });
     fs.writeFileSync(path.join(home, '.claude.json'), '{"mcpServers":{"aic":{}}}');
     assert.equal((await findApps(computer(home, { apps: ['claude', 'claude-cli'], commands: ['claude'] }))).claude.route, 'claude-code');
     assert.equal((await findApps(computer(home, { platform: 'darwin', apps: ['Codex.app'] }))).chatgpt.route, 'codex');
@@ -204,8 +202,7 @@ test('연결하기는 aic setup 을 부른다. 데스크톱 앱에만 있는 cod
   const home = temp();
   try {
     const desktopOnly = computer(home, { apps: ['claude', 'codex'], commands: ['codex-app'] });
-    assert.equal(registerClient('claude', desktopOnly), 'claude-desktop');
-    assert.equal(registerClient('claude', computer(home, { commands: ['claude'] })), 'claude-code');
+    assert.deepEqual([registerClient('claude'), registerClient('chatgpt')], ['claude-code', 'codex']);
     const hooks = launchHooks({ layout: l, data: home, port: () => 4999, env: desktopOnly });
     assert.deepEqual(await hooks.register('chatgpt'), { ok: true, output: '' });
     assert.deepEqual(desktopOnly.ran[0].args, [process.execPath, ...l.nodeArgs, 'setup', 'codex', '--port', '4999', '--data', home]);
@@ -213,33 +210,6 @@ test('연결하기는 aic setup 을 부른다. 데스크톱 앱에만 있는 cod
     assert.equal(hooks.open, undefined);
   } finally {
     gone(home);
-  }
-});
-
-test('전에 쓰던 Codex 대화를 app-server 로 읽는다. 답하지 않거나 거절하면 까닭을 알린다', async () => {
-  const dir = temp();
-  const fake = (name: string, answer: string) => {
-    const file = path.join(dir, name);
-    fs.writeFileSync(file, `
-let n='';process.stdin.on('data',(c)=>{n+=c;const lines=n.split('\\n');n=lines.pop();for(const x of lines){const m=JSON.parse(x);
-if(process.argv[2]!=='app-server')process.exit(3);
-if(m.id===0)console.log(JSON.stringify({id:0,result:{}}));
-if(m.id===1){${answer}}}});process.stdin.on('end',()=>process.exit(0));`);
-    return { command: process.execPath, args: [file], from: '' };
-  };
-  try {
-    const good = fake('good.cjs', `console.log(JSON.stringify({method:'note',params:{}}));console.log(JSON.stringify({id:1,result:{asked:m.params,data:[{id:'a',name:'  여행\\n계획 ',preview:'x',updatedAt:1766448000},{id:'b',name:null,preview:'가'.repeat(100)},{id:3},{id:'c',name:null,preview:''}]}}))`);
-    assert.deepEqual(await listCodexChats(good), [
-      { id: 'a', title: '여행 계획', updatedAt: '2025-12-23T00:00:00.000Z' },
-      { id: 'b', title: `${'가'.repeat(80)}...`, updatedAt: null },
-      { id: 'c', title: '', updatedAt: null },
-    ]);
-    await assert.rejects(listCodexChats(fake('bad.cjs', `console.log(JSON.stringify({id:1,error:{message:'no such method'}}))`)), /no such method/);
-    await assert.rejects(listCodexChats(fake('quit.cjs', 'process.exit(5)')), /exit code 5/);
-    await assert.rejects(listCodexChats(fake('slow.cjs', ''), 400), /did not answer in time/);
-    await assert.rejects(listCodexChats({ command: path.join(dir, 'none.exe'), args: [], from: '' }), /Could not start Codex/);
-  } finally {
-    gone(dir);
   }
 });
 
@@ -261,7 +231,7 @@ test('켜지 못한 까닭을 적은 화면에 접속 구분자와 태그를 넣
   }
 });
 
-test('시작 창이 없는 옛 코어가 켜져 있으면 창을 열지 않고 끄고 다시 켜라고 한다', async () => {
+test('관리 창이 없는 옛 코어가 켜져 있으면 창을 열지 않고 끄고 다시 켜라고 한다', async () => {
   const dir = temp();
   const keep = process.env.AIC_NO_BROWSER;
   process.env.AIC_NO_BROWSER = '1';
@@ -272,11 +242,50 @@ test('시작 창이 없는 옛 코어가 켜져 있으면 창을 열지 않고 �
   try {
     fs.writeFileSync(path.join(dir, 'keys.json'), JSON.stringify({ human: 'h', ai: 'a' }));
     fs.writeFileSync(path.join(dir, 'run.json'), JSON.stringify({ pid: 1, port, url: `http://127.0.0.1:${port}`, data: dir, version: '1.30.0', startedAt: '', plugins: [] }));
-    await assert.rejects(openStartApp(l, port, dir), /AIC 1\.30\.0 is still running.*Run aic stop/);
+    await assert.rejects(openManager(l, port, dir), /AIC 1\.30\.0 is still running.*Run aic stop/);
   } finally {
     old.close();
     if (keep === undefined) delete process.env.AIC_NO_BROWSER;
     else process.env.AIC_NO_BROWSER = keep;
+    gone(dir);
+  }
+});
+
+test('다시 켠 코어도 켤 때 준 인자를 그대로 쓰고, 켜지 못하면 까닭이 core.log 에 남는다', { timeout: 120_000 }, async () => {
+  const dir = temp();
+  const data = path.join(dir, 'data');
+  const env = { ...process.env, AIC_NO_BROWSER: '1', AIC_NO_CODEX_SERVER: '1' };
+  const aic = (...args: string[]) => exec(process.execPath, [...l.nodeArgs, ...args], { env, encoding: 'utf8' });
+  const log = () => fs.readFileSync(path.join(data, 'core.log'), 'utf8');
+  const until = async (what: string, ready: () => boolean) => {
+    for (const end = Date.now() + 40_000; Date.now() < end; await new Promise((r) => setTimeout(r, 200))) if (ready()) return;
+    assert.fail(`${what}\n${log()}`);
+  };
+  const run = () => JSON.parse(fs.readFileSync(path.join(data, 'run.json'), 'utf8')) as { pid: number; port: number; url: string };
+  const { createServer } = await import('node:net');
+  let blocker = createServer();
+  const restart = async () => {
+    const { human } = JSON.parse(fs.readFileSync(path.join(data, 'keys.json'), 'utf8')) as { human: string };
+    assert.equal((await fetch(`${run().url}/api/restart`, { method: 'POST', headers: { authorization: `Bearer ${human}` } })).status, 200);
+  };
+  try {
+    await aic('start', '--background', '--port', '0', '--data', data, '--db', `sqlite:${path.join(dir, 'other.sqlite')}`);
+    const first = run().pid;
+    await restart();
+    await until('다시 켜지지 않았다', () => fs.existsSync(path.join(data, 'run.json')) && run().pid !== first);
+    assert.deepEqual([fs.existsSync(path.join(dir, 'other.sqlite')), fs.existsSync(path.join(data, 'aic.sqlite'))], [true, false]);
+    // 앞의 코어가 놓은 포트를 새 코어보다 먼저 차지한다
+    const { port } = run();
+    await restart();
+    for (let taken = false; !taken; ) {
+      blocker = createServer((s) => s.on('error', () => undefined).destroy()).listen(port, '127.0.0.1');
+      taken = await new Promise<boolean>((r) => blocker.once('listening', () => r(true)).once('error', () => r(false)));
+    }
+    await until('까닭이 없다', () => /Core stopped: could not start, exit code 1/.test(log()));
+    assert.match(log().split('Core started').at(-1)!, new RegExp(`already using port ${port}`));
+  } finally {
+    blocker.close();
+    await aic('stop', '--data', data).catch(() => undefined);
     gone(dir);
   }
 });
@@ -301,6 +310,29 @@ test('aic app 은 코어를 켜고 접속 구분자를 출력하지 않으며, �
     const run = JSON.parse(fs.readFileSync(path.join(data, 'run.json'), 'utf8')) as { url: string };
     assert.ok(![keys.human, keys.ai].some((k) => `${out.stdout}${out.stderr}`.includes(k)));
     assert.equal((await fetch(`${run.url}/start.html`)).status, 200);
+
+    // 관리 창의 [다시 켜기]. 포트와 데이터 폴더는 그대로이고 프로세스만 새것이다
+    type Run = { pid: number; url: string; port: number; lan?: boolean };
+    const now = () => JSON.parse(fs.readFileSync(path.join(data, 'run.json'), 'utf8')) as Run;
+    const person = { method: 'POST', headers: { authorization: `Bearer ${keys.human}` } };
+    const before = now();
+    // 두 번 눌러도 하나만 켠다
+    const [one] = await Promise.all([fetch(`${before.url}/api/restart`, person), fetch(`${before.url}/api/restart`, person).catch(() => null)]);
+    assert.equal(one.status, 200);
+    const back = async (old: number) => {
+      for (const until = Date.now() + 40_000; Date.now() < until; await new Promise((r) => setTimeout(r, 200))) {
+        const r = await fetch(`${before.url}/api/process`, { headers: person.headers }).then((x) => x.json() as Promise<{ pid?: number }>, () => null);
+        if (r?.pid && r.pid !== old) return r.pid;
+      }
+      return assert.fail(fs.readFileSync(path.join(data, 'core.log'), 'utf8'));
+    };
+    const pid = await back(before.pid);
+    assert.deepEqual([now().pid, now().port, now().url], [pid, before.port, before.url]);
+    const log = fs.readFileSync(path.join(data, 'core.log'), 'utf8');
+    assert.match(log, new RegExp(`Core stopped: restart request \\(AIC manager window\\), exit code 0[\\s\\S]*Core started: process ${pid},`));
+    assert.equal(log.match(/Core started/g)!.length, 3, '켜지 못한 처음 것, 처음 코어, 다시 켠 코어');
+    assert.ok(![keys.human, keys.ai].some((k) => log.includes(k)));
+
     await assert.rejects(aic('app', 'nope'), /Unknown command: aic app nope/);
     assert.match((await aic('app', 'install', '--data', data)).stdout, /move or reinstall Node\.js or AIC .*run aic app install again/);
   } finally {

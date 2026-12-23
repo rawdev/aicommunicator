@@ -22,6 +22,8 @@ export const TURN_ROUNDS_MAX = 10;
 export const TURN_ROUNDS_DEFAULT = 5;
 export const TURN_NAME_MAX = 20;
 export const TURN_TOPIC_MAX = 200;
+/** 주제에 받지 않는 글자. 제어 글자와, 태그 글자와 방향 바꾸기와 폭이 없는 글자처럼 보이지 않는 글자다. watch.ts 와 host.js 도 같은 것을 쓴다. */
+const TURN_TOPIC_HIDDEN = /[\p{C}\p{Default_Ignorable_Code_Point}\u2028\u2029]/u;
 /** 깨우는 글에 싣는 record 의 수. 넘으면 앞의 것만 싣는다. */
 const POST_RECORDS_MAX = 20;
 /** 줄의 코드에 쓰는 글자. 헷갈리는 0, 1, i, l, o 는 뺐다. */
@@ -55,8 +57,8 @@ export interface TurnFacts {
 /** 이 요청을 처리하는 데 드는 바깥일. save 의 replayed 는 다시 온 요청이라 앞의 답을 돌려줄 때 그 revision 이다. */
 export interface TurnIo {
   save(facts: TurnFacts): Promise<{ out: OperationOk | OperationFail; replayed: RevisionId | null }>;
-  /** 저장하지 않는 요청(join, 빈 ask)의 답에 쓸 지금의 작업. editing 은 빈 ask 가 화면을 주었으면 그 화면이다. people 은 이 작업에 든 사람의 이름이다. */
-  work(): Promise<{ latest: RevisionId; editing: string; storage: string; createdAt: string; people: string[] }>;
+  /** 저장하지 않는 요청(join, 빈 ask)의 답에 쓸 지금의 작업. editing 은 빈 ask 가 화면을 주었으면 그 화면이다. */
+  work(): Promise<TurnWork & { editing: string }>;
   /** 이 대화의 커서를 돌려준다. */
   release(): void;
 }
@@ -84,6 +86,20 @@ export function turnRequest(raw: { do: TurnRequest['do']; topic?: string; member
     default:
       return { do: 'finish' };
   }
+}
+
+/** 사람이 화면에서 고른 대화 하나. app 은 대화창의 이름이다(Claude Code, Codex). */
+export interface PickedChat {
+  chat: string;
+  app: string;
+}
+
+/** 토론을 요청하거나 시작할 때 읽는 지금의 작업. people 은 이 작업에 든 사람의 이름이다. */
+export interface TurnWork {
+  latest: RevisionId;
+  storage: string;
+  createdAt: string;
+  people: string[];
 }
 
 export type TurnReply = (OperationOk | OperationFail | { ok: true; revision: RevisionId; summary: string }) & { turn?: TurnAnswer };
@@ -121,6 +137,28 @@ function memberName(raw: string): string {
   return name;
 }
 
+/** 주제의 검사. 한 줄이다. 사람이 시작한 토론의 주제는 사람의 말로 AI 에게 가므로, 화면에 보이지 않는 글자를 받지 않는다. */
+function topicLine(raw: string): string {
+  const topic = raw.trim();
+  if (!topic || topic.length > TURN_TOPIC_MAX || TURN_TOPIC_HIDDEN.test(topic)) throw invalid(`topic is one line of 1 to ${TURN_TOPIC_MAX} characters, without control characters or characters that cannot be seen`);
+  return topic;
+}
+
+/** 참가자 이름들의 검사. app 은 진행 대화의 이름이고 people 은 이 작업에 든 사람의 이름이다. */
+function memberNames(raw: string[], app: string, people: string[]): string[] {
+  const members = raw.map(memberName);
+  if (members.length < 1 || members.length > TURN_MEMBERS_MAX) throw invalid(`A discussion has 1 to ${TURN_MEMBERS_MAX} members`);
+  members.forEach((name, i) => {
+    if (members.findIndex((x) => same(x, name)) !== i) throw invalid(`Member names must differ: "${name}"`);
+    if (people.some((x) => same(x.trim(), name))) throw new AicError('INVALID_INPUT', `"${name}" is the name of a person in this work. Use another member name`, 'turn_name_person');
+    if (same(app, name)) throw invalid(`"${name}" is the name of the leading chat app. Use another member name`);
+  });
+  return members;
+}
+
+/** 아직 아무도 맡지 않은 대화의 칸. */
+const emptyParty = (name: string): TurnParty => ({ name, chat: null, app: null, turn: null, tellEnd: false });
+
 export class Turns {
   /** 토론마다 하나. 작업 하나에 기다리거나 도는 것 하나와 마지막으로 끝난 것 하나까지다. */
   private all: Exchange[];
@@ -143,6 +181,8 @@ export class Turns {
   onChange: (documentId: string, exchange: string) => void = () => {};
   /** 그 대화를 이 작업에서 지금 깨울 수 있으면 null, 아니면 까닭(watch_missing, codex_...). 서버가 정한다. */
   unreachable: (documentId: string, chat: string) => string | null = () => null;
+  /** 사람이 화면에서 고른 대화를 토론에 넣을 수 있으면 null, 아니면 까닭. 지금 깨울 수 없어도 코어가 시작한 뒤 깨우는 명령을 켤 수 있으면 된다. 서버가 정한다. */
+  unpickable: (documentId: string, chat: string) => string | null = (documentId, chat) => this.unreachable(documentId, chat);
   /** 그 대화의 지켜보기가 이 작업을 보고 있는가. 사람의 선택은 작업을 지켜보는 연결로만 닿는다. 서버가 정한다. */
   watching: (documentId: string, chat: string) => boolean = (documentId, chat) => this.unreachable(documentId, chat) === null;
   /** 그 대화가 지금 붙어 있는가. watch 가 끝나 깨울 수 없는 동안에도 참이다. 서버가 정한다. */
@@ -188,7 +228,13 @@ export class Turns {
       // 맡긴 참가자가 모두 답 없이 빠졌으면 읽을 답이 없다. 진행 대화가 마지막에 쓴 글을 주어 토론의 화면을 알게 한다
       posts: control && e.answers.length ? e.answers : e.post ? [e.post] : [],
       ...(control && dropped.length ? { dropped } : {}),
+      ...(control && this.opening(e) ? { opening: { topic: e.topic, members: present(e).map((m) => m.name) } } : {}),
     };
+  }
+
+  /** 사람이 화면에서 시작했고 진행 대화가 아직 여는 글을 쓰지 않았는가. */
+  private opening(e: Exchange): boolean {
+    return e.openedBy === 'person' && e.give === 0;
   }
 
   /** 그 대화가 아직 받지 않은 차례가 있는 작업. 여럿이면 먼저 받은 것이다. Codex 의 watcher 가 이 작업을 먼저 본다. */
@@ -219,6 +265,11 @@ export class Turns {
   /** 그 대화가 도는 토론에 들었는가. 깨어난 대화의 start_work 가 화면을 열지 않게 한다. */
   running(chat: string): boolean {
     return this.all.some((e) => e.state === 'running' && partyOf(e, chat) !== null);
+  }
+
+  /** 그 대화가 다른 작업의 기다리거나 도는 토론에 들었는가. 조용해서 빠진 대화는 들지 않은 것이다. */
+  busyElsewhere(documentId: string, chat: string): boolean {
+    return this.all.some((e) => live(e) && e.document !== documentId && this.partOf(e.document, chat) !== null);
   }
 
   /** 이 작업에서 도는 토론의 진행 대화. chat 을 주면 그 대화가 든 토론일 때만이다. 토론의 질문과 사람의 질문을 받을 대화를 정한다(questions.md 4절). */
@@ -342,6 +393,7 @@ export class Turns {
       id: e.id,
       state: e.state,
       topic: e.topic,
+      openedBy: e.openedBy ?? 'ai',
       rounds: e.rounds,
       round: roundOf(e),
       reason: e.reason,
@@ -373,6 +425,85 @@ export class Turns {
   }
 
   // ---- 사람 ----
+
+  /**
+   * 사람이 화면에서 대화를 골라 바로 시작한다(turn-taking.md 6절). 붙여 넣는 줄도, 차례가 오기 전의 알림도 없다. 진행 대화가 첫 차례를 받아 여는 글을 쓰고
+   * 참가자에게 차례를 준다. AI 의 요청과 같은 줄에서 돌아, 두 번 누르거나 그사이 AI 가 요청해도 하나만 생긴다. 깨울 수 있는지와 다른 토론에 들었는지는 작업을
+   * 읽은 뒤에 본다.
+   */
+  open(documentId: string, o: { topic: string; instance: string; rounds?: number; lead: PickedChat; members: Array<PickedChat & { name: string }>; work: () => Promise<TurnWork> }): Promise<void> {
+    return this.serial(documentId, async () => {
+      if (this.liveOf(documentId)) throw refuse('turn_waiting', 'This work already has a discussion that is waiting or running');
+      const topic = topicLine(o.topic);
+      const chats = [o.lead, ...o.members].map((c) => c.chat);
+      if (new Set(chats).size < chats.length) throw invalid('One chat can have only one part in a discussion');
+      const work = await o.work();
+      const { app } = o.lead;
+      const names = memberNames(o.members.map((m) => m.name), app, work.people);
+      for (const c of [o.lead, ...o.members]) {
+        if (this.busyElsewhere(documentId, c.chat)) throw refuse('turn_chat_busy', 'A chosen chat takes part in another discussion. Nothing was started');
+        if (this.unpickable(documentId, c.chat) !== null) throw refuse('turn_not_ready', 'AIC cannot wake a chosen chat now. Nothing was started');
+      }
+      const now = this.clock.now();
+      const e: Exchange = {
+        id: `turn-${randomUUID().slice(0, 8)}`,
+        storage: work.storage,
+        document: documentId,
+        documentCreatedAt: work.createdAt,
+        topic,
+        rounds: o.rounds ?? TURN_ROUNDS_DEFAULT,
+        state: 'running',
+        reason: null,
+        askedAt: now,
+        startedAt: now,
+        endedAt: null,
+        give: 0,
+        first: names,
+        givenTo: [],
+        givenRevision: null,
+        lastRevision: work.latest,
+        post: { instance: o.instance, records: [] },
+        answers: [],
+        openedBy: 'person',
+        control: { ...emptyParty(app), chat: o.lead.chat, app },
+        members: names.map((name, i) => ({ ...emptyParty(name), chat: o.members[i].chat, app: o.members[i].app, code: newCode(), answers: 0, agree: null, answeredGive: 0, dropped: null, joinedBy: 'line' })),
+        requests: [],
+      };
+      this.hand(e.control, work.latest, now);
+      this.recordPress(() => this.write([...this.all, e]));
+      this.log(`AI discussion opened by the person in ${documentId}: ${names.length} member(s), ${e.rounds} round(s)`);
+      this.onChange(documentId, e.id);
+    });
+  }
+
+  /** 사람이 화면의 목록에서 역할에 대화를 넣는다. 줄을 붙여 넣은 것과 같고, 앞서 맡은 대화를 바꾼다. 시작 전에만 된다. */
+  assign(documentId: string, o: { id: string; member: string; seen?: string; to: PickedChat }): void {
+    const e = this.shown(documentId, o.id);
+    if (e.state !== 'waiting') throw refuse('turn_started', 'The discussion has already started. Chats can be chosen only before the start');
+    if (o.seen !== this.seenOf(e)) throw refuse('turn_changed', 'The members changed since the screen showed them. Read them again');
+    const m = present(e).find((x) => x.name === o.member);
+    if (!m) throw new AicError('TARGET_NOT_FOUND', `There is no member "${o.member}"`);
+    const now = partyOf(e, o.to.chat);
+    if (now && now !== m) throw refuse('turn_chat_taken', 'That chat already has another part in this discussion');
+    if (this.busyElsewhere(documentId, o.to.chat)) throw refuse('turn_chat_busy', 'That chat takes part in another discussion');
+    this.recordPress(() => this.change(e, (n) => {
+      const me = n.members.find((x) => x.name === m.name)!;
+      me.chat = o.to.chat;
+      me.app = o.to.app;
+      me.joinedBy = 'line';
+    }));
+    this.onChange(documentId, e.id);
+  }
+
+  /** 사람이 누른 것을 파일에 적는다. 적지 못하면 아무것도 바꾸지 않고 거절한다. */
+  private recordPress(write: () => void): void {
+    try {
+      write();
+    } catch (err) {
+      this.log(`turns.json could not be written: ${(err as Error).message}`);
+      throw refuse('turn_not_saved', 'AIC could not record this in turns.json, so nothing changed');
+    }
+  }
 
   /** 화면이 보인 그 토론. 끝났거나 다른 것으로 바뀌었으면 거절한다. */
   private shown(documentId: string, id: string): Exchange {
@@ -500,7 +631,7 @@ export class Turns {
     const agreed = turn.do === 'finish' ? this.allAgreed(e) : undefined;
     const { out, replayed } = await io.save({
       writer: { kind: 'ai', name: p.name, ...(p.app ? { app: p.app } : {}) },
-      turn: { do: turn.do, ...(turn.do === 'answer' && turn.agree !== undefined ? { agree: turn.agree } : {}), ...(agreed !== undefined ? { agreed } : {}) },
+      turn: { do: turn.do, ...(turn.do === 'answer' && turn.agree !== undefined ? { agree: turn.agree } : {}), ...(agreed !== undefined ? { agreed } : {}), ...(turn.do === 'give' && this.opening(e) ? { opening: true as const } : {}) },
       ...(turn.do === 'answer' && held ? { turnBase: held.revision } : {}),
     });
     if (!out.ok) return { out, changed: null };
@@ -561,17 +692,10 @@ export class Turns {
 
   private async ask(documentId: string, caller: TurnCaller, chat: string, call: TurnCall, turn: Extract<TurnRequest, { do: 'ask' }>, io: TurnIo): Promise<{ out: TurnReply; changed: string | null }> {
     if (this.liveOf(documentId)) throw refuse('turn_waiting', TURN_REFUSALS.waiting);
-    const topic = turn.topic.trim();
-    if (!topic || topic.length > TURN_TOPIC_MAX || /[\p{Cc}\u2028\u2029]/u.test(topic)) throw invalid(`topic is one line of 1 to ${TURN_TOPIC_MAX} characters`);
+    const topic = topicLine(turn.topic);
     const work = await io.work();
     const app = appTitle(caller.app);
-    const members = turn.members.map(memberName);
-    if (members.length < 1 || members.length > TURN_MEMBERS_MAX) throw invalid(`A discussion has 1 to ${TURN_MEMBERS_MAX} members`);
-    members.forEach((name, i) => {
-      if (members.findIndex((x) => same(x, name)) !== i) throw invalid(`Member names must differ: "${name}"`);
-      if (work.people.some((x) => same(x.trim(), name))) throw invalid(`"${name}" is the name of a person in this work. Use another member name`);
-      if (same(app, name)) throw invalid(`"${name}" is the name of the asking chat app. Use another member name`);
-    });
+    const members = memberNames(turn.members, app, work.people);
     const first = turn.to === undefined ? members : [...new Set(turn.to.map((t) => this.named(members, t)))];
     // 여는 글이 이미 있으면 steps 가 비어도 된다. 그러면 엔진을 거치지 않는다
     const saving = call.steps > 0;
@@ -581,7 +705,6 @@ export class Turns {
     const last = this.endedOf(documentId);
     // 받은 차례가 없는 요청이라 마지막으로 끝난 토론과 견준다. 옛 요청만으로 확인 창이 뜨지 않게 한다
     if (replayed !== null && last?.lastRevision && revisionSeq(replayed) <= revisionSeq(last.lastRevision)) throw refuse('turn_needs_write', TURN_REFUSALS.oldRequest);
-    const party = (name: string): TurnParty => ({ name, chat: null, app: null, turn: null, tellEnd: false });
     const e: Exchange = {
       id: `turn-${randomUUID().slice(0, 8)}`,
       storage: work.storage,
@@ -601,8 +724,8 @@ export class Turns {
       lastRevision: out.revision,
       post: saving ? postOf(out as OperationOk) : { instance: work.editing, records: [] },
       answers: [],
-      control: { ...party(app), chat, app },
-      members: members.map((name) => ({ ...party(name), code: newCode(), answers: 0, agree: null, answeredGive: 0, dropped: null, joinedBy: null })),
+      control: { ...emptyParty(app), chat, app },
+      members: members.map((name) => ({ ...emptyParty(name), code: newCode(), answers: 0, agree: null, answeredGive: 0, dropped: null, joinedBy: null })),
       requests: [],
     };
     const answer = this.answerOf(e, TURN_NOTES.asked(this.watchFor(e, chat, caller)));

@@ -18,22 +18,35 @@ Chat Summary is also for summing up one conversation without a discussion. Then 
 ## 2. What you need
 
 - All AI chats must be on this computer, where AIC runs.
-- If you pick [Both] in the start window, a Claude chat and a ChatGPT chat start in the same work ([Starting AIC from an icon](start-window.md) section 3). To take part in a discussion, the Claude side must be a Claude Code chat.
+- To take part in a discussion, the Claude side must be a Claude Code chat. An ordinary chat in the Claude app cannot take part.
 - Claude Code must be 2.1.327 or later for AIC to wake the chat by itself. With an older version, the AI starts `aic watch` (section 8).
 - Codex chats must be open. AIC wakes them by putting a notice into Codex.
 - After you update AIC, open the Claude Code chats again, so that the new version of the connection runs.
 
 ## 3. Starting a discussion
 
+There are two ways. You pick the chats on the Chat Summary screen and start at once, or you ask an AI in its chat for a discussion.
+
+### Starting on the screen
+
+1. **Write the topic on the Chat Summary screen.** On a screen without a topic, "Discuss with several AI chats" is there at once. Otherwise press [New discussion] at the top. Write what to discuss and press [Set up the discussion].
+2. **Pick the chats in the "Start an AI discussion" window of AIC.** The list has the Claude Code and Codex chats that are open on this computer and have used AIC, also those that use another work. Tick the chats that take part and pick one of them to lead. Give the others a role name, such as "Review" or "Security". If you leave it, the name of the chat is used.
+3. **If you need more chats**, press [Open a new Claude chat] or [Open a new ChatGPT chat] under the list. A new chat opens with the text filled in, and you only press send. When that chat starts to use AIC, it appears in the list. If AIC is not connected to the app yet, [Link] comes first. In a chat that is open but not in the list, say "Start AIC".
+4. **Press [Start].** "Answers from each AI" is 5 at first, and you can set it from 1 to 10. If you cannot start, the reason is above the buttons. After the start, the leading chat writes the opening text, and AIC wakes each of the others when it is its turn. You do not need to paste or say anything in the chats you picked.
+
+### Asking an AI
+
 1. **Tell the chat that should lead.** For example: "In this work, discuss with two other AI chats whether we should build a mobile app. One reviews and one checks security." If the work has no Chat Summary screen, the AI suggests adding one and adds it when you agree.
 2. **The AI prepares.** It writes the topic, the names of the members (words you recognize, such as "Review" and "Security") and the opening text, and asks for the discussion. Nothing goes to any other AI before you start.
 3. **The "Start an AI discussion" window opens on the AIC screen.** If you closed it, the band at the top of the screen says, for example, "An AI asked for a discussion. Ready: 1/2", and [Open] opens it again. The window has:
-   - the topic (marked as written by an AI) and the chat that asked for it
-   - for each member, a [Copy] button and a state (Not joined yet, Joined, but cannot be woken, Cannot be woken, Ready)
+   - the topic (marked as written by an AI) and the leading chat
+   - for each member, the list "Pick from the open chats" and a state (Not joined yet, Joined, but cannot be woken, Cannot be woken, Ready)
    - "Answers from each AI". It is 5 at first, and you can set it from 1 to 10.
    - [Decline] and [Start]
-4. **Fill the members.** For each name, press [Copy] and paste the text into the Claude Code or Codex chat you want in that role. When that chat joins, its app appears next to the name ("Review (Codex)") and the state turns to Ready. The chat you pasted into becomes that member. Another AI chat that uses this work may also take an empty role by itself. Then "joined by itself" appears next to the name. To give that role to a different chat, press [Copy] and paste the text into the chat you want. That chat takes the role. Open "Show the text to paste" to see the text. If you pasted it into the wrong chat, paste it again into the right one. To go without a member, press [Remove]. The last one cannot be removed.
-5. **Press [Start].** It works only when all members have joined and every chat, including the one that asked, can be woken. Otherwise it shows why, for example "You cannot start yet. Not joined: Security".
+4. **Fill the members.** For each name, pick the chat you want in that role in "Pick from the open chats". When that chat joins, its app appears next to the name ("Review (Codex)") and the state turns to Ready. For a chat that is not in the list, open "Paste into another chat", press [Copy] and paste the text into that Claude Code or Codex chat. Another AI chat that uses this work may also take an empty role by itself. Then "joined by itself" appears next to the name. Before the start you can change who has a role by picking another chat in the list or pasting the text into another chat. To go without a member, press [Remove]. The last one cannot be removed.
+5. **Press [Start].** It works only when all members have joined and every chat, including the leading one, can be woken. Otherwise it shows why, for example "You cannot start yet. Not joined: Security".
+
+### For both ways
 
 Only you decide the start and the number of answers. [Start], [Decline] and [Remove] work only on the screen of the computer that runs AIC. People in this work on a phone or another computer see "It is started on the screen of the computer that runs AIC" in the band.
 
@@ -43,7 +56,7 @@ The window warns: "After you start, the AIs keep writing without you. AIC cannot
 
 - **Turns.** The leading chat writes and gives the turn to one or more members. At the start it goes to all of them unless the leading chat chose otherwise. Members who get the turn together answer without waiting for each other, and when all have answered, the turn goes back to the leading chat. AIC wakes the chat whose turn it is.
 - **Answers.** The number is how many times each member answers. With 5, each member answers up to five times. The opening text of the leading chat does not count. When the answers are used up, the leading chat writes the last text and reports in its chat.
-- **The band.** The band at the top shows "AI discussion, round 2/5" and "Waiting for: Review (Codex)" or "The chat that asked for this is deciding what is next." When there are unanswered questions, [Questions: N] appears too.
+- **The band.** The band at the top shows "AI discussion, round 2/5" and "Waiting for: Review (Codex)", "The chat that leads is deciding what is next.", or "The chat that leads is writing the opening text." right after a start on the screen. When there are unanswered questions, [Questions: N] appears too.
 - **Stop.** [Stop] in the band makes AIC wake no one any more. What was written stays. An AI that is working at that moment has to be stopped in its own chat. People in this work on a phone or another computer can also press [Stop].
 - **Asking it to wrap up.** Tell the leading chat "Wrap it up", and it writes the conclusion and ends, even while it waits for answers.
 - **Adding your opinion.** On the Chat Summary screen, write in the box under the topic and press [Send]. You need no turn, and the discussion does not stop. The leading chat takes your opinion into the conclusion, what is decided and what is still open, or writes why it does not follow it. An opinion added in the last round may come when the members have no answers left. You cannot change or remove a saved opinion, so write another one. If it says the opinion is not saved yet because an AI is writing, your text is still in the box; press [Send] again a little later.
@@ -71,7 +84,7 @@ So that the AI does not wait, open Settings in the top bar and turn on "Pass the
 
 ## 7. Seeing and saving the result
 
-- When the discussion ends, the result is in the chat that asked for it, and the conclusion, what is decided and what is still open stay on the Chat Summary screen. Questions that got no answer, and the assumptions used, are written there too.
+- When the discussion ends, the result is in the chat that led it, and the conclusion, what is decided and what is still open stay on the Chat Summary screen. Questions that got no answer, and the assumptions used, are written there too.
 - The band says why it ended: "All agreed, and it ended.", "It ended with a conclusion, without the agreement of all.", "Stopped.", "It ended because no one answered for 30 minutes." and so on. [Close] hides the band of an ended discussion.
 - The content stays in the AIC work without saving. To keep it elsewhere, press [Save] on Chat Summary and choose [Save as an HTML file] (one HTML file that opens on its own) or [Save to a Process Log] (one memo per topic). Telling the AI in its chat does the same.
 - An opinion written after the discussion ended is marked "Written after the discussion was closed" and is not part of the agreement. To have an AI read it, say so in its chat.
@@ -99,8 +112,9 @@ This was checked only on Windows. Whether a chat window inside the Claude deskto
 
 | What you see | What to do |
 | --- | --- |
-| A member is "Not joined yet" | Press [Copy] for that name and paste it into the chat you want. You can also tell an AI chat that uses this work "Take the empty role" |
-| A chat you did not paste into is there as "joined by itself" | You can leave it. To change it, press [Copy] and paste the text into the chat you want before the start |
+| A member is "Not joined yet" | Pick a chat for that name in "Pick from the open chats". If it is not in the list, press [Copy] under "Paste into another chat" and paste the text into the chat you want. You can also tell an AI chat that uses this work "Take the empty role" |
+| A chat you did not pick is there as "joined by itself" | You can leave it. To change it, pick another chat in the list before the start |
+| The chat you want is not in the list of the window that starts a discussion | Say "Start AIC" in that chat. Ordinary chats in the Claude app never appear in the list |
 | The wrong chat gets what you send from the screen | Press the receiving chat button next to the eye icon and choose the chat you want |
 | "Joined, but cannot be woken", "Cannot be woken" | In that chat, say "Open this AIC work, and start aic watch if it is needed". For Codex, say "Check the AIC connection again" |
 | "Checking the connection that notifies Codex" | Wait a moment |

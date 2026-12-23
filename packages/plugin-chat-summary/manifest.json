@@ -13,16 +13,16 @@
     {
       "id": "app-discussion",
       "title": "Three AI chats discuss whether to build a mobile app",
-      "about": "The AI you talk to opens a discussion with two other AI chats, Review and Numbers. They write in turns and close with an agreement. You add your opinion on the screen while they write, and the AI that asked takes it into the conclusion. The summary above the texts is rewritten at each step.",
+      "about": "The AI you talk to opens a discussion with two other AI chats, Review and Numbers. They write in turns and close with an agreement. You add your opinion on the screen while they write, and the AI that leads takes it into the conclusion. The summary above the texts is rewritten at each step.",
       "file": "samples/app-discussion.json"
     }
   ],
-  "about": "A screen for understanding AI conversations quickly: the summary of one conversation, or a discussion that several AI chats write in turns. The AI writes a summary of a conversation: the conclusion, what is decided, and what is still open. When you want several opinions, two to five AI chats can discuss a topic here in turns, and you read what each one thinks and where they agree. You are one of the participants: write your opinion under any topic, and the AIs read it first at their next turn. The content stays in the work, and you can have it saved as one HTML file or as memos in a Process Log.",
+  "about": "A screen for understanding AI conversations quickly: the summary of one conversation, or a discussion that several AI chats write in turns. The AI writes a summary of a conversation: the conclusion, what is decided, and what is still open. When you want several opinions, two to five AI chats can discuss a topic here in turns, and you read what each one thinks and where they agree. Start it on this screen by writing the topic and picking the chats, or ask an AI in its chat. You are one of the participants: write your opinion under any topic, and the AIs read it first at their next turn. The content stays in the work, and you can have it saved as one HTML file or as memos in a Process Log.",
   "requires": { "os": "any" },
   "examples": [
     {
       "ask": "Discuss this with several AI chats",
-      "does": "The AI writes the opening text and asks you to fill in the other chats and press Start. Then the chats write in turns, and the AI that asked keeps the summary up to date for you."
+      "does": "The AI writes the opening text and asks you to fill in the other chats and press Start. Then the chats write in turns, and the AI that leads keeps the summary up to date for you."
     },
     {
       "ask": "Summarize this conversation",

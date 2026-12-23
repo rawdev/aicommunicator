@@ -167,6 +167,11 @@ export class Receivers {
     return { chosen: all.filter((w) => w.chosen === chat).map((w) => w.document), asked: all.filter((w) => w.chats.some((c) => c.chat === chat && c.askedAt !== null)).map((w) => w.document) };
   }
 
+  /** 대화마다 쓴 작업. 나중에 쓴 것이 앞이다. 토론에 넣을 대화의 목록이 쓴다(turn-taking.md 6절). */
+  uses(): Array<{ chat: string; document: string; lastAt: number }> {
+    return [...this.works.values()].flatMap((w) => w.chats.map((c) => ({ chat: c.chat, document: w.document, lastAt: c.lastAt ?? 0 }))).sort((a, b) => b.lastAt - a.lastAt);
+  }
+
   /** 그 대화가 join_work 로 이름을 적었는가. */
   named(documentId: string, chat: string): boolean {
     return this.row(documentId, chat)?.name != null;

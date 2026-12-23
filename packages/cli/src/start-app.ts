@@ -1,4 +1,4 @@
-// aic app(start-app.md). 바탕 화면의 AIC 아이콘이 부르는 명령이다. 코어를 켜고 시작 창을 연다. 새 프로그램을 담지 않고, 아이콘은 설치된 aic 를 부르기만
+// aic app(start-app.md). 바탕 화면의 AIC 아이콘이 부르는 명령이다. 코어를 켜고 관리 창을 연다. 새 프로그램을 담지 않고, 아이콘은 설치된 aic 를 부르기만
 // 한다. 아이콘을 만들고 지우는 일은 이 파일이 만든 것에만 닿는다.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -79,7 +79,7 @@ export function macFiles(command: string[], PATH = process.env.PATH ?? ''): { pl
 }
 
 export function linuxEntry(command: string[], icon: string): string {
-  return `[Desktop Entry]\nType=Application\nName=AIC\nComment=Start AIC with Claude or ChatGPT\nExec=${command.map(desktopArg).join(' ')}\nIcon=${icon.replace(/\\/g, '\\\\')}\nTerminal=false\nCategories=Utility;\nX-AIC-Mark=${ICON_MARK}\n`;
+  return `[Desktop Entry]\nType=Application\nName=AIC\nComment=Turn AIC on, restart it or turn it off\nExec=${command.map(desktopArg).join(' ')}\nIcon=${icon.replace(/\\/g, '\\\\')}\nTerminal=false\nCategories=Utility;\nX-AIC-Mark=${ICON_MARK}\n`;
 }
 
 export interface IconOptions {
@@ -229,13 +229,13 @@ export function appBrowser(platform: NodeJS.Platform = process.platform, env: No
 function openWindow(url: string, failed: () => void): void {
   const browser = appBrowser();
   if (!browser) return void openInBrowser(url, failed);
-  const child = spawn(browser, [`--app=${url}`, '--window-size=760,860'], { detached: true, stdio: 'ignore' });
+  const child = spawn(browser, [`--app=${url}`, '--window-size=420,360'], { detached: true, stdio: 'ignore' });
   child.on('error', () => openInBrowser(url, failed));
   child.unref();
 }
 
-/** 코어를 켜고 시작 창을 연다. AIC_NO_BROWSER 면 열지 않고 false 다. 접속 구분자가 든 주소는 출력하지 않는다. */
-export async function openStartApp(l: Layout, port: number, data: string): Promise<boolean> {
+/** 코어를 켜고 관리 창을 연다. AIC_NO_BROWSER 면 열지 않고 false 다. 접속 구분자가 든 주소는 출력하지 않는다. */
+export async function openManager(l: Layout, port: number, data: string): Promise<boolean> {
   const [major, minor] = process.versions.node.split('.').map(Number);
   if (major < 22 || (major === 22 && minor < 13)) throw new Error(`AIC needs Node.js 22.13 or later. This computer runs ${process.versions.node}.`);
   const info = await ensureRunning(l, data, port);
@@ -243,7 +243,7 @@ export async function openStartApp(l: Layout, port: number, data: string): Promi
   if (!keys) throw new Error(`keys.json with the connection IDs is missing: ${data}`);
   // npm 으로 새로 받은 뒤에도 전에 켠 코어가 돌고 있을 수 있다. 그 코어에는 이 화면이 없다
   const page = await fetch(`${info.url}/start.html`, { signal: AbortSignal.timeout(5000) }).catch(() => null);
-  if (page?.status === 404) throw new Error(`AIC ${info.version} is still running, and that version has no start window. Run aic stop in a terminal, then double-click the AIC icon again. The new version starts then.`);
+  if (page?.status === 404) throw new Error(`AIC ${info.version} is still running, and that version has no manager window. Run aic stop in a terminal, then double-click the AIC icon again. The new version starts then.`);
   if (process.env.AIC_NO_BROWSER) return false;
   await new Promise<void>((resolve, reject) => {
     openWindow(`${info.url}/start.html#key=${keys.human}`, () => reject(new Error('Could not open a browser.')));

@@ -55,7 +55,7 @@ function findAll(n: unknown, pred: (e: FakeEl) => boolean, out: FakeEl[] = []): 
 }
 
 /** 지어낸 토론(check/discussion.mjs)이 있는 작업의 화면. extra 이면 요약 뒤에 글 둘이 더 있다. */
-async function setup(t: TestContext, opts: { build?: (w: Awaited<ReturnType<typeof world>>) => Promise<unknown>; edit?: boolean; caps?: Record<string, unknown>; view?: { value: unknown }; refuse?: Record<string, unknown>; empty?: boolean; extra?: boolean } = {}) {
+async function setup(t: TestContext, opts: { build?: (w: Awaited<ReturnType<typeof world>>) => Promise<unknown>; edit?: boolean; caps?: Record<string, unknown>; view?: { value: unknown }; refuse?: Record<string, unknown>; empty?: boolean; extra?: boolean; discussion?: Record<string, unknown> } = {}) {
   const edit = opts.edit ?? true;
   const w = await world('sqlite::memory:', [chatSummary]);
   t.after(() => w.storage.close());
@@ -77,6 +77,7 @@ async function setup(t: TestContext, opts: { build?: (w: Awaited<ReturnType<type
     setPick: (p) => screens.setPick(w.human, null, p),
     readViewState: async () => ({ ok: true, value: JSON.parse(JSON.stringify(view.value)) }),
     saveViewState: async (p) => { view.value = JSON.parse(JSON.stringify(p.value)); return { ok: true, saved: true }; },
+    openDiscussion: async () => opts.discussion ?? { ok: true, opened: true },
     applyOperation: async (req) => opts.refuse ?? w.engine.apply({ ...w.human, writer: { kind: 'human', name: 'Person' } }, { requestId: `ui-${(n += 1)}`, ...req }),
   };
   parent.postMessage = (msg: Record<string, any>) => {
@@ -147,7 +148,7 @@ test('위에는 요약과 의견 칸이 보이고 원문은 접혀 있다. 다 �
   assert.equal(s.field().getAttribute('rows'), 1);
   assert.doesNotMatch(all, /I do not agree yet|There is no budget for|after the summary|not in the summary/);
   await s.press('Original texts (9)');
-  assert.match(text(s.stage), /Review \(AI, Codex\)[^]*I do not agree yet[^]*Person, [^(]*There is no budget for[^]*Agrees with the AI that asked for the discussion[^]*Closed\. Everyone who answered agreed to the text this AI wrote before this one/);
+  assert.match(text(s.stage), /Review \(AI, Codex\)[^]*I do not agree yet[^]*Person, [^(]*There is no budget for[^]*Agrees with the AI that leads the discussion[^]*Closed\. Everyone who answered agreed to the text this AI wrote before this one/);
   await s.press('Original texts (9)');
   assert.doesNotMatch(text(s.stage), /I do not agree yet/);
 });
@@ -260,6 +261,87 @@ test('language 가 ko 이면 화면 글이 한국어이고 AI 의 글은 그대�
   assert.equal(s.field().getAttribute('placeholder'), '의견 남기기');
   const code = SCRIPT.replace(/^\s*\/\/.*$/gm, '');
   assert.doesNotMatch(code, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|createContextualFragment|srcdoc/);
+});
+
+// ---- 토론 준비하기 ----
+
+const DISCUSS = { discussion: true, viewState: true };
+const topicBox = (s: Awaited<ReturnType<typeof setup>>) => findAll(s.stage, (e) => e.dataset.field === 'discuss')[0];
+const typeTopic = (s: Awaited<ReturnType<typeof setup>>, value: string) => topicBox(s).handlers.get('input')!({ target: Object.assign(topicBox(s), { value }) });
+const plain = (v: unknown) => JSON.parse(JSON.stringify(v));
+
+test('토론 준비하기: 빈 화면의 첫 칸이고, 적은 주제만 호스트에 넘기며 작업은 바꾸지 않는다. 할 수 없는 호스트에서는 없다', async (t) => {
+  const s = await setup(t, { empty: true, caps: DISCUSS });
+  assert.match(text(s.stage), /^Discuss with several AI chatsSet up the discussionAIC shows the AI chats[^]*Nothing here yet\. Ask the AI to summarize/);
+  assert.equal(s.button('Cancel'), undefined);
+  typeTopic(s, '  Mobile app?  ');
+  await s.press('Set up the discussion');
+  assert.deepEqual(plain(s.of('openDiscussion').map((c) => c.params)), [{ topic: 'Mobile app?' }]);
+  assert.equal(topicBox(s).value, '  Mobile app?  ', '창을 닫고 돌아와도 적은 글이 있다');
+  assert.equal(s.of('applyOperation').length, 0);
+  // 주제를 비워 두면 AIC 의 창에서 적는다
+  typeTopic(s, ' ');
+  topicBox(s).handlers.get('keydown')!({ key: 'Enter', preventDefault() {} });
+  await s.settle();
+  assert.deepEqual(plain(s.of('openDiscussion').at(-1)!.params), {});
+  for (const opts of [{}, { caps: { discussion: false } }, { caps: DISCUSS, edit: false }]) {
+    const none = await setup(t, { empty: true, ...opts });
+    assert.equal(topicBox(none), undefined);
+    assert.match(text(none.stage), /^Nothing here yet/);
+    assert.equal((await setup(t, opts)).button('New discussion'), undefined);
+  }
+});
+
+test('새 토론: 주제가 있으면 위쪽 버튼으로 펴고 취소와 Esc 로 닫으며, 거절은 까닭을 보이고 글을 남긴다', async (t) => {
+  const s = await setup(t, { caps: DISCUSS, discussion: { ok: false, reason: 'turn_running', summary: 'A discussion of this work is running' } });
+  assert.equal(topicBox(s), undefined);
+  await s.press('New discussion');
+  typeTopic(s, 'Next');
+  await s.press('Set up the discussion');
+  assert.equal(s.toast(), 'A discussion of this work is running');
+  assert.equal(topicBox(s).value, 'Next');
+  await s.press('Cancel');
+  assert.equal(topicBox(s), undefined);
+  await s.press('New discussion');
+  assert.equal(topicBox(s).value, 'Next');
+  const panel = findAll(s.stage, (e) => e.className === 'discuss')[0];
+  const esc = (more = {}) => panel.handlers.get('keydown')!({ key: 'Escape', stopPropagation() {}, ...more });
+  esc({ isComposing: true });
+  assert.ok(topicBox(s), '한글 조합을 푸는 Esc 로는 닫지 않는다');
+  esc();
+  assert.equal(topicBox(s), undefined);
+});
+
+test('적은 주제는 다시 그리거나 화면을 다시 올려도 남고, 토론이 시작된 뒤에 새 주제가 생기면 지운다', async (t) => {
+  const view = { value: null as unknown };
+  const s = await setup(t, { view, caps: DISCUSS });
+  await s.press('New discussion');
+  typeTopic(s, 'Next');
+  const add = async (title: string) => {
+    await write(s.w, 'ai', await s.w.latest(), [step('topic.add', { title })]);
+    s.send({ event: 'change' });
+    await s.settle();
+  };
+  // 토론 창을 열기 전에 생긴 주제는 이 토론의 것이 아니다
+  await add('Unrelated');
+  assert.equal(topicBox(s).value, 'Next');
+  // 창을 열기만 하고 닫았으면 시작한 것이 아니다. 그 뒤에 생긴 주제로 지우지 않는다
+  await s.press('Set up the discussion');
+  await add('A summary');
+  assert.equal(topicBox(s).value, 'Next');
+  s.send({ event: 'discussion-started' });
+  s.send({ event: 'change' });
+  await s.settle();
+  assert.equal(topicBox(s).value, 'Next');
+  // 진행하는 AI 가 쓰는 동안 호스트가 화면을 다시 올린다. 새로 올라온 화면도 언제 시작한 것인지 안다
+  const again = await setup(t, { view: { value: plain(view.value) }, caps: DISCUSS });
+  await again.press('New discussion');
+  assert.equal(topicBox(again).value, 'Next');
+  await add('Next');
+  assert.equal(topicBox(s), undefined);
+  assert.equal(view.value, null);
+  await s.press('New discussion');
+  assert.equal(topicBox(s).value, '');
 });
 
 // ---- 부딪힘. 실제 코어로 만든다. 사람이 의견을 쓰는 사이에, 그것을 보지 못한 AI 가 그 주제를 지운다 ----

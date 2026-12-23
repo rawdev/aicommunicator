@@ -126,7 +126,7 @@ test('대화 요약: 묻기에서 합의까지, 토론 중에 쓴 사람의 의�
   assert.equal(end.turn.reason, 'agreed');
   const whole = (await control('read_concept', { document: doc, scope: tp })).text as string;
   assert.match(whole, /in topic \(tp1\) by Review \(AI, Claude Code\)[^\n]*\n {4}The form comes first/);
-  assert.equal(whole.split('[agrees with the last text of the conversation that asked for the discussion, not with other members]').length, 3);
+  assert.equal(whole.split('[agrees with the last text of the leading conversation, not with other members]').length, 3);
   assert.match(whole, /\[closing text\. Everyone who answered agreed to the text this AI wrote before it, not to this text\]\n {4}All agree/);
 
   // HTML 파일

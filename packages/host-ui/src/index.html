@@ -654,15 +654,28 @@
   .turn-row .help, .turn-row details { flex: 1 1 100%; font-size: 13px; }
   #turnDialog .turn-row .help { margin: 0; }
   .turn-row summary { color: var(--muted); cursor: pointer; }
-  .turn-row textarea { font-size: 12px; border-color: var(--line); }
+  .turn-row textarea, .turn-new textarea { font-size: 12px; border-color: var(--line); }
+  .turn-row .pick { flex: 1 1 100%; min-width: 0; max-width: 100%; }
+  /* 사람이 대화를 골라 시작하는 창. 줄마다 고르기, 진행, 역할 이름이다 */
+  #turnDialog label.turn-topic { display: block; }
+  #turnDialog input[type="text"] { box-sizing: border-box; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; }
+  #turnDialog .turn-topic textarea { color: var(--text); min-height: 0; margin-top: 2px; padding: 5px 8px; border-color: var(--line); border-radius: 6px; box-sizing: border-box; resize: none; overflow: hidden; }
+  .turn-chat label { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--text); }
+  .turn-chat label.who { cursor: pointer; }
+  .turn-chat .lead, .turn-chat .role { font-size: 13px; }
+  .turn-chat .role input { width: 150px; }
+  .turn-chat input[type="checkbox"], .turn-chat input[type="radio"] { flex: none; width: auto; margin: 0; }
+  .turn-new { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 4px 0; }
+  .turn-new p { flex: 1 1 220px; }
   #turnDialog .turn-copied { color: var(--accent); }
-  .turn-copied:empty { display: none; }
+  .turn-copied:empty, .turn-why:empty, .turn-foot .warn-text:empty { display: none; }
   .turn-rounds { display: flex; align-items: center; gap: 8px; color: var(--text); }
   #turnDialog .turn-note { font-size: 13px; }
   #turnDialog .turn-why { color: var(--warn); }
   #turnDialog .btn:disabled { opacity: .45; cursor: default; }
-  /* 창이 화면보다 길어도 버튼은 늘 보인다 */
-  #turnDialog .actions { position: sticky; bottom: -12px; justify-content: flex-end; margin: 6px 0 -12px; padding: 8px 0 12px; background: var(--panel); }
+  /* 창이 화면보다 길어도 주의할 것과 까닭과 버튼은 늘 보인다 */
+  #turnDialog .turn-foot { position: sticky; bottom: -12px; margin: 10px 0 -12px; padding: 2px 0 12px; border-top: 1px solid var(--line); background: var(--panel); }
+  #turnDialog .actions { justify-content: flex-end; margin-top: 8px; }
   #turnBand { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 4px 16px 4px 13px; border-left: 3px solid var(--accent); border-bottom: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: 13px; }
   #turnBand .mark { font-weight: 600; color: var(--accent); white-space: nowrap; }
   #turnBand .text { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }

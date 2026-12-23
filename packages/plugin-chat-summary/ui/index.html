@@ -46,6 +46,11 @@
   .fresh { background: var(--ask-bg); border: 1px solid var(--ask-line); border-radius: 8px; padding: 6px 10px; margin: 8px 0; }
   .fresh h3 { font-size: 13px; color: var(--ask); }
   .fresh .say:first-of-type { border-top: 0; }
+  /* 토론 준비하기 */
+  .discuss { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 18px; margin-bottom: 14px; }
+  .discuss h2 { font-size: 17px; line-height: 1.4; }
+  .discuss .row { margin: 8px 0 6px; }
+  .discuss input { flex: 1 1 240px; width: auto; }
   .opinion { display: flex; gap: 6px; align-items: flex-end; margin: 8px 0; }
 
   .topic { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 18px 12px; margin-bottom: 14px; }
@@ -90,7 +95,7 @@
 <div id="toast" role="status" hidden></div>
 <script>
 // 대화 요약의 화면(docs/ko/design/turn-taking.md 9절). 호스트 연결로만 코어와 이야기한다. AI 가 쓴 글은 모두 글자로만 넣는다(el 이 append 로 넣는다).
-// 사람이 쓰는 것은 주제의 의견뿐이다. 요약과 토론의 글은 AI 가 쓴다. 저장은 이 화면이 하지 않고 AI 에게 부탁하는 말을 보낸다.
+// 사람이 쓰는 것은 주제의 의견과 토론할 주제뿐이다. 요약과 토론의 글은 AI 가 쓴다. 토론은 AIC 의 창에서 사람이 시작하고 이 화면은 그 창을 열어 달라고만 한다. 저장은 이 화면이 하지 않고 AI 에게 부탁하는 말을 보낸다.
 'use strict';
 // AI 가 보인 곳(show)의 메시지 읽기. build.mjs 가 @aic/plugin-sdk/show 의 표시 사이 글을 넣는다
 // show:begin
@@ -183,6 +188,8 @@ const quickSendEl = document.getElementById('quickSend');
 // 고른 것을 보낼 때의 모양과 의견의 글자 한도. 논리의 SELECTION_FORMAT, LIMITS.text 와 같다
 const SELECTION_FORMAT = 'aic.chat-summary/selection-1';
 const OPINION_MAX = 4000;
+// 토론할 주제의 글자 한도. 논리의 LIMITS.title 과 같다
+const TOPIC_MAX = 200;
 
 // ---- 화면 글의 언어(plugin-guide 3.7절과 4.4절) ----
 // 영어 글이 원문이다. t() 에는 글자 그대로의 영어 원문만 준다(src/lang.test.ts 가 사전과 맞춰 본다).
@@ -204,6 +211,12 @@ const KO = {
   'Another person is editing now, so your opinion is not saved yet. It stays here. Press [Send] again when they have finished': '지금 다른 사람이 고치고 있어 의견을 아직 저장하지 않았습니다. 쓴 글은 여기에 그대로 있습니다. 그 사람이 끝내면 [보내기] 를 다시 누르세요',
   'Opinions not in the summary yet': '요약에 아직 없는 의견',
   'Written after the discussion was closed': '토론이 끝난 뒤에 씀',
+  'Discuss with several AI chats': '여러 AI 와 토론하기',
+  'New discussion': '새 토론',
+  'What to discuss': '토론할 주제',
+  'Set up the discussion': '토론 준비하기',
+  'AIC shows the AI chats that are open. You pick which one leads and which ones take part.': 'AIC 가 열려 있는 AI 대화를 보여 줍니다. 진행할 대화와 참가할 대화를 고르면 됩니다.',
+  'Could not open the discussion window of AIC': 'AIC 의 토론 창을 열지 못했습니다',
   'Cancel': '취소',
   'Decided': '정한 것',
   'Still open': '남은 것',
@@ -213,7 +226,7 @@ const KO = {
   '1 text after the summary': '요약 뒤에 글 1개',
   '{n} texts after the summary': '요약 뒤에 글 {n}개',
   'Original texts ({n})': '원문 {n}개',
-  'Agrees with the AI that asked for the discussion': '토론을 요청한 AI 의 글에 동의함',
+  'Agrees with the AI that leads the discussion': '진행하는 AI 의 글에 동의함',
   'Closed. Everyone who answered agreed to the text this AI wrote before this one': '끝냄. 답한 AI 가 모두 이 AI 의 바로 앞 글에 동의함',
   'Closed': '끝냄',
   'Save': '저장',
@@ -268,6 +281,12 @@ let aiShow = null;            // AI 가 보인 곳. { id, targets, placed }
 const showSeen = [];
 const opened = new Set();     // 펼친 칸. 'says-tp1'
 const drafts = new Map();     // 쓰는 중인 의견. 주제 id 에서 글로
+let canDiscuss = false;       // AIC 의 토론 창을 열 수 있는지(capabilities().discussion)
+let discussOpen = false;      // 주제가 있을 때 [새 토론] 으로 편 칸
+// 쓰는 중인 토론 주제. had 는 토론이 시작될 때 있던 주제의 id 다. 그 뒤에 없던 주제가 생기면 그 토론의 것이라 지운다
+let discuss = { text: '', had: null };
+let settingUp = false;
+let focusNext = null;         // 다음에 그린 뒤 커서를 둘 칸(data-field). 누르는 중에는 그리기가 미뤄져 바로 옮길 수 없다
 
 // 한글 조합은 누르는 순간 끝난다(pointerdown, compositionend, pointerup, click 의 차례). 그래서 뗀 뒤, click 이 지난 다음에 그린다
 document.addEventListener('pointerdown', () => { pressing = true; }, true);
@@ -323,6 +342,8 @@ window.addEventListener('message', (e) => {
     if (showClears(d, aiShow)) { aiShow = null; render(); }
     return;
   }
+  // 이 화면에서 연 창에서 사람이 토론을 시작했다. 창을 열기만 하고 닫았으면 오지 않는다
+  if (d.event === 'discussion-started') { setDiscuss(discuss.text, topicsOf().map((x) => x.id)); return; }
   const w = waiting.get(d.id);
   if (!w) return;
   waiting.delete(d.id);
@@ -503,14 +524,17 @@ const DRAFT_BYTES = 15000;
 function keepDrafts() {
   if (!caps.viewState) return;
   const all = [...drafts].filter(([, text]) => text.trim());
-  while (all.length && new TextEncoder().encode(JSON.stringify(all)).length > DRAFT_BYTES) all.shift();
-  call('saveViewState', { value: all.length ? { drafts: all } : null }).catch(() => {});
+  const value = () => ({ ...(all.length ? { drafts: all } : {}), ...(discuss.text.trim() ? { discuss } : {}) });
+  while (all.length && new TextEncoder().encode(JSON.stringify(value())).length > DRAFT_BYTES) all.shift();
+  call('saveViewState', { value: Object.keys(value()).length ? value() : null }).catch(() => {});
 }
 async function loadDrafts() {
   if (!caps.viewState) return;
   const r = await call('readViewState').catch(() => null);
   const kept = Array.isArray(r?.value?.drafts) ? r.value.drafts : [];
   for (const d of kept) if (Array.isArray(d) && typeof d[0] === 'string' && typeof d[1] === 'string' && !drafts.has(d[0])) drafts.set(d[0], d[1]);
+  const topic = r?.value?.discuss;
+  if (!discuss.text && typeof topic?.text === 'string') discuss = { text: topic.text, had: Array.isArray(topic.had) ? topic.had : null };
   render();
 }
 function setDraft(id, text) {
@@ -559,6 +583,51 @@ function opinionForm(x) {
     btn(t('Send'), () => sendOpinion(x.id), 'btn primary'));
 }
 
+// ---- 토론 준비하기 ----
+
+function setDiscuss(text, had = null) {
+  discuss = { text, had };
+  keepDrafts();
+}
+/** AIC 의 토론 창을 연다. 대화를 고르고 시작하는 것은 그 창에서 사람이 한다. 주제가 비어 있어도 그 창에서 적을 수 있다 */
+async function setUpDiscussion() {
+  if (settingUp) return;
+  settingUp = true;
+  const topic = discuss.text.trim();
+  try {
+    const res = await call('openDiscussion', topic ? { topic } : {});
+    if (!res?.ok) toast(res?.summary ?? res?.error ?? t('Could not open the discussion window of AIC'), true);
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    settingUp = false;
+  }
+}
+function showDiscuss(open) {
+  discussOpen = open;
+  focusNext = open ? 'discuss' : 'new-discussion';
+  render();
+}
+/** closable 이면 주제가 있는 화면에서 [새 토론] 으로 편 것이라 닫을 수 있다 */
+function discussView(closable) {
+  const label = t('What to discuss');
+  return el('section', { class: 'discuss', on: { keydown: (ev) => { if (closable && ev.key === 'Escape' && !ev.isComposing) { ev.stopPropagation(); showDiscuss(false); } } } },
+    el('h2', {}, t('Discuss with several AI chats')),
+    el('div', { class: 'row' },
+      el('input', {
+        type: 'text', autocomplete: 'off', maxlength: TOPIC_MAX, 'aria-label': label, placeholder: label, 'data-field': 'discuss', value: discuss.text,
+        on: {
+          input: (ev) => setDiscuss(ev.target.value),
+          compositionstart: () => { composing = true; },
+          compositionend: (ev) => { composing = false; setDiscuss(ev.target.value); if (renderWanted) render(); },
+          keydown: (ev) => { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); setUpDiscussion(); } },
+        },
+      }),
+      btn(t('Set up the discussion'), setUpDiscussion, 'btn primary'),
+      closable ? btn(t('Cancel'), () => showDiscuss(false)) : null),
+    el('div', { class: 'meta' }, t('AIC shows the AI chats that are open. You pick which one leads and which ones take part.')));
+}
+
 /** 고르거나 가리킬 수 있는 record 하나의 칸이 갖는 것. */
 const target = (id, cls) => ({
   class: `${cls}${picked.includes(id) ? ' picked' : ''}${focused.has(id) ? ' focus' : ''}${shownNow.has(id) ? ' ai-show' : ''}`,
@@ -578,7 +647,7 @@ function topicView(x) {
   const items = (name, xs) => (xs.length ? el('div', {}, el('h3', {}, name), el('ul', {}, xs.map((i) => el('li', { class: 'text' }, i)))) : null);
   const newer = s ? Math.max(0, x.says.length - s.upTo) : 0;
   const fresh = freshOf(x);
-  const marks = { agree: t('Agrees with the AI that asked for the discussion'), agreed: t('Closed. Everyone who answered agreed to the text this AI wrote before this one'), finish: t('Closed') };
+  const marks = { agree: t('Agrees with the AI that leads the discussion'), agreed: t('Closed. Everyone who answered agreed to the text this AI wrote before this one'), finish: t('Closed') };
   const sayView = (y) => {
     const mark = y.mark ? marks[y.mark] : isLate(x, y) ? t('Written after the discussion was closed') : null;
     return el('div', target(y.id, 'say'),
@@ -639,8 +708,10 @@ function render() {
   if (composing || pressing) { renderWanted = true; return; }
   renderWanted = false;
   const active = document.activeElement;
-  const fieldName = active?.dataset?.field;
-  const sel = fieldName && 'selectionStart' in active ? [active.selectionStart, active.selectionEnd] : null;
+  const fieldName = focusNext ?? active?.dataset?.field;
+  const sel = fieldName && !focusNext && 'selectionStart' in active ? [active.selectionStart, active.selectionEnd] : null;
+
+  focusNext = null;
 
   const c = concept;
   const topics = topicsOf();
@@ -648,6 +719,11 @@ function render() {
   // relay 는 주 화면에만 참이다. 보기 칸은 읽기만 한다
   canWrite = (canEdit || Boolean(caps.relay)) && !(c.editing && c.instance && c.editing.id !== c.instance);
   pickOn = Boolean(caps.conceptSelection) && !readOnly;
+  canDiscuss = caps.discussion === true && !readOnly;
+  if (discuss.had && topics.some((x) => !discuss.had.includes(x.id))) {
+    discussOpen = false;
+    setDiscuss('');
+  }
   const present = new Set(topics.flatMap((x) => [x.id, ...x.says.map((s) => s.id)]));
   picked = pickOn ? picked.filter((id) => present.has(id)) : [];
   // AI 가 보인 것. 아직 읽지 않은 것은 다음에 그릴 때 스크롤한다. 접힌 칸은 처음 보일 때만 편다(사람이 다시 접을 수 있다)
@@ -660,12 +736,14 @@ function render() {
   // replaceChildren 은 null 을 "null" 글로 넣으므로 빈 칸을 걸러 낸다
   stage.replaceChildren(...[
     readOnly && canEdit ? el('div', { class: 'readonly' }, t('This is not the screen being edited, so you can only read it. To add an opinion, switch to this screen from the row at the top.')) : null,
-    pickOn && topics.length
+    (pickOn || canDiscuss) && topics.length
       ? el('div', { class: 'row top' },
-          saveOpen ? btn(t('Save as an HTML file'), () => askSave(t('Save this Chat Summary screen as an HTML file.'), all)) : null,
-          saveOpen && topics.some((x) => x.summary) ? btn(t('Save to a Process Log'), () => askSave(t('Save these topics to a Process Log in this work.'), pickedTopics.length ? pickedTopics : all)) : null,
-          btn(saveOpen ? t('Cancel') : t('Save'), () => { saveOpen = !saveOpen; render(); }, 'btn', { 'aria-expanded': saveOpen ? 'true' : 'false', title: t('Sends a request to the AI. The content also stays in this work without saving') }))
+          canDiscuss ? btn(t('New discussion'), () => showDiscuss(!discussOpen), 'btn', { 'aria-expanded': discussOpen ? 'true' : 'false', 'data-field': 'new-discussion' }) : null,
+          pickOn && saveOpen ? btn(t('Save as an HTML file'), () => askSave(t('Save this Chat Summary screen as an HTML file.'), all)) : null,
+          pickOn && saveOpen && topics.some((x) => x.summary) ? btn(t('Save to a Process Log'), () => askSave(t('Save these topics to a Process Log in this work.'), pickedTopics.length ? pickedTopics : all)) : null,
+          pickOn ? btn(saveOpen ? t('Cancel') : t('Save'), () => { saveOpen = !saveOpen; render(); }, 'btn', { 'aria-expanded': saveOpen ? 'true' : 'false', title: t('Sends a request to the AI. The content also stays in this work without saving') }) : null)
       : null,
+    canDiscuss && (!topics.length || discussOpen) ? discussView(topics.length > 0) : null,
     ...conflictGroups().map(conflictView),
     topics.length ? null : el('p', { class: 'empty' }, t('Nothing here yet. Ask the AI to summarize a conversation, or to discuss something with several AI chats.')),
     // 새 주제가 위에 온다. 지금 하는 토론을 찾으려고 내리지 않게 한다

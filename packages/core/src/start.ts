@@ -84,7 +84,9 @@ export interface StartOptions {
   dataFolderWarning?: string;
   /** 코어를 끄라는 요청(POST /api/stop, aic stop). 켠 쪽이 close 를 부르고 프로세스를 끝낸다. */
   requestStop?: () => void;
-  /** 시작 창(start-app.md)이 쓰는 앱 찾기, 등록, 주소 열기. aic 로 켤 때만 준다. */
+  /** 코어를 새 프로세스로 다시 켜라는 요청(POST /api/restart). requestRestart 와 달리 설치된 aic 의 새 버전을 쓴다. aic 가 뒤에서 켠 코어만 준다. */
+  requestRelaunch?: () => void;
+  /** AI 앱 찾기, 등록, 새 대화의 주소 열기(start-app.md). aic 로 켤 때만 준다. */
   launch?: LaunchHooks;
   ensureCodexServer?: () => Promise<{ status: string; note: string }>;
   /**
@@ -640,6 +642,7 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
         ...(opts.dataFolderWarning ? { dataFolderWarning: opts.dataFolderWarning } : {}),
       },
       requestStop: opts.requestStop,
+      requestRelaunch: opts.requestRelaunch,
       launch: opts.launch,
       ensureCodexServer: opts.ensureCodexServer,
       openFolder: opts.openFolder,

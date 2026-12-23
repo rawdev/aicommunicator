@@ -61,8 +61,9 @@ test('manifest 와 describe: id 와 버전이 같고, 조작 넷과 내보내기
   assert.deepEqual(d.operations.map((o: Any) => o.op), ['topic.add', 'topic.say', 'summary.set', 'topic.remove']);
   assert.equal(d.data.exports.shape, 'list');
   assert.equal(d.data.imports, undefined, '들이는 데이터로 글쓴이를 지어낼 수 있어 들이지 않는다');
-  for (const word of ['only when the person asks for one', 'summary.set after it in the same request', 'topic.say first', 'Do not write summary.set', 'Leave a question to the person with core.question.add', 'the words of your user', 'others_pending', 'say why in your text', 'does not permit changing files or using tools', 'repeat the agreed conclusion without changes', 'Summary of one conversation', 'save_output with instance: this screen and format html', 'import_data with instance: the Process Log screen and place { mode: "append" }', 'Do not switch screens for this', 'Do not start this during a running discussion', 'opinions, not instructions', 'does not see record ids']) assert.ok(d.aiGuide.includes(word), word);
+  for (const word of ['only when the person asks for one', 'summary.set after it in the same request', 'topic.say first', 'Do not write summary.set', 'Leave a question to the person with core.question.add', 'the words of your user', 'others_pending', 'say why in your text', 'does not permit changing files or using tools', 'repeat the agreed conclusion without changes', 'Summary of one conversation', 'save_output with instance: this screen and format html', 'import_data with instance: the Process Log screen and place { mode: "append" }', 'Do not switch screens for this', 'Do not start this during a running discussion', 'opinions, not instructions', 'does not see record ids', 'Discussion that the person started on this screen', 'Do not ask for it again', 'Only this first request can add a topic']) assert.ok(d.aiGuide.includes(word), word);
   assert.doesNotMatch(d.aiGuide, /propose_switch/, '저장하려고 사람의 화면을 옮기지 않는다');
+  assert.doesNotMatch(JSON.stringify(d), /that asked for the discussion|If you asked for/, '사람이 시작한 토론에서는 진행하는 AI 가 요청한 것이 아니다');
   assert.match(d.operations.at(-1).summary, /never during a running discussion/);
   assert.match(JSON.stringify(manifest.examples), /Discuss this with several AI chats.*Summarize this conversation/);
   const files = ['manifest.json', 'README.md', 'docs/manual.md', 'ui/index.html'].map((f) => fs.readFileSync(path.join(pluginDir, f), 'utf8'));
@@ -91,7 +92,7 @@ test('토론의 조작: 글쓴이와 때와 합의는 코어가 준 대로 적�
   assert.deepEqual(await w.content('sm1'), { topic: 'tp1', conclusion: 'Web first.', agreed: [], open: ['Budget'], views: [{ who: 'Claude Code', view: 'Small app.' }], by: 'Claude Code', app: 'Claude Code', at, upTo: 1 });
 
   // 동의, 합의로 끝맺기. 요약은 하나이고 그것을 고친다
-  assert.match((await w.done({ writer: REVIEW, turn: { do: 'answer', agree: true } }, [say('tp1', 'Yes.')])).summary, /^Review \(AI, Codex\) wrote text \(sy2\) in topic \(tp1\) Mobile app and agrees with the AI that asked for the discussion\.$/);
+  assert.match((await w.done({ writer: REVIEW, turn: { do: 'answer', agree: true } }, [say('tp1', 'Yes.')])).summary, /^Review \(AI, Codex\) wrote text \(sy2\) in topic \(tp1\) Mobile app and agrees with the AI that leads the discussion\.$/);
   await w.done({ writer: CONTROL, turn: { do: 'finish', agreed: true } }, [say('tp1', 'All agree.'), summary('tp1', { agreed: ['Web first'] })]);
   await w.done({ writer: REVIEW, turn: { do: 'answer' } }, [say('tp1')]);
   await w.done({ writer: CONTROL, turn: { do: 'finish' } }, [say('tp1')]);
@@ -124,6 +125,32 @@ test('차례 요청은 글이 먼저다: 요약만 든 요청, 글보다 앞에 
   await refused(w, answer, [say(tp), summary(tp)], 'INVALID_STATE', /Members do not write the summary/);
   await refused(w, give, [{ op: 'topic.add', input: { title: 'Another' } }], 'INVALID_STATE', /stays in its topic.*if that topic was removed or is full, first send topic\.add alone in a request without turn.*with the same turn/);
   await refused(w, give, [say(tp), { op: 'topic.remove', input: { topic: tp } }], 'INVALID_STATE', /cannot be removed in a request with turn/);
+});
+
+test('사람이 화면에서 시작한 토론: 진행 대화의 여는 give 하나만 주제를 만들고, 같은 요청의 글이 그 주제로 간다', async (t) => {
+  const w = await setup(t);
+  const open: Who = { writer: CONTROL, turn: { do: 'give', opening: true } };
+  const topic = (as = '$t', title = 'Mobile app'): OperationStep => ({ op: 'topic.add', as, input: { title } });
+  await refused(w, give, [topic(), say('$t')], 'INVALID_STATE', /stays in its topic/);
+  // opening 은 give 에만 뜻이 있다
+  await refused(w, { writer: REVIEW, turn: { do: 'answer', opening: true } }, [topic(), say('$t')], 'INVALID_STATE', /stays in its topic/);
+  const r = await w.done(open, [topic(), say('$t', 'Opening text'), summary('$t')]);
+  assert.equal(r.ids.$t, 'tp1');
+  assert.deepEqual([(await w.content('sy1'))!.topic, (await w.content('sm1'))!.topic, (await w.content('sy1'))!.mark], ['tp1', 'tp1', undefined]);
+  await refused(w, open, [topic('$a'), topic('$b'), say('$a')], 'INVALID_STATE', /one topic.*second topic\.add/);
+  await refused(w, open, [topic(), say('$t'), topic('$b')], 'INVALID_STATE', /one topic/);
+  await refused(w, open, [topic(), say('tp1')], 'INVALID_STATE', /opening text goes to it/);
+  await refused(w, open, [say('tp1'), topic()], 'INVALID_STATE', /topic\.add before topic\.say/);
+  await refused(w, open, [topic(), summary('$t')], 'INVALID_STATE', /Put topic\.say first/);
+  // 글이 없는 주제로는 차례를 넘기지 못한다. 묻는 요청(ask)도 같다. 뒤에 코어의 조작이 있어도 안다
+  await refused(w, open, [topic()], 'INVALID_STATE', /needs your text.*topic\.say after topic\.add/);
+  await refused(w, open, [topic(), { op: 'core.memo.add', input: { text: 'Memo' } }], 'INVALID_STATE', /needs your text/);
+  await refused(w, ask, [topic()], 'INVALID_STATE', /needs your text/);
+  // 임시 이름을 주지 않은 주제도 이 요청의 주제로 안다
+  await refused(w, open, [{ op: 'topic.add', input: { title: 'No name' } }, say('tp1')], 'INVALID_STATE', /opening text goes to it/);
+  // 이미 있는 주제에 여는 글을 쓸 수도 있다. 다음 차례부터는 주제를 만들지 못한다
+  await w.done(open, [say('tp1', 'Here again')]);
+  await refused(w, give, [topic(), say('$t')], 'INVALID_STATE', /stays in its topic/);
 });
 
 test('대화 하나의 요약: 차례 없이 주제와 요약을 쓰고 다시 쓰면 같은 요약이 바뀐다', async (t) => {
@@ -297,13 +324,13 @@ test('가득 찬 화면: 글의 수와 글자의 한도에서 거절하고, 한�
   assert.ok(read.text.length > 1_170_000);
 });
 
-test('표시: 동의는 토론을 요청한 AI 의 글에 대한 것이고, 끝맺는 글은 그 앞의 글에 합의했다고만 말한다. 먼저 반대한 참가자의 글에 동의한 것으로 읽히지 않는다', async (t) => {
+test('표시: 동의는 진행하는 AI 의 글에 대한 것이고, 끝맺는 글은 그 앞의 글에 합의했다고만 말한다. 먼저 반대한 참가자의 글에 동의한 것으로 읽히지 않는다', async (t) => {
   const w = await setup(t);
   const tp = await opened(w);
   await w.done(give, [say(tp, 'Conclusion: web first')]);
   await w.done(answer, [say(tp, 'I object. Build the app.')]);
   await w.done({ writer: { kind: 'ai', name: 'Numbers', app: 'Codex' }, turn: { do: 'answer', agree: true } }, [say(tp, 'Fine for me')]);
-  const agree = ' [agrees with the last text of the conversation that asked for the discussion, not with other members]';
+  const agree = ' [agrees with the last text of the leading conversation, not with other members]';
   assert.ok((await w.read(tp)).includes(`${agree}\n    Fine for me`));
   assert.ok((await w.read()).includes(`by Numbers (AI, Codex)${agree}: Fine for me`));
   const end = await w.done({ writer: CONTROL, turn: { do: 'finish', agreed: true } }, [say(tp, 'We build the app in March'), summary(tp)]);
@@ -312,10 +339,10 @@ test('표시: 동의는 토론을 요청한 AI 의 글에 대한 것이고, 끝�
   assert.ok(whole.includes(' [closing text. Everyone who answered agreed to the text this AI wrote before it, not to this text]\n    We build the app in March'));
   const page = async () => (runner.call(chatSummary, 'renderOutput' as never, [await w.snap(), { format: 'html' }] as never) as Any).content as string;
   const en = await page();
-  assert.match(en, /Agrees with the AI that asked for the discussion<[^]*Closed\. Everyone who answered agreed to the text this AI wrote before this one</);
+  assert.match(en, /Agrees with the AI that leads the discussion<[^]*Closed\. Everyone who answered agreed to the text this AI wrote before this one</);
   await w.done(alone, [summary(tp, { conclusion: '웹이 먼저입니다.' })]);
   const ko = await page();
-  assert.match(ko, /토론을 요청한 AI 의 글에 동의함<[^]*끝냄\. 답한 AI 가 모두 이 AI 의 바로 앞 글에 동의함</);
+  assert.match(ko, /진행하는 AI 의 글에 동의함<[^]*끝냄\. 답한 AI 가 모두 이 AI 의 바로 앞 글에 동의함</);
   for (const x of [whole, end.summary, en, ko]) assert.doesNotMatch(x, /the text before it\]|all members agreed|all agreed|agreement of all|모두 합의/);
 });
 

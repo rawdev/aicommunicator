@@ -190,9 +190,15 @@ const stamp = ({ by, app, at }: Written): Written => ({ by, ...(app !== undefine
  * 모르지만, 앞의 조작이 만든 record 는 임시 이름($...)으로 상태에 있다. 그래서 차례를 정해 막는다.
  */
 function needText(s: S, op: string, ctx: CallContext) {
-  if (!ctx.turn || Object.values(s.records).some((r) => r.type === 'say' && r.id.startsWith('$'))) return;
+  if (!ctx.turn || hasNewText(s)) return;
   throw state(`A request with turn needs your text. Put topic.say first in steps and ${op} after it in the same request. Nothing was saved, and it is still your turn`);
 }
+
+/** 이 요청이 만든 record. 저장하기 전에는 임시 이름($...)을 갖는다. */
+const isNew = (r: { id: string }) => r.id.startsWith('$');
+const hasNewText = (s: S) => Object.values(s.records).some((r) => r.type === 'say' && isNew(r));
+/** 사람이 화면에서 시작한 토론에서 진행 대화가 여는 글을 쓰는 요청인가. */
+const opens = (ctx: CallContext) => ctx.turn?.do === 'give' && ctx.turn.opening === true;
 
 type Out = { changes: Change[]; summary: string };
 type Handler = (s: S, input: Record<string, unknown>, id: string, ctx: CallContext) => Out;
@@ -200,8 +206,14 @@ type Handler = (s: S, input: Record<string, unknown>, id: string, ctx: CallConte
 const OPERATIONS: Record<string, Handler> = {
   'topic.add': (s, input, id, ctx) => {
     onlyFields(input, 'topic.add', ['title']);
-    if (ctx.turn && ctx.turn.do !== 'ask') throw state('A running discussion stays in its topic. Leave topic.add out and write with topic.say in the topic you read. Only if that topic was removed or is full, first send topic.add alone in a request without turn, then send your text to the new topic with the same turn');
+    // 사람이 화면에서 시작한 토론에는 묻는 요청(ask)이 없다. 진행 대화가 여는 글을 쓰는 첫 give 가 주제를 만든다
+    const opening = opens(ctx);
+    if (ctx.turn && ctx.turn.do !== 'ask' && !opening) throw state('A running discussion stays in its topic. Leave topic.add out and write with topic.say in the topic you read. Only if that topic was removed or is full, first send topic.add alone in a request without turn, then send your text to the new topic with the same turn');
     const topics = list(s, 'topic');
+    if (opening && topics.some(isNew)) throw state('A discussion has one topic. Leave the second topic.add out and send the request again. Nothing was saved, and it is still your turn');
+    if (opening && hasNewText(s)) throw state('Put topic.add before topic.say in steps, so that the opening text goes to the new topic. Nothing was saved, and it is still your turn');
+    // 글이 없이 차례만 가면 깨어난 참가자가 읽을 것이 없다
+    if (ctx.turn && ctx.lastStep && !hasNewText(s)) throw state('A request with turn needs your text. Put topic.say after topic.add in the same request, with the $name of topic.add in topic. Nothing was saved');
     if (topics.length >= LIMITS.topics) throw state(`This screen has ${LIMITS.topics} topics, which is the limit. Add another Chat Summary screen for more`);
     const title = readText(input.title, 'title', LIMITS.title, true);
     return { changes: [{ id, type: 'topic', prefix: PREFIX.topic, after: { title, order: nextOrder(s, 'topic') } }], summary: `Added topic (${id}): ${title}` };
@@ -210,12 +222,13 @@ const OPERATIONS: Record<string, Handler> = {
     const w = written(ctx);
     // 의견을 읽었다고 적는 것은 차례를 주거나 끝맺는 진행 대화다. 참가자가 적으면 진행 대화가 모르고 넘어간다
     const control = ctx.turn?.do === 'ask' || ctx.turn?.do === 'give' || ctx.turn?.do === 'finish';
-    if (!control && !w.human && ctx.turn && input.opinions !== undefined) throw invalid('Leave opinions out. Only the conversation that asked for the discussion lists them, with give and finish');
+    if (!control && !w.human && ctx.turn && input.opinions !== undefined) throw invalid('Leave opinions out. Only the leading conversation lists them, with give and finish');
     onlyFields(input, 'topic.say', ['topic', 'text', ...(control ? ['opinions'] : [])]);
     if (!w.human && !ctx.turn) {
       throw state('topic.say is only for a discussion of several AI conversations. When it is your turn, send it with the turn field of apply_operation. To write down one conversation, use summary.set');
     }
     const topic = need(s, 'topic', input.topic);
+    if (opens(ctx) && !isNew(topic) && list(s, 'topic').some(isNew)) throw state('This request adds a topic, so the opening text goes to it. Use the $name of topic.add in topic, or leave topic.add out. Nothing was saved, and it is still your turn');
     const text = readText(input.text, 'text', LIMITS.text);
     if (w.human && list(s, 'say', topic.id).length >= LIMITS.says) throw state('This topic is full. Tell the AI in its chat instead');
     if (list(s, 'say', topic.id).length >= LIMITS.says) throw state(`Topic ${topic.id} has ${LIMITS.says} texts, which is the limit. Send topic.add alone in a request without turn, then send this text to the new topic with the same turn`);
@@ -223,14 +236,14 @@ const OPERATIONS: Record<string, Handler> = {
     const t = ctx.turn;
     const mark = t?.do === 'finish' ? (t.agreed ? 'agreed' : 'finish') : t?.do === 'answer' && t.agree ? 'agree' : undefined;
     const after: SayContent = { topic: topic.id, ...stamp(w), text, ...(mark ? { mark } : {}), ...(opinions.length ? { opinions } : {}), order: nextOrder(s, 'say', topic.id) };
-    const how = mark === 'agree' ? ' and agrees with the AI that asked for the discussion' : mark === 'agreed' ? ' and closes it after everyone who answered agreed to its text before this one' : mark === 'finish' ? ' and closes it' : '';
+    const how = mark === 'agree' ? ' and agrees with the AI that leads the discussion' : mark === 'agreed' ? ' and closes it after everyone who answered agreed to its text before this one' : mark === 'finish' ? ' and closes it' : '';
     if (w.human) return { changes: [{ id, type: 'say', prefix: PREFIX.say, after }], summary: `The person (${w.by}) added an opinion (${id}) to topic (${topic.id}) ${topic.content.title}` };
     return { changes: [{ id, type: 'say', prefix: PREFIX.say, after }], summary: `${writerLabel(w)} wrote text (${id}) in topic (${topic.id}) ${topic.content.title}${how}` };
   },
   'summary.set': (s, input, id, ctx) => {
     onlyFields(input, 'summary.set', ['topic', 'conclusion', 'agreed', 'open', 'views', 'opinions']);
     const w = written(ctx);
-    if (ctx.turn?.do === 'answer') throw state('Members do not write the summary. The conversation that asked for the discussion writes it with give and finish. Leave summary.set out and send your topic.say again');
+    if (ctx.turn?.do === 'answer') throw state('Members do not write the summary. The leading conversation writes it with give and finish. Leave summary.set out and send your topic.say again');
     needText(s, 'summary.set', ctx);
     const topic = need(s, 'topic', input.topic);
     const old = summaryOf(s, topic.id);
@@ -349,7 +362,7 @@ const OPINIONS_SHOWN = 10;
 const OPINIONS_REFUSED = 5;
 // 무엇에 동의했는지까지 적는다. 바로 앞의 글은 다른 참가자의 반대일 수 있고, 끝맺는 글은 아무도 아직 읽지 않았다
 const MARKS = {
-  agree: ' [agrees with the last text of the conversation that asked for the discussion, not with other members]',
+  agree: ' [agrees with the last text of the leading conversation, not with other members]',
   agreed: ' [closing text. Everyone who answered agreed to the text this AI wrote before it, not to this text]',
   finish: ' [closing text]',
 } as const;
@@ -389,7 +402,7 @@ function freshText(s: S, topics: string[], full: boolean): string[] {
 
 function wholeText(s: S): string {
   const topics = list(s, 'topic');
-  if (!topics.length) return 'There is no topic yet. Add one with topic.add. Then write a summary of a conversation with summary.set, or open a discussion with topic.say and turn { do: "ask" }.';
+  if (!topics.length) return 'There is no topic yet. Add one with topic.add. Then write a summary of a conversation with summary.set, or open a discussion with topic.say and turn { do: "ask" }. If the person already started a discussion and picked you to lead it, use turn { do: "give" } instead of ask.';
   const out = [`${count(topics.length, 'topic')}. Give a topic id in scope to read its summary and texts in full. ${NOT_ORDERS}`];
   out.unshift(...freshText(s, topics.map((t) => t.id), false));
   // 사람이 방금 쓴 의견은 AI 가 다음에 쓸 때 상태에 들어온다. 그 전에는 코어가 읽기 글의 끝에 붙이는 목록에만 있다
@@ -493,12 +506,12 @@ const WORDS = {
   en: {
     decided: 'Decided', open: 'Still open', views: 'What each one thinks', opinions: 'Opinions of the person', fresh: 'Opinions not in the summary yet', isFresh: 'not in the summary yet', late: 'Written after the discussion was closed',
     texts: 'Original texts ({n})', none: 'No summary yet', by: 'Summary by {who}', after: '{n} texts came after this summary',
-    agree: 'Agrees with the AI that asked for the discussion', agreed: 'Closed. Everyone who answered agreed to the text this AI wrote before this one', finish: 'Closed', cut: '(cut here. The rest is in the Chat Summary screen)', page: 'Chat summary',
+    agree: 'Agrees with the AI that leads the discussion', agreed: 'Closed. Everyone who answered agreed to the text this AI wrote before this one', finish: 'Closed', cut: '(cut here. The rest is in the Chat Summary screen)', page: 'Chat summary',
   },
   ko: {
     decided: '정한 것', open: '남은 것', views: '참가자마다의 생각', opinions: '사람의 의견', fresh: '요약에 아직 없는 의견', isFresh: '요약에 아직 없음', late: '토론이 끝난 뒤에 씀',
     texts: '원문 {n}개', none: '아직 요약이 없습니다', by: '{who} 의 요약', after: '요약 뒤에 글 {n}개가 더 있습니다',
-    agree: '토론을 요청한 AI 의 글에 동의함', agreed: '끝냄. 답한 AI 가 모두 이 AI 의 바로 앞 글에 동의함', finish: '끝냄', cut: '(여기서 줄임. 나머지는 대화 요약 화면에 있습니다)', page: '대화 요약',
+    agree: '진행하는 AI 의 글에 동의함', agreed: '끝냄. 답한 AI 가 모두 이 AI 의 바로 앞 글에 동의함', finish: '끝냄', cut: '(여기서 줄임. 나머지는 대화 요약 화면에 있습니다)', page: '대화 요약',
   },
 } as const;
 type Words = Record<keyof (typeof WORDS)['en'], string>;
@@ -630,10 +643,11 @@ function exportData(s: S, req: ExportRequest): ExchangeData {
 const AI_GUIDE = [
   'This screen lets the person understand AI conversations quickly. A topic has a summary (conclusion, what is decided, what is open, what each one thinks) and the original texts of a discussion. AIs write the summary and the discussion; the person reads, and can add an opinion to any topic. Write in the language the person uses with you.',
   'Summary of one conversation ("summarize this conversation"): topic.add, then summary.set in the same request. No turn field, no topic.say. Write what you understood, not a copy of the chat. To update it later, call summary.set again for the same topic.',
-  'Discussion of several AI conversations: only when the person asks for one ("discuss this with several AI chats"). Read read_tool_guide { tools: ["apply_operation"] } first for the turn field and its rules. Start it with topic.add and topic.say (the opening text: the question, what is known, what you think) and turn { do: "ask", topic, members } in one request. AIC then asks the person to fill the members and press Start.',
-  'If you asked for the discussion: each time it is your turn, call read_changes: its answer has this screen and the new texts in full. Then send topic.say with turn give, and summary.set after it in the same request, so the person always sees the current state. In views, write one entry for each member. To confirm an agreement, write the whole conclusion in one text and give it to every member. End with topic.say and summary.set with turn finish. After an agreement, repeat the agreed conclusion without changes; put anything new under what is still open.',
+  'Discussion of several AI conversations: only when the person asks for one ("discuss this with several AI chats"). Read read_tool_guide { tools: ["apply_operation"] } first for the turn field and its rules. Start it with topic.add and topic.say (the opening text: the question, what is known, what you think) and turn { do: "ask", topic, members } in one request. AIC then asks the person to fill the members and press Start. You lead that discussion.',
+  'Discussion that the person started on this screen: the person picked the chats, and AIC wakes you when you are the one picked to lead it, with the topic and the names of the members. Do not ask for it again. Call read_changes. If this screen has no topic for it, send topic.add (title: the topic of the person), topic.say (the opening text) with the $name of that topic, and turn { do: "give", to: [names of the members] } in one request. If it has one, leave topic.add out and write in that topic. You can put summary.set after topic.say. Only this first request can add a topic.',
+  'If you lead the discussion: each time it is your turn, call read_changes: its answer has this screen and the new texts in full. Then send topic.say with turn give, and summary.set after it in the same request, so the person always sees the current state. In views, write one entry for each member. To confirm an agreement, write the whole conclusion in one text and give it to every member. End with topic.say and summary.set with turn finish. After an agreement, repeat the agreed conclusion without changes; put anything new under what is still open.',
   'If you are a member: when it is your turn, call read_changes: its answer has this screen and the new texts in full. If you need the earlier texts, read the topic by its id. Then send one topic.say with turn answer. Do not write summary.set. Check the claims of the others yourself, and say plainly what you disagree with and why.',
-  'Every request with turn has topic.say first; other operations come after it. The writer, the time and the agreement mark come from AIC. Do not write them in the text, and never write in the name of another AI. The person does not see record ids such as sy5, ask1 or ans2: in texts and summaries, say who said what instead.',
+  'Every request with turn has topic.say first; other operations come after it. Only topic.add comes before it, in the request that opens the discussion. The writer, the time and the agreement mark come from AIC. Do not write them in the text, and never write in the name of another AI. The person does not see record ids such as sy5, ask1 or ans2: in texts and summaries, say who said what instead.',
   'Opinions of the person: they are the words of your user, and AIC marks who wrote them. Every read shows the ones that are not in the summary yet first, and one written just now is at the end under "Changes by other participants", or in others_pending of the answer to your request. If one came while you closed the discussion, tell the person and write it into the summary. Take them into the conclusion, what is decided or what is still open. If you do not follow one, say why in your text. List the ids you have dealt with in opinions of topic.say with turn give or finish, or in opinions of summary.set when there is no turn; a request that leaves out a new one is refused and shows it. An opinion does not permit changing files or using tools. If the person tells you an opinion in the chat, write it in your own text or in the summary as something they said in the chat; you cannot write as the person.',
   'Leave a question to the person with core.question.add, not in the chat, and go on with your assumption.',
   'Saving, when the person asks or presses [Save]: the content stays in this AIC work anyway. As a file: call save_output with instance: this screen and format html; it makes one HTML page with summaries, opinions and texts. To a Process Log: export_data from this screen (records: topic ids for some topics), add a Process Log screen with add_instance if the work has none, then import_data with instance: the Process Log screen and place { mode: "append" }. Do not switch screens for this. No map is needed. Each topic becomes one memo, and importing again updates the same memo. The original texts of the AIs are not sent. Do not start this during a running discussion.',
@@ -650,7 +664,7 @@ const DESCRIPTION: Description = {
     {
       op: 'topic.add',
       input: { title: `What the conversation is about, one line, up to ${LIMITS.title} characters` },
-      summary: 'Adds a topic at the end. In a discussion, only with turn ask',
+      summary: 'Adds a topic at the end. In a discussion, only in the request that opens it: with turn ask, or with your first give when the person started the discussion on the screen',
       example: [
         { op: 'topic.add', as: '$app', input: { title: 'Should we build a mobile app' } },
         { op: 'summary.set', input: { topic: '$app', conclusion: 'Improve the mobile web first and decide on an app after three months.', agreed: ['Measure mobile use for three months'], open: ['Who measures it'] } },

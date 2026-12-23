@@ -18,8 +18,6 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import type { WatchWake } from './watch.ts';
-import { launchWakeText } from '../../core/src/launch/address.ts';
-import { sendCodexLaunch } from './launch-apps.ts';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'aic-codex-'));
 const NODE = path.join(os.tmpdir(), 'not-node', 'node.exe');
@@ -812,25 +810,4 @@ test('Codex 에 닿지 못해 보내지 못한 차례는 앞의 알림을 지우
     first.stop.abort();
     await core.close();
   }
-});
-
-test('시작 창이 고른 Codex 대화에 넣기: 넣은 것, 보내지 않은 것, 모르는 것을 가르고 Codex 의 글은 주지 않는다', { timeout: 60_000 }, async () => {
-  const dir = tmp();
-  const js = npmShape(dir, recorder());
-  const codex = resolveCodex({ Path: dir }, 'win32');
-  const argsFile = path.join(path.dirname(js), 'args.json');
-  assert.equal(await sendCodexLaunch(codex, THREAD, 'doc-1'), 'sent');
-  assert.deepEqual(JSON.parse(fs.readFileSync(argsFile, 'utf8')), ['queue', '--thread', THREAD, '--message', launchWakeText('doc-1'), '--resume']);
-  assert.equal(await sendCodexLaunch(codex, '00000000-0000-4000-8000-0000000000ff'), 'not_sent', '없는 대화');
-  assert.equal(await sendCodexLaunch(null, THREAD), 'not_sent', 'Codex 가 없다');
-
-  fs.unlinkSync(argsFile);
-  fs.writeFileSync(js, recorder({ probeFails: true }));
-  assert.equal(await sendCodexLaunch(codex, THREAD), 'not_sent');
-  assert.equal(fs.existsSync(argsFile), false, '닿지 않으면 넣어 보지 않는다');
-  fs.writeFileSync(js, recorder({ stderr: 'warning: could not resume thread', loaded: false }));
-  assert.equal(await sendCodexLaunch(codex, THREAD), 'queued');
-  // 오류의 글에 대화의 제목이 있어도 결과는 정해 둔 말뿐이다
-  fs.writeFileSync(js, recorder({ stderr: `connection lost: 비밀 제목 ${THREAD}`, code: 3 }));
-  assert.equal(await sendCodexLaunch(codex, THREAD), 'unsure');
 });

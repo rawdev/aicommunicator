@@ -11,7 +11,6 @@ import Database from 'better-sqlite3';
 import type { WaitingCursor, WaitingQuestions, WaitingTurn } from '@aic/protocol';
 import { codexShellNextSteps } from '../../core/src/data-folder.ts';
 import { selectionWakeText, WAKE_WORDS_MARK } from '../../core/src/activity/wake-words.ts';
-import { launchWakeText } from '../../core/src/launch/address.ts';
 import { questionWakeText } from '../../core/src/questions/text.ts';
 import { turnWakeText } from '../../core/src/turns/text.ts';
 import { cursorWakeKey, followFocus, observeWatch, questionWakeKey, turnWakeKey, type WatchOptions, type WatchWake, type WorkFrom } from './watch.ts';
@@ -250,7 +249,7 @@ export async function runCodexWatch(o: CodexWatchOptions) {
           },
         };
         const what = idleWhat(wake);
-        if (what && wake.kind !== 'start' && wake.kind !== 'launch') {
+        if (what && wake.kind !== 'start') {
           delivery.whenIdle = {
             what,
             isCurrent: () => wakeIsCurrent(o, wake, signal),
@@ -376,7 +375,6 @@ export function codexWakeMessage(wake: WatchWake, thread?: string): string {
   // 차례의 글은 aic watch 와 같은 것이다(turn-taking.md 5절 6번)
   if (wake.kind === 'turn') return turnWakeText(wake.document, wake.turn, { codexThread: thread });
   if (wake.kind === 'question') return questionWakeText(wake.document, wake.questions, { codexThread: thread });
-  if (wake.kind === 'launch') return launchWakeText(wake.document);
   const id = JSON.stringify(wake.id);
   const document = JSON.stringify(wake.document);
   const intro = 'The AIC screen sent a notification to this conversation. Read the current state with the AIC MCP tools and handle the event only if it is still valid. You do not need a separate watch command. If the AIC MCP tools are not in your tool list, reuse an aic bridge session you already opened for this work or open one, and keep it open while you wait for cursor approval. When finished, release any cursor you hold with done: true, then close the bridge cleanly.';

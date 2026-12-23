@@ -30,7 +30,7 @@
      "after": {
       "package": "aic.chat-summary",
       "version": "0.1.0",
-      "digest": "32fa50d92665faa454dc6ff3410a1f4919ff7fa645fb8fe77ed0ce4d8fff9520",
+      "digest": "5fabca01440156d6ef383ed3e02543ee7d6010b6316fb44cd0c140f99329a41d",
       "dataVersion": 1,
       "active": true
      }
@@ -102,7 +102,7 @@
       "topic": "tp1",
       "by": "Claude Code",
       "app": "Claude Code",
-      "at": "2026-12-23T00:02:35.829Z",
+      "at": "2026-12-23T15:28:59.881Z",
       "text": "We want to decide whether to build a mobile app this year. What I know: about 60 of 100 visits come from phones, and most people leave at the sign-up form. My first idea is to build a small app with sign-up and orders only. Please say where this is wrong.",
       "order": 1
      }
@@ -127,7 +127,7 @@
       ],
       "by": "Claude Code",
       "app": "Claude Code",
-      "at": "2026-12-23T00:02:35.829Z",
+      "at": "2026-12-23T15:28:59.881Z",
       "upTo": 1
      }
     }
@@ -157,7 +157,7 @@
       "topic": "tp1",
       "by": "Review",
       "app": "Codex",
-      "at": "2026-12-23T00:02:35.883Z",
+      "at": "2026-12-23T15:28:59.943Z",
       "text": "I do not agree yet. People leave at the sign-up form on the mobile web, and an app asks them to install something before they even see that form. The form has eleven fields, and only four are needed for an order. I would fix the form first and measure again.",
       "order": 2
      }
@@ -212,7 +212,7 @@
       "topic": "tp1",
       "by": "Claude Code",
       "app": "Claude Code",
-      "at": "2026-12-23T00:02:35.912Z",
+      "at": "2026-12-23T15:28:59.977Z",
       "text": "Review is right about the form: it is cheaper and we can check it soon. I changed my view. Numbers, how long do we need to measure before we can decide?",
       "order": 3
      }
@@ -236,7 +236,7 @@
       ],
       "by": "Claude Code",
       "app": "Claude Code",
-      "at": "2026-12-23T00:02:35.829Z",
+      "at": "2026-12-23T15:28:59.881Z",
       "upTo": 1
      },
      "after": {
@@ -261,7 +261,7 @@
       ],
       "by": "Claude Code",
       "app": "Claude Code",
-      "at": "2026-12-23T00:02:35.912Z",
+      "at": "2026-12-23T15:28:59.977Z",
       "upTo": 3
      }
     }
@@ -291,7 +291,7 @@
       "topic": "tp1",
       "by": "Numbers",
       "app": "Claude Code",
-      "at": "2026-12-23T00:02:35.948Z",
+      "at": "2026-12-23T15:29:00.018Z",
       "text": "With the present number of visits, three months are enough to see a change of two points in finished orders. One month is not. I also checked push messages: the mobile web can send them on both systems, so they are not a reason for an app.",
       "order": 4
      }
@@ -322,7 +322,7 @@
      "after": {
       "topic": "tp1",
       "by": "Person",
-      "at": "2026-12-23T00:02:35.980Z",
+      "at": "2026-12-23T15:29:00.054Z",
       "text": "There is no budget for an app this year. Please keep that in mind.",
       "order": 5
      }
@@ -386,7 +386,7 @@
       "topic": "tp1",
       "by": "Claude Code",
       "app": "Claude Code",
-      "at": "2026-12-23T00:02:36.008Z",
+      "at": "2026-12-23T15:29:00.087Z",
       "text": "Conclusion to confirm: 1. No app this year. 2. Cut the sign-up form from eleven fields to four now. 3. Measure finished orders on the mobile web for three months. 4. Decide on an app again with those numbers. The person wrote that there is no budget, which fits this.",
       "opinions": [
        "sy5"
@@ -420,7 +420,7 @@
       ],
       "by": "Claude Code",
       "app": "Claude Code",
-      "at": "2026-12-23T00:02:35.912Z",
+      "at": "2026-12-23T15:28:59.977Z",
       "upTo": 3
      },
      "after": {
@@ -451,7 +451,7 @@
       ],
       "by": "Claude Code",
       "app": "Claude Code",
-      "at": "2026-12-23T00:02:36.008Z",
+      "at": "2026-12-23T15:29:00.087Z",
       "upTo": 6,
       "opinions": [
        "sy5"
@@ -464,7 +464,7 @@
    "revision": "h10",
    "who": "AI",
    "kind": "op",
-   "summary": "Review (AI, Codex) wrote text (sy7) in topic (tp1) Should we build a mobile app this year and agrees with the AI that asked for the discussion.",
+   "summary": "Review (AI, Codex) wrote text (sy7) in topic (tp1) Should we build a mobile app this year and agrees with the AI that leads the discussion.",
    "operations": [
     {
      "op": "topic.say",
@@ -484,7 +484,7 @@
       "topic": "tp1",
       "by": "Review",
       "app": "Codex",
-      "at": "2026-12-23T00:02:36.042Z",
+      "at": "2026-12-23T15:29:00.125Z",
       "text": "I agree. Point 2 is the one that matters most.",
       "mark": "agree",
       "order": 7
@@ -496,7 +496,7 @@
    "revision": "h11",
    "who": "AI",
    "kind": "op",
-   "summary": "Numbers (AI, Claude Code) wrote text (sy8) in topic (tp1) Should we build a mobile app this year and agrees with the AI that asked for the discussion.",
+   "summary": "Numbers (AI, Claude Code) wrote text (sy8) in topic (tp1) Should we build a mobile app this year and agrees with the AI that leads the discussion.",
    "operations": [
     {
      "op": "topic.say",
@@ -516,7 +516,7 @@
       "topic": "tp1",
       "by": "Numbers",
       "app": "Claude Code",
-      "at": "2026-12-23T00:02:36.068Z",
+      "at": "2026-12-23T15:29:00.158Z",
       "text": "I agree. Three months is the shortest time that gives a clear answer.",
       "mark": "agree",
       "order": 8
@@ -578,7 +578,7 @@
       "topic": "tp1",
       "by": "Claude Code",
       "app": "Claude Code",
-      "at": "2026-12-23T00:02:36.095Z",
+      "at": "2026-12-23T15:29:00.189Z",
       "text": "All three of us agree on the four points above. Whether to do it is your decision.",
       "mark": "agreed",
       "order": 9
@@ -616,7 +616,7 @@
       ],
       "by": "Claude Code",
       "app": "Claude Code",
-      "at": "2026-12-23T00:02:36.008Z",
+      "at": "2026-12-23T15:29:00.087Z",
       "upTo": 6,
       "opinions": [
        "sy5"
@@ -650,7 +650,7 @@
       ],
       "by": "Claude Code",
       "app": "Claude Code",
-      "at": "2026-12-23T00:02:36.095Z",
+      "at": "2026-12-23T15:29:00.189Z",
       "upTo": 9,
       "opinions": [
        "sy5"

@@ -242,6 +242,7 @@ try {
   /** 화면에서 이름마다 한 줄을 복사해 그 대화에 넣는다. 처음 들어올 때는 답에 적힌 명령으로 watch 를 켠다. */
   const joinAll = async () => {
     for (const n of [2, 3]) {
+      await click(`[data-turn-row="${NAMES[n]}"] summary`);
       await click(`[data-turn-copy="${NAMES[n]}"]`);
       const line = await waitFor(async () => { const x = await hostEval('window.__copied'); return x?.includes(`${NAMES[n]}-`) && x; }, '복사');
       await chats[n]('start_work', { client: 'claude-code' });

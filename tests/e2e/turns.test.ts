@@ -856,3 +856,110 @@ test('다시 켜기: 새 포트와 새 연결에서 같은 토론이 이어지�
   assert.deepEqual(s.watched, []);
   assert.equal((await s.turns(doc)).reason, 'stopped');
 });
+
+test('사람이 화면에서 대화를 골라 시작한다: 목록에 대화의 번호가 없고, 고른 진행 대화만 깨우고, 그 대화가 한 요청으로 여는 글을 쓴다', { timeout: 90_000 }, async (t) => {
+  const s = await stage(t);
+  const lead = await s.claude(1);
+  const doc = await s.work(lead, '회의');
+  await lead.call('read_changes', { document: doc });
+  const other = await s.claude(2);
+  const second = await s.work(other, '다른 일');
+  await other.call('read_changes', { document: second });
+  const codex = await s.ai('codex-mcp-client');
+  await codex.call('start_work', { client: 'codex', codex_thread: uuid(3) });
+  await s.claude(4); // 연결만 하고 AIC 를 쓰지 않은 대화
+  const watched = await s.watch(doc, `?chat=${CONTROL}`);
+  type Row = { ref: string; app: string; name: string | null; number: number | null; work: string | null; here: boolean; state: string; note: string | null; lastAt: string; discussion: unknown };
+  const chats = async (id = doc) => {
+    const r = await s.http(`/api/documents/${id}/turn-chats`);
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.ok(![1, 2, 3, 4].some((n) => JSON.stringify(r).includes(uuid(n))), '대화의 번호를 주지 않는다');
+    return r.chats as Row[];
+  };
+  const listed = await chats();
+  assert.equal(listed.length, 3, JSON.stringify(listed));
+  assert.deepEqual(listed.map((c) => c.lastAt), [...listed].map((c) => c.lastAt).sort().reverse(), '나중에 쓴 것이 앞이다');
+  const by = (rows: Row[], work: string | null) => rows.find((c) => c.work === work)!;
+  assert.deepEqual([by(listed, '회의').state, by(listed, '회의').here, by(listed, '회의').app], ['ready', true, 'Claude Code']);
+  assert.deepEqual([by(listed, '다른 일').state, by(listed, '다른 일').note, by(listed, '다른 일').here], ['stuck', 'watch_missing', false]);
+  assert.deepEqual([by(listed, null).state, by(listed, null).app], ['ready', 'Codex'], 'watcher 는 시작한 뒤 코어가 켠다');
+  assert.deepEqual((await chats()).map((c) => c.ref).sort(), listed.map((c) => c.ref).sort(), '같은 대화는 같은 값이다');
+
+  const instance = (await s.http(`/api/documents/${doc}/instances`)).instances.find((i: any) => i.kind === 'concept').id;
+  const post = (body: object, key?: string, id = doc) => s.http(`/api/documents/${id}/turns`, body, key);
+  const ask = { action: 'open', instance, topic: TOPIC, lead: by(listed, '회의').ref, members: [{ ref: by(listed, null).ref, name: '검토' }], rounds: 2 };
+  // AI 와 다른 컴퓨터의 사람은 목록도 보지 못한다
+  const pia = await s.http('/api/participants', { kind: 'human', name: 'Pia' });
+  await s.http(`/api/documents/${doc}/participants`, { participant: pia.participant.id, allowed: true });
+  const remote = pia.key as string;
+  for (const [key, reason] of [[s.core.keys.ai, 'person_only'], [remote, 'local_only']] as const) {
+    assert.equal((await s.http(`/api/documents/${doc}/turn-chats`, undefined, key)).reason, reason);
+    assert.equal((await post(ask, key)).reason, reason);
+    assert.equal((await post({ action: 'assign', id: 'x', member: '검토', chat: ask.lead, seen: 'x' }, key)).reason, reason);
+  }
+  const no = async (more: object, reason: string) => {
+    const r = await post({ ...ask, ...more });
+    assert.deepEqual([r.ok, r.reason ?? r.error], [false, reason], JSON.stringify(r));
+    assert.equal(await s.turns(doc), null);
+  };
+  await no({ lead: 'x' }, 'turn_chat_gone');
+  await no({ lead: CONTROL }, 'turn_chat_gone');
+  await no({ members: [{ ref: 'x', name: '검토' }] }, 'turn_chat_gone');
+  await no({ members: [{ ref: by(listed, '다른 일').ref, name: '검토' }] }, 'turn_not_ready');
+  await no({ members: [{ ref: ask.lead, name: '검토' }] }, 'INVALID_INPUT');
+  await no({ members: [{ ref: by(listed, null).ref, name: 'Pia' }] }, 'turn_name_person');
+  await no({ members: 'x' }, 'INVALID_INPUT');
+  await no({ members: [null] }, 'INVALID_INPUT');
+  await no({ rounds: 11 }, 'INVALID_INPUT');
+  await no({ instance: 'p-none' }, 'TARGET_NOT_FOUND');
+  await no({ instance: 3 }, 'INVALID_INPUT');
+
+  const started = await post(ask);
+  assert.deepEqual([started.turns?.state, started.turns?.openedBy, started.turns?.control.app], ['running', 'person', 'Claude Code'], JSON.stringify(started));
+  assert.equal((await post(ask)).reason, 'turn_waiting');
+  assert.ok(s.watched.includes(uuid(3)), 'Codex 대화의 watcher 를 켰다');
+  assert.deepEqual((await chats()).map((c) => c.discussion).filter(Boolean).length, 2);
+  assert.equal(by(await chats(second), null).state, 'busy', '다른 작업에서는 이 토론에 든 대화를 고르지 못한다');
+  await eventually('진행 대화에 알린다', () => watched.heard.length > 0);
+  const { turn } = await s.waiting(doc, `?chat=${CONTROL}`);
+  assert.deepEqual([turn.role, turn.give, turn.opening], ['control', 0, { topic: TOPIC, members: ['검토'] }]);
+  assert.equal((await s.http(`/api/watch-waiting?thread=${uuid(3)}`, undefined, s.core.keys.ai)).turn ?? null, null, '참가자에게는 차례가 올 때까지 말하지 않는다');
+
+  const read = await lead.call('read_changes', { document: doc });
+  assert.ok(JSON.stringify(read).includes('picked you to lead it') && !/Round 0|round 0/.test(JSON.stringify(read)), JSON.stringify(read).slice(0, 600));
+  const given = await send(s, lead, doc, { do: 'give', to: ['검토'] });
+  assert.equal(given.ok, true, JSON.stringify(given));
+  assert.deepEqual(given.turn.waiting, ['검토']);
+  await codex.call('read_changes', { document: doc });
+  assert.equal((await send(s, codex, doc, { do: 'answer' })).ok, true);
+  const back = await s.waiting(doc, `?chat=${CONTROL}`);
+  assert.deepEqual([back.turn.give, back.turn.opening], [1, undefined]);
+  assert.equal((await s.act(doc, 'stop')).turns.state, 'ended');
+});
+
+test('AI 가 요청한 토론의 역할에 사람이 목록에서 대화를 넣고 바꾼다. 시작은 그대로 사람이 누른다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const control = await s.claude(1);
+  const doc = await s.work(control);
+  await s.watch(doc, `?chat=${CONTROL}`);
+  await control.call('read_changes', { document: doc });
+  const members = [await s.claude(2), await s.claude(3)];
+  for (const [i, m] of members.entries()) {
+    await m.call('read_changes', { document: doc });
+    await s.watch(doc, `?chat=${uuid(i + 2)}`);
+  }
+  await send(s, control, doc, { do: 'ask', topic: TOPIC, members: ['검토'], rounds: 1 });
+  const rows = async () => ((await s.http(`/api/documents/${doc}/turn-chats`)).chats as any[]);
+  const free = (await rows()).filter((c) => c.discussion === null).map((c) => c.ref) as string[];
+  assert.equal(free.length, 2);
+  assert.deepEqual((await rows()).find((c) => c.discussion).discussion, { leads: true, role: null });
+  assert.equal((await s.act(doc, 'assign', { member: '검토', chat: 'x' })).reason, 'turn_chat_gone');
+  assert.equal((await s.act(doc, 'assign', { member: '없음', chat: free[0] })).ok, false);
+  assert.equal((await s.act(doc, 'assign', { member: '검토', chat: free[0], seen: 'x' })).reason, 'turn_changed');
+  assert.equal((await s.act(doc, 'assign', { member: '검토', chat: free[0] })).turns.members[0].joinedBy, 'line');
+  assert.equal((await s.act(doc, 'assign', { member: '검토', chat: free[1] })).turns.state, 'waiting');
+  assert.deepEqual((await rows()).find((c) => c.ref === free[1]).discussion, { leads: false, role: '검토' });
+  await eventually('시작할 수 있다', async () => (await s.turns(doc)).startable);
+  assert.equal((await s.act(doc, 'start')).turns.state, 'running');
+  assert.equal((await s.act(doc, 'assign', { member: '검토', chat: free[0] })).reason, 'turn_started');
+});

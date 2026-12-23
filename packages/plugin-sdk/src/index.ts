@@ -192,9 +192,12 @@ export interface CallContext {
   writer?: { kind: 'human' | 'ai'; name: string; app?: string };
   /**
    * 요청의 turn 칸을 코어가 검사해 받아들인 것(turn-taking.md 4절). 없으면 토론의 글이 아니다. agree 는 answer 가 진행 대화의 글을 그대로
-   * 받아들인다는 표시, agreed 는 이 finish 가 모두의 합의로 끝나는가다.
+   * 받아들인다는 표시, agreed 는 이 finish 가 모두의 합의로 끝나는가다. opening 은 사람이 AIC 의 화면에서 시작한 토론에서 진행 대화가 여는 글을 쓰는 첫 give
+   * 에만 있다. 그 요청은 토론의 주제를 새로 만들 수 있다.
    */
-  turn?: { do: 'ask' | 'give' | 'answer' | 'finish'; agree?: boolean; agreed?: boolean };
+  turn?: { do: 'ask' | 'give' | 'answer' | 'finish'; agree?: boolean; agreed?: boolean; opening?: true };
+  /** 이 요청의 마지막 플러그인 조작이다. plan 에만 오고 옛 코어에는 없다. 뒤에 올 조작을 모르는 플러그인이 요청에 빠진 것이 있는지 여기서 본다. */
+  lastStep?: true;
   /** 이 요청을 처리하는 때(ISO). 플러그인에는 시계가 없다. */
   at?: string;
 }

@@ -1,5 +1,5 @@
 // 실제 코어와 실제 호스트 화면으로 대화 요약 화면을 연다. 지어낸 토론(discussion.mjs)을 영어와 한국어, 밝은 화면과 어두운 화면, 넓은 창과 좁은 창으로
-// 보고, 의견을 남기고, 원문을 펴고, 골라서 AI 에게 보내고, [저장] 의 부탁을 보내고, 저장한 HTML 을 연다. npm test 에는 넣지 않는다.
+// 보고, 토론 준비하기를 누르고, 의견을 남기고, 원문을 펴고, 골라서 AI 에게 보내고, [저장] 의 부탁을 보내고, 저장한 HTML 을 연다. npm test 에는 넣지 않는다.
 //   node --import tsx packages/plugin-chat-summary/check/screen.check.mjs
 // 카메라의 check/core.check.mjs 와 같은 틀이다. 코어는 이 프로세스 안에서 메모리 안의 SQLite 와 포트 0 으로 켠다(4320 서버와 data/ 는 쓰지 않는다).
 // Edge 나 Chrome 이 필요하다(AIC_BROWSER). AIC_SHOTS 에 폴더를 주면 화면을 찍어 둔다.
@@ -22,12 +22,12 @@ const tmp = fs.mkdtempSync(path.join(process.env.AIC_CHECK_TMP ?? os.tmpdir(), '
 const browserPath = [process.env.AIC_BROWSER, 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/usr/bin/chromium', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].filter(Boolean).find((p) => fs.existsSync(p));
 if (!browserPath) { console.error('Edge 나 Chrome 을 찾지 못했다. AIC_BROWSER 에 경로를 적는다'); process.exit(2); }
 
-// ---- 코어. 말마다 서버 하나와 작업 하나 ----
+// ---- 코어. 말마다 서버 하나와 작업 하나. blank 는 주제가 없는 첫 화면이다 ----
 const runner = await PluginRunner.create();
 const plugin = runner.load(pluginDir);
 const plugins = new Map([[plugin.manifest.id, plugin]]);
 const cores = {};
-for (const language of ['en', 'ko']) {
+for (const [name, language] of [['en', 'en'], ['ko', 'ko'], ['blank', 'ko']]) {
   const storage = await openStorage('sqlite::memory:');
   const auth = new Auth(storage);
   await auth.ensureDefaults();
@@ -37,8 +37,8 @@ for (const language of ['en', 'ko']) {
   const server = await startCoreServer({ engine, auth, plugins, port: 0, language });
   const { documentId } = await engine.createDocument({ documentId: '', participant: AI_ID, tool: { name: 'check' } }, { title: language === 'ko' ? '모바일 앱 계획' : 'Mobile app plan', plugin: 'aic.chat-summary' });
   const ai = { documentId, participant: AI_ID, tool: { name: 'check' } };
-  await discuss({ engine, storage, documentId, ai: AI_ID, human: HUMAN_ID, language, extra: language === 'ko' });
-  cores[language] = { storage, server, key, engine, reads, ai, screens: new ConceptScreens(engine, reads), generations: new Generations(engine, reads) };
+  if (name !== 'blank') await discuss({ engine, storage, documentId, ai: AI_ID, human: HUMAN_ID, language, extra: language === 'ko' });
+  cores[name] = { storage, server, key, engine, reads, ai, screens: new ConceptScreens(engine, reads), generations: new Generations(engine, reads) };
 }
 
 // ---- 브라우저 ----
@@ -122,6 +122,30 @@ async function frame(expression) {
   }
   throw new Error('frame 을 찾지 못했다');
 }
+/**
+ * 토론을 준비할 수 있는 호스트처럼 답한다. AIC 의 토론 창은 호스트의 검사가 보므로, 여기서는 화면이 보낸 부름만 적고 그 창을 열지 않는다. 같은 window 의
+ * 듣기는 먼저 건 것이 먼저 받으므로, 호스트의 스크립트가 돌기 전에 건다.
+ */
+await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+    if (window !== top) return;
+    window.asked = [];
+    window.addEventListener('message', (e) => {
+      if (e.data?.aic !== 1 || e.data.method !== 'openDiscussion') return;
+      e.stopImmediatePropagation();
+      window.asked.push(e.data.params);
+      e.source.postMessage({ aic: 1, id: e.data.id, result: { ok: true, opened: true } }, '*');
+    }, true);
+  })()` });
+async function withDiscussion() {
+  // 화면의 변수는 그 화면의 스크립트가 도는 곳에만 있다. sandbox 화면은 따로 붙은 세션이다
+  await waitFor(async () => {
+    for (const s of sessions) {
+      const r = await send('Runtime.evaluate', { expression: `typeof caps === 'object' && 'edit' in caps && typeof discussView === 'function' ? (caps.discussion = true, render(), true) : false`, returnByValue: true }, s).catch(() => null);
+      if (r?.result?.value === true) return true;
+    }
+    return false;
+  }, '토론을 준비할 수 있는 화면');
+}
 const text = () => frame(`document.getElementById('stage').innerText`);
 const shows = (re) => waitFor(async () => re.test(await text()), String(re));
 /** 요소의 가운데를 실제 마우스로 누른다. */
@@ -159,7 +183,7 @@ async function step(name, fn) {
 }
 
 try {
-  const { en, ko } = cores;
+  const { en, ko, blank } = cores;
   await size(1400, 1000);
   await send('Page.navigate', { url: `${en.server.url}/#key=${en.key}` });
 
@@ -173,6 +197,20 @@ try {
     await setTheme('dark');
     await shot('02-en-dark');
     await setTheme('light');
+  });
+  await step('[New discussion]: 칸이 열리고 커서가 그 안에 있으며, 적은 주제가 AIC 로 가고, Esc 로 닫힌다', async () => {
+    await withDiscussion();
+    await click(button('New discussion'));
+    assert.equal(await frame(`document.activeElement.dataset.field`), 'discuss');
+    await send('Input.insertText', { text: 'Should we open a second shop' });
+    await fits();
+    await shot('02-en-new-discussion');
+    await click(button('Set up the discussion'));
+    assert.deepEqual(await waitFor(() => main('window.asked.length ? window.asked : null'), '토론 창을 여는 부름'), [{ topic: 'Should we open a second shop' }]);
+    await click(`document.querySelector('[data-field="discuss"]')`);
+    for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await waitFor(() => frame(`document.activeElement.dataset.field === 'new-discussion' && !document.querySelector('.discuss')`), '닫힌 칸');
+    await toTop();
   });
   await step('원문을 편다. 사람의 의견도 사람의 이름으로 있다', async () => {
     await click(button('Original texts (9)'));
@@ -242,6 +280,31 @@ try {
     await setTheme('dark');
     await shot('11-ko-phone-dark');
     await setTheme('light');
+  });
+
+  await size(1400, 1000);
+  await send('Page.navigate', { url: `${blank.server.url}/#key=${blank.key}` });
+  await step('주제가 없는 첫 화면: 여러 AI 와 토론하기가 위에 있고, 좁은 창에서도 넘치지 않는다', async () => {
+    await shows(/아직 내용이 없습니다/);
+    await withDiscussion();
+    await shows(/여러 AI 와 토론하기[\s\S]*토론 준비하기[\s\S]*AIC 가 열려 있는 AI 대화를[\s\S]*아직 내용이 없습니다/);
+    // 막 연 호스트는 위의 알림을 뒤늦게 붙여 화면이 아래로 밀린다. 누른 곳이 칸이 될 때까지 다시 누른다
+    await waitFor(async () => {
+      await click(`document.querySelector('[data-field="discuss"]')`);
+      return frame(`document.activeElement?.dataset.field === 'discuss'`);
+    }, '주제 칸의 커서');
+    await send('Input.insertText', { text: '두 번째 가게를 열까' });
+    await fits();
+    await shot('12-ko-first');
+    await size(400, 860);
+    await main(`[...document.querySelectorAll('button')].filter((b) => b.textContent.trim() === '닫기' && b.offsetParent).forEach((b) => b.click())`);
+    await sleep(500);
+    await fits();
+    await setTheme('dark');
+    await shot('13-ko-first-phone-dark');
+    await setTheme('light');
+    await click(button('토론 준비하기'));
+    assert.deepEqual(await waitFor(() => main('window.asked.length ? window.asked : null'), '토론 창을 여는 부름'), [{ topic: '두 번째 가게를 열까' }]);
   });
   assert.equal(problems.length, 0, `브라우저 오류: ${problems.join(' / ')}`);
 } catch (e) {

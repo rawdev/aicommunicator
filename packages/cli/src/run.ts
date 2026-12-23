@@ -1,5 +1,5 @@
 // 켜진 코어를 찾고, 뒤에서 켜고, 끄는 일(035 4절). 켠 코어는 데이터 폴더에 run.json 을 쓴다.
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertDataWritable } from '../../core/src/data-folder.ts';
@@ -158,6 +158,35 @@ export async function refuseIfKeyRejected(data: string, port: number): Promise<v
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** 뒤에서 도는 코어의 프로세스를 켠다. 데이터 폴더는 이미 있어야 한다. */
+function spawnCore(l: Layout, data: string, port: number, extra: string[]): ChildProcess {
+  const log = fs.openSync(logFile(data), 'a');
+  try {
+    return spawn(process.execPath, [...l.nodeArgs, 'start', '--port', String(port), '--data', data, '--log-file', logFile(data), ...extra], {
+      detached: true,
+      stdio: ['ignore', log, log],
+      windowsHide: true,
+    });
+  } finally {
+    fs.closeSync(log);
+  }
+}
+
+/**
+ * 뒤에서 켠 코어가 자기 뒤를 이을 프로세스를 켠다(관리 창의 [다시 켜기], start-app.md 3절). 부르는 쪽은 저장소와 포트를 놓은 뒤에 부르고, 켜졌으면
+ * 바로 끝난다. 답할 때까지 기다리지 않는다. 새 코어가 켜지지 못한 까닭은 그 코어가 core.log 에 적는다. 프로세스를 켜지 못하면 던진다.
+ */
+export function startNext(l: Layout, data: string, port: number, extra: string[] = []): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawnCore(l, data, port, extra);
+    child.once('spawn', () => {
+      child.unref();
+      resolve();
+    });
+    child.once('error', reject);
+  });
+}
+
 /**
  * 코어를 뒤에서 켜고 답할 때까지 기다린다. 기록은 데이터 폴더의 core.log 에 남는다. --log-file 로 그 파일을 코어에 알린다. 코어는 줄마다 시각을
  * 붙여 그 파일에 쓰고, 켤 때와 끝날 때의 줄을 남기며, AI 의 start_work 에 그 파일을 알린다(core-log.ts, rawdev 2026-12-04). 표준 출력과
@@ -171,13 +200,7 @@ export async function startBackground(l: Layout, data: string, port: number, ext
   // 멈춘다(2026-12-08, core/src/data-folder.ts). bridge 는 이 글을 대화창에 낸다
   assertDataWritable(data);
   fs.mkdirSync(data, { recursive: true });
-  const log = fs.openSync(logFile(data), 'a');
-  const child = spawn(process.execPath, [...l.nodeArgs, 'start', '--port', String(port), '--data', data, '--log-file', logFile(data), ...extra], {
-    detached: true,
-    stdio: ['ignore', log, log],
-    windowsHide: true,
-  });
-  fs.closeSync(log);
+  const child = spawnCore(l, data, port, extra);
   let exited: number | null = null;
   child.on('exit', (code) => {
     exited = code ?? -1;

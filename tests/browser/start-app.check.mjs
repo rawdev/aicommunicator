@@ -1,22 +1,19 @@
-// 시작 창(start-app.md)을 실제 브라우저로 본다. npm test 에는 넣지 않는다.
+// 관리 창(start-app.md)을 실제 브라우저로 본다. npm test 에는 넣지 않는다.
 //   node --import tsx tests/browser/start-app.check.mjs
-// aic start(소스)로 임시 데이터 폴더와 포트의 코어를 켜고 /start.html 을 연다. 이 컴퓨터에 앱이 있는지와 등록되었는지는 브라우저 조종(Fetch)으로 바꾸고,
-// 앱을 열고 대화에 글을 넣고 등록하는 요청은 코어에 보내지 않는다. 그래서 실제 Claude 와 ChatGPT, 그 설정에 닿지 않는다. AI 의 연결은 임시 코어에 진짜로 붙는다.
+// aic start --background(소스)로 임시 데이터 폴더와 포트의 코어를 켜고 /start.html 을 연다. 다시 켜기와 끄기는 그 코어에 진짜로 보낸다. 토론이 도는지,
+// 새 코어가 켜지지 않는지처럼 만들기 어려운 것만 브라우저 조종(Fetch)으로 답을 바꾼다.
 // Edge 나 Chrome 이 필요하다(AIC_BROWSER). 포트는 AIC_PORT(기본 4461)와 그다음 번호를 쓰고, 화면 사진은 AIC_SHOTS 폴더에 남긴다.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const PORT = Number(process.env.AIC_PORT ?? 4461);
 const DEBUG = PORT + 1;
 const U = `http://127.0.0.1:${PORT}`;
-const START = 'Please start working in AIC. Call start_work of the aic MCP server first.';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const browserPath = [
@@ -41,8 +38,9 @@ const shots = process.env.AIC_SHOTS ?? path.join(tmp, 'shots');
 fs.mkdirSync(shots, { recursive: true });
 const env = { ...process.env, AIC_NO_BROWSER: '1', AIC_NO_UPDATE_CHECK: '1', AIC_NO_CODEX_SERVER: '1', AIC_NO_CODEX_WATCH: '1', AIC_CODEX_BIN: path.join(tmp, 'missing-codex.exe'), AIC_LANG: 'ko', CLAUDE_CONFIG_DIR: tmp, CODEX_HOME: tmp, APPDATA: tmp };
 for (const k of ['CODEX_THREAD_ID', 'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN']) delete env[k];
-const core = spawn(process.execPath, ['--import', 'tsx', 'packages/cli/src/aic.ts', 'start', '--port', String(PORT), '--data', data], { cwd: root, stdio: 'ignore', env });
-const browser = spawn(browserPath, ['--headless=new', '--disable-gpu', '--no-first-run', `--user-data-dir=${path.join(tmp, 'profile')}`, `--remote-debugging-port=${DEBUG}`, '--window-size=760,860', 'about:blank'], { stdio: 'ignore' });
+const aic = (...args) => execFileSync(process.execPath, ['--import', 'tsx', 'packages/cli/src/aic.ts', ...args, '--port', String(PORT), '--data', data], { cwd: root, stdio: 'ignore', env, windowsHide: true });
+aic('start', '--background');
+const browser = spawn(browserPath, ['--headless=new', '--disable-gpu', '--no-first-run', `--user-data-dir=${path.join(tmp, 'profile')}`, `--remote-debugging-port=${DEBUG}`, '--window-size=420,360', 'about:blank'], { stdio: 'ignore' });
 
 let exitCode = 0;
 let ws = null;
@@ -50,7 +48,6 @@ let id = 0;
 let keys = null;
 const waiting = new Map();
 const problems = [];
-const clients = [];
 
 function send(method, params = {}) {
   return new Promise((resolve, reject) => {
@@ -61,53 +58,27 @@ function send(method, params = {}) {
 }
 
 // ---- 코어의 답을 바꾸는 곳 ----
-const READY = { installed: true, registered: true };
-const both = () => ({ claude: { ...READY, route: 'claude-code' }, chatgpt: { ...READY, route: 'codex' } });
-/** apps 는 이 컴퓨터의 앱, state 는 /state 와 처음 답에 덮어쓸 것이다. */
-let fake = { apps: both(), state: {}, register: null, chats: [], opened: true, answer: 'sent' };
-/** 화면이 보낸 POST. 실제 코어에는 choice 만 보낸다. */
+/** 주소마다 바꿀 답. 없으면 코어에 그대로 보낸다. 'cut' 은 답이 없는 것이다. */
+let fake = {};
+/** 화면이 보낸 POST. */
 let sent = [];
-const real = async (p, init = {}) => (await fetch(`${U}/api/launch${p}`, { ...init, headers: { authorization: `Bearer ${keys.human}`, 'content-type': 'application/json' } })).json();
 async function onPaused(p) {
-  const at = new URL(p.request.url).pathname.slice('/api/launch'.length);
-  let body;
-  let status = 200;
-  if (fake.down === 'core' && at === '/state') return void (await send('Fetch.failRequest', { requestId: p.requestId, errorReason: 'ConnectionRefused' }).catch(() => undefined));
-  try {
-    if (fake.down === 'db' && at === '/state') throw new Error('Internal core error');
-    if (p.request.method === 'POST') {
-      const input = JSON.parse(p.request.postData);
-      sent.push([at, input]);
-      if (at === '/choice') body = await real(at, { method: 'POST', body: p.request.postData });
-      else if (at === '/open') body = { ok: true, opened: fake.opened, line: START, now: Date.now() };
-      else if (at === '/send') {
-        await sleep(300);
-        if (fake.answer === 'cut') throw new Error('끊긴 연결');
-        if (fake.answer.startsWith('launch_')) [status, body] = [404, { ok: false, reason: fake.answer }];
-        else body = { ok: true, sent: fake.answer, ...(input.chat ? { opened: fake.opened } : {}) };
-      } else {
-        await sleep(400);
-        fake.apps[input.app].registered = fake.register.registered;
-        body = { ok: true, apps: fake.apps, ...fake.register };
-      }
-    } else if (at === '/codex-chats') {
-      if (fake.chats === null) throw new Error('Internal core error');
-      body = { ok: true, chats: fake.chats };
-    }
-    else body = { ...(await real(at)), ...(at === '' ? { apps: fake.apps } : {}), ...fake.state };
-  } catch (e) {
-    // 코어가 답한 오류다
-    status = 500;
-    body = { ok: false, error: e.message };
-  }
-  await send('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: status, responseHeaders: [{ name: 'content-type', value: 'application/json' }], body: Buffer.from(JSON.stringify(body)).toString('base64') }).catch(() => undefined);
+  const at = new URL(p.request.url).pathname;
+  if (p.request.method === 'POST') sent.push(at);
+  const answer = fake[at];
+  if (answer === undefined) return void (await send('Fetch.continueRequest', { requestId: p.requestId }).catch(() => undefined));
+  if (answer === 'cut') return void (await send('Fetch.failRequest', { requestId: p.requestId, errorReason: 'ConnectionRefused' }).catch(() => undefined));
+  await send('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: answer.status ?? 200, responseHeaders: [{ name: 'content-type', value: 'application/json' }], body: Buffer.from(JSON.stringify(answer.body)).toString('base64') }).catch(() => undefined);
 }
 
 async function finish() {
-  for (const c of clients) await c.close().catch(() => undefined);
   if (ws) await Promise.race([send('Browser.close').catch(() => undefined), sleep(1500)]);
   browser.kill();
-  core.kill();
+  try {
+    aic('stop');
+  } catch {
+    // 이미 꺼졌다
+  }
   setTimeout(() => {
     try {
       fs.rmSync(tmp, { recursive: true, force: true });
@@ -151,273 +122,139 @@ async function shot(name) {
 async function size(width, height) {
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
 }
-/** 새로 연다. 고른 앱은 코어에 남으므로 choice 로 정한다. */
-async function open(next, choice = null) {
-  fake = { apps: both(), state: {}, register: null, chats: [], opened: true, answer: 'sent', ...next };
-  if (choice === null) fake.state = { choice: null, ...fake.state };
-  else await real('/choice', { method: 'POST', body: JSON.stringify({ choice }) });
+const state = (busy = {}, more = {}) => ({ '/api/launch/state': { body: { ok: true, now: Date.now(), version: '1.31.0', restart: true, busy: { discussion: false, writing: false, ...busy }, ...more } } });
+async function open(next = {}) {
+  fake = next;
   sent = [];
   await send('Page.navigate', { url: 'about:blank' });
   await send('Page.navigate', { url: `${U}/start.html#key=${keys.human}` });
-  await waitFor(() => run('!!document.querySelector("#pick-claude, main h2")'), '시작 창');
+  await waitFor(() => run('!!document.querySelector("main h2")'), '관리 창');
 }
+const person = () => ({ authorization: `Bearer ${keys.human}` });
+const pid = () => fetch(`${U}/api/process`, { headers: person() }).then((r) => r.json()).then((r) => r.pid, () => null);
+const pages = async () => (await (await fetch(`http://127.0.0.1:${DEBUG}/json`)).json()).filter((x) => x.type === 'page');
+const buttons = () => run('[...document.querySelectorAll("main button")].map((b) => b.textContent)');
+const asked = (words) => waitFor(() => run(`document.querySelector("#ask").open && document.querySelector("#ask").innerText.includes(${JSON.stringify(words)})`), words);
 const noOverflow = async () => assert.equal(await run('document.documentElement.scrollWidth <= innerWidth'), true, '가로로 넘친다');
 
-async function ai(name) {
-  const c = new Client({ name, version: '1.0' });
-  await c.connect(new StreamableHTTPClientTransport(new URL(`${U}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${keys.ai}` } } }));
-  clients.push(c);
-  return c;
-}
-const tool = async (c, name, args) => (await c.callTool({ name, arguments: args })).content[0].text;
-
 const steps = [
-  ['처음 화면에서 앱을 고르면 한 줄과 새 대화 버튼이 나오고, 고른 것을 기억한다', async () => {
-    await open({});
-    assert.equal(await run('document.querySelector("section")'), null);
+  ['켜져 있다는 것과 버튼 셋이 작은 창에 다 보인다. 주소에 접속 구분자가 남지 않는다', async () => {
+    await open(state());
+    await sees('AIC 가 켜져 있습니다');
+    await sees('버전 1.31.0');
+    assert.deepEqual(await buttons(), ['AIC 화면 열기', '다시 켜기', '끄기']);
     assert.equal(await run('location.hash'), '');
-    await shot('01-first');
-    await click('#pick-claude');
-    await sees('어느 대화에서 할까요?');
-    assert.equal(await run('document.querySelector("code").textContent'), START);
-    await shot('02-claude');
-    await click('#open-claude');
-    await sees('Claude 의 연결을 기다리는 중입니다.');
-    assert.deepEqual(sent, [['/choice', { choice: 'claude' }], ['/open', { app: 'claude' }]]);
-    await open({}, 'claude');
-    assert.equal(await run('document.querySelector("#pick-claude").getAttribute("aria-pressed")'), 'true');
+    assert.equal(await run('document.documentElement.scrollHeight <= innerHeight'), true, '세로로 넘친다');
     await noOverflow();
+    await shot('01-on');
   }],
-  ['앱 하나만 있으면 없는 앱은 흐리고 받는 곳이 나온다', async () => {
-    await open({ apps: { ...both(), chatgpt: { installed: false, registered: false, route: null } } });
-    assert.deepEqual(await run('[...document.querySelectorAll(".card button")].map((b) => b.disabled)'), [false, true, true]);
-    assert.equal(await run('document.querySelector(".card a").href'), 'https://chatgpt.com/download/');
-    await shot('03-one-app');
+  ['터미널에서 켠 코어면 [다시 켜기] 가 없다', async () => {
+    await open(state({}, { restart: false }));
+    await sees('AIC 가 켜져 있습니다');
+    assert.deepEqual(await buttons(), ['AIC 화면 열기', '끄기']);
   }],
-  ['등록하지 않은 앱은 [연결하기] 를 눌러야 등록하고, 되면 앱을 다시 켜라고 알린다', async () => {
-    const apps = both();
-    apps.chatgpt.registered = false;
-    await open({ apps, register: { registered: true, output: '' } });
-    await click('#pick-chatgpt');
-    await sees('ChatGPT 에 AIC 를 아직 연결하지 않았습니다.');
-    await sleep(1800);
-    assert.equal(sent.some(([p]) => p === '/register'), false);
-    await shot('04-not-connected');
-    await click('#register-chatgpt');
-    await sees('연결하는 중입니다');
-    await sees('완전히 끈 뒤 다시 켜세요');
-    await sees('어느 대화에서 할까요?');
-    await shot('05-connected-restart');
+  ['[AIC 화면 열기] 는 작업 화면을 새 창으로 열고, 그 화면이 접속 구분자를 이어받는다', async () => {
+    await open();
+    await click('#screen');
+    const page = await waitFor(async () => (await pages()).find((p) => p.url === `${U}/`), '작업 화면');
+    const other = new WebSocket(page.webSocketDebuggerUrl);
+    await new Promise((r) => (other.onopen = r));
+    const evaluate = (expression) => new Promise((r) => {
+      other.onmessage = (e) => r(JSON.parse(e.data).result.result.value);
+      other.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true } }));
+    });
+    await waitFor(async () => (await evaluate('sessionStorage.getItem("aic-key")')) === keys.human, '접속 구분자');
+    other.close();
+    await fetch(`http://127.0.0.1:${DEBUG}/json/close/${page.id}`);
+    await sees('AIC 가 켜져 있습니다');
   }],
-  ['등록하지 못하면 명령의 글을 보인다', async () => {
-    const apps = both();
-    apps.claude.registered = false;
-    await open({ apps, register: { registered: false, output: 'Could not find the claude command. Install Claude Code and run this again, or run the command below yourself.' } });
-    await click('#pick-claude');
-    await click('#register-claude');
-    await sees('Could not find the claude command');
-    await shot('06-connect-failed');
-  }],
-  ['열린 대화가 없으면 그렇다고 하고, 있으면 이름과 작업을 보인다. AIC 가 넣지 못하는 대화에는 한 줄을 직접 보내라고 한다', async () => {
-    await open({}, 'claude');
-    await click('#way-claude-open');
-    await sees('AIC 를 쓴 것이 없습니다');
-    await shot('07-no-open-chat');
-    await open({ state: { chats: [{ app: 'claude', name: '디자인 담당', number: null, work: '여행 책 표지', lastAt: new Date().toISOString(), ref: null }, { app: 'claude', name: null, number: 2, work: '아주 긴 이름의 작업이라 한 줄에 다 들어가지 않는 작업의 이름을 끝까지 적어 본 것', lastAt: null, ref: null }, { app: 'chatgpt', name: '다른 앱', number: null, work: 'x', lastAt: null }] } }, 'claude');
-    await click('#way-claude-open');
-    await sees('디자인 담당');
-    const seen = await text();
-    assert.ok(seen.includes('Claude 2') && !seen.includes('다른 앱') && seen.includes('직접 보내기') && seen.includes('쓰려는 대화에 아래 한 줄을 보내세요.'), seen);
-    assert.equal(await run('(() => { const l = document.querySelector(".chats"); return l.scrollWidth <= l.clientWidth; })()'), true, '긴 작업 이름이 목록을 넘친다');
-    assert.equal(await run('document.querySelector(".chats button")'), null);
-    await shot('08-open-chats');
-    await noOverflow();
-  }],
-  ['열린 대화를 누르면 시작하는 말을 넣고 결과를 알린다. 한 줄은 늘 아래에 있다', async () => {
-    const chats = [{ app: 'claude', name: '디자인 담당', number: null, work: '여행 책 표지', lastAt: new Date().toISOString(), ref: 'r-1' }, { app: 'claude', name: null, number: 2, work: '다른 작업', lastAt: null, ref: null }];
-    const LINE = `document.querySelector("code").textContent === ${JSON.stringify(START)}`;
-    await open({ state: { chats } }, 'claude');
-    await click('#way-claude-open');
-    await sees('시작할 대화를 누르면');
-    await shot('08b-pick-open-chat');
-    await click('#send-r-1');
-    await waitFor(() => run('document.querySelector("#send-r-1").disabled'), '넣는 동안 다시 누르지 못한다');
-    await sees('그 대화에 시작하는 말을 넣었습니다.');
-    await sees('Claude 의 연결을 기다리는 중입니다.');
-    assert.deepEqual(sent, [['/send', { app: 'claude', ref: 'r-1' }]]);
-    assert.equal(await run(LINE), true);
-    await shot('08c-sent');
-    // 스스로 다시 넣지 않는다
-    await sleep(2000);
-    assert.equal(sent.length, 1);
-    for (const [answer, words, name] of [
-      ['already', '다시 넣지 않았습니다'], ['queued', '그 대화를 열어 보세요'], ['waiting', '아직 넣지 못했습니다', '08d-waiting'], ['not_sent', '닿지 못해 넣지 않았습니다', '08e-not-sent'],
-      ['unsure', '두 번 들어갈 수 있으니', '08f-unsure'], ['cut', '글이 이미 들어갔을 수 있으니'], ['launch_chat', '다시 골라 주세요', '08g-gone'],
+  ['토론이 돌거나 AI 가 고치는 중이면 먼저 묻고, 그대로 두면 아무것도 보내지 않는다', async () => {
+    for (const [busy, button, words, name] of [
+      [{ discussion: true }, '#stop', '지금 끄면 토론이 멈춥니다', '02-ask-stop'], [{ writing: true }, '#stop', '지금 끄면 고치던 것이'],
+      [{ discussion: true }, '#restart', '다시 켜는 동안 토론이 멈춥니다', '03-ask-restart'], [{ writing: true }, '#restart', '지금 다시 켜면 고치던 것이'],
     ]) {
-      await open({ state: { chats }, answer }, 'claude');
-      await click('#way-claude-open');
-      await click('#send-r-1');
-      await sees(words);
-      assert.equal(await run(LINE), true, answer);
-      assert.equal((await text()).includes('시작하는 말을 넣었습니다.'), answer === 'queued', answer);
-      assert.equal((await text()).includes('기다리는 중입니다'), ['already', 'queued', 'waiting', 'unsure'].includes(answer), answer);
-      await noOverflow();
+      await open(state(busy));
+      await click(button);
+      await asked(words);
       if (name) await shot(name);
+      await click('#keep');
+      await sleep(300);
+      assert.deepEqual(sent, []);
     }
   }],
-  ['전에 쓰던 대화는 ChatGPT 만 목록이 있고, 사람이 고를 때만 읽는다', async () => {
-    await open({ chats: [{ id: '0199a6b1-7c3d-7000-8000-00000000abcd', title: '여행 계획 정리', updatedAt: '2026-12-20T03:00:00.000Z' }, { id: '0199a6b1-7c3d-7000-8000-00000000abce', title: '', updatedAt: null }] }, 'chatgpt');
-    assert.ok(!(await text()).includes('여행 계획'));
-    await click('#way-chatgpt-earlier');
-    await sees('여행 계획 정리');
-    await sees('제목 없는 대화');
-    await shot('09-earlier');
-    await click('#chat-0199a6b1-7c3d-7000-8000-00000000abcd');
-    await sees('그 대화에 시작하는 말을 넣었습니다.');
-    await sees('기다리는 중');
-    await shot('09b-earlier-sent');
-    assert.deepEqual(sent.at(-1), ['/send', { app: 'chatgpt', chat: '0199a6b1-7c3d-7000-8000-00000000abcd' }]);
-    await click('#pick-claude');
-    await click('#way-claude-earlier');
-    await sees('Claude 에서 그 대화를 직접 열고');
-    await open({ chats: null }, 'chatgpt');
-    await click('#way-chatgpt-earlier');
-    await sees('전에 쓰던 대화를 읽지 못했습니다.');
-    const seen = await text();
-    assert.ok(!seen.includes('Internal core error') && !seen.includes('대화를 찾지 못했습니다'), seen);
-    await shot('09c-earlier-failed');
-    fake.chats = [{ id: '0199a6b1-7c3d-7000-8000-00000000abcd', title: '여행 계획 정리', updatedAt: null }];
-    await click('#way-chatgpt-new');
-    await click('#way-chatgpt-earlier');
-    await sees('여행 계획 정리');
+  ['[다시 켜기] 는 새 프로세스를 켜고, 켜지면 창이 스스로 돌아온다. 두 번 눌러도 한 번만 보낸다', async () => {
+    await open();
+    const before = await pid();
+    await run('document.querySelector("#restart").click(), document.querySelector("#restart").click()');
+    await sees('다시 켜는 중입니다');
+    await shot('04-restarting');
+    assert.deepEqual(sent, ['/api/restart']);
+    await sees('AIC 가 켜져 있습니다', 30_000);
+    const after = await pid();
+    assert.ok(after && after !== before, `${before} ${after}`);
+    assert.deepEqual(await buttons(), ['AIC 화면 열기', '다시 켜기', '끄기']);
   }],
-  ['저장소를 읽지 못하는 동안에는 기다리고, 코어가 답하지 않으면 꺼졌다고 한다', async () => {
-    await open({ down: 'db' }, 'claude');
+  ['30초 안에 켜지지 않으면 그렇다고 하고, 나중에 켜지면 돌아온다', async () => {
+    await open();
+    const real = await pid();
+    fake = { '/api/restart': { body: { ok: true } } };
+    await click('#restart');
+    await sees('다시 켜는 중입니다');
+    fake['/api/process'] = 'cut';
+    await run('{ const now = Date.now; Date.now = () => now() + 31000; }');
+    await sees('30초 안에 켜지지 않았습니다');
+    await sees('core.log');
+    await shot('05-slow');
+    fake = { '/api/process': { body: { ok: true, pid: real + 1 } } };
+    await sees('AIC 가 켜져 있습니다');
+  }],
+  ['다시 켜지 못하면 까닭을 보이고 창은 그대로다', async () => {
+    await open({ '/api/restart': { status: 404, body: { error: 'This core does not restart on request' } } });
+    await click('#restart');
+    await asked('does not restart on request');
+    await click('#close');
+    await sees('AIC 가 켜져 있습니다');
+  }],
+  ['저장소를 읽지 못하는 동안에는 기다리고, 코어가 답하지 않으면 꺼졌다고 하고, 다시 답하면 돌아온다', async () => {
+    await open();
+    fake = { '/api/launch/state': { status: 500, body: { ok: false, error: 'Internal core error' } } };
     await sleep(6500);
-    assert.ok((await text()).includes('어느 대화에서 할까요?'));
-    fake.down = null;
-    fake.state = { chats: [{ app: 'claude', name: '돌아온 대화', number: null, work: 'x', lastAt: null, ref: null }] };
-    await click('#way-claude-open');
-    await sees('돌아온 대화');
-    fake.down = 'core';
+    assert.ok((await text()).includes('AIC 가 켜져 있습니다'));
+    fake = { '/api/launch/state': 'cut', '/api/process': 'cut' };
     await sees('AIC 가 꺼져 있습니다');
+    await shot('06-gone');
+    fake = {};
+    await sees('AIC 가 켜져 있습니다');
   }],
-  ['고르지 않은 앱이 시작하면 작업 화면이 따로 열리게 하고, 이 창은 그대로 둔다', async () => {
-    await open({}, 'claude');
-    await sleep(500);
-    const codex = await ai('codex-mcp-client');
-    assert.doesNotMatch(await tool(codex, 'start_work', { client: 'codex' }), /"screen": ?"already_open"/);
-    await click('#pick-chatgpt');
-    await sleep(500);
-    await sees('어느 대화에서 할까요?');
-    assert.match(await tool(await ai('gemini'), 'start_work', { client: 'other' }), /"screen": ?"not_opened"/);
-  }],
-  ['앱을 열지 못하면 직접 열라고 하고, 60초가 지나면 확인할 것을 보인다', async () => {
-    await open({ opened: false }, 'claude');
-    await click('#open-claude');
-    await sees('앱을 열지 못했습니다');
-    assert.ok(!(await text()).includes('아직 연결되지 않았습니다'));
-    await run('{ const now = Date.now; Date.now = () => now() + 61000; }');
-    await sees('아직 연결되지 않았습니다');
-    await shot('10-slow');
-  }],
-  ['앱을 여는 주소가 없으면 새 대화를 직접 열라고 한다', async () => {
-    const apps = both();
-    apps.claude.route = null;
-    await open({ apps }, 'claude');
-    await sees('Claude 에서 새 대화를 열고 아래 한 줄을 보내세요.');
-    assert.equal(await run('document.querySelector("#open-claude")'), null);
-  }],
-  ['둘 다 고르면 첫 앱이 작업을 연 뒤에 둘째 앱을 시작하고, 둘째 한 줄에 그 작업이 들어간다', async () => {
-    await open({});
-    await click('#pick-both');
-    await sees('Claude 가 작업을 연 뒤에 시작합니다.');
-    assert.equal(await run('document.querySelector("#open-chatgpt")'), null);
-    await shot('11-both');
-    const claude = await ai('claude-code');
-    await tool(claude, 'start_work', { client: 'claude-code' });
-    await sees('Claude 가 연결되었습니다.');
-    await sees('작업 화면에서 작업을 고르거나');
-    assert.equal(await run('document.querySelector("#open-chatgpt")'), null);
-    const asked = await tool(claude, 'create_document', { title: '함께 쓰는 작업', plugin: 'aic.tree' });
-    const start = /"start": ?"([^"]+)"/.exec(asked)?.[1];
-    assert.ok(start, asked);
-    const made = await (await fetch(`${U}/api/starts/${start}/choose`, { method: 'POST', headers: { authorization: `Bearer ${keys.human}`, 'content-type': 'application/json' }, body: JSON.stringify({ title: '함께 쓰는 작업' }) })).json();
-    assert.equal(made.ok, true, JSON.stringify(made));
-    const work = made.start.document;
-    await tool(claude, 'read_changes', { document: work });
-    // 있는 대화를 골라도 첫 앱의 작업이 들어간다
-    fake.chats = [{ id: '0199a6b1-7c3d-7000-8000-00000000abcd', title: '여행 계획 정리', updatedAt: null }];
-    await click('#way-chatgpt-earlier');
-    await click('#chat-0199a6b1-7c3d-7000-8000-00000000abcd');
-    await waitFor(() => sent.some(([p]) => p === '/send'), '넣는 요청');
-    assert.deepEqual(sent.at(-1), ['/send', { app: 'chatgpt', chat: '0199a6b1-7c3d-7000-8000-00000000abcd', document: work }]);
-    await sees('그 대화에 시작하는 말을 넣었습니다.');
-    await click('#way-chatgpt-new');
-    await click('#open-chatgpt');
-    await waitFor(() => sent.some(([p]) => p === '/open'), '여는 요청');
-    assert.deepEqual(sent.at(-1), ['/open', { app: 'chatgpt', document: work }]);
-    assert.ok((await run('document.querySelector("[data-app=chatgpt] code").textContent')).includes(`open the work ${work} `));
-    await shot('12-both-second');
-    const codex = await ai('codex-mcp-client');
-    await tool(codex, 'start_work', { client: 'codex' });
-    await sees('둘 다 준비되었습니다.');
-    assert.equal(await run('location.pathname'), '/start.html');
-    await shot('13-both-ready');
-    // 새로 고치거나 창을 다시 열면 일하고 있는 대화를 이어 쓸 수 있다
-    await tool(codex, 'read_changes', { document: work });
-    fake.state = {};
-    await send('Page.reload');
-    await sees('Claude 가 이미 작업을 하고 있습니다: 함께 쓰는 작업');
-    assert.equal(await run('document.querySelector("#keep-chatgpt")'), null);
-    await shot('13b-both-again');
-    await click('#keep-claude');
-    await click('#keep-chatgpt');
-    await sees('둘 다 준비되었습니다.');
-  }],
-  ['좁은 창과 어두운 화면, 영어 화면', async () => {
-    await size(360, 800);
-    await open({}, 'both');
-    await sees('어느 대화에서');
+  ['좁은 창, 어두운 화면, 영어 화면', async () => {
+    await size(300, 500);
+    await open(state());
     await noOverflow();
-    await shot('14-narrow');
-    await size(760, 860);
+    await shot('07-narrow');
+    await size(420, 320);
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
-    await open({}, 'claude');
-    await shot('15-dark');
+    await open(state());
+    await shot('08-dark');
     await send('Emulation.setEmulatedMedia', { features: [] });
-    const language = (l) => fetch(`${U}/api/settings/language`, { method: 'POST', headers: { authorization: `Bearer ${keys.human}`, 'content-type': 'application/json' }, body: JSON.stringify({ language: l }) });
+    const language = (l) => fetch(`${U}/api/settings/language`, { method: 'POST', headers: { ...person(), 'content-type': 'application/json' }, body: JSON.stringify({ language: l }) });
     await language('en');
-    await open({ chats: [] }, 'chatgpt');
-    await click('#way-chatgpt-earlier');
-    await sees('No earlier chats were found.');
+    await open(state());
+    await sees('AIC is on');
     assert.equal(/[가-힣]/.test(await run('document.body.innerText + document.title')), false);
-    await shot('16-english');
+    assert.equal(await run('document.documentElement.scrollHeight <= innerHeight'), true, '세로로 넘친다');
+    await shot('09-english');
     await language('ko');
   }],
-  ['앱 하나면 AI 가 연결된 뒤 이 창이 작업 화면이 된다', async () => {
-    await open({}, 'claude');
-    // 이 창이 알림을 듣고 있어 start_work 가 화면을 하나 더 열지 않는다
-    const claude = await ai('claude-code');
-    await sleep(500);
-    assert.match(await tool(claude, 'start_work', { client: 'claude-code' }), /"screen": ?"already_open"/);
-    await sees('Claude 가 연결되었습니다. 작업 화면으로 갑니다.');
-    await waitFor(() => run('location.pathname === "/" && !!document.querySelector("#status")'), '작업 화면');
-    await sleep(1200);
-    await shot('17-work-screen');
-  }],
-  ['[AIC 끄기] 는 토론이 돌거나 AI 가 고치는 중이면 먼저 묻고, 아니면 바로 끈다', async () => {
-    await open({ state: { busy: { discussion: true, writing: false } } }, 'claude');
-    await click('#stop');
-    await waitFor(() => run('document.querySelector("#ask").open && document.querySelector("#ask").innerText.includes("토론하는 중")'), '묻는 창');
-    await shot('18-ask-stop');
-    await click('#keep');
-    assert.equal((await fetch(`${U}/start.html`)).status, 200);
-    fake.state = { busy: { discussion: false, writing: false } };
+  ['[끄기] 를 누르면 코어가 끝나고 다시 켜는 방법을 알린다. 아이콘으로 다시 켜면 돌아온다', async () => {
+    await open();
     await click('#stop');
     await sees('AIC 를 껐습니다');
-    await shot('19-off');
-    await waitFor(() => core.exitCode !== null, '코어가 끝남', 15000);
+    await sees('AIC 아이콘을 두 번 누르세요');
+    await shot('10-off');
+    await waitFor(async () => (await pid()) === null, '코어가 끝남', 15_000);
+    assert.equal(fs.existsSync(path.join(data, 'run.json')), false);
+    aic('app');
+    await sees('AIC 가 켜져 있습니다');
   }],
 ];
 
@@ -440,8 +277,9 @@ try {
   };
   await send('Page.enable');
   await send('Runtime.enable');
-  await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/launch*' }] });
-  await size(760, 860);
+  await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/*' }] });
+  // 창 테두리와 제목 줄을 뺀 크기다
+  await size(420, 320);
   for (const [name, fn] of steps) {
     await fn();
     console.log(`ok  ${name}`);

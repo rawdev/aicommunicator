@@ -43,7 +43,7 @@ export interface TurnMember extends TurnParty {
   agree: boolean | null;
   answeredGive: number;
   dropped: 'person' | 'quiet' | null;
-  /** 줄로 들어왔는가, AI 가 스스로 맡았는가. 나중에 생겨 옛 파일에는 없다. 없으면 줄로 들어온 것이다. */
+  /** 사람이 정했는가(line: 붙여 넣은 줄이나 화면의 목록), AI 가 스스로 맡았는가(self). 나중에 생겨 옛 파일에는 없다. 없으면 사람이 정한 것이다. */
   joinedBy?: 'line' | 'self' | null;
 }
 
@@ -80,6 +80,8 @@ export interface Exchange {
   /** 진행 대화의 마지막 글과, 이번 맡기기에 온 답들. */
   post: TurnPost | null;
   answers: TurnPost[];
+  /** 사람이 AIC 의 화면에서 바로 시작한 토론이다(turn-taking.md 6절). 나중에 생겨 옛 파일에는 없다. 없으면 진행 대화가 요청한 것이다. */
+  openedBy?: 'person';
   control: TurnParty;
   members: TurnMember[];
   requests: TurnRecord[];
@@ -172,6 +174,7 @@ const isExchangeRow = shaped({
   lastRevision: orNull(isText),
   post: orNull(isPost),
   answers: listOf(isPost),
+  openedBy: oneOf('person', undefined),
   control: shaped(PARTY),
   members: listOf(shaped({ ...PARTY, code: isText, answers: isNumber, agree: orNull(isFlag), answeredGive: isNumber, dropped: oneOf('person', 'quiet', null), joinedBy: oneOf('line', 'self', null, undefined) })),
   requests: listOf(shaped({ chat: isText, id: isText, do: oneOf('ask', 'join', 'give', 'answer', 'finish'), saved: isFlag, answer: isRow })),

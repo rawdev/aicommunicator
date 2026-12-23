@@ -347,11 +347,6 @@ export interface WaitingRead {
    * 가져가고, Codex 의 watcher(/watch-waiting)는 그 대화가 받을 때까지 본다. 이 칸이 없는 옛 코어는 질문으로 깨우지 않는다.
    */
   questions?: WaitingQuestions | null;
-  /**
-   * 사람이 시작 창에서 이 대화를 골라 넣을 시작하는 말(start-app.md 5절). launch=1 을 붙인 읽기에만, 다른 알림이 없을 때 있다. aic bridge 는 작업에 매이지 않는
-   * 읽기로 받고, aic watch(/waiting)는 한 번만 가져간다.
-   */
-  launch?: WaitingLaunch | null;
   /** aic bridge 가 이 대화를 스스로 깨우고 있어 aic watch --chat 에 아무것도 주지 않았다. 그 명령은 필요 없으므로 끝난다. */
   inbox?: true;
 }
@@ -366,12 +361,6 @@ export interface ChatWatchView {
   due: string[];
   /** aic bridge 가 지금 이 대화를 스스로 깨우고 있는가. */
   inbox: boolean;
-}
-
-/** 글은 정해져 있어 싣지 않는다. document 는 그 대화가 들어올 작업이고, 정하지 않았으면 없다. */
-export interface WaitingLaunch {
-  id: string;
-  document?: string;
 }
 
 /** ids 는 질문의 id 를 열 개까지, count 는 모두의 수다. at 은 깨울 때이고 같은 묶음을 알아보는 데 쓴다. */
@@ -461,7 +450,7 @@ export interface WaitingCursor {
 }
 
 /**
- * 대화 하나가 받은 차례(turn-taking.md 5절 6번). 깨우는 글의 재료라서 주제와 다른 AI 의 글은 없다. exchange 는 토론의 id, give 는 맡기기 번호,
+ * 대화 하나가 받은 차례(turn-taking.md 5절 6번). 깨우는 글의 재료라서 AI 가 적은 주제와 다른 AI 의 글은 없다. exchange 는 토론의 id, give 는 맡기기 번호,
  * wake 는 이 차례에서 몇 번째로 깨우는가(1부터)다. 셋을 이으면 알림의 열쇠다. name 은 받은 쪽의 이름이고 진행 대화는 앱 이름이다. posts 는 읽을 글의
  * 화면과 record 다. dropped 는 이번 맡기기에서 조용해서 빠진 참가자다.
  */
@@ -475,6 +464,11 @@ export interface WaitingTurn {
   name: string;
   posts: TurnPost[];
   dropped?: string[];
+  /**
+   * 사람이 AIC 의 화면에서 시작한 토론에서 진행 대화가 여는 글을 쓸 차례에만 있다(turn-taking.md 6절). topic 은 이 컴퓨터의 사람이 AIC 의 창에 적은 글이라
+   * 깨우는 글에 싣는다. AI 가 적은 주제는 싣지 않는다.
+   */
+  opening?: { topic: string; members: string[] };
 }
 
 /** 토론의 글 하나가 있는 곳. instance 는 화면이고 records 는 그 요청이 만든 record 다. */
@@ -511,8 +505,10 @@ export interface TurnAnswer {
 export interface TurnsView {
   id: string;
   state: 'waiting' | 'running' | 'ended';
-  /** AI 가 쓴 글이다. 화면이 그렇게 밝힌다. */
+  /** AI 가 요청한 토론이면 AI 가 쓴 글이고, 화면이 그렇게 밝힌다. */
   topic: string;
+  /** 누가 시작했는가. person 은 사람이 화면에서 대화를 골라 바로 시작한 것, ai 는 진행 대화가 요청한 것이다. */
+  openedBy: 'person' | 'ai';
   rounds: number;
   /** 지금 몇 회째인가. 시작 전에는 0 이다. */
   round: number;
@@ -548,7 +544,7 @@ export interface TurnPartyView {
 
 export interface TurnMemberView extends TurnPartyView {
   joined: boolean;
-  /** 어떻게 들어왔는가(chat-receiver.md 3절). line 은 사람이 붙여 넣은 줄, self 는 AI 가 빈 역할을 스스로 맡은 것이다. 아직 들어오지 않았으면 null 이다. */
+  /** 어떻게 들어왔는가(chat-receiver.md 3절). line 은 사람이 붙여 넣은 줄이나 화면의 목록에서 고른 것, self 는 AI 가 빈 역할을 스스로 맡은 것이다. 아직 들어오지 않았으면 null 이다. */
   joinedBy: 'line' | 'self' | null;
   /** 답한 횟수와 남은 횟수. */
   answers: number;
@@ -559,6 +555,28 @@ export interface TurnMemberView extends TurnPartyView {
   dropped: 'person' | 'quiet' | null;
   /** 이 참가자의 대화창에 붙여 넣을 한 줄. 시작 전의 남은 참가자에게만 있고 사람에게만 준다. */
   pasteLine: string | null;
+}
+
+/**
+ * 토론에 넣을 수 있는, 지금 열려 있는 대화 하나(GET /api/documents/:id/turn-chats, turn-taking.md 6절). 이 컴퓨터의 사람에게만 주고 대화의 번호는 싣지
+ * 않는다. name 과 number 는 그 대화가 쓰는 작업의 받는 대화 목록과 같다.
+ */
+export interface TurnChatView {
+  /** 고를 때 보내는 무작위 값. 코어를 다시 켜면 바뀐다. */
+  ref: string;
+  app: string;
+  name: string | null;
+  number: number | null;
+  /** 그 대화가 마지막으로 쓴 작업의 이름. 아직 없거나 모르면 null 이다. */
+  work: string | null;
+  /** 그 작업이 이 작업인가. */
+  here: boolean;
+  lastAt: string | null;
+  /** ready: 고를 수 있다. busy: 다른 작업의 토론에 들었다. stuck: AIC 가 깨울 수 없고 note 가 까닭이다(TurnPartyView 의 note 와 같다). */
+  state: 'ready' | 'busy' | 'stuck';
+  note: string | null;
+  /** 이 작업의 기다리거나 도는 토론에서의 몫. role 은 참가자의 이름이고 진행 대화면 null 이다. 들지 않았으면 이 칸이 null 이다. */
+  discussion: { leads: boolean; role: string | null } | null;
 }
 
 /** 사람의 지금 선택 하나의 요약. kind 는 개념 화면에서 가리킨 것(concept)인지 결과물 글에서 고른 것(artifact)인지다. */
@@ -1706,6 +1724,11 @@ export interface HostCapabilities {
    * 브라우저에 대신 둔다. 주 화면과 읽기만 하는 보기 모두에 있다. 없으면 옛 호스트이고 두 부름에 답하지 않는다.
    */
   viewState?: boolean;
+  /**
+   * 화면이 openDiscussion 으로 여러 AI 의 토론을 준비하는 AIC 의 창을 열 수 있다(turn-taking.md 6절). 이 컴퓨터의 사람이 고치는 주 화면에서만 참이다. 없으면
+   * 옛 호스트이고 그 부름에 답하지 않는다.
+   */
+  discussion?: boolean;
 }
 
 /**

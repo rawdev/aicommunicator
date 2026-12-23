@@ -1736,7 +1736,7 @@ test('토론의 Codex 참가자: 코어가 켠 실제 watcher 가 쉬는 대화�
     assert.equal(watch.inbox.length, 0);
     await takeTurn(started, codex, doc, { do: 'answer', agree: true });
     await waitFor(() => watch.inbox.length === 1, '진행 대화의 차례');
-    assert.match(watch.inbox[0], /You asked for this discussion\./);
+    assert.match(watch.inbox[0], /You lead this discussion\./);
     await takeTurn(started, control, doc, { do: 'finish' });
     await sleep(3000);
     assert.deepEqual([queued().length, watch.inbox.length, watch.line], [1, 1, null], '끝난 뒤에는 깨우지 않는다');

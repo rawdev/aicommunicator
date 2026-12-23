@@ -6,11 +6,10 @@
 // --chat 이 있으면 여러 AI 의 토론에서 그 대화의 차례가 온 것도 알린다(turn-taking.md 5절). 첫 번째는 대화창의 받은 편지함에 넣고 계속 지켜본다.
 // 그 대화가 질문함에 남긴 질문에 사람이 답한 것과 사람이 그 대화에 물은 것도 알린다(questions.md 4절).
 import path from 'node:path';
-import type { ChatWatchView, SwitchProposalView, WaitingCursor, WaitingLaunch, WaitingQuestions, WaitingRead, WaitingSelection, WaitingTurn } from '@aic/protocol';
+import type { ChatWatchView, SwitchProposalView, WaitingCursor, WaitingQuestions, WaitingRead, WaitingSelection, WaitingTurn } from '@aic/protocol';
 import { saysWords, selectionWakeText, WAKE_RECORDS_MAX, type WakeSelection } from '../../core/src/activity/wake-words.ts';
 import { questionWakeText } from '../../core/src/questions/text.ts';
 import { WAKE_INBOX } from '../../core/src/host/start-guide.ts';
-import { launchWakeText } from '../../core/src/launch/address.ts';
 import { turnWakeText } from '../../core/src/turns/text.ts';
 import type { ClaudeInbox } from './claude-inbox.ts';
 import { DEFAULT_PORT, defaultDataDir, type Layout } from './paths.ts';
@@ -50,9 +49,7 @@ export type WatchWake =
   | { kind: 'selection'; key: string; id: string; document: string; remote?: true; selection?: WakeSelection }
   | { kind: 'turn'; key: string; id: string; document: string; turn: WaitingTurn }
   | { kind: 'question'; key: string; id: string; document: string; questions: WaitingQuestions }
-  | { kind: 'start'; key: string; id: string; document?: string; status: StartOutcome['status'] }
-  /** 사람이 시작 창에서 이 대화를 골랐다(start-app.md 5절). */
-  | { kind: 'launch'; key: string; id: string; document?: string };
+  | { kind: 'start'; key: string; id: string; document?: string; status: StartOutcome['status'] };
 
 export const cursorWakeKey = (document: string, cursor: WaitingCursor) => JSON.stringify(['cursor', document, cursor.request, cursor.at]);
 
@@ -123,7 +120,9 @@ function isWaitingTurn(t: WaitingTurn): boolean {
     /^turn-[\w-]{1,40}$/.test(String(t.exchange)) && [t.give, t.wake, t.round, t.rounds].every(count) &&
     (t.role === 'control' || (t.role === 'member' && plainName(t.name))) &&
     Array.isArray(t.posts) && t.posts.every((p) => (p?.instance === '' || plainId(p?.instance)) && Array.isArray(p.records) && p.records.every(plainId)) &&
-    (t.dropped === undefined || (Array.isArray(t.dropped) && t.dropped.every(plainName)))
+    (t.dropped === undefined || (Array.isArray(t.dropped) && t.dropped.every(plainName))) &&
+    // 사람이 화면에서 시작한 토론의 여는 차례. 주제는 따옴표에 넣는 한 줄이고 보이지 않는 글자가 없다(turns.ts)
+    (t.opening === undefined || (typeof t.opening?.topic === 'string' && t.opening.topic.length <= 200 && !/[\p{C}\p{Default_Ignorable_Code_Point}\u2028\u2029]/u.test(t.opening.topic) && Array.isArray(t.opening.members) && t.opening.members.every(plainName)))
   );
 }
 
@@ -200,8 +199,6 @@ const startWake = (s: StartOutcome): WatchWake => ({
   kind: 'start', key: JSON.stringify(['start', s.id, s.closedAt]), id: s.id, document: s.document, status: s.status,
 });
 
-const launchWake = (l: WaitingLaunch): WatchWake => ({ kind: 'launch', key: JSON.stringify(['launch', l.id]), id: l.id, ...(l.document === undefined ? {} : { document: l.document }) });
-
 type WaitingAnswer = WaitingRead & { start?: StartOutcome | null };
 
 /** 차례와 질문은 대화창에 그대로 들어가는 글이 되므로 모양이 다르면 버린다. 사람의 말의 칸만 다르면 그 칸만 버리고 id 로 깨운다. */
@@ -259,14 +256,11 @@ async function withinLimit<T>(signal: AbortSignal, read: (signal: AbortSignal) =
 /** 알림을 읽을 때 붙이는 표시. 질문함의 답에 사람의 말도 달라는 것이다. 이것을 붙이는 쪽은 그 말을 파일에 적지 않는다. */
 const WORDS_QUERY = 'words=1';
 
-/** 시작 창에서 고른 대화에 넣을 글(start-app.md 5절)을 안다는 표시. 이것을 붙인 지켜보기에만 코어가 그 알림을 준다. */
-const LAUNCH_QUERY = 'launch=1';
-
 /** aic bridge 의 지켜보기(turn-taking.md 5절)가 붙이는 표시. 코어가 그 대화를 bridge 가 깨우는 것으로 적는다. */
-const inboxQuery = (chat: string) => `?chat=${encodeURIComponent(chat)}&wake=${WAKE_INBOX}&${LAUNCH_QUERY}`;
+const inboxQuery = (chat: string) => `?chat=${encodeURIComponent(chat)}&wake=${WAKE_INBOX}`;
 
 /**
- * aic bridge 가 넣기 바로 앞에 다시 읽는, 지금 이 대화에 온 알림들. 작업이 없으면 시작의 결과와, 시작 창에서 이 대화를 고른 것이다. 코어가 답하지 않으면 던진다. 작업을 읽지 못했거나
+ * aic bridge 가 넣기 바로 앞에 다시 읽는, 지금 이 대화에 온 알림들. 작업이 없으면 시작의 결과만이다. 코어가 답하지 않으면 던진다. 작업을 읽지 못했거나
  * 알림이 없으면 비어 있다.
  */
 export async function readChatWakes(o: { url: string; key: string; chat: string; document?: string; signal: AbortSignal }): Promise<WatchWake[]> {
@@ -277,17 +271,8 @@ export async function readChatWakes(o: { url: string; key: string; chat: string;
     return (await res.json()) as WaitingAnswer & { ok: boolean };
   });
   if (!w.ok) return [];
-  if (o.document === undefined) return [...(w.start ? [startWake(w.start)] : []), ...(w.launch ? [launchWake(w.launch)] : [])];
+  if (o.document === undefined) return w.start ? [startWake(w.start)] : [];
   return wakesIn(o.document, cleanWaiting(o.document, w), w.proposal);
-}
-
-/** aic bridge 가 시작 창에서 온 글을 대화에 넣었다고 코어에 알린다. 알리지 못하면 던진다. */
-export async function tellLaunched(o: { url: string; key: string; chat: string; id: string; signal: AbortSignal }): Promise<void> {
-  await withinLimit(o.signal, async (signal) => {
-    const res = await fetch(`${o.url.replace(/\/+$/, '')}/api/watch-waiting${inboxQuery(o.chat)}&launched=${encodeURIComponent(o.id)}`, { headers: { authorization: `Bearer ${o.key}` }, signal });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    await res.arrayBuffer();
-  });
 }
 
 class KeyRefused extends Error {}
@@ -361,7 +346,7 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
     ? `watch-waiting${inboxQuery(o.chat!)}&${WORDS_QUERY}`
     : observe
       ? `watch-waiting?${observe.thread ? `thread=${encodeURIComponent(observe.thread)}&` : ''}${WORDS_QUERY}`
-      : `waiting${chatQuery ? `${chatQuery}&${LAUNCH_QUERY}&` : '?'}${WORDS_QUERY}`;
+      : `waiting${chatQuery ? `${chatQuery}&` : '?'}${WORDS_QUERY}`;
   /** aic watch 가 이미 알린 차례. */
   let toldTurn = o.seenTurn;
   /** 이미 알렸지만 아직 처리되지 않은 것이 있는가. 처리에는 알림이 오지 않으므로 그동안 이따금 다시 읽는다. */
@@ -591,7 +576,6 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
     if (needsAiAnswer(r.proposal)) return { code: 0, line: wakeLine(documentId, r.proposal!, waiting) };
     if (waiting?.start) return { code: 0, line: startWakeLine(waiting.start, documentId, o.chat !== undefined) };
     if (waiting?.selection) return { code: 0, line: selectionWakeLine(documentId, waiting.selection, waiting) };
-    if (waiting?.launch && (waiting.launch.document === undefined || plainId(waiting.launch.document))) return { code: 0, line: launchWakeText(waiting.launch.document, restartCommand(documentId)) };
     return null;
   };
 
@@ -606,7 +590,7 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
 
   /** 연결이 끊길 때까지 듣는다. 깨울 결과가 있으면 그것을, 끊기면 null 이다. 이어진 뒤에는 failures 를 0 으로 돌린다. */
   const listen = async (documentId: string, connected: () => void): Promise<WatchResult | null> => {
-    const mark = observe?.chat ? inboxQuery(o.chat!) : observe?.thread ? `?watch=codex&thread=${encodeURIComponent(observe.thread)}` : chatQuery && `${chatQuery}&${LAUNCH_QUERY}`;
+    const mark = observe?.chat ? inboxQuery(o.chat!) : observe?.thread ? `?watch=codex&thread=${encodeURIComponent(observe.thread)}` : chatQuery;
     const res = await fetch(`${base}/api/documents/${encodeURIComponent(documentId)}/events${mark}`, { headers: headers(), signal });
     if (res.status === 401) throw new KeyRefused();
     if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);

@@ -251,7 +251,7 @@
      - 저장소: `GET /api/folders`, `POST /api/storages`(더하기), `/api/storages/test`, `/api/storages/databases`, `/api/storages/<이름>/` 의 `export`, `import`, `open-folder`, `dsn`, `login`, `reopen`, `remove`.
      - 작업 폴더: `/api/documents/<id>/folder`(읽기 포함)와 그 아래 `resolve`, `export-files`, `open`, `save`, `pick`, `default`.
      - 중개기: 확인 창 읽기(`GET /api/documents/<id>/relay`)와 [연결](`POST .../relay` 의 `approve`). 이미 허락한 중개기의 호출과 [끊기] 는 둔다.
-     - 이 컴퓨터의 일: `/api/start-guide`, `/api/codex-server`, `/api/stop`, `/api/usage-stats`, `/api/process`.
+     - 이 컴퓨터의 일: `/api/start-guide`, `/api/codex-server`, `/api/stop`, `/api/restart`, `/api/usage-stats`, `/api/process`.
    - **답에서 빼는 것.** 원격에게는 거절하지 않고 이 컴퓨터의 경로만 뺀다.
      - `/api/home`: `local: false`, 저장소의 `folder` 없음, `features` 의 `stop`, `openFolder`, `workFolder`, `pickFolder` 는 false. `/api/whoami` 도 `local` 을 싣는다.
      - `GET /api/storages`: 저장소의 `folder` 와 `login` 없음, `canAdd: false`.

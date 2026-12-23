@@ -2399,6 +2399,7 @@ export class Engine {
       return changes.map((c) => ({ ...c, after: replaceFileNames(c.after, ids, new Set()) as Change['after'] }));
     };
 
+    const lastPluginStep = steps.findLastIndex((s) => !s.op.startsWith(CORE_OP_PREFIX));
     for (const [i, step] of steps.entries()) {
       budget();
       if (step.op.startsWith(CORE_OP_PREFIX)) {
@@ -2446,7 +2447,7 @@ export class Engine {
       // 건넨 결과물은 조작 입력이 아니라 CallContext.artifact 로만 간다(033 4.1절). 가리키는 파일이 없으면 files 칸이 없어 지금까지와 같다
       const files = await planFiles(step);
       const writer = await plugin(instance, 'write');
-      const res = this.runner.call(writer, 'plan', [files ? { ...pluginState(), files } : pluginState(), step, { tempNames, stepIndex: i, ...(artifact ? { artifact } : {}), ...facts }]);
+      const res = this.runner.call(writer, 'plan', [files ? { ...pluginState(), files } : pluginState(), step, { tempNames, stepIndex: i, ...(i === lastPluginStep ? { lastStep: true } : {}), ...(artifact ? { artifact } : {}), ...facts }]);
       if ('error' in res) {
         // 모르는 조작의 거절에는 조작의 온전한 모양을 읽는 방법을 붙인다(rawdev 2026-12-09). 플러그인의 거절에는 까닭이 없어 칸이 틀린 것과 찾아
         // 바꾸기가 맞지 않은 것, 한도를 넘은 것을 가리지 못한다. 그래서 아는 조작의 거절은 그대로 두고, 처음 쓰기 전에 읽으라는 것은 안내문에 있다

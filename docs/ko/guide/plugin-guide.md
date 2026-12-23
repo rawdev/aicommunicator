@@ -451,9 +451,10 @@ interface OperationDescription {
 interface CallContext {
   tempNames: string[];   // 이 요청의 모든 as 이름
   stepIndex: number;     // 요청 안에서 이 operation 의 위치(0 부터)
+  lastStep?: true;       // 이 요청의 마지막 플러그인 operation. 오래된 코어에는 없음
   artifact?: { id: string; unconfirmed: boolean; sections: Array<{ key: string; label: string; text: string }> };
   writer?: { kind: 'human' | 'ai'; name: string; app?: string };  // 이 요청을 보낸 쪽. 옛 코어에는 없음
-  turn?: { do: 'ask' | 'give' | 'answer' | 'finish'; agree?: boolean; agreed?: boolean };  // AI 토론의 글일 때만
+  turn?: { do: 'ask' | 'give' | 'answer' | 'finish'; agree?: boolean; agreed?: boolean; opening?: true };  // AI 토론의 글일 때만
   at?: string;           // 이 요청을 처리하는 때(ISO). 옛 코어에는 없음
 }
 type PlanResult = { changes: Change[]; summary: string; files?: PlanFile[] } | { error: ErrorCode; summary: string };
@@ -1080,6 +1081,7 @@ default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-s
 | 호스트에서 화면으로 | `{ aic: 1, event: "show", id, targets, zoom }` | AI 가 `show_on_screen` 을 불러 이 화면의 한 곳을 사람에게 보입니다. `ready` 에 `supports: ["show"]` 가 있던 화면에만 옵니다. `targets` 는 이 화면의 record id 목록입니다. 그것들을 AI 색(`#c2255c`)으로 강조하되 사람이 고른 것과 따로 보이고, 사람이 고른 것은 그대로 둡니다. 첫 것이 보이도록 펴고 스크롤하며, `zoom` 이 `true` 이고 확대하는 화면이면 그 둘레를 화면에 맞춥니다(최대 4배). 이미 받은 `id` 는 무시합니다. 새 `show` 는 앞의 것을 바꿉니다. 강조는 사람이 다른 곳을 누를 때(그때 `show-clear` 를 보냅니다)나 호스트에서 `show-clear` 가 올 때까지 남습니다. 화면에만 있는 상태라 커서를 쥐지 않고 저장하지 않습니다. 공통 모듈 `@aic/plugin-sdk/show` 가 메시지를 읽고 보는 곳을 계산합니다 |
 | 호스트에서 화면으로 | `{ aic: 1, event: "show-clear", id }` | 사람이 띠를 닫았거나 더 나중의 보여 주기가 앞의 것을 바꿨습니다. `id` 가 지금 보이는 것일 때만 강조를 지웁니다 |
 | 호스트에서 화면으로 | `{ aic: 1, event: "external" }` | 이 작업의 외부 연결에 관한 무언가가 바뀌었습니다. 로그인이 끝났거나 필요해졌을 때, 사람이 로그아웃했을 때, 설명을 읽었을 때, 사람이 고르는 설정이 바뀌었을 때입니다. `externalState` 를 쓰는 화면은 그것을 다시 부릅니다. 다른 화면은 무시합니다 |
+| 호스트에서 화면으로 | `{ aic: 1, event: "discussion-started" }` | 이 화면이 `openDiscussion` 으로 연 창에서 사람이 토론을 시작했습니다. 창을 열기만 하고 닫았으면 오지 않습니다. 적어 둔 주제를 비우는 데 씁니다 |
 
 코어가 거절로 답한 것(`{ ok: false, ... }`)은 `error` 가 아니라 `result` 로 옵니다. `error` 는 호스트가 호출을 처리하지 못했다는 뜻입니다.
 
@@ -1102,7 +1104,7 @@ default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-s
 | `readChanges` | `{ since? }` (revision id) | `{ latest, since, newChanges, myEarlierPending, notices, conflicts, editing, text }` |
 | `readArtifacts` | 없음, 또는 `{ artifact }` | 결과물 목록 `{ ok, artifacts }`, 또는 결과물 하나 `{ ok, id, sections, missing, ... }` |
 | `applyOperation` | `{ base, steps, resolves?, take?, artifact?, relay? }` | operation 응답입니다(4.6절). `relay` 는 내 manifest 에 있는 중개기 항목의 `name` 입니다. 그 operation 이 내 화면이 그 중개기에서 받은 데이터를 넣을 때 보냅니다(아래 "중개기" 를 봅니다) |
-| `capabilities` | `{}` | `{ edit, selection, conceptSelection?, conceptPick?, output?, outputView?, language?, files?, external?, relay?, viewState? }`. `files` 는 `{ maxBytes, largeBytes, addFile?, download?, capture? }` 입니다. `external` 은 `{ connect }` 입니다. `relay` 는 호스트가 `relayCall` 을 알면 `true` 입니다. `viewState` 는 호스트가 `readViewState` 와 `saveViewState` 를 알면 `true` 입니다 |
+| `capabilities` | `{}` | `{ edit, selection, conceptSelection?, conceptPick?, output?, outputView?, language?, files?, external?, relay?, viewState?, discussion? }`. `files` 는 `{ maxBytes, largeBytes, addFile?, download?, capture? }` 입니다. `external` 은 `{ connect }` 입니다. `relay` 는 호스트가 `relayCall` 을 알면 `true` 입니다. `viewState` 는 호스트가 `readViewState` 와 `saveViewState` 를 알면 `true` 입니다. `discussion` 은 이 화면에서 `openDiscussion` 을 쓸 수 있으면 `true` 입니다 |
 | `shareSelection` | `{ base, role?, said?, payload, records }` | `{ ok, selection }`. `role` 은 `"change"`(바꿀 곳) 또는 `"reference"`(참고할 곳)입니다. 이 값은 사람이 아니라 화면이 정합니다. `"change"` 를 보내고, `"reference"` 는 그것이 참고 자료라는 것을 아는 화면만 보냅니다. 0.3.0 부터의 호스트는 `role` 이 없으면 `"change"` 로 읽고, 그보다 오래된 호스트는 호출을 거절하므로 계속 보냅니다. `base` 는 이 화면이 `rendered` 로 알린 revision 이어야 합니다 |
 | `setPick` | `{ base, payload, records }` 또는 `null` | `{ ok }`. 사람이 고르기만 하고 아직 보내지 않은 것입니다. 모양은 `role` 과 `said` 가 없는 `shareSelection` 입니다. `null` 이면 지웁니다 |
 | `reportMeasurement` | `{ selection, payload }` | `{ ok }`. `payload.rev` 는 이 화면이 그렸다고 알린 revision 입니다 |
@@ -1117,6 +1119,7 @@ default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-s
 | `connectExternal` | `{ name }` | `{ ok: true, state }`(`state` 는 `ok` 를 뺀 `externalState` 의 모양) 또는 `{ ok: false, error, reason, summary }`. 클릭에서 부릅니다. 이 컴퓨터에 그 연결이 없으면, 호스트는 내 플러그인의 이름과 만든 사람, 연결 이름, 전체 주소를 담은 자기 대화 상자를 보이고, 사람이 [Connect] 를 누를 때만 연결을 적습니다. 같은 주소의 연결이 있으면 대화 상자 없이 그것을 씁니다. 그다음 코어는 작업에 외부 연결 화면이 없으면 (내 화면과 같은 묶음에) 더하고 도구의 설명을 읽습니다. 도구에 로그인이 필요하면 호스트가 직접 로그인 창을 엽니다. 화면은 로그인 주소를 받지 않으며, 로그인이 끝날 때까지 `state.approval` 은 `"needed"` 입니다(끝나면 `external` 알림이 옵니다). `reason` 은 사람이 [Cancel] 을 누르면 `cancelled`, manifest 에 `name` 의 `connect` 가 없으면 `no_connect`, 이 컴퓨터에 그 이름의 다른 연결이 있으면 `connection_name_taken`, `connections.json` 을 읽거나 쓸 수 없으면 `connections_file_invalid`, 그 밖에는 설명 읽기의 이유입니다 |
 | `chooseExternalOption` | `{ name, field }` | `{ ok: true, chosen, chosenLabel }` 또는 `{ ok: false, error, reason, summary }`. 호스트가 그 설정의 값들을 "Not chosen" 을 맨 앞에 둔 자기 목록으로 보이고, 사람이 고릅니다. "Not chosen" 이면 `chosen` 은 `null` 입니다. 사람이 목록을 닫으면 `reason` 은 `cancelled` 입니다. 화면은 값을 직접 고를 수 없으므로 설정은 사람의 선택으로 남습니다 |
 | `disconnectExternal` | `{ name }` | `{ ok: true, connection, storage, revoked }` 또는 `{ ok: false, error, reason, summary }`. 이 작업의 저장소에서 그 연결을 로그아웃합니다. 클릭에서 부릅니다. 호스트가 자기 대화 상자("Log out of ... in storage ...")를 보이고, 사람이 [Log out] 을 누를 때만 코어가 로그인을 지웁니다. 이 저장소의 클라이언트 등록, 토큰, 기다리는 로그인만 지웁니다. 다른 저장소의 로그인, 연결 자체, 외부 연결 화면, 사람이 고른 설정은 남습니다. 로그인 서버가 토큰 취소를 제공하면 코어가 한 번 토큰 취소를 요청합니다. `revoked` 는 그것이 됐는지이며, 이 컴퓨터의 로그인은 어느 쪽이든 지웁니다. 이미 로그아웃된 상태에서 부르면 `revoked: false` 로 같은 답을 줍니다. 사람이 [Cancel] 을 누르면 `reason` 은 `cancelled` 입니다. 뒤이어 `external` 알림이 옵니다. `capabilities().external.disconnect` 가 `true` 일 때만 씁니다 |
+| `openDiscussion` | `{ topic? }` | `{ ok: true, opened: true }` 또는 `{ ok: false, reason, summary }`. 여러 AI 대화의 토론을 준비하는 AIC 의 창을 엽니다. `topic` 은 창의 주제를 채우는 한 줄이고 200자까지이며 사람이 고칠 수 있습니다. 답은 창이 열렸다는 뜻이지 토론이 시작됐다는 뜻이 아닙니다. 클릭에서 부릅니다. 이미 기다리거나 도는 토론이 있으면 `reason` 은 `turn_waiting` 이고, 호스트는 창을 열지 않고 그 토론의 띠로 초점을 옮깁니다. 다른 창이 열려 있으면 `dialog_open`, 지금 고칠 수 없으면 `read_only` 입니다. `capabilities().discussion` 이 `true` 일 때만 씁니다 |
 | `readViewState` | 없음 | `{ ok: true, value }`. 이 화면이 `saveViewState` 로 맡긴 보기 상태이고, 없으면 `null` 입니다. 아래 "보기 상태" 를 봅니다 |
 | `saveViewState` | `{ value }` | `{ ok: true, saved }`. 호스트가 JSON 으로 적을 수 있는 값 `value` 를 이 브라우저에 이 화면의 것으로 둡니다. `{ value: null }` 이면 지웁니다. JSON 글은 16KB(UTF-8 로 16,384바이트)까지이고, 더 큰 값이나 `value` 가 없는 부름은 오류입니다. 브라우저가 두지 않았으면(저장소를 꺼 두었거나 가득 참) `saved` 가 `false` 이고, 화면은 그대로 이어 갑니다. 답을 기다리지 않아도 됩니다. 아래 "보기 상태" 를 봅니다 |
 | `relayCall` | `{ name, action, input? }` | `{ ok: true, data }` 또는 `{ ok: false, error, reason?, summary, message?, retryAfter? }`. 내 manifest 에서 이 `name` 의 중개기 항목이 가리키는 중개기의 action 하나를 부릅니다(2.1절과 4.9절). `action` 은 그 항목의 `actions` 가운데 하나입니다. `input` 은 보내기 전에 그 action 의 입력 모양으로 검사하며, 빼면 `{}` 입니다. 처음 부를 때, [Disconnect] 뒤, 중개기가 바뀐 뒤에는 호스트가 자기 확인 창을 보이고, 사람이 [Connect] 를 누른 뒤에만 부릅니다. 답, 거절, 한도는 아래 "중개기" 를 봅니다 |
@@ -1158,6 +1161,7 @@ default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-s
   - **모든 화면에서 됩니다.** 작업을 바꾸지 않으므로 AI 가 커서를 쥔 동안에도, 읽기만 하는 보기에서도 됩니다. 오래된 호스트에는 `viewState` 가 없고 두 부름에 답하지 않습니다. 그때는 고르기를 변수에만 둡니다.
   - **시작할 때 깜빡이지 않게.** 저장한 값이 처음 그리는 모양을 바꾸면(예를 들어 접힌 채 시작하는 곳) 처음 다 그리기 전에 `readViewState` 의 답을 기다립니다.
 
+- **토론(`capabilities().discussion`).** `openDiscussion` 이 여는 창에서 사람이 열려 있는 AI 대화를 고르고 [시작] 을 누릅니다. 창은 호스트의 것이라 내 화면은 대화의 목록을 받지 못하고 [시작] 을 대신 누르지 못합니다. 시작한 뒤 진행을 맡은 AI 가 여는 글을 쓰는 요청에서는 `plan` 의 `ctx.turn` 이 `{ do: 'give', opening: true }` 입니다. 토론 중에 새 주제를 막는 플러그인은 이 요청에서만 허락합니다. 읽기만 하는 보기, 원격 화면, 오래된 호스트에는 `discussion` 이 없거나 `false` 입니다. 그때는 버튼을 보이지 않습니다.
 - **외부 연결(`capabilities().external`).** `{ connect: true, disconnect: true }` 는 호스트가 `connectExternal`, `externalState`, `chooseExternalOption`, `disconnectExternal` 을 안다는 뜻입니다. 읽기만 하는 보기는 `{ connect: false, disconnect: false }` 를 주며, 거기서는 `externalState` 만 됩니다. 로그아웃이 생기기 전의 호스트는 `disconnect` 없이 `{ connect: true }` 를 줍니다. 그러면 [Log out] 버튼을 보이지 않습니다. 더 오래된 호스트에는 `external` 이 없습니다. 그러면 전처럼 연결하는 방법을 알려 주는 글만 보입니다.
   - 화면이 시작할 때와 `external` 알림마다 `externalState` 를 읽습니다. `defined` 가 `false` 이거나 `instance` 가 `null` 인 동안에는 [Connect] 버튼을, `approval` 이 `"needed"` 인 동안에는 [Log in] 버튼(이것도 `connectExternal` 입니다)을, `signedIn` 이 `true` 인 동안에는 [Log out] 버튼(`disconnectExternal`)을, `choices` 의 항목마다 `chooseExternalOption` 을 부르는 버튼을 보입니다.
   - `connectExternal`, `chooseExternalOption`, `disconnectExternal` 은 사람의 클릭에서만 부릅니다. 대화 상자는 호스트가 내 화면 밖에 그리므로 내 화면이 누를 수 없고, 화면은 주소, 로그인 주소, 토큰을 보지 못합니다.

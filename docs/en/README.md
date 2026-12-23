@@ -10,7 +10,7 @@ names. If the two languages differ, the Korean file is the one to follow.
 ## Using AIC
 
 - [How to use AIC](guide/usage_guide.md): good working orders we learned from real use, grouped by kind of work.
-- [Starting AIC from an icon](guide/start-window.md): how to pick an AI app and a chat from the desktop icon and the start window.
+- [Starting AIC from an icon](guide/start-window.md): how to turn AIC on, restart it and turn it off with the desktop icon.
 - [A discussion between several AI chats in one work](guide/ai-discussion.md): how to start a discussion, add your opinion while it runs, answer the question box, and what to do when you are stuck.
 - Installation and the full `aic` command are in [packages/cli/README.md](../../packages/cli/README.md) (English).
 
@@ -36,7 +36,7 @@ These documents describe how each feature works today. If you are new, start wit
 - [External links](design/external-links.md) and [authentication and security of external links](design/external-links-auth.md):
   sending to, editing on and observing other services, OAuth and API keys.
 - [Plugin structure](design/plugin-system.md): manifest, where logic runs, screen isolation, manuals.
-- [The start window and the desktop icon](design/start-app.md): double-click an icon, pick an AI app and a chat, and start.
+- [The manager window and the desktop icon](design/start-app.md): double-click an icon to turn AIC on, and restart it or turn it off in a small window.
 - [Installation and the aic command](design/install-and-cli.md): the install package, starting the core, notices about
   new versions and withdrawn plugins.
 - [Plugin registry site](design/registry.md): publishing, versions, the withdrawal procedure.

@@ -480,7 +480,7 @@ export function buildMcpServer(
     updates?: UpdateView;
     /** 작업 시작(032 35절). 사람의 화면이 몇 개 열려 있는지, 화면을 여는 일, Codex 를 깨우는 명령을 켜는 일. 서버가 준다. */
     session?: {
-      screens: (client: string) => number;
+      screens: () => number;
       openScreen?: () => boolean;
       codexWatch?: (thread: string) => CodexWatchStart;
       /**
@@ -1041,7 +1041,7 @@ export function buildMcpServer(
         const chat = turnChat();
         const inDiscussion = chat !== null && turns.running(chat);
         let screen: 'opened' | 'already_open' | 'not_opened' = 'not_opened';
-        if (session && session.screens(client) > 0) screen = 'already_open';
+        if (session && session.screens() > 0) screen = 'already_open';
         else if (!inDiscussion && session?.openScreen?.()) screen = 'opened';
         workClient = client;
         session?.noteClient?.(client);
