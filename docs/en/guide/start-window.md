@@ -52,8 +52,9 @@ Closing the start window leaves AIC on. To turn it off, press [Turn off AIC] in 
 | "AIC could not be connected" | Paste the text shown below it into an AI chat and ask for help |
 | The first message is not filled in a new chat | [Copy] the line below and send it in that chat |
 | "AIC could not confirm whether the message went in" | It could end up there twice, so look at that chat first and send the line only if it is not there |
+| With [Both], Claude opens an ordinary chat, not Claude Code | This happens when AIC is registered only for ordinary chats in the Claude app. An ordinary chat cannot take part in a discussion. Register AIC for Claude Code too with `aic setup claude-code` in a command window, and Claude opens a new Code chat |
 | "Not connected yet" | Check the three things shown and press [Connect AIC again] |
 
 ## 6. What was checked
 
-On Windows 11, AIC started from the icon without a command window, and an idle Claude Code chat that was picked woke up within a second and started. Whether the real Claude and ChatGPT apps open a new chat with the message filled in, whether the first message goes into a real Codex chat, whether a chat window inside the Claude desktop app wakes, and whether the icon works when clicked on macOS and Linux have not been checked yet.
+On Windows 11, AIC started from the icon without a command window, and an idle Claude Code chat that was picked woke up within one or two seconds and started. Whether the real Claude and ChatGPT apps open a new chat with the message filled in, whether the first message goes into a real Codex chat, whether a chat window inside the Claude desktop app wakes, and whether the icon works when clicked on macOS and Linux have not been checked yet.

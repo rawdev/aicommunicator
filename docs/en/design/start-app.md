@@ -90,6 +90,6 @@ With one app, the start window listens to the events of the core with the name o
 
 - On Windows 11 (22631), an icon made in a temporary folder was run. No console window appeared and the core started (2026-12-23).
 - Whether the real Claude and ChatGPT apps open with these addresses and fill in the text was not checked in the tests. The tests replace the function that opens them.
-- A real, idle Claude Code chat (2.1.355) was chosen. It woke up within a second and called `start_work` (2026-12-23, temporary core). This was not checked inside a window of the Claude desktop app.
+- A real, idle Claude Code chat (2.1.355) was chosen. It woke up within one or two seconds (about 1 and about 2 seconds in two tries) and called `start_work` (2026-12-23, temporary core). This was not checked inside a window of the Claude desktop app.
 - Whether the message arrives in a real Codex chat was not checked. The tests use a fake codex.
 - On macOS and Linux, only the contents of the files were checked. The icon was not clicked on such a computer.
