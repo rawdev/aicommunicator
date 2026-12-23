@@ -6,7 +6,10 @@ import { realClock, type ShowClock } from '../show/show.ts';
 
 /** 이만큼 지나면 없앤다. */
 export const LAUNCH_KEEP_MS = 10 * 60_000;
-/** 넣은 뒤 대화가 움직이기를 기다리는 시간. 그 안에 다시 누르면 하나 더 넣지 않는다. 시작 창이 확인할 것을 보이는 때(start.js 의 SLOW_MS)와 같다. */
+/**
+ * 넣었거나 대화가 시작한 뒤 이만큼은 다시 눌러도 하나 더 넣지 않는다. 대화는 1초 안에 start_work 를 부르기도 해서, 그것으로 풀면 두 번 누른 것이 두 번
+ * 들어간다. 시작 창이 확인할 것을 보이는 때(start.js 의 SLOW_MS)와 같다.
+ */
 export const LAUNCH_REPEAT_MS = 60_000;
 /** 넣었다는 알림을 누른 사람이 기다리는 시간. */
 const PUT_WAIT_MS = 6_000;
@@ -15,8 +18,8 @@ const TELL_MS = 2_500;
 
 /** Codex 에 넣은 결과. queued 는 넣었지만 대화가 이어졌는지 모르는 것, not_sent 는 보내지 못한 것이 확실한 것, unsure 는 보낸 뒤 오류가 나 알 수 없는 것이다. */
 export type CodexSent = 'sent' | 'queued' | 'not_sent' | 'unsure';
-/** already 는 조금 전에 넣어 다시 넣지 않은 것, waiting 은 대화가 앞의 알림을 받은 뒤에 넣을 것이다. */
-export type LaunchSent = CodexSent | 'already' | 'waiting';
+/** already 는 조금 전에 넣어 다시 넣지 않은 것, waiting 은 대화가 앞의 알림을 받은 뒤에 넣을 것, started 는 넣었다는 알림보다 그 대화의 start_work 가 먼저 온 것이다. */
+export type LaunchSent = CodexSent | 'already' | 'waiting' | 'started';
 
 interface Row extends WaitingLaunch {
   at: number;
@@ -105,7 +108,7 @@ export class LaunchNotices {
       r.waiters.add(done);
     });
     if (r.result) return r.result;
-    // 그사이 대화가 스스로 시작했다
+    // 그사이 다른 작업의 것으로 바뀌었다
     if (this.rows.get(chat) !== r) return this.closed ? 'not_sent' : 'already';
     if (r.send || this.reachable(chat)) return 'waiting';
     this.drop(chat);
@@ -152,9 +155,13 @@ export class LaunchNotices {
     this.settle(r, 'sent');
   }
 
-  /** 그 대화가 start_work 를 불러 이미 시작했다. 다른 도구의 호출은 하던 일의 것일 수 있어 보지 않는다. */
+  /**
+   * 그 대화가 start_work 를 불러 이미 시작했다. 다른 도구의 호출은 하던 일의 것일 수 있어 보지 않는다. 아직 넣지 못한 것은 넣지 않는다. 지우지는 않는다. 빠른
+   * 대화의 start_work 는 넣었다는 bridge 의 알림보다 먼저 와서, 지우면 곧바로 다시 누른 것이 또 들어간다(2026-12-23 실제 Claude Code 로 확인).
+   */
   started(chat: string): void {
-    this.drop(chat);
+    const r = this.row(chat);
+    if (r && r.put === null) this.settle(r, 'started');
   }
 
   private tick(): void {

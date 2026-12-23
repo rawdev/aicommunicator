@@ -29,6 +29,7 @@ globalThis.AIC_START_EN = {
   '그 대화에 시작하는 말을 넣는 중입니다.': 'Putting the first message into that chat.',
   '그 대화에 시작하는 말을 넣었습니다.': 'The first message is in that chat.',
   '그 대화에 시작하는 말을 넣었습니다. 대화가 답하지 않으면 {name} 에서 그 대화를 열어 보세요.': 'The first message is in that chat. If the chat does not answer, open it in {name}.',
+  '그 대화가 AIC 를 시작했습니다.': 'That chat has started AIC.',
   '조금 전에 시작하는 말을 넣어 다시 넣지 않았습니다.': 'The first message was put in a moment ago, so it was not put in again.',
   '아직 넣지 못했습니다. 그 대화가 먼저 온 알림을 받으면 AIC 가 이어서 넣습니다. 급하면 아래 한 줄을 직접 보내세요.': 'Not in the chat yet. AIC puts it in after the chat takes an earlier notice. If you are in a hurry, send the line below yourself.',
   '{name} 의 그 대화에 닿지 못해 넣지 않았습니다. 아래 한 줄을 그 대화에 직접 보내세요.': 'AIC could not reach that chat in {name}, so nothing was put in. Send the line below in that chat yourself.',

@@ -242,6 +242,7 @@ function sentView(app) {
   const bad = (text) => h('p', { id: `sent-${app}`, class: 'warn' }, text);
   if (p.sending) return good(t('그 대화에 시작하는 말을 넣는 중입니다.'));
   if (p.sent === 'sent') return good(t('그 대화에 시작하는 말을 넣었습니다.'));
+  if (p.sent === 'started') return good(t('그 대화가 AIC 를 시작했습니다.'));
   if (p.sent === 'already') return good(t('조금 전에 시작하는 말을 넣어 다시 넣지 않았습니다.'));
   if (p.sent === 'queued') return good(t('그 대화에 시작하는 말을 넣었습니다. 대화가 답하지 않으면 {name} 에서 그 대화를 열어 보세요.', { name }));
   if (p.sent === 'waiting') return good(t('아직 넣지 못했습니다. 그 대화가 먼저 온 알림을 받으면 AIC 가 이어서 넣습니다. 급하면 아래 한 줄을 직접 보내세요.'));
