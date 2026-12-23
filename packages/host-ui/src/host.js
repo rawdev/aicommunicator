@@ -2708,6 +2708,7 @@ async function listen(doc) {
       // 끊기기 전에 보낸 요청은 답이 오지 않을 수 있어 기다리지 않는다
       refreshRelayBar(true);
       refreshTurns(true);
+      refreshQuestions(true);
       // 끊긴 사이에 AI 가 보인 곳이 있으면 띠로 보인다(2분 안의 것)
       refreshShowings();
       // 끊긴 사이 놓친 호출의 끝이 있을 수 있으니 외부 연결 표시는 비우고 다시 읽는다
@@ -2777,6 +2778,8 @@ async function listen(doc) {
             // 사람의 변경과 되돌리기도 revision 이다. 버튼과 다음 단계의 요약을 다시 읽는다(032 42.5절)
             refreshUndo();
             if (!conceptOk) refreshMemos();
+            // 질문과 답도 revision 이다(questions.md 7절)
+            refreshQuestions();
             // 결과물 글은 그대로이고 "그 뒤 바뀐 것" 만 새 개념에 맞춘다. 탭이 닫혀 있으면 열 때 읽는다.
             if (artifactId && sideTab === 'artifact') loadArtifact();
             // 기본 화면도 새 revision 에서 다시 읽는다. 지워진 장면 표시와 그린 기준이 그 revision 에 맞는다
@@ -2850,6 +2853,7 @@ async function openDocument(doc) {
   dropRelayBarRun();
   renderRelayBar([], 0);
   forgetTurns();
+  forgetQuestions();
   // 외부 연결 표시의 그 작업 몫(밝힌 연결, 열 화면, 주고받는 호출)도 비운다. 이 창이 연 뒤 주고받은 연결은 남는다. 새 작업의 알림 연결이 열리면 다시 읽는다
   linkLightsSeq += 1;
   for (const item of linkLightItems.values()) {
@@ -3957,6 +3961,12 @@ function refusalText(res) {
     archive_in_trash: () => t('이 작업의 보관 작업이 휴지통에 있어 화면을 옮기지 않았습니다. 휴지통에서 보관 작업을 되살리거나 영구 삭제한 뒤 다시 옮깁니다'),
     advisory_not_pending: () => t('답할 알림이 없습니다. 화면을 다시 읽습니다'),
     advisory_changed: () => t('알림이 바뀌었습니다. 화면을 다시 읽고 답하세요'),
+    // 질문함(questions.md 3절). 화면이 보낼 수 있는 것만 적는다
+    question_unknown: () => t('그 질문이 이미 지워졌습니다'),
+    question_input: () => t('글이 비었거나 너무 깁니다. 답은 4000자, 질문은 2000자까지 적을 수 있습니다'),
+    question_no_assumption: () => t('가정이 없는 질문입니다. 답을 적어 주세요'),
+    question_from_person: () => t('사람이 AI 에게 한 질문입니다. 덧붙일 것은 새 질문으로 남기세요'),
+    question_route: () => t('플러그인 화면에서는 질문에 답할 수 없습니다. 위쪽 줄의 [질문] 에서 답하세요'),
     // 메모함의 외부 결과 메모(memo/memo.ts). 화면이 먼저 보는 것과 같은 글이다
     external_link_invalid: () => t('링크는 http 나 https 주소만 받습니다'),
     image_type_unsupported: () => t('그림은 png, jpeg, webp, gif 만 붙일 수 있습니다. SVG 와 HTML 은 받지 않습니다'),
@@ -4770,10 +4780,27 @@ function renderCursorTop() {
 // 요약 문장 가운데에 들어가는 말이라 영어는 소문자로 시작한다(위쪽 줄의 "AI 확인 없이 옮김" 은 따로 쓰인다)
 const SWITCH_MODE_TEXT = () => ({ direct: t('사람이 옮김'), ai_direct: t('AI 가 옮김'), without_ai: tIn('revision', 'AI 확인 없이 옮김') });
 
+/** 질문함의 변경(questions.md 5절). 코어가 about 을 주지 않으므로 바뀐 record 로 만든다. 질문과 답의 글은 넣지 않는다. 질문함의 것이 아니면 빈 글이다. */
+function questionChangeText(c) {
+  const list = Array.isArray(c?.changes) ? c.changes : [];
+  if (!list.every((x) => x.owner === null && (x.type === 'question' || x.type === 'answer'))) return '';
+  return list.flatMap((x) => {
+    if (x.type === 'question') {
+      if (x.action === 'remove') return [t('질문 {id} 지움', { id: x.record })];
+      return [x.after?.to === 'ai' ? t('AI 에게 질문 {id} 남김', { id: x.record }) : t('사람에게 질문 {id} 남김', { id: x.record })];
+    }
+    const a = x.after;
+    if (!a) return [];
+    if (a.how === 'assumed') return [t('질문 {id} 를 가정대로 하기로 함', { id: a.question })];
+    if (a.how === 'chat') return [t('질문 {id} 의 대화창 답을 AI 가 적음', { id: a.question })];
+    return [a.how === 'ai' ? t('질문 {id} 에 AI 가 답함', { id: a.question }) : t('질문 {id} 에 화면에서 답함', { id: a.question })];
+  }).join('. ');
+}
+
 /** 변경 하나의 요약. c 는 readChanges 의 newChanges 나 myEarlierPending 의 한 줄이다. */
 function revisionText(c) {
   const a = c?.about;
-  if (!a || typeof a !== 'object') return c?.summary ?? '';
+  if (!a || typeof a !== 'object') return questionChangeText(c) || (c?.summary ?? '');
   const none = () => t('고르지 않음');
   switch (a.kind) {
     case 'renameInstance':
@@ -4847,10 +4874,10 @@ function revisionText(c) {
   }
 }
 
-/** 플러그인 화면에 주는 변경 목록(readChanges)의 요약을 화면의 언어로 바꾼다. about 이 없는 줄과 다른 칸은 그대로다. */
+/** 플러그인 화면에 주는 변경 목록(readChanges)의 요약을 화면의 언어로 바꾼다. 화면이 글을 만들지 못하는 줄과 다른 칸은 그대로다. */
 function localChanges(out) {
   if (!out || out.ok === false) return out;
-  const map = (list) => (Array.isArray(list) ? list.map((c) => (c?.about ? { ...c, summary: revisionText(c) } : c)) : list);
+  const map = (list) => (Array.isArray(list) ? list.map((c) => ({ ...c, summary: revisionText(c) })) : list);
   return { ...out, newChanges: map(out.newChanges), myEarlierPending: map(out.myEarlierPending) };
 }
 
@@ -6738,8 +6765,10 @@ function confirmDialog(text, lines, opts = {}) {
 
 // 결과물 탭(030 7절). 장면을 누르거나 고르면 플러그인 화면에 focus 를 보내 그 장면 줄을 강조한다.
 const tabMemo = document.getElementById('tabMemo');
+const tabQuestion = document.getElementById('tabQuestion');
 const tabArtifact = document.getElementById('tabArtifact');
 const memoPane = document.getElementById('memoPane');
+const questionPane = document.getElementById('questionPane');
 const artifactPane = document.getElementById('artifactPane');
 const artifactBadge = document.getElementById('artifactBadge');
 const artifactHead = document.getElementById('artifactHead');
@@ -6762,9 +6791,11 @@ let pendingSelection = null; // { artifact, start, end, text } 고르기를 시�
 function showTab(tab) {
   sideTab = tab;
   tabMemo.setAttribute('aria-selected', String(tab === 'memo'));
+  tabQuestion.setAttribute('aria-selected', String(tab === 'question'));
   tabArtifact.setAttribute('aria-selected', String(tab === 'artifact'));
   tabView.setAttribute('aria-selected', String(tab === 'view'));
   memoPane.hidden = tab !== 'memo';
+  questionPane.hidden = tab !== 'question';
   artifactPane.hidden = tab !== 'artifact';
   viewPane.hidden = tab !== 'view';
   // 보기 탭도 결과물 탭처럼 칸을 넓힌다(032 21절). 넓힌 탭과 메모함 탭의 너비는 따로 고른다(applySideWidth)
@@ -6778,17 +6809,20 @@ function showTab(tab) {
     if (artifactId) loadArtifact();
     loadArtifactLinks();
   }
+  if (tab === 'question') growQuestions();
   syncSideButtons();
 }
 tabMemo.addEventListener('click', () => showTab('memo'));
+tabQuestion.addEventListener('click', () => showTab('question'));
 tabArtifact.addEventListener('click', () => showTab('artifact'));
 tabView.addEventListener('click', () => showTab('view'));
 
-// 오른쪽 칸(작업 의도, 메모함, 결과물, 보기)을 숨기고 보이기(rawdev 2026-11-24). 플러그인 화면을 넓게 쓰도록 숨긴 채 시작하고, 위쪽 줄의
-// 두 버튼으로 연다. 버튼은 그 탭으로 열고, 보이는 탭의 버튼을 한 번 더 누르면 숨긴다. 이 브라우저에만 기억한다. 숨긴 사이 새 결과물이
+// 오른쪽 칸(작업 의도, 메모함, 질문, 결과물, 보기)을 숨기고 보이기(rawdev 2026-11-24). 플러그인 화면을 넓게 쓰도록 숨긴 채 시작하고, 위쪽 줄의
+// 버튼들로 연다. 버튼은 그 탭으로 열고, 보이는 탭의 버튼을 한 번 더 누르면 숨긴다. 이 브라우저에만 기억한다. 숨긴 사이 새 결과물이
 // 오면 결과물 버튼에 점을 찍는다.
 const SIDE_KEY = 'aic.sidePanel.closed';
 const sideMemoBtn = document.getElementById('sideMemo');
+const sideQuestionBtn = document.getElementById('sideQuestion');
 const sideArtifactBtn = document.getElementById('sideArtifact');
 const sideBadge = document.getElementById('sideBadge');
 const sideGrip = document.getElementById('sideGrip');
@@ -6798,10 +6832,12 @@ function sideClosed() {
 function syncSideButtons() {
   const open = !sideClosed();
   sideMemoBtn.hidden = side.hidden;
+  sideQuestionBtn.hidden = side.hidden;
   sideArtifactBtn.hidden = side.hidden;
   // 너비 손잡이는 칸이 보일 때만 있다(손잡이가 칸 앞에 놓여 CSS 의 형제 선택자로는 숨기지 못한다)
   sideGrip.hidden = side.hidden || !open;
   sideMemoBtn.setAttribute('aria-pressed', String(open && sideTab === 'memo'));
+  sideQuestionBtn.setAttribute('aria-pressed', String(open && sideTab === 'question'));
   sideArtifactBtn.setAttribute('aria-pressed', String(open && sideTab === 'artifact'));
   sideBadge.hidden = open || artifactBadge.hidden;
 }
@@ -6845,6 +6881,7 @@ NARROW?.addEventListener('change', () => {
   syncSideButtons();
 });
 sideMemoBtn.addEventListener('click', () => toggleSide('memo'));
+sideQuestionBtn.addEventListener('click', () => toggleSide('question'));
 sideArtifactBtn.addEventListener('click', () => toggleSide('artifact'));
 
 // 오른쪽 칸의 너비(rawdev 2026-12-02 "오른쪽 메모나 보기창은 조절이 안돼. 되게 해줘"). 왼쪽 화면 목록의 손잡이와 같다. 칸의 왼쪽 끝
@@ -6857,7 +6894,7 @@ const SIDE_WIDTH = { memo: 300, wideMin: 360, wideShare: 0.4, min: 240, maxShare
 const sideWidths = { memo: null, wide: null };
 /** 지금 탭이 쓰는 너비의 종류. 결과물과 보기 탭은 넓힌 너비다. */
 function sideWidthKind() {
-  return sideTab === 'memo' ? 'memo' : 'wide';
+  return sideTab === 'memo' || sideTab === 'question' ? 'memo' : 'wide';
 }
 /** 처음 너비. 넓힌 탭은 쓸 때마다 창 너비로 정한다(max(360px, 40vw)). */
 function sideWidthStart(kind) {
@@ -9400,6 +9437,7 @@ function renderTurnBand() {
   let lines = [];
   let attention = false;
   const buttons = [];
+  const asked = questionsWaiting().length;
   if (v && homeEl.hidden && !(v.state === 'ended' && (v.reason === 'declined' || turnClosed(v)))) {
     if (v.state === 'waiting' && v.limited) lines = [t('AI 가 토론을 요청했습니다. AIC 를 켠 컴퓨터의 화면에서 시작합니다.')];
     else if (v.state === 'waiting') {
@@ -9417,10 +9455,12 @@ function renderTurnBand() {
         ? t('답을 기다리는 AI: {names}', { names: v.limited ? v.waiting.join(', ') : turnNames(v.members.filter((m) => v.waiting.includes(m.name))) })
         : t('토론을 요청한 대화가 다음 차례를 정하는 중입니다.');
       lines = [v.state === 'running' ? now : turnEndText(v), ...(gone.length ? [t('30분 동안 조용해서 빠진 AI: {names}', { names: turnNames(gone) })] : []), ...alerts];
+      // 답하지 않은 질문이 있으면 도는 토론의 띠에서 바로 연다(questions.md 7절)
+      if (v.state === 'running' && asked) buttons.push(button(t('질문 {count}개', { count: asked }), openQuestions, 'btn', { 'data-turn': 'questions', 'data-home-field': 'turn-questions' }));
       buttons.push(v.state === 'running' ? button(t('멈추기'), () => turnAction('stop'), 'btn', { 'data-turn': 'stop', 'data-home-field': 'turn-stop' }) : button(t('닫기'), () => { closeTurn(v); renderTurns(); }, 'btn', { 'data-turn': 'close', 'data-home-field': 'turn-close' }));
     }
   }
-  const key = lines.length ? JSON.stringify([v.id, v.state, mark, lines, attention]) : null;
+  const key = lines.length ? JSON.stringify([v.id, v.state, mark, lines, attention, asked]) : null;
   if (key === turnBandKey) return;
   turnBandKey = key;
   turnBandEl.hidden = key === null;
@@ -9560,6 +9600,413 @@ document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape' && !turnDialog.hidden) closeTurnDialog();
 });
 // ---- 번갈아 쓰기 끝 ----
+
+// ---- 질문 ----
+// 작업마다 하나인 질문함(questions.md 7절). AI 가 물은 것에 답하고 AI 에게 묻는다. 코어의 GET /questions 를 그대로 그리고, 플러그인 화면의 조작과 달리
+// POST /questions 로 보낸다. 커서와 상관없어 플러그인 화면을 잠그지 않는다. 글은 AI 가 쓴 것이라 글자로만 넣는다. 쓰던 글(questionDrafts)은 AI 가 무엇을
+// 바꾸어도, 보내지 못해도 남는다.
+const questionsEl = document.getElementById('questions');
+const questionCountEl = document.getElementById('questionCount');
+const askText = document.getElementById('askText');
+const askError = document.getElementById('askError');
+const askSend = document.getElementById('askSend');
+const questionSaidEl = document.getElementById('questionSaid');
+const QUESTION_ANSWER_MAX = 4000;
+const QUESTION_ASK_MAX = 2000;
+const QUESTION_FOLDED_NAME = 'aic-question-folded'; // 이 브라우저에서 접은 답의 id. 작업마다 하나다
+const QUESTION_PRESS_MS = 400;
+const QUESTION_SAID_MS = 20_000;
+let questionSaidTimer = null;
+let questionsNow = null; // GET /questions 의 답 { base, questions }
+let questionRun = null; // 진행 중인 읽기 { doc, again, done }
+let questionDrawn = null;
+let questionHold = { composing: false, pressing: false, wanted: false, timer: null };
+let questionUi = questionUiFor();
+const questionDrafts = new Map(); // "<작업> <질문 id>" 마다 쓰던 글. AI 에게 물을 글은 질문 id 가 없다
+
+function questionUiFor() {
+  // again 은 [다시 답하기] 를 누른 질문, kept 는 쓰는 사이 AI 가 답을 적은 질문, gone 은 쓰는 사이 지워진 질문,
+  // accepted 는 [가정대로] 를 누른 질문이다. 쓰던 글은 [다시 답하기] 에 남는다
+  return { again: new Set(), kept: new Set(), accepted: new Set(), gone: new Map(), busy: new Set(), errors: new Map(), opened: new Set() };
+}
+const questionDraft = (id = '') => questionDrafts.get(`${documentId} ${id}`) ?? '';
+function setQuestionDraft(id, text) {
+  if (text) questionDrafts.set(`${documentId} ${id}`, text);
+  else questionDrafts.delete(`${documentId} ${id}`);
+}
+/** 사람이 답하지 않은 질문. */
+const questionsWaiting = () => (questionsNow?.questions ?? []).filter((q) => q.to === 'person' && q.answer === null);
+const questionAnswer = (q) => q.answers.find((a) => a.id === q.answer) ?? null;
+
+/** 질문을 다시 읽는다. 읽는 동안의 부름은 끝난 뒤 한 번으로 모은다(refreshTurns 와 같다). */
+function refreshQuestions(restart = false) {
+  if (!documentId) return Promise.resolve();
+  if (questionRun && questionRun.doc === documentId && !restart) {
+    questionRun.again = true;
+    return questionRun.done;
+  }
+  const run = { doc: documentId, again: false, done: null };
+  questionRun = run;
+  run.done = readQuestions(run);
+  return run.done;
+}
+
+/** 읽기 하나. 읽지 못하면 앞의 것을 그대로 둔다. 작업을 바꿨거나 새로 읽기 시작했으면 늦게 온 답은 버린다. */
+async function readQuestions(run) {
+  try {
+    do {
+      run.again = false;
+      const out = await api(`/api/documents/${encodeURIComponent(run.doc)}/questions`, { waitNote: false }).catch(() => null);
+      if (questionRun !== run || run.doc !== documentId) return;
+      if (out && out.ok !== false) takeQuestions(out);
+      renderQuestions();
+    } while (run.again);
+  } finally {
+    if (questionRun === run) questionRun = null;
+  }
+}
+
+/** 읽은 것을 들인다. 쓰던 글이 있는 질문에 답이 적혔거나 질문이 지워졌으면 그 칸을 접거나 없애지 않는다. */
+function takeQuestions(out) {
+  const ui = questionUi;
+  for (const q of questionsNow?.questions ?? []) if (questionDraft(q.id) && !out.questions.some((x) => x.id === q.id)) ui.gone.set(q.id, q);
+  questionsNow = { base: out.base, questions: out.questions };
+  for (const q of out.questions) if (q.answer !== null && questionDraft(q.id) && !ui.again.has(q.id) && !ui.busy.has(q.id) && !ui.accepted.has(q.id)) ui.kept.add(q.id);
+}
+
+/** 작업을 바꿨다. 새 작업의 것은 알림 연결이 열리면 읽는다. 쓰던 글은 작업마다 남는다. */
+function forgetQuestions() {
+  questionRun = null;
+  questionsNow = null;
+  questionUi = questionUiFor();
+  askText.value = questionDraft();
+  askError.hidden = true;
+  askSend.hidden = askText.value.trim() === '';
+  sayQuestion('');
+  renderQuestions();
+}
+
+/** 질문 탭을 연다. 이미 열려 있으면 그대로 둔다. */
+function openQuestions() {
+  if (sideClosed() || sideTab !== 'question') toggleSide('question');
+}
+
+const foldedAnswers = () => {
+  try {
+    return JSON.parse(localStorage.getItem(`${QUESTION_FOLDED_NAME}:${documentId}`) ?? '[]');
+  } catch {
+    return [];
+  }
+};
+function foldAnswer(id) {
+  try {
+    localStorage.setItem(`${QUESTION_FOLDED_NAME}:${documentId}`, JSON.stringify([...foldedAnswers(), id].slice(-200)));
+  } catch {
+    // 기억하지 못하면 접히지 않는다
+  }
+  renderQuestions();
+}
+/** 사람이 보기 전에 접으면 안 되는 답. AI 가 대화창의 답이라 적은 것과, 사람이 물은 것에 AI 가 한 답이다. */
+function answerToSee(q) {
+  const a = questionAnswer(q);
+  return a !== null && !a.imported && !foldedAnswers().includes(a.id) && (a.how === 'chat' || (a.how === 'ai' && q.from.kind === 'human'));
+}
+
+/** 칸의 높이를 글에 맞춘다. 숨은 탭에서는 높이를 알 수 없어 탭을 열 때 다시 맞춘다. */
+function growQuestion(el) {
+  el.style.height = 'auto';
+  if (el.scrollHeight) el.style.height = `${el.scrollHeight + 2}px`;
+}
+const growQuestions = () => [askText, ...questionsEl.querySelectorAll('textarea')].forEach(growQuestion);
+
+/** 위쪽 줄의 버튼과 목록. 한글을 조합하는 동안과 버튼을 누르는 동안에는 목록을 그리지 않고, 끝나면 한 번 그린다. 그대로면 다시 그리지 않는다. */
+function renderQuestions() {
+  const count = questionsWaiting().length;
+  const label = count ? t('질문, 답하지 않은 것 {count}개', { count }) : t('질문');
+  sideQuestionBtn.toggleAttribute('data-waiting', count > 0);
+  sideQuestionBtn.setAttribute('aria-label', label);
+  sideQuestionBtn.title = label;
+  questionCountEl.textContent = count ? String(count) : '';
+  questionCountEl.hidden = count === 0;
+  renderTurnBand();
+  if (questionHold.composing || questionHold.pressing) {
+    questionHold.wanted = true;
+    return;
+  }
+  questionHold.wanted = false;
+  const ui = questionUi;
+  const all = questionsNow?.questions ?? [];
+  const drawn = JSON.stringify([documentId, questionsNow === null, all, foldedAnswers(), [...ui.again], [...ui.kept], [...ui.gone.keys()], [...ui.busy], [...ui.errors]]);
+  if (drawn === questionDrawn) return;
+  questionDrawn = drawn;
+  const shown = all.filter((q) => ui.kept.has(q.id) || answerToSee(q) || (q.answer === null && (q.to === 'person' || q.from.kind === 'human')));
+  const rest = all.filter((q) => !shown.includes(q));
+  const done = rest.filter((q) => q.to === 'person' || q.from.kind === 'human');
+  const among = rest.filter((q) => !done.includes(q));
+  keepFocus(questionsEl, () => {
+    questionsEl.replaceChildren(
+      ...[...ui.gone.values()].map((q) => questionCard(q, true)),
+      ...shown.map((q) => questionCard(q)),
+      ...(questionsNow && !shown.length && !ui.gone.size ? [h('p', { class: 'empty' }, t('답할 질문이 없습니다'))] : []),
+      ...questionFold('done', t('답한 질문 {count}개', { count: done.length }), done),
+      ...questionFold('among', t('AI 끼리 남긴 질문 {count}개', { count: among.length }), among),
+    );
+    growQuestions();
+  });
+}
+
+/** 접힌 칸. 펴 둔 것은 다시 그려도 펴져 있다. 최근 것이 위다. */
+function questionFold(name, label, list) {
+  if (!list.length) return [];
+  const { opened } = questionUi;
+  const toggle = (ev) => {
+    opened[ev.target.open ? 'add' : 'delete'](name);
+    if (ev.target.open) growQuestions();
+  };
+  return [h('details', { open: opened.has(name), on: { toggle } }, h('summary', { 'data-home-field': `question-fold-${name}` }, label), [...list].reverse().map((q) => questionCard(q)))];
+}
+
+/** 쓴 이의 이름. 이 컴퓨터의 화면에서는 이 컴퓨터의 사람을 "나" 로 적는다. */
+const questionWriter = (r) => (r.by === 'person' && localScreen() ? t('나') : turnName(r.from));
+
+/** 답 하나. AI 가 적은 대화창의 답은 사람이 쓴 것이 아니라고 적는다. 답이 여럿이면 쓰지 않는 것은 흐리게 둔다. */
+function answerView(q, a) {
+  const who = questionWriter(a);
+  const how = a.how === 'chat' ? t('대화창에서 답함(AI 가 적음)') : a.how === 'assumed' ? t('{name}: 가정대로', { name: who }) : who;
+  return h('div', { class: a.id === q.answer ? 'answer' : 'answer unused', 'data-answer': a.id }, h('div', { class: 'who' }, a.imported ? t('{how}, 가져온 작업', { how }) : how), a.text ? h('p', null, a.text) : null);
+}
+
+function questionCard(q, gone = false) {
+  const ui = questionUi;
+  const waiting = !gone && q.answer === null;
+  const form = gone || (q.to === 'person' && (waiting || ui.again.has(q.id) || ui.kept.has(q.id)));
+  const seen = !gone && !waiting && !form && answerToSee(q);
+  return h(
+    'div',
+    { class: 'question', 'data-question': q.id, 'data-waiting': waiting && q.to === 'person' },
+    h('span', { class: 'memo-id' }, q.id),
+    h('div', { class: 'who' }, questionWriter(q)),
+    h('p', { class: 'ask-text' }, q.text),
+    q.assumed ? h('p', { class: 'assumed' }, t('답이 없으면: {text}', { text: q.assumed })) : null,
+    gone ? h('p', { class: 'warn-text' }, t('이 질문은 지워졌습니다. 쓰던 글은 남겨 두었습니다.')) : q.answers.map((a) => answerView(q, a)),
+    waiting && q.to === 'ai' ? h('p', { class: 'assumed' }, t('AI 의 답이 아직 없습니다')) : null,
+    form ? answerForm(q, gone) : null,
+    !form && !waiting
+      ? h(
+          'div',
+          { class: 'actions' },
+          q.to === 'person' ? button(t('다시 답하기'), () => { ui.again.add(q.id); renderQuestions(); answerField(q.id)?.focus(); }, 'btn', { 'data-question-again': q.id, 'data-home-field': `question-again-${q.id}` }) : null,
+          seen ? button(t('접기'), () => foldAnswer(q.answer), 'btn', { 'data-question-fold': q.id, 'data-home-field': `question-fold-${q.id}` }) : null,
+        )
+      : null,
+  );
+}
+
+const answerField = (id) => questionsEl.querySelector(`[data-question-text="${CSS.escape(id)}"]`);
+
+/** 답을 쓰는 칸. 고를 것을 누르면 답 칸에 들어가고, 이미 쓴 글이 있으면 지우지 않고 다음 줄에 붙인다. */
+function answerForm(q, gone) {
+  const ui = questionUi;
+  const busy = ui.busy.has(q.id);
+  const options = q.options ?? [];
+  const send = () => {
+    if (field.value.trim() !== '') sendAnswer(q, field.value);
+  };
+  const answer = gone ? null : button(t('답하기'), send, 'btn primary', { disabled: busy || questionDraft(q.id).trim() === '', 'data-question-send': q.id, 'data-home-field': `question-send-${q.id}` });
+  const write = (text) => {
+    setQuestionDraft(q.id, text);
+    if (answer) answer.disabled = ui.busy.has(q.id) || text.trim() === '';
+    growQuestion(field);
+  };
+  const field = h('textarea', {
+    rows: 1,
+    value: questionDraft(q.id),
+    placeholder: t('답 쓰기'),
+    'aria-label': t('답 쓰기: {id}', { id: q.id }),
+    'data-question-text': q.id,
+    'data-home-field': `question-text-${q.id}`,
+    on: {
+      input: () => write(field.value),
+      keydown: (ev) => {
+        if (gone || ev.isComposing || ev.key !== 'Enter' || !(ev.ctrlKey || ev.metaKey)) return;
+        ev.preventDefault();
+        send();
+      },
+    },
+  });
+  const pick = (option) => {
+    const now = field.value;
+    field.value = now.trim() === '' || options.includes(now) ? option : `${now}\n${option}`;
+    write(field.value);
+    field.focus();
+  };
+  const close = () => {
+    setQuestionDraft(q.id, '');
+    ui.again.delete(q.id);
+    ui.kept.delete(q.id);
+    ui.gone.delete(q.id);
+    ui.errors.delete(q.id);
+    renderQuestions();
+  };
+  return h(
+    'div',
+    null,
+    options.length && !gone ? h('div', { class: 'options' }, options.map((o, i) => button(o, () => pick(o), 'btn', { 'data-question-option': `${q.id} ${i}`, 'data-home-field': `question-option-${q.id}-${i}` }))) : null,
+    field,
+    ui.errors.has(q.id) ? h('p', { class: 'warn-text', role: 'alert' }, ui.errors.get(q.id)) : null,
+    h(
+      'div',
+      { class: 'actions' },
+      answer,
+      q.assumed && !gone ? button(t('가정대로'), () => acceptAssumed(q), 'btn', { disabled: busy, 'data-question-accept': q.id, 'data-home-field': `question-accept-${q.id}` }) : null,
+      gone || q.answer !== null ? button(gone ? t('쓰던 글 버리기') : t('취소'), close, 'btn', { 'data-question-close': q.id, 'data-home-field': `question-close-${q.id}` }) : null,
+    ),
+  );
+}
+
+const questionLength = (text, max) => ([...text].length > max ? t('{max}자까지 적을 수 있습니다. 지금은 {count}자입니다', { max, count: [...text].length }) : '');
+
+async function sendAnswer(q, text) {
+  const long = questionLength(text, QUESTION_ANSWER_MAX);
+  if (long) {
+    questionUi.errors.set(q.id, long);
+    renderQuestions();
+    return;
+  }
+  await answerQuestion(q, { op: 'core.question.answer', input: { question: q.id, text } }, text);
+}
+const acceptAssumed = (q) => answerQuestion(q, { op: 'core.question.accept', input: { question: q.id } }, null);
+
+/** 답 하나를 보낸다. 저장되면 보낸 글만 지운다. 보내는 사이 더 쓴 글은 남는다. */
+async function answerQuestion(q, step, text) {
+  const doc = documentId;
+  const ui = questionUi;
+  if (ui.busy.has(q.id)) return;
+  ui.busy.add(q.id);
+  ui.errors.delete(q.id);
+  renderQuestions();
+  const out = await postQuestion(doc, step);
+  ui.busy.delete(q.id);
+  if (out.ok !== false && questionDrafts.get(`${doc} ${q.id}`) === text) questionDrafts.delete(`${doc} ${q.id}`);
+  if (doc !== documentId || ui !== questionUi) return;
+  if (out.ok === false) ui.errors.set(q.id, refusalText(out));
+  else {
+    ui.again.delete(q.id);
+    ui.kept.delete(q.id);
+    if (text === null) ui.accepted.add(q.id);
+    sayQuestion(text === null ? t('저장했습니다') : questionSaid(out, t('답을 보냈습니다'), t('답을 저장했습니다')));
+  }
+  await refreshQuestions(true);
+  renderQuestions();
+  // 보낸 칸이 없어져 초점을 잃었으면 목록에 둔다
+  if (document.activeElement === document.body) questionsEl.focus();
+}
+
+/**
+ * 보낸 뒤의 글을 질문 탭 안에 보인다. 위쪽의 상태 줄은 답도 revision 이라 플러그인 화면이 바로 다시 읽으며 "기준 h5" 로 덮는다. 읽은 뒤에도 "곧
+ * 읽습니다" 가 남지 않게 잠시 뒤 지운다.
+ */
+function sayQuestion(text) {
+  clearTimeout(questionSaidTimer);
+  questionSaidEl.textContent = text;
+  if (text) questionSaidTimer = setTimeout(() => { questionSaidEl.textContent = ''; }, QUESTION_SAID_MS);
+}
+
+/** 언제 AI 에게 닿는지는 코어의 답을 따른다. 원격 사람은 AI 의 대화창이 없을 수 있어 AI 에게 말하라고 하지 않는다. */
+function questionSaid(out, sent, saved) {
+  if (out.delivery === 'will_wake') return `${sent}. ${t('{name} 가 곧 읽습니다', { name: out.reader ?? 'AI' })}`;
+  if (out.delivery === 'next_turn') return `${sent}. ${t('다음 차례에 읽습니다')}`;
+  return `${saved}. ${localScreen() ? t('대화창에서 AI 에게 읽어 달라고 말하세요') : t('AI 가 이 작업을 다음에 읽을 때 봅니다')}`;
+}
+
+/** 질문함의 조작 하나를 보낸다. 읽은 뒤 AI 가 화면을 옮겼으면 거절되므로 다시 읽어 한 번 더 보낸다. 질문과 답은 화면과 상관없다. */
+async function postQuestion(doc, step) {
+  const requestId = newRequestId();
+  const send = async () => {
+    const base = [questionsNow?.base, currentBase()].filter(Boolean).reduce((a, b) => (seqOf(b) > seqOf(a) ? b : a));
+    return api(`/api/documents/${encodeURIComponent(doc)}/questions`, { method: 'POST', waitNote: false, body: JSON.stringify({ requestId, base, steps: [step] }) });
+  };
+  try {
+    let out = await send();
+    if (out.reason === 'switched_since_base' && doc === documentId) {
+      await refreshQuestions(true);
+      if (doc === documentId) out = await send();
+    }
+    return out;
+  } catch (err) {
+    return { ok: false, summary: err.message };
+  }
+}
+
+async function askAi() {
+  const text = askText.value;
+  const doc = documentId;
+  const ui = questionUi;
+  if (text.trim() === '' || ui.busy.has('')) return;
+  const say = (error) => {
+    askError.textContent = error;
+    askError.hidden = error === '';
+  };
+  const long = questionLength(text, QUESTION_ASK_MAX);
+  say(long);
+  if (long) return;
+  ui.busy.add('');
+  askSend.disabled = true;
+  const out = await postQuestion(doc, { op: 'core.question.add', input: { text } });
+  ui.busy.delete('');
+  askSend.disabled = false;
+  if (out.ok !== false && questionDrafts.get(`${doc} `) === text) questionDrafts.delete(`${doc} `);
+  if (doc !== documentId || ui !== questionUi) return;
+  if (out.ok === false) {
+    say(refusalText(out));
+    return;
+  }
+  if (askText.value === text) {
+    askText.value = '';
+    askSend.hidden = true;
+    growQuestion(askText);
+    askText.focus();
+  }
+  sayQuestion(questionSaid(out, t('질문을 보냈습니다'), t('질문을 저장했습니다')));
+  refreshQuestions(true);
+}
+askText.addEventListener('input', () => {
+  setQuestionDraft('', askText.value);
+  askSend.hidden = askText.value.trim() === '';
+  growQuestion(askText);
+});
+askText.addEventListener('keydown', (ev) => {
+  if (ev.isComposing || ev.key !== 'Enter' || !(ev.ctrlKey || ev.metaKey)) return;
+  ev.preventDefault();
+  askAi();
+});
+askSend.addEventListener('click', askAi);
+
+/** 조합이나 누르기가 끝났다. 미룬 그리기가 있으면 한 번 그린다. */
+function questionReleased(what) {
+  questionHold[what] = false;
+  if (questionHold.wanted) renderQuestions();
+}
+function questionPressed() {
+  clearTimeout(questionHold.timer);
+  questionHold.pressing = true;
+}
+// 누르는 사이에 다시 그리면 누르던 버튼이 없어져 click 이 오지 않는다. 손가락은 뗀 뒤 늦게 click 이 오므로 잠시 더 기다린다. click 이 오면 버튼의 일은
+// 바로 그릴 수 있게 먼저 푼다
+questionsEl.addEventListener('pointerdown', questionPressed);
+questionsEl.addEventListener('keydown', (ev) => {
+  if (ev.key === ' ' && ev.target.tagName === 'BUTTON') questionPressed();
+});
+for (const ev of ['pointerup', 'pointercancel', 'keyup']) {
+  window.addEventListener(ev, () => {
+    if (questionHold.pressing) questionHold.timer = setTimeout(() => questionReleased('pressing'), QUESTION_PRESS_MS);
+  });
+}
+questionsEl.addEventListener('click', () => { questionHold.pressing = false; }, true);
+questionsEl.addEventListener('click', () => questionReleased('pressing'));
+questionsEl.addEventListener('compositionstart', () => { questionHold.composing = true; });
+questionsEl.addEventListener('compositionend', () => setTimeout(() => questionReleased('composing'), 0));
+// ---- 질문 끝 ----
 
 // ---- AI 연결(032 25.1절, 35.2절 7번). AI 대화창에서 AIC 로 일하자고 하면 AI 가 start_work 를 부르고 시작한다. 이 코어가 켜진 뒤 AI 가
 // 아직 연결하지 않았으면 위쪽 줄 아래에 이 칸을 스스로 열어 AI 에게 보낼 한 줄을 보이고, AI 가 연결하면(ai 알림) 닫는다. 위쪽 줄의

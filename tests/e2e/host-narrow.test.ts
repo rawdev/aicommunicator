@@ -60,6 +60,7 @@ function panels(narrow: boolean, stored: Record<string, string> = {}) {
     instanceToggle: el(),
     side: el(),
     sideMemoBtn: el(),
+    sideQuestionBtn: el(),
     sideArtifactBtn: el(),
     sideBadge: el(),
     sideGrip: el(),

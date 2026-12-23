@@ -81,13 +81,15 @@ function host(o: { language?: 'ko' | 'en'; stored?: Map<string, string>; local?:
   const posts: Array<Record<string, unknown>> = [];
   const copied: string[] = [];
   const intervals = new Set<() => void>();
-  const s = { turns: null as TurnsView | null, now: NOW, reads: 0, clipboard: true, reply: null as Record<string, unknown> | null, read: null as (() => Promise<unknown>) | null };
+  const s = { turns: null as TurnsView | null, now: NOW, reads: 0, asked: [] as string[], opened: 0, clipboard: true, reply: null as Record<string, unknown> | null, read: null as (() => Promise<unknown>) | null };
   FakeNode.focused = null;
   const env = vm.createContext({
     ...lang,
     lang: o.language ?? 'ko',
     documentId: 'doc-1',
     homeEl: elements.get('home'),
+    questionsWaiting: () => s.asked,
+    openQuestions: () => void (s.opened += 1),
     CSS: { escape: (x: string) => x },
     Date: class extends Date { static now() { return s.now; } },
     setInterval: (fn: () => void) => (intervals.add(fn), fn),
@@ -418,4 +420,17 @@ test('호스트 화면이 알림과 작업 바꾸기에 이어져 있고, 띠는
   assert.match(slice('async function openDocument(doc) {', '  renderLinkLights();'), /forgetTurns\(\);/);
   assert.match(slice('async function listenGlobal() {', '\n// ----'), /refreshLiveTurns\(\);/);
   assert.match(HTML, /<div id="relayBar"[^\n]+\n<div id="turnBand"[^\n]+ hidden><\/div>\n<div id="band"/);
+});
+
+test('답하지 않은 질문이 있으면 도는 토론의 띠에서 질문 탭을 연다', async () => {
+  const a = host();
+  await a.show(running({ waiting: ['검토'] }));
+  assert.equal(a.bandButton('questions'), undefined);
+  a.s.asked = ['ask1', 'ask2'];
+  a.run('renderTurnBand()');
+  assert.equal(a.bandButton('questions')!.text, '질문 2개');
+  await a.press(a.bandButton('questions'));
+  assert.equal(a.s.opened, 1);
+  await a.show(running({ state: 'ended', reason: 'agreed' }));
+  assert.equal(a.bandButton('questions'), undefined);
 });

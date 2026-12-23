@@ -455,6 +455,18 @@ test('변경 요약: 코어가 준 about 으로 화면의 언어의 글을 만�
     'Something new',
     "Screen removed: i3 'Plan'. Unfinished output generations closed: 2",
   ]);
+  // 질문함의 변경은 about 이 없어 바뀐 record 로 만든다(questions.md 5절). 질문과 답의 글은 나오지 않는다
+  const change = (record: string, type: string, after: unknown, action = 'add') => ({ record, type, owner: null, action, before: null, after });
+  const questions = [
+    [change('ask1', 'question', { text: 'SECRET', to: 'person' }), change('ask2', 'question', { text: 'SECRET', to: 'ai' })],
+    [change('ans1', 'answer', { question: 'ask1', text: 'SECRET', how: 'screen' })],
+    [change('ans2', 'answer', { question: 'ask1', how: 'assumed' }), change('ans3', 'answer', { question: 'ask1', text: 'SECRET', how: 'chat' })],
+    [change('ans4', 'answer', { question: 'ask2', text: 'SECRET', how: 'ai' })],
+    [change('ask1', 'question', null, 'remove'), change('ans1', 'answer', null, 'remove')],
+    [change('ask9', 'question', { text: 'SECRET', to: 'person' }), { ...change('sc1', 'scene', {}), owner: 'i1' }],
+  ].map((changes) => ({ summary: 'core text', changes }));
+  assert.deepEqual(questions.map((r) => ko.revisionText(r)), ['사람에게 질문 ask1 남김. AI 에게 질문 ask2 남김', '질문 ask1 에 화면에서 답함', '질문 ask1 를 가정대로 하기로 함. 질문 ask1 의 대화창 답을 AI 가 적음', '질문 ask2 에 AI 가 답함', '질문 ask1 지움', 'core text']);
+  assert.equal(en.revisionText(questions[1]), 'ask1 was answered on the screen');
   // 플러그인 화면에 주는 readChanges 는 about 이 있는 줄의 summary 만 바꾸고 나머지 칸은 그대로다
   const out = ko.localChanges({ ok: true, latest: 'h11', newChanges: rows.slice(0, 1).concat([{ revision: 'h12', summary: 'plugin text', changes: [] }]), myEarlierPending: [], text: 'AI text' });
   assert.deepEqual(out.newChanges.map((c: { summary: string }) => c.summary), ["화면 이름 바꿈: i2 'A' 에서 'B' 로", 'plugin text']);

@@ -85,6 +85,8 @@
   /* 말풍선 버튼의 점은 Codex 알림 전달에 문제가 있으면 경고색이다(host-screen.md 7절 1번, rawdev 2026-12-09) */
   .icon-btn .dot.warn { background: var(--warn); }
   .icon-btn:disabled { opacity: .45; cursor: default; }
+  /* 답하지 않은 질문이 있는 [질문](questions.md 7절). 없으면 여느 아이콘과 같다 */
+  #sideQuestion[data-waiting] { width: auto; gap: 4px; padding: 0 7px; color: var(--panel); background: var(--accent); border-color: var(--accent); font-size: 13px; font-weight: 600; }
   /* 위쪽 줄의 지금 작업 이름(032 35.2절 5번). 누르면 작업 열기 목록이 열린다. id 와 저장소는 title 에 둔다 */
   .work-btn { display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; max-width: 320px; height: 28px; padding: 0 6px 0 8px; background: transparent; border: 1px solid var(--line); border-radius: 6px; color: var(--text); font-weight: 600; }
   .work-btn:hover, .work-btn[aria-expanded="true"] { background: var(--bg); }
@@ -294,6 +296,29 @@
   .tabs { display: flex; gap: 2px; margin: -2px 0 10px; border-bottom: 1px solid var(--line); }
   .tabs button { background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 4px 10px; color: var(--muted); }
   .tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+  /* 질문 탭(questions.md 7절). 답을 기다리는 것만 옅은 강조색 테두리다 */
+  #questions:focus { outline: none; }
+  .question { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; overflow-wrap: anywhere; }
+  .question[data-waiting] { border-color: var(--accent); }
+  .question p { margin: 4px 0; white-space: pre-wrap; }
+  .question .who { font-size: 12px; color: var(--muted); }
+  .question .memo-id { float: right; margin: 0 0 2px 8px; font-size: 11px; opacity: .7; font-family: ui-monospace, Consolas, monospace; user-select: all; }
+  .question .ask-text { font-weight: 600; }
+  .question .assumed { font-size: 13px; color: var(--muted); }
+  .question .answer { border-left: 2px solid var(--line); padding-left: 8px; }
+  .question .answer.unused { opacity: .6; }
+  .question .options { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
+  .question .options .btn { white-space: normal; text-align: left; overflow-wrap: anywhere; }
+  .question .actions { margin-top: 6px; }
+  #questionPane textarea { min-height: 0; resize: none; overflow: hidden; border-color: var(--line); }
+  #questionPane .btn:disabled { opacity: .45; cursor: default; }
+  #questionPane details { margin: 10px 0; }
+  #questionPane summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-bottom: 6px; }
+  #askBox { margin-top: 12px; }
+  #askSend { margin-top: 6px; }
+  /* 보낸 뒤의 글. 목록이 길어도 보이도록 칸의 아래에 붙인다. 묻는 칸보다 앞에 두어 끝까지 내리면 묻는 칸을 가리지 않는다 */
+  #questionSaid { position: sticky; bottom: -10px; margin: 8px 0 0; padding: 8px 0 10px; background: var(--panel); color: var(--accent); font-size: 13px; font-weight: 600; }
+  #questionSaid:empty { display: none; }
   .badge { margin-left: 4px; font-size: 11px; background: var(--accent); color: var(--panel); border-radius: 8px; padding: 0 5px; }
   #side.wide { width: var(--side-wide-w, max(360px, 40vw)); }
   .art-meta { color: var(--muted); font-size: 12px; margin: 4px 0 8px; overflow-wrap: anywhere; }
@@ -727,6 +752,11 @@
     <button type="button" class="icon-btn" id="sideMemo" aria-pressed="false" aria-controls="side" aria-label="작업 의도와 메모함" title="작업 의도와 메모함" hidden>
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h10v7.5l-3.5 3.5H3z"/><path d="M13 10H9.5v3.5"/><path d="M5.5 5.5h5M5.5 8h3"/></svg>
     </button>
+    <!-- 질문함(questions.md 7절, rawdev 2026-12-23). 답하지 않은 질문이 있을 때만 수가 붙고 눈에 띈다 -->
+    <button type="button" class="icon-btn" id="sideQuestion" aria-pressed="false" aria-controls="side" aria-label="질문" title="질문" hidden>
+      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M6.2 6.4a1.8 1.8 0 1 1 2.7 1.5c-.6.4-.9.7-.9 1.4"/><path d="M8 11.4v.1"/></svg>
+      <span id="questionCount" hidden></span>
+    </button>
     <button type="button" class="icon-btn" id="sideArtifact" aria-pressed="false" aria-controls="side" aria-label="결과물" title="결과물" hidden>
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1.5h5.5L13 5v9.5H4z"/><path d="M9.5 1.5V5H13"/><path d="M6 8.5h5M6 11h5"/></svg>
       <span id="sideBadge" class="dot" hidden></span>
@@ -837,13 +867,14 @@
   <div id="linkView" role="region" aria-label="외부 연결" hidden></div>
   <div id="blockedView" role="region" aria-label="막은 플러그인 화면" hidden></div>
   <div id="sideGrip" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="side" aria-valuemin="240" aria-valuenow="300" aria-label="오른쪽 칸 너비 조절" title="오른쪽 칸 너비 조절" hidden></div>
-  <aside id="side" aria-label="작업 의도, 메모함, 결과물" hidden>
+  <aside id="side" aria-label="작업 의도, 메모함, 질문, 결과물" hidden>
     <section aria-label="링크" id="linkSection" hidden>
       <div class="head"><h2 title="화면에서 고른 것에 AI 가 만든 링크입니다. 대상을 누르면 그 화면에서 가리킵니다">링크</h2></div>
       <div id="recordLinks"></div>
     </section>
     <div class="tabs" role="tablist">
       <button type="button" role="tab" id="tabMemo" aria-selected="true">메모함</button>
+      <button type="button" role="tab" id="tabQuestion" aria-selected="false">질문</button>
       <button type="button" role="tab" id="tabArtifact" aria-selected="false">결과물<span id="artifactBadge" class="badge" hidden>새것</span></button>
       <button type="button" role="tab" id="tabView" aria-selected="false" hidden>보기</button>
     </div>
@@ -864,6 +895,15 @@
       <div id="memos"></div>
       <div id="memoPager" role="navigation" aria-label="메모 쪽 나누기" hidden></div>
     </section>
+    </div>
+    <div id="questionPane" hidden>
+      <div id="questions" tabindex="-1"></div>
+      <p id="questionSaid" role="status"></p>
+      <div id="askBox">
+        <textarea id="askText" rows="1" placeholder="AI 에게 묻기" aria-label="AI 에게 묻기"></textarea>
+        <p id="askError" class="warn-text" role="alert" hidden></p>
+        <button type="button" class="btn primary" id="askSend" hidden>묻기</button>
+      </div>
     </div>
     <div id="artifactPane" hidden>
       <div id="outputList" hidden></div>
