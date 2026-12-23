@@ -54,7 +54,7 @@ import { appTitle, Cursors, type CursorParty, type RequestConnection } from '../
 import { Presence } from '../cursor/presence.ts';
 import { REMOTE_PREFIX } from '../auth/participants.ts';
 import { NOT_ON_WORK_LIST, WorkAccess } from '../auth/work-access.ts';
-import { History, liveRevisions, snapshotOf, toPendingChange, type StateView } from '../history/history.ts';
+import { History, liveRevisions, snapshotOf, toPendingChange, withdrawnIn, type StateView } from '../history/history.ts';
 import { causeOps, CORE_EXTRACTOR, CORE_OPERATION_DESCRIPTIONS, CoreReject, coreRefs, coreTargets, isCoreRecord, planCore, type CoreState, type LinkContent } from '../memo/memo.ts';
 import { CorrectionError, Merge, type MergeResult } from '../merge/merge.ts';
 import { applyQuestions, type QuestionEffect } from '../questions/questions.ts';
@@ -1143,8 +1143,11 @@ export class Engine {
    */
   private async checkPersonWrote(tx: DocTx, base: RevisionId, instance: RecordId): Promise<void> {
     const people = new Set((await tx.participants()).filter((p) => p.kind === 'human').map((p) => p.id));
-    // 사람이 되돌려 거둔 것은 읽을 것이 남지 않는다
-    const later = liveRevisions(await tx.allRevisions(revisionSeq(base))).filter((r) => r.kind !== 'merge' && r.participant !== null && people.has(r.participant));
+    const seq = revisionSeq(base);
+    const all = await tx.allRevisions();
+    // 사람이 되돌려 거둔 것은 읽을 것이 남지 않는다. 기준에서는 거둔 상태였다가 뒤에 다시 한 것은 AI 가 읽지 못했으므로 본다
+    const unseen = withdrawnIn(all.filter((r) => r.seq <= seq));
+    const later = liveRevisions(all).filter((r) => (r.seq > seq || unseen.has(r.id)) && r.kind !== 'merge' && r.participant !== null && people.has(r.participant));
     const changesOf = await tx.changesOfRevisions(later.map((r) => r.id));
     const written = later.filter((r) => changesOf.get(r.id)?.some((c) => c.owner === instance)).map((r) => r.id);
     // 화면이 중개기에서 받은 것은 사람의 의견이 아니다(relay.md). 화면이 때마다 받아 적으면 새 기준으로도 끝없이 거절된다

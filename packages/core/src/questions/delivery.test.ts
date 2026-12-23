@@ -343,7 +343,7 @@ test('코어를 다시 켜도 물은 대화와 깨울 때가 남고, 가져간 �
     for (const chat of [A, X, B, 'claude:c', 'claude:d', 'claude:e', A, B, B]) again.q.called(DOC, chat);
     again.q.called('doc-2', A);
     again.q.workGone('doc-2');
-    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).callers, [[DOC, ['claude:c', 'claude:d', 'claude:e', A, B]]]);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).callers, [[DOC, [X, 'claude:c', 'claude:d', 'claude:e', A, B]]]);
     const third = stage({ store: new FileQuestionStore(file), clock: time });
     third.world.awake.delete(B);
     third.save(null, [{ do: 'asked', question: 'ask9', by: 'person' }]);
@@ -391,4 +391,16 @@ test('질문을 지우면 전할 것도 없어진다', () => {
   s.save(null, [{ do: 'removed', question: 'ask1' }]);
   s.time.advance(QUESTION_WAIT_MS);
   assert.deepEqual([s.due, s.ids(A, true)], [[], []]);
+});
+
+test('깨울 수 없는 대화 여럿이 뒤에 도구를 불러도, 사람의 질문은 지켜보는 대화에 간다. 대화는 50개까지만 둔다', () => {
+  const s = stage();
+  s.q.called(DOC, A);
+  for (let i = 0; i < 49; i++) s.q.called(DOC, `claude:closed-${i}`);
+  s.save(null, [{ do: 'asked', question: 'ask1', by: 'person' }]);
+  assert.deepEqual(s.q.deliveryOf(DOC, ['ask1']), { delivery: 'will_wake', reader: 'Claude Code' });
+  s.q.called(DOC, 'claude:closed-49');
+  s.save(null, [{ do: 'asked', question: 'ask2', by: 'person' }]);
+  assert.equal(s.q.deliveryOf(DOC, ['ask2']).delivery, 'saved');
+  s.q.close();
 });

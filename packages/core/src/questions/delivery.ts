@@ -12,7 +12,7 @@ export const QUESTION_RETURN_MS = 3 * 60 * 1000;
 /** 깨우는 답에 싣는 질문의 수. 나머지는 수만 적는다. */
 const WAITING_IDS_MAX = 10;
 /** 도구를 부른 대화를 적어 두는 수. 작업마다 마지막 몇, 작업은 마지막에 부른 몇 개다. */
-const CALLERS_MAX = 5;
+const CALLERS_MAX = 50;
 const CALLER_WORKS_MAX = 50;
 
 /** 저장한 요청의 사정. chat 은 그 요청을 보낸 AI 대화이고 사람이면 null 이다. */

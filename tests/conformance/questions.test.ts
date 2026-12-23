@@ -241,6 +241,22 @@ test('차례를 넘길 때, 화면이 중개기에서 받은 것과 사람이 �
   ok(await give(next, 'g3'));
 });
 
+test('차례를 넘길 때, AI 가 읽을 때는 되돌려져 있던 사람의 글을 그 뒤에 다시 했으면 거절한다. 새 기준이면 받는다', async () => {
+  const node = (name: string): OperationStep => ({ op: 'node.add', input: { name } });
+  const w = await world();
+  const undos = new Undos(w.engine);
+  const instance = (await w.reads.readInstances(w.human)).editing.id;
+  const finish = async (base: string, id: string) => w.engine.apply({ ...w.ai, turn: { do: 'finish' } } as Who, { requestId: id, base, steps: [node(id)] });
+  const typed = ok(await w.apply(w.human, await w.latest(), [node('사람의 글')]));
+  const undone = await undos.undo(w.human, { requestId: 'u1', base: typed.revision, instance });
+  assert.equal(undone.ok, true, JSON.stringify(undone));
+  const read = await w.latest();
+  const redone = await undos.redo(w.human, { requestId: 'r1', base: read, instance });
+  assert.equal(redone.ok, true, JSON.stringify(redone));
+  fail(await finish(read, 'f1'), 'INVALID_STATE', 'person_wrote_after_base');
+  ok(await finish(await w.latest(), 'f2'));
+});
+
 test('글이 객체의 기본 이름(constructor)과 같아도 임시 이름으로 보지 않는다', async () => {
   const w = await world();
   ok(await at(w, w.ai, [ask({ text: 'constructor', options: ['constructor', 'toString'] })]));
