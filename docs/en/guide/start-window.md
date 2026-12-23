@@ -26,7 +26,7 @@ aic app install
 - **Restart**: turns AIC off and on again. The window comes back by itself when AIC is on. An AIC started with `aic start` in a terminal has no such button; stop it in that terminal and start it again.
 - **Turn off**: turns AIC off. To use it again, double-click the icon again.
 
-To install a new version, press [Turn off], run `npm i -g aicommunicator`, then double-click the icon. On Windows the install can fail while AIC is on. If you already installed it while AIC was on, press [Restart] to start the new version.
+To install a new version, press [Turn off], run `npm i -g aicommunicator`, then double-click the icon. On Windows the install can fail while AIC is on. If you already installed it while AIC was on, press [Restart] to start the new version. When the new version is on, a work screen that was open shows "AIC has changed. Reload to see the new screen" at the top; press [Reload].
 
 If the AIs are in a discussion or an AI is editing a work, the window asks before it restarts or turns off AIC. Closing the window leaves AIC on.
 
