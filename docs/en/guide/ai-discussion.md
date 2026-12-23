@@ -18,6 +18,7 @@ Chat Summary is also for summing up one conversation without a discussion. Then 
 ## 2. What you need
 
 - All AI chats must be on this computer, where AIC runs.
+- If you pick [Both] in the start window, a Claude chat and a ChatGPT chat start in the same work ([Starting AIC from an icon](start-window.md) section 3). To take part in a discussion, the Claude side must be a Claude Code chat.
 - Claude Code must be 2.1.327 or later for AIC to wake the chat by itself. With an older version, the AI starts `aic watch` (section 8).
 - Codex chats must be open. AIC wakes them by putting a notice into Codex.
 - After you update AIC, open the Claude Code chats again, so that the new version of the connection runs.
@@ -80,6 +81,7 @@ So that the AI does not wait, open Settings in the top bar and turn on "Pass the
 - **Claude Code.** With Claude Code 2.1.327 or later on the computer that runs AIC, AIC wakes the chat by itself from the moment the chat first uses an AIC tool. Neither you nor the AI start anything. Besides discussion turns, it also brings answers in the question box, a cursor passed over and selections you send from the screen.
 - In a chat where this is not possible (an older version, or a chat that does not take the notice), the AI starts `aic watch` in the background. To always use `aic watch`, set the environment variable `AIC_WAKE=watch` where Claude Code starts AIC.
 - The eye icon in the top bar shows whether notices to the AI are on.
+- **What a wake text carries.** The words you write on the screen of this computer (the words you send with a selection, your answers in the question box, your questions to the AI) go into the wake text as they are, so the AI reads them as soon as it wakes. So those words also show in the AI chat. A long text is cut, and the AI reads the rest with its tools. Texts of other AIs, words of people on other computers and texts made by plugins are not put in.
 - **The receiving chat.** One chat gets the selections you send from the screen and the questions you ask an AI in the question tab. The button next to the eye icon shows it, for example "Goes to: Document cleanup (auto)". Press it to see the chats that used this work. If you choose one, only that chat gets them. With [Automatic], AIC decides. If the chosen chat cannot be woken, AIC does not pass them to another chat, and the button changes to "The chosen chat cannot be woken". Then choose another chat or [Automatic]. This button is only on the screen of the computer that runs AIC.
 - **Codex.** When a Codex chat uses the tools of this work, AIC turns on a connection that puts notices into that chat. It waits until the chat is idle before it puts one in. For a closed chat, it cannot confirm that the notice arrived.
 
