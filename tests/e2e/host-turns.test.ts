@@ -71,11 +71,12 @@ const view = (o: Partial<TurnsView> = {}): TurnsView => ({
 });
 const running = (o: Partial<TurnsView> = {}) => view({ state: 'running', round: 2, members: [ready('검토'), ready('설계', 'Claude Code')], ...o });
 
-function host(o: { language?: 'ko' | 'en'; stored?: Map<string, string> } = {}) {
+function host(o: { language?: 'ko' | 'en'; stored?: Map<string, string>; local?: Map<string, string> } = {}) {
   const lang = hostLang(o.language ?? 'ko');
   const elements = new Map(['turnBand', 'turnDialog', 'turnBody', 'turnTitle', 'turnCopied', 'home'].map((id) => [id, new FakeNode('div', { hidden: ['turnBand', 'turnDialog', 'home'].includes(id) })]));
   const [band, dialog, body] = ['turnBand', 'turnDialog', 'turnBody'].map((id) => elements.get(id)!);
-  const stored = o.stored ?? new Map<string, string>();
+  const stored = o.stored ?? new Map<string, string>(); // 이 탭
+  const local = o.local ?? new Map<string, string>(); // 이 브라우저
   const statuses: Array<[string, boolean]> = [];
   const posts: Array<Record<string, unknown>> = [];
   const copied: string[] = [];
@@ -93,6 +94,7 @@ function host(o: { language?: 'ko' | 'en'; stored?: Map<string, string> } = {}) 
     clearInterval: (fn: () => void) => intervals.delete(fn),
     storageGet: (k: string) => stored.get(k) ?? null,
     storageSet: (k: string, v: string) => stored.set(k, v),
+    localStorage: { getItem: (k: string) => local.get(k) ?? null, setItem: (k: string, v: string) => void local.set(k, v) },
     setStatus: (text: string, bad = false) => statuses.push([text, bad]),
     closeOnBackdrop: () => undefined,
     keepFocus: (_c: FakeNode, draw: () => void) => draw(),
@@ -125,7 +127,7 @@ function host(o: { language?: 'ko' | 'en'; stored?: Map<string, string> } = {}) 
     await n.click();
     await new Promise((r) => setImmediate(r));
   };
-  return { s, env, run, show, at, press, band, dialog, body, elements, stored, statuses, posts, copied, intervals, warnings: lang.warnings, row: (name: string) => body.find('data-turn-row', name), bandButton: (name: string) => band.find('data-turn', name) };
+  return { s, env, run, show, at, press, band, dialog, body, elements, stored, local, statuses, posts, copied, intervals, warnings: lang.warnings, row: (name: string) => body.find('data-turn-row', name), bandButton: (name: string) => band.find('data-turn', name) };
 }
 
 test('새 요청에 확인 창이 한 번 스스로 열리고 처음 초점은 제목이다. 닫으면 다시 열리지 않고 띠의 [열기] 로 연다', async () => {
@@ -207,6 +209,48 @@ test('거절된 [시작] 은 까닭을 창에 보이고 지금 상태를 다시 
   assert.equal(a.dialog.hidden, false);
   assert.match(a.body.all((n) => n.props.role === 'alert')[0].text, /그사이 토론이 바뀌어/);
   assert.equal(a.at('start')!.props.disabled, false, '다시 누를 수 있다');
+});
+
+test('횟수를 고르고 바로 [시작] 을 누르면 고른 횟수가 간다. 그 사이에 다시 그리지 않아도 같다', async () => {
+  const a = host();
+  await a.show(view({ members: [ready('검토'), ready('설계')], startable: true }));
+  a.at('rounds')!.props.on.change({ target: { value: '1' } });
+  await a.press(a.at('start'));
+  assert.deepEqual(a.posts, [{ action: 'start', id: 'turn-1', seen: 'seen-1', rounds: 1 }]);
+});
+
+test('거절된 까닭은 그때의 상태에만 보인다. 모두 준비되면 "준비되지 않은 AI 가 있어" 글이 없어진다', async () => {
+  const a = host();
+  const alerts = () => a.body.all((n) => n.props.role === 'alert').map((n) => n.text);
+  const all = { members: [ready('검토'), ready('설계')], startable: true };
+  await a.show(view(all));
+  a.s.reply = { ok: false, reason: 'turn_not_ready', summary: 'Not ready' };
+  a.s.turns = view({ members: [ready('검토'), member('설계', { app: 'Claude Code', joined: true, note: 'watch_missing' })] });
+  await a.press(a.at('start'));
+  assert.match(alerts()[0], /아직 준비되지 않은 AI 가 있어/);
+  await a.show(a.s.turns);
+  assert.equal(alerts().length, 1, '상태가 그대로면 까닭도 남는다');
+  await a.show(view(all));
+  assert.deepEqual([alerts(), a.at('start')!.props.disabled], [[], false]);
+});
+
+test('끝난 띠를 닫으면 새 탭에서도 나오지 않는다. 새로 끝난 토론은 나온다. 브라우저에 적지 못하면 이 탭에서만 숨긴다', async () => {
+  const ended = (id: string) => running({ id, state: 'ended', reason: 'agreed' });
+  const a = host();
+  await a.show(ended('turn-1'));
+  await a.press(a.bandButton('close'));
+  assert.equal(a.band.hidden, true);
+  const tab = host({ local: a.local });
+  await tab.show(ended('turn-1'));
+  assert.equal(tab.band.hidden, true);
+  await tab.show(ended('turn-2'));
+  assert.equal(tab.band.hidden, false);
+
+  const b = host();
+  b.run("localStorage.getItem = localStorage.setItem = () => { throw new Error('막힘'); }");
+  await b.show(ended('turn-1'));
+  await b.press(b.bandButton('close'));
+  assert.equal(b.band.hidden, true);
 });
 
 test('[복사] 는 코어가 준 줄을 그대로 복사하고, 복사하지 못하면 글을 펴 둔다. [빼기] 와 [안 하기]', async () => {

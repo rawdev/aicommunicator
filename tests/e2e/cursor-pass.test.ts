@@ -1,0 +1,279 @@
+// 사람이 쥔 커서를 AI 가 쓰려 할 때 바로 넘기는 설정(cursor.md 6절 8번, rawdev 2026-12-23). 꺼져 있으면 전과 같고, 켜져 있으면 거절 없이 한 번에
+// 저장된다. 이 컴퓨터의 사람만 바꾸고 데이터 폴더의 settings.json 에 남는다.
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { CursorSetting } from '../../packages/core/src/settings/cursor.ts';
+import { startCore } from '../../packages/core/src/start.ts';
+import { choose } from './start-helper.ts';
+
+const packages = fileURLToPath(new URL('../../packages', import.meta.url));
+const HOST = fs.readFileSync(new URL('../../packages/host-ui/src/host.js', import.meta.url), 'utf8');
+const uuid = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+
+async function stage(t: TestContext) {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-cursor-pass-'));
+  const clients: Client[] = [];
+  const logs: string[] = [];
+  let core: Awaited<ReturnType<typeof startCore>>;
+  const boot = async () => {
+    core = await startCore({ port: 0, data, language: 'ko', pluginDirs: [packages], openScreen: () => true, log: (l) => void logs.push(l), error: () => {} });
+  };
+  const down = async () => {
+    for (const c of clients.splice(0)) await c.close().catch(() => undefined);
+    await core.close();
+  };
+  await boot();
+  t.after(async () => {
+    await down();
+    fs.rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  });
+  const http = async (p: string, body?: unknown, key = core.keys.human) => {
+    const res = await fetch(core.url + p, { method: body === undefined ? 'GET' : 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    return { status: res.status, ...((await res.json()) as any) };
+  };
+  /** AI 대화 하나. 번호가 다르면 다른 대화다. */
+  const claude = async (n: number) => {
+    const client = new Client({ name: 'claude-code', version: '1' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${core.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${core.keys.ai}`, 'x-aic-chat': uuid(n) } } }));
+    clients.push(client);
+    return async (tool: string, args: Record<string, unknown>): Promise<any> => {
+      const r = (await client.callTool({ name: tool, arguments: args })) as { content: Array<{ text?: string }> };
+      const text = r.content.map((c) => c.text ?? '').join('\n');
+      return text.startsWith('{') ? JSON.parse(text) : { text };
+    };
+  };
+  type Ai = Awaited<ReturnType<typeof claude>>;
+  const work = async (who: Ai, title = '커서 넘기기') => (await choose(core.url, core.keys.human, await who('create_document', { title, plugin: 'aic.process-log' }))).documentId as string;
+  const latest = async (doc: string) => (await http(`/api/documents/${doc}/instances`)).latest as string;
+  const cursor = async (doc: string, key?: string) => (await http(`/api/documents/${doc}/instances`, undefined, key)).cursor;
+  let seq = 0;
+  const add = [{ op: 'log.add', input: { title: '글', decided: '정한 것' } }];
+  const write = async (who: Ai, doc: string, o: Record<string, unknown> = {}) => who('apply_operation', { document: doc, request_id: `a-${(seq += 1)}`, base_revision: await latest(doc), steps: add, ...o });
+  const person = async (doc: string, steps: unknown[] = add, key?: string) => http(`/api/documents/${doc}/operations`, { requestId: `p-${(seq += 1)}`, base: await latest(doc), steps }, key);
+  const press = (doc: string, action: string, key?: string) => http(`/api/documents/${doc}/cursor`, { action }, key);
+  const set = (toAi: unknown, key?: string) => http('/api/settings/cursor', { toAi }, key);
+  /** 원격 사람 하나. 그 작업에 들어온다. */
+  const guest = async (doc: string) => {
+    const made = await http('/api/participants', { kind: 'human', name: 'Mina' });
+    assert.equal((await http(`/api/documents/${doc}/participants`, { participant: made.participant.id, allowed: true })).ok, true);
+    return made.key as string;
+  };
+  return { data, logs, boot, down, http, claude, work, latest, cursor, write, person, press, set, guest, get core() { return core; } };
+}
+
+test('꺼져 있으면 전과 같이 거절하고 요청을 접수한다. 켜져 있으면 같은 쓰기가 한 번에 저장되고 커서가 그 대화로 넘어가며, 안내가 그 답에 한 번 실린다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const ai = await s.claude(1);
+  const doc = await s.work(ai);
+  assert.equal((await s.http('/api/settings')).cursorToAi, false, '기본은 꺼짐이다');
+  await s.press(doc, 'edit');
+  const before = await s.latest(doc);
+  assert.equal((await s.write(ai, doc)).reason, 'cursor_with_person');
+  assert.equal((await s.cursor(doc)).requests.length, 1);
+  assert.equal(await s.latest(doc), before);
+  // [지금은 안 됨] 을 누른 뒤에 켜도 거절 표시에 걸리지 않는다
+  await s.http(`/api/documents/${doc}/cursor`, { action: 'decline', request: (await s.cursor(doc)).requests[0].id });
+  assert.deepEqual(await s.set(true), { status: 200, ok: true, cursorToAi: true });
+  assert.equal((await s.cursor(doc)).holder, 'human', '기다리는 요청이 없으면 켜는 것만으로 넘어가지 않는다');
+
+  const saved = await s.write(ai, doc);
+  assert.equal(saved.ok, true, JSON.stringify(saved));
+  assert.equal(await s.latest(doc), saved.revision);
+  assert.deepEqual([(await s.cursor(doc)).holder, (await s.cursor(doc)).label], ['ai', 'claude-code (conversation 1)']);
+  const note = /was editing this work and the cursor passed to you.*read_changes.*done: true/;
+  assert.equal(saved.notes.filter((n: string) => note.test(n)).length, 1, JSON.stringify(saved.notes));
+  assert.equal(s.logs.filter((l) => l.includes(`work ${doc} passed from`) && l.includes('claude-code (conversation 1)')).length, 1, s.logs.join('\n'));
+  assert.doesNotMatch(JSON.stringify(await s.write(ai, doc, { done: true })), note, '넘어올 때 한 번이다');
+  assert.equal((await s.cursor(doc)).holder, null);
+
+  // 같은 요청에서 done 으로 돌려줘도 안내는 실린다
+  await s.press(doc, 'edit');
+  assert.match(JSON.stringify(await s.write(ai, doc, { done: true })), note);
+  assert.equal((await s.cursor(doc)).holder, null);
+  // 끄면 다시 거절한다
+  await s.set(false);
+  await s.press(doc, 'edit');
+  assert.equal((await s.write(ai, doc)).reason, 'cursor_with_person');
+});
+
+test('켜져 있어도 그대로인 것: 다른 AI 대화가 쥔 커서, 강제로 가져온 뒤 다시 읽기, 사람끼리의 요청, 옛 기준으로 보낸 쓰기의 검사와 부딪힘', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const [a, b] = [await s.claude(1), await s.claude(2)];
+  const doc = await s.work(a);
+  await s.set(true);
+  const added = await s.write(a, doc);
+  const log = added.created.find((id: string) => !id.startsWith('p'));
+  const old = added.revision;
+  assert.equal((await s.write(b, doc)).reason, 'cursor_with_other_ai');
+  assert.equal((await s.person(doc)).reason, 'cursor_with_ai', '사람의 쓰기는 AI 의 커서를 가져오지 않는다');
+
+  await s.press(doc, 'take');
+  assert.equal((await s.write(a, doc)).reason, 'cursor_taken');
+  assert.equal((await s.cursor(doc)).holder, 'human');
+
+  // 사람이 고친 record 를 옛 기준으로 고친다. 사람의 변경을 이미 받은 뒤면 STALE_BASE 로 거절하고, 기준은 커서보다 먼저 보므로 커서도 그대로다
+  const rename = (title: string) => [{ op: 'log.update', input: { log, title } }];
+  const title = async () => (await s.http(`/api/documents/${doc}/concept`)).body.logs.find((r: any) => r.id === log)?.title;
+  assert.equal((await s.person(doc, rename('사람의 제목'))).ok, true);
+  await a('read_changes', { document: doc });
+  assert.equal((await s.write(a, doc, { steps: [] })).ok, true, '사람의 변경을 받는다. 조작이 없어 커서와 상관없다');
+  assert.equal((await s.cursor(doc)).holder, 'human');
+  const head = await s.latest(doc);
+  const stale = await s.write(a, doc, { base_revision: old, steps: rename('AI 의 제목') });
+  assert.deepEqual([stale.ok, stale.error], [false, 'STALE_BASE'], JSON.stringify(stale));
+  assert.equal(await s.latest(doc), head);
+  assert.equal((await s.cursor(doc)).holder, 'human');
+  // 커서를 받은 뒤에 거절된 쓰기(없는 메모)는 빈 커서와 같이 커서를 쥔다. 거절된 답에도 넘어온 것을 알린다
+  const wrong = await s.write(a, doc, { steps: [{ op: 'log.update', input: { log: 'lg999', title: '없음' } }] });
+  assert.equal(wrong.ok, false);
+  assert.match(JSON.stringify(wrong.notes), /the cursor passed to you/);
+  assert.equal((await s.cursor(doc)).holder, 'ai');
+  assert.equal((await s.write(a, doc, { done: true })).ok, true);
+
+  // 아직 받지 않은 변경이면 전부터 거절이 아니라 부딪힘으로 남는다. 사람의 글은 덮지 않는다
+  const seen = await s.latest(doc);
+  assert.equal((await s.person(doc, rename('사람이 다시 고친 제목'))).ok, true);
+  assert.equal((await s.write(a, doc, { base_revision: seen, steps: rename('AI 의 제목') })).ok, true);
+  const clash = await s.write(a, doc, { done: true });
+  assert.equal(clash.conflicts?.length, 1, JSON.stringify(clash));
+  assert.equal(await title(), '사람이 다시 고친 제목');
+
+  const mina = await s.guest(doc);
+  await s.press(doc, 'edit');
+  assert.equal((await s.person(doc, undefined, mina)).reason, 'cursor_with_other_person');
+  assert.equal((await s.press(doc, 'edit', mina)).reason, 'cursor_with_other_person');
+  assert.equal((await s.cursor(doc)).requests.length, 1);
+});
+
+test('켜는 순간 작업마다 먼저 온 AI 의 요청 하나가 넘어가고, 그 대화의 aic watch 만 깨어난다. 사람의 요청은 건너뛴다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const [a, b] = [await s.claude(1), await s.claude(2)];
+  const [doc, other] = [await s.work(a), await s.work(a, '다른 작업')];
+  const mina = await s.guest(doc);
+  await s.press(doc, 'edit');
+  await s.press(other, 'edit');
+  await s.press(doc, 'edit', mina);
+  assert.equal((await s.write(b, doc)).reason, 'cursor_with_person');
+  assert.equal((await s.write(a, doc)).reason, 'cursor_with_person');
+  const waiting = async (n: number) => (await s.http(`/api/documents/${doc}/waiting?chat=${uuid(n)}`, undefined, s.core.keys.ai)).cursor;
+  assert.equal(await waiting(2), null);
+  await s.set(true);
+  assert.equal((await s.cursor(doc)).holder, 'ai');
+  assert.equal((await s.cursor(other)).holder, 'human', '요청이 없는 작업은 그대로다');
+  assert.equal(await waiting(1), null, '나중에 온 대화는 깨우지 않는다');
+  assert.equal(typeof (await waiting(2)).request, 'string');
+  assert.equal((await s.write(b, doc)).ok, true);
+});
+
+test('토론이 도는 동안: 사람이 [고치기] 로 쥐고 있어도 차례의 답이 한 번에 저장된다. 사람이 한 번 고친 것은 전처럼 커서를 돌려준다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const [a, b] = [await s.claude(1), await s.claude(2)];
+  const doc = await s.work(a);
+  await s.set(true);
+  const stop = new AbortController();
+  t.after(() => stop.abort());
+  const listen = (n: number) => fetch(`${s.core.url}/api/documents/${doc}/events?chat=${uuid(n)}`, { headers: { authorization: `Bearer ${s.core.keys.ai}` }, signal: stop.signal });
+  await listen(1);
+  assert.equal((await s.write(a, doc, { turn: { do: 'ask', topic: '주제', members: ['검토'], rounds: 2 } })).ok, true);
+  const turns = async () => (await s.http(`/api/documents/${doc}/turns`)).turns;
+  const as = /as:"([^"]+)"/.exec((await turns()).members[0].pasteLine)![1];
+  assert.equal((await s.write(b, doc, { turn: { do: 'join', as }, steps: [] })).ok, true);
+  await listen(2);
+  let v = await turns();
+  for (let i = 0; i < 100 && !v.startable; i += 1) {
+    await new Promise((r) => setTimeout(r, 50));
+    v = await turns();
+  }
+  const started = await s.http(`/api/documents/${doc}/turns`, { action: 'start', id: v.id, seen: v.seen });
+  assert.equal(started.turns?.state, 'running', JSON.stringify([started, v]));
+  assert.equal((await s.person(doc)).ok, true);
+  assert.equal((await s.cursor(doc)).holder, null);
+  await s.press(doc, 'edit');
+  const answer = await s.write(b, doc, { turn: { do: 'answer' } });
+  assert.equal(answer.ok, true, JSON.stringify(answer));
+  assert.match(JSON.stringify(answer), /the cursor passed to you/);
+  assert.equal((await turns()).members[0].cursor, false);
+});
+
+test('이 컴퓨터의 사람만 바꾼다. AI 는 person_only, 원격 사람은 local_only 다. 바꾸면 settings 알림을 보내고, 다시 켜도 남는다. 다른 칸은 그대로다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const ai = await s.claude(1);
+  const doc = await s.work(ai);
+  const mina = await s.guest(doc);
+  const file = path.join(s.data, 'settings.json');
+  const byAi = await s.set(true, s.core.keys.ai);
+  assert.deepEqual([byAi.ok, byAi.reason], [false, 'person_only']);
+  const remote = await s.set(true, mina);
+  assert.deepEqual([remote.status, remote.reason], [403, 'local_only']);
+  for (const bad of ['true', 1, null, undefined]) assert.equal((await s.set(bad)).status, 400);
+  assert.equal((await s.http('/api/settings')).cursorToAi, false);
+  assert.equal(fs.existsSync(file), false, '거절한 요청은 아무것도 쓰지 않는다');
+
+  const stop = new AbortController();
+  t.after(() => stop.abort());
+  const reader = (await fetch(`${s.core.url}/api/events`, { headers: { authorization: `Bearer ${s.core.keys.human}` }, signal: stop.signal })).body!.getReader();
+  await s.http('/api/settings/language', { language: 'en' });
+  await s.set(true);
+  let seen = '';
+  while (!seen.includes('data: cursor')) seen += Buffer.from((await reader.read()).value!).toString();
+  assert.match(seen, /event: settings\ndata: cursor\n/);
+  stop.abort();
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { language: 'en', cursorToAi: true });
+  // 원격 화면도 읽는다. 커서를 쥐고 있다는 줄이 사실과 맞아야 한다
+  assert.equal((await s.http('/api/settings', undefined, mina)).cursorToAi, true);
+
+  await s.down();
+  await s.boot();
+  assert.equal((await s.http('/api/settings')).cursorToAi, true);
+  await s.press(doc, 'edit');
+  assert.equal((await s.write(await s.claude(1), doc)).ok, true);
+});
+
+test('settings.json 이 깨졌거나 값의 모양이 틀리면 꺼짐이다. 데이터 폴더가 없으면 메모리에만 둔다', () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-cursor-setting-'));
+  try {
+    const setting = new CursorSetting({ data });
+    assert.equal(setting.toAi, false);
+    for (const text of ['{ 깨진', '[]', 'null', '{"cursorToAi":"true"}', '{"cursorToAi":1}', '{"cursorToAi":{}}']) {
+      fs.writeFileSync(path.join(data, 'settings.json'), text);
+      assert.equal(setting.toAi, false, text);
+    }
+    fs.writeFileSync(path.join(data, 'settings.json'), '{"other":1,"language":"ko"}');
+    setting.set(true);
+    assert.equal(new CursorSetting({ data }).toAi, true);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(data, 'settings.json'), 'utf8')), { other: 1, language: 'ko', cursorToAi: true });
+    assert.deepEqual(fs.readdirSync(data), ['settings.json']);
+  } finally {
+    fs.rmSync(data, { recursive: true, force: true });
+  }
+  const memory = new CursorSetting();
+  assert.equal(memory.toAi, false);
+  memory.set(true);
+  assert.equal(memory.toAi, true);
+  assert.equal(new CursorSetting().toAi, false);
+});
+
+test('화면: settings 알림을 받으면 커서 설정만 바뀐 때는 다시 열지 않고 고쳐 그린다. 언어가 바뀐 때만 다시 연다', async () => {
+  const from = HOST.indexOf('async function refreshSettings() {');
+  const env = vm.createContext({ reply: {}, drawn: 0, reloads: 0, lang: 'ko', cursorToAi: false });
+  vm.runInContext(
+    `const api = async () => reply; const renderCursorNote = () => { drawn += 1; }; const renderSettings = () => {}; const location = { reload: () => { reloads += 1; } };\n${HOST.slice(from, HOST.indexOf('\n}\n', from) + 3)}`,
+    env,
+  );
+  const got = async (reply: unknown) => {
+    env.reply = reply;
+    await vm.runInContext('refreshSettings()', env);
+    return [env.cursorToAi, env.drawn, env.reloads];
+  };
+  assert.deepEqual(await got({ language: 'ko', cursorToAi: true }), [true, 1, 0]);
+  assert.deepEqual(await got({ language: 'ko', cursorToAi: true }), [true, 1, 0], '그대로면 다시 그리지 않는다');
+  assert.deepEqual(await got({ language: 'ko' }), [true, 1, 0], '이 칸이 없는 옛 코어');
+  assert.deepEqual(await got({ language: 'en', cursorToAi: true }), [true, 1, 1]);
+});

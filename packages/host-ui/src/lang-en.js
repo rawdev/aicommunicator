@@ -1739,4 +1739,12 @@ globalThis.AIC_LANG_EN = {
   '아직 시작하지 않은 토론입니다': 'This discussion has not started yet',
   '이미 끝난 토론입니다': 'This discussion has already ended',
   '마지막 하나는 뺄 수 없습니다. 하지 않으려면 [안 하기] 를 누르세요': 'The last one cannot be removed. Press [Decline] if you do not want it',
+  // 커서를 바로 넘기는 설정(cursor.md 6절 8번)
+  '커서': 'Cursor',
+  'AI 가 요청하면 커서 넘기기': 'Pass the cursor when an AI asks',
+  'AI 가 고치고 있습니다. 쓰던 글은 이 화면에 남아 있습니다.': 'An AI is editing. The text you were writing is still on this screen.',
+  '쓰던 글은 이 화면에 남아 있습니다.': 'The text you were writing is still on this screen.',
+  '켜면 내가 [완료] 를 누르지 않아도, AI 가 고치려고 할 때 커서가 바로 AI 로 넘어갑니다.': 'When on, the cursor passes to an AI as soon as it tries to edit, even if you have not pressed [Done].',
+  '지금 이 작업의 커서를 쥐고 있습니다. AI 가 고치려고 하면 커서가 바로 AI 로 넘어갑니다. 다 고쳤으면 [{done}] 를 누르세요.':
+    'You hold the cursor of this work. It passes to an AI as soon as the AI tries to edit. Press [{done}] when you finish.',
 };

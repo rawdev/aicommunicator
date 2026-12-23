@@ -7,6 +7,8 @@ const DOC_NAME = 'aic-document';
 // 처음 그리기 전에 코어의 GET /api/settings 로 정한다(loadLanguage). 바꾸면 저장한 뒤 화면을 다시 연다. 플러그인 화면은 capabilities 의
 // language 로 같은 값을 받고, 따를지는 플러그인이 정한다. 시험은 이 칸(끝 표시까지)을 vm 에 넣어 t() 를 쓴다.
 let lang = 'ko';
+// 사람이 쥔 커서를 AI 가 쓰려 할 때 바로 넘기는가(cursor.md 6절 8번). 언어와 함께 GET /api/settings 로 읽는다
+let cursorToAi = false;
 const LANG_EN = typeof globalThis.AIC_LANG_EN === 'object' && globalThis.AIC_LANG_EN !== null ? globalThis.AIC_LANG_EN : {};
 const langMissing = new Set(); // 사전에 없어 한국어로 보인 글. 한 번만 알린다
 // 고르는 칸에는 언어마다 그 언어로 쓴 이름을 보인다
@@ -75,6 +77,7 @@ async function loadLanguage() {
     else {
       const r = await api('/api/settings');
       if (r?.language === 'en' || r?.language === 'ko') lang = r.language;
+      cursorToAi = r?.cursorToAi === true;
     }
   } catch {
     // 한국어로 둔다
@@ -96,11 +99,16 @@ async function chooseLanguage(code) {
   }
 }
 
-/** 다른 창에서 언어를 바꿨다(settings 알림). 지금 화면과 다르면 다시 연다. */
-async function refreshLanguage() {
+/** 다른 창에서 설정을 바꿨다(settings 알림). 언어가 지금 화면과 다르면 다시 열고, 커서 설정은 다시 열지 않고 고쳐 그린다. */
+async function refreshSettings() {
   try {
     const r = await api('/api/settings');
     if ((r?.language === 'en' || r?.language === 'ko') && r.language !== lang) location.reload();
+    if (typeof r?.cursorToAi === 'boolean' && r.cursorToAi !== cursorToAi) {
+      cursorToAi = r.cursorToAi;
+      renderCursorNote();
+      renderSettings();
+    }
   } catch {
     // 다음 알림에서 다시 본다
   }
@@ -340,6 +348,9 @@ let screenLoading = null;
 // 주 화면의 플러그인이 capabilities() 로 받은 편집 가능 여부. 커서가 AI 에게 있으면 false 로 준다(032 33절 7번). 플러그인은 화면을 올릴 때
 // 한 번만 묻기 때문에, 커서를 쥔 쪽이 바뀌면 화면을 다시 올려 새 값을 받게 한다. 아직 묻지 않았으면 null 이다
 let frameEdit = null;
+// 이 화면을 올린 뒤 사람이 플러그인 화면 안에 들어간 적이 있는가(noteFrameUse). 있으면 쓰다가 저장하지 않은 글이 있을 수 있으므로, 사람이 누르지
+// 않았는데 커서가 다른 쪽으로 가도 다시 올리지 않는다(cursor.md 14절 3번)
+let frameUsed = false;
 let conceptConflicts = 0;
 let statusNote = null; // "AI 확인 없이 옮김" 처럼 옮긴 뒤 상태 줄 앞에 붙이는 말
 // 기다림 상자(032 22절 4번). 띠가 AI 의 확인을 기다릴 때만 보인다. AI 의 활동은 /activity 로 읽고, 받은 작업 id 를 함께 둔다.
@@ -2316,7 +2327,8 @@ const METHODS = {
     if (out?.ok && typeof out.revision === 'string') endWaitAfterDraw(out.revision);
     else endWait();
     // 플러그인 화면은 summary 를 그대로 보인다. 사람이 무엇을 할지 알 수 있게 화면의 언어로 바꾼다(rawdev 2026-12-13)
-    return out?.ok === false && out.reason === 'linked_from' ? { ...out, summary: linkedFromText(out.details?.links) } : out;
+    // 커서 때문에 저장되지 않은 것도 같다. AI 가 커서를 가져가도 쓰던 글이 화면에 남아 사람이 저장을 누를 수 있다(2026-12-23)
+    return out?.ok === false && ['linked_from', 'cursor_with_ai', 'cursor_with_other_person', 'cursor_request_declined'].includes(out.reason) ? { ...out, summary: refusalText(out) } : out;
   },
   /**
    * 플러그인 화면 안에서 누른 Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y(032 42.5절 2번). 호스트의 버튼과 같이 지금 화면의 사람의 마지막 변경을 되돌리거나
@@ -2920,6 +2932,8 @@ async function showScreen() {
   const shownFor = `${doc} ${screen.instance}`;
   if (frame.getAttribute('src') !== screen.ui || frame.getAttribute('data-for') !== shownFor) {
     frameReady = false;
+    frameEdit = null;
+    frameUsed = false;
     frame.setAttribute('data-for', shownFor);
     frameScreen = { plugin: screen.package, doc, instance: screen.instance };
     frame.setAttribute('src', screen.ui);
@@ -3023,8 +3037,10 @@ async function readInstances() {
     loadArtifactLinks();
   }
   // 커서를 쥔 쪽이 바뀌어 플러그인이 받은 편집 가능 여부와 달라졌으면 주 화면을 다시 올린다(032 33절 7번)
-  if (frameEdit !== null && frameEdit === othersHoldCursor() && screenKind !== 'link' && frame.getAttribute('src')) {
+  // 사람이 쓰던 화면은 고칠 수 있는 채로 둔다. 커서가 돌아오면 그대로 이어 쓰고, 그동안의 쓰기는 코어가 거절한다
+  if (frameEdit !== null && frameEdit === othersHoldCursor() && screenKind !== 'link' && frame.getAttribute('src') && !keepsWriting()) {
     frameEdit = null;
+    frameUsed = false;
     frameReady = false;
     newScreenGeneration();
     frame.setAttribute('src', frame.getAttribute('src'));
@@ -4235,7 +4251,9 @@ function renderBand() {
   const cursor = instancesState?.cursor ?? null;
   // 사람이 쥔 커서도 띠에 보인다(032 47절). 다른 사람이 쥐었거나, 이 사람이 쥐고 요청을 받았을 때다
   const personBand = !aiCursor && (othersHoldCursor() || (iHoldCursor() && (cursor?.requests?.length ?? 0) > 0));
-  const key = JSON.stringify([p ?? null, conceptConflicts, aiCursor || personBand ? cursor : null, personBand ? iHoldCursor() : null]);
+  // 쓰던 글이 있을 수 있는 화면을 그대로 두었으면 글이 남아 있다고 알린다
+  const kept = keepsWriting();
+  const key = JSON.stringify([p ?? null, conceptConflicts, aiCursor || personBand ? cursor : null, personBand ? iHoldCursor() : null, kept]);
   if (key === bandKey) return;
   bandKey = key;
   if (!p) {
@@ -4251,8 +4269,11 @@ function renderBand() {
           { class: 'text' },
           cursor.requested
             ? t('커서를 요청했습니다. AI 가 다음 응답에서 요청을 보고, 끝내면 커서가 비어 고칠 수 있습니다. 작업을 중지하려면 AI 대화창에서 AI 를 중지시키세요.')
-            : t('끝나면 다시 고칠 수 있습니다. 작업을 중지하려면 AI 대화창에서 AI 를 중지시키세요. 메모는 지금도 쓸 수 있습니다.'),
+            : kept
+              ? t('AI 가 고치고 있습니다. 쓰던 글은 이 화면에 남아 있습니다.')
+              : t('끝나면 다시 고칠 수 있습니다. 작업을 중지하려면 AI 대화창에서 AI 를 중지시키세요. 메모는 지금도 쓸 수 있습니다.'),
         ),
+        ...(kept && cursor.requested ? [h('span', { class: 'text' }, t('쓰던 글은 이 화면에 남아 있습니다.'))] : []),
         button(t('강제로 가져오기'), takeCursor, 'btn', { 'data-cursor': 'take', title: t('AI 를 기다리지 않고 지금 고칩니다. AI 는 하던 일을 멈추고 다시 읽습니다') }),
       );
       openWaitBox();
@@ -4260,7 +4281,7 @@ function renderBand() {
     }
     if (personBand) {
       band.hidden = false;
-      band.replaceChildren(...personBandParts(cursor));
+      band.replaceChildren(...personBandParts(cursor), ...(kept ? [h('span', { class: 'text' }, t('쓰던 글은 이 화면에 남아 있습니다.'))] : []));
       closeWaitBox();
       return;
     }
@@ -4352,6 +4373,22 @@ function heldElsewhereText() {
 let cursorBusy = false;
 
 /**
+ * 사람이 플러그인 화면 안에 들어간 것을 적는다. 그 안의 일은 sandbox 라 호스트가 보지 못하지만, 초점이 그리로 가면 이 창은 blur 를 받고
+ * activeElement 가 그 iframe 이다. 창 밖에서 바로 iframe 을 눌러 blur 가 없던 때를 위해 호스트의 다른 곳을 누를 때와 물을 때도 본다.
+ */
+function noteFrameUse() {
+  if (document.activeElement === frame) frameUsed = true;
+}
+window.addEventListener('blur', noteFrameUse);
+document.addEventListener('pointerdown', noteFrameUse, true);
+
+/** 다른 쪽이 커서를 쥐었지만, 사람이 쓰던 화면이라 고칠 수 있는 채로 둔 것인가. */
+function keepsWriting() {
+  noteFrameUse();
+  return frameEdit === true && frameUsed && othersHoldCursor();
+}
+
+/**
  * [강제로 가져오기](032 47절 6-1번). AI 가 쥔 커서만 가져온다. 확인 창을 먼저 띄운다. 누가 가져왔는지는 코어가 기록하고 AI 에게 가는 글에
  * 적는다. 저장하지 않는 상태라 기준을 보내지 않는다.
  */
@@ -4392,8 +4429,14 @@ async function sendCursorAction(action, request) {
   if (cursorBusy || !documentId) return;
   cursorBusy = true;
   renderCursorTop();
+  // 사람이 [완료] 나 [허락] 으로 넘긴 것이면 다 쓴 것으로 보고 화면을 다시 올린다. 응답보다 알림이 먼저 올 수 있어 보내기 전에 적는다
+  const used = frameUsed;
+  const gives = action === 'done' || action === 'allow';
+  if (gives) frameUsed = false;
+  let gave = false;
   try {
     const res = await api(`/api/documents/${encodeURIComponent(documentId)}/cursor`, { method: 'POST', body: JSON.stringify({ action, ...(request ? { request } : {}) }) });
+    gave = Boolean(res && res.ok !== false);
     if (res && res.ok === false) setStatus(refusalText(res), !['cursor_with_ai', 'cursor_with_other_person'].includes(res.reason));
     else if (res && res.changed !== false) setStatus(CURSOR_ACTION_TEXT()[action]);
   } catch (err) {
@@ -4401,6 +4444,7 @@ async function sendCursorAction(action, request) {
   } finally {
     cursorBusy = false;
   }
+  if (gives && !gave) frameUsed ||= used;
   await refreshInstances();
 }
 
@@ -4428,7 +4472,7 @@ function personBandParts(cursor) {
  * 이 사람이 커서를 쥐고 있다는 한 줄(rawdev 2026-12-07 "현재 팁보여주는 화면 바로 밑에 현재 편집권를 쥐고 있고 자동으로 ai에게 넘어가지 않는다고
  * 말해주는게 좋을 것 같아"). 옮기기를 고르면 커서를 쥐고, 사람의 커서는 시간이 지나도 돌아가지 않는다(cursor.md 6절 2번). 위쪽 줄의 [완료] 만으로는
  * 알아채기 어려워 08:50 부터 09:20 까지 쥔 줄 모르고 있었다. 팁 줄 바로 아래(#cursorNote)에 두고, 닫기 버튼 없이 커서를 돌려주거나 넘기거나
- * 빼앗기면 사라진다. 요청 띠와 함께 보일 수 있다. 처음 화면에서는 보이지 않는다.
+ * 빼앗기면 사라진다. 요청 띠와 함께 보일 수 있다. 처음 화면에서는 보이지 않는다. 커서를 바로 넘기는 설정(cursorToAi)이 켜져 있으면 그렇다고 적는다.
  */
 function renderCursorNote() {
   const show = Boolean(documentId) && homeEl.hidden && !cursorOff() && iHoldCursor();
@@ -4436,7 +4480,9 @@ function renderCursorNote() {
     cursorNoteEl.hidden = true;
     return;
   }
-  const text = t('지금 이 작업의 커서를 쥐고 있습니다. 쥐고 있는 동안 AI 는 고칠 수 없고, 커서는 저절로 AI 에게 넘어가지 않습니다. 다 고쳤으면 [{done}] 를 누르세요.', { done: t('완료') });
+  const text = cursorToAi
+    ? t('지금 이 작업의 커서를 쥐고 있습니다. AI 가 고치려고 하면 커서가 바로 AI 로 넘어갑니다. 다 고쳤으면 [{done}] 를 누르세요.', { done: t('완료') })
+    : t('지금 이 작업의 커서를 쥐고 있습니다. 쥐고 있는 동안 AI 는 고칠 수 없고, 커서는 저절로 AI 에게 넘어가지 않습니다. 다 고쳤으면 [{done}] 를 누르세요.', { done: t('완료') });
   if (cursorNoteEl.textContent !== text) cursorNoteEl.textContent = text;
   cursorNoteEl.hidden = false;
 }
@@ -9002,6 +9048,8 @@ function showBlockedScreen(screen) {
   if (screenKind === 'link') leaveLinkScreen();
   blockedShown = screen;
   frameReady = false;
+  frameEdit = null;
+  frameUsed = false;
   frame.setAttribute('src', 'about:blank');
   frame.removeAttribute('data-for');
   frameScreen = null;
@@ -9151,6 +9199,8 @@ async function listenGlobal() {
       refreshGuide();
       refreshAdvisories();
       refreshTips(false);
+      // 끊긴 동안 다른 창에서 바꾼 설정
+      refreshSettings();
       // 새 버전 알림(035 14절). 코어를 다시 켜면 이 연결도 다시 이으므로 그때도 다시 읽는다
       refreshUpdates();
       // 사용 통계 버튼(registry.md 6절). 켜졌는지를 버튼에 보인다
@@ -9184,8 +9234,8 @@ async function listenGlobal() {
           }
           // 등록 사이트의 알림이 바뀌었다(036 18절)
           else if (kind === 'advisories') refreshAdvisories();
-          // 다른 창에서 화면의 언어를 바꿨다
-          else if (kind === 'settings') refreshLanguage();
+          // 다른 창에서 화면의 언어나 커서 설정을 바꿨다
+          else if (kind === 'settings') refreshSettings();
           // AI 가 팁을 적었다
           else if (kind === 'tips') refreshTips(true);
         }
@@ -9263,8 +9313,28 @@ function refreshLiveTurns() {
   if (turnsNow?.state === 'waiting' || turnsNow?.state === 'running') refreshTurns();
 }
 
-const turnClosed = (v) => storageGet(`${TURN_CLOSED_NAME}:${documentId}`) === `${v.id} ${v.state}`;
-const closeTurn = (v) => storageSet(`${TURN_CLOSED_NAME}:${documentId}`, `${v.id} ${v.state}`);
+const turnClosed = (v) => {
+  const name = `${TURN_CLOSED_NAME}:${documentId}`;
+  const is = `${v.id} ${v.state}`;
+  try {
+    if (localStorage.getItem(name) === is) return true;
+  } catch {
+    // 이 탭에 적은 것으로 본다
+  }
+  return storageGet(name) === is;
+};
+const closeTurn = (v) => {
+  const name = `${TURN_CLOSED_NAME}:${documentId}`;
+  const is = `${v.id} ${v.state}`;
+  storageSet(name, is);
+  try {
+    localStorage.setItem(name, is);
+  } catch {
+    // 저장하지 못하면 이 탭에서만 숨는다
+  }
+};
+/** 거절된 까닭이 어느 상태의 것인지. 상태가 바뀌면 까닭도 내린다. */
+const turnStateKey = (v) => JSON.stringify([v?.id, v?.seen, v?.startable]);
 
 /** 이름 뒤에 대화창의 이름을 붙인다. 토론을 요청한 대화는 이름이 곧 대화창의 이름이다. */
 const turnName = (p) => (p.app && p.app !== p.name ? t('{name}({app})', { name: p.name, app: p.app }) : p.name);
@@ -9282,6 +9352,10 @@ function turnWakeHelp(note) {
 function renderTurns() {
   const v = turnsNow;
   if (turnUi.id !== (v?.id ?? null)) turnUi = turnUiFor(v?.id ?? null);
+  if (turnUi.errorAt && turnUi.errorAt !== turnStateKey(v)) {
+    turnUi.error = '';
+    turnUi.errorAt = null;
+  }
   // 조용한 시간은 흐르기만 해도 바뀐다. 도는 동안만 30초마다 다시 읽는다
   if (v?.state === 'running' && !turnTimer) turnTimer = setInterval(() => refreshTurns(), 30_000);
   else if (v?.state !== 'running' && turnTimer) {
@@ -9444,7 +9518,7 @@ function renderTurnDialog() {
       { class: 'actions' },
       button(t('안 하기'), () => turnAction('decline'), 'btn', { disabled: turnUi.busy, 'data-turn': 'decline', 'data-home-field': 'turn-decline' }),
       button(t('닫기'), closeTurnDialog, 'btn', { 'data-turn': 'later', 'data-home-field': 'turn-later' }),
-      button(t('시작'), () => turnAction('start', { seen: v.seen, rounds }), 'btn primary', { disabled: !v.startable || turnUi.busy, 'aria-describedby': why ? 'turnWhy' : null, 'data-turn': 'start', 'data-home-field': 'turn-start' }),
+      button(t('시작'), () => turnAction('start', { seen: v.seen, rounds: turnUi.rounds ?? v.rounds }), 'btn primary', { disabled: !v.startable || turnUi.busy, 'aria-describedby': why ? 'turnWhy' : null, 'data-turn': 'start', 'data-home-field': 'turn-start' }),
     ),
   ));
 }
@@ -9457,6 +9531,7 @@ async function turnAction(action, extra = {}) {
   const ui = turnUi;
   ui.busy = true;
   ui.error = '';
+  ui.errorAt = null;
   if (!turnDialog.hidden) renderTurnDialog();
   const out = await api(`/api/documents/${encodeURIComponent(doc)}/turns`, { method: 'POST', body: JSON.stringify({ action, id: v.id, ...extra }) }).catch((err) => ({ ok: false, summary: err.message }));
   ui.busy = false;
@@ -9474,7 +9549,10 @@ async function turnAction(action, extra = {}) {
   const opened = !turnDialog.hidden;
   renderTurns();
   if (opened && turnDialog.hidden) turnBandEl.focus();
-  if (failed) await refreshTurns(true);
+  if (failed) {
+    await refreshTurns(true);
+    ui.errorAt = turnStateKey(turnsNow);
+  }
 }
 
 closeOnBackdrop(turnDialog, closeTurnDialog);
@@ -11098,6 +11176,33 @@ function languageView() {
   );
 }
 
+/** 전체 설정의 커서 줄. 이 컴퓨터의 화면에만 있다. 켜면 사람이 [완료] 를 누르지 않아도 AI 가 고치려 할 때 커서가 넘어간다(cursor.md 6절 8번). */
+function cursorSettingView() {
+  return h(
+    'div',
+    { 'data-cursor-setting': '' },
+    h('h2', null, t('커서')),
+    h('label', { class: 'st-label' }, h('input', { type: 'checkbox', ...(cursorToAi ? { checked: true } : {}), 'aria-describedby': 'cursorSettingHelp', on: { change: (ev) => chooseCursorToAi(ev.target.checked) } }), t('AI 가 요청하면 커서 넘기기')),
+    h('p', { class: 'meta', id: 'cursorSettingHelp' }, t('켜면 내가 [완료] 를 누르지 않아도, AI 가 고치려고 할 때 커서가 바로 AI 로 넘어갑니다.')),
+  );
+}
+
+/** 커서 설정을 바꾼다. 누른 값을 먼저 두어 settings 알림이 와도 다시 그리지 않는다(체크 상자의 초점이 남는다). 저장하지 못하면 되돌린다. */
+async function chooseCursorToAi(on) {
+  const before = cursorToAi;
+  cursorToAi = on;
+  renderCursorNote();
+  try {
+    const r = await api('/api/settings/cursor', { method: 'POST', body: JSON.stringify({ toAi: on }) });
+    if (r?.ok === false) throw new Error(refusalText(r));
+  } catch (err) {
+    cursorToAi = before;
+    renderCursorNote();
+    renderSettings();
+    setStatus(err.message, true);
+  }
+}
+
 function renderSettings() {
   if (!settings) return;
   // 원격 화면(draft_participant_cursor.md 2.3절)에는 저장소와 참여자 칸이 없다. 코어를 켠 컴퓨터의 저장소를 더하고 바꾸고 빼고 옮기는 일, 참여자를 더하는
@@ -11145,6 +11250,7 @@ function renderSettings() {
   settingsBody.replaceChildren(h('div', null,
     settingsVersionView(),
     languageView(),
+    cursorSettingView(),
     participantsView(),
     // 설명 글은 ? 버튼의 저장 장소 알아보기 칸으로 옮기고, 저장소 줄의 버튼은 아이콘으로 했다(rawdev 2026-11-27 "이 화면 너무 글자가 많아")
     h(

@@ -668,6 +668,7 @@ test('화면: 원격 화면의 전체 설정에는 저장소와 참여자 칸이
     settings: { mode: null, row: {} },
     settingsBody,
     languageView: () => fakeH('section', { 'data-language': '' }, '언어'),
+    cursorSettingView: () => fakeH('section', { 'data-cursor-setting': '' }, '커서'),
     participantsView: () => fakeH('section', { 'data-participants': '' }, '참여자'),
     storageList: [{ name: 'local', kind: 'sqlite', isDefault: true, open: true }],
     storageRowView: (s: { name: string }) => fakeH('div', { 'data-storage-row': s.name }, s.name),
@@ -687,6 +688,7 @@ test('화면: 원격 화면의 전체 설정에는 저장소와 참여자 칸이
   vm.runInContext('renderSettings()', env);
   const local = settingsBody.children;
   assert.ok(walk(local).some((x) => x.props['data-participants'] !== undefined));
+  assert.ok(walk(local).some((x) => x.props['data-cursor-setting'] !== undefined));
   assert.ok(walk(local).some((x) => x.props['data-storage-row'] === 'local'));
   assert.ok(walk(local).some((x) => x.props['data-add-folder'] !== undefined));
   const place = vm.runInContext('storagePlaceView()', env);
@@ -697,7 +699,7 @@ test('화면: 원격 화면의 전체 설정에는 저장소와 참여자 칸이
   vm.runInContext('renderSettings()', env);
   const remote = settingsBody.children;
   assert.ok(walk(remote).some((x) => x.props['data-language'] !== undefined), '언어는 바꿀 수 있다');
-  assert.equal(walk(remote).some((x) => x.props['data-participants'] !== undefined || x.props['data-storage-row'] !== undefined || x.props['data-add-folder'] !== undefined), false);
+  assert.equal(walk(remote).some((x) => x.props['data-participants'] !== undefined || x.props['data-cursor-setting'] !== undefined || x.props['data-storage-row'] !== undefined || x.props['data-add-folder'] !== undefined), false);
   assert.ok(textOf(remote).includes('저장소, 참여자, 플러그인 설치는 코어를 켠 컴퓨터에서 다룹니다.'));
   assert.equal(vm.runInContext('storagePlaceView()', env), null);
   // 처음 화면의 가져오기 버튼과 끌어다 놓기
@@ -720,6 +722,7 @@ test('화면: 전체 설정의 제목 바로 아래에 코어의 버전 한 줄�
       settings: { mode: null, row: {} },
       settingsBody,
       languageView: () => fakeH('section', { 'data-language': '' }, '언어'),
+      cursorSettingView: () => fakeH('section', { 'data-cursor-setting': '' }, '커서'),
       participantsView: () => null,
       storageList: [],
       storageRowView: () => null,
