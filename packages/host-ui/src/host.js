@@ -9623,6 +9623,7 @@ let questionDrawn = null;
 let questionHold = { composing: false, pressing: false, wanted: false, timer: null };
 let questionUi = questionUiFor();
 const questionDrafts = new Map(); // "<작업> <질문 id>" 마다 쓰던 글. AI 에게 물을 글은 질문 id 가 없다
+const questionDraftOf = new Map(); // 같은 키마다 그 글을 쓰던 질문. 다른 작업에 간 사이나 그 앞에 지워진 질문도 돌아왔을 때 글과 함께 보인다
 
 function questionUiFor() {
   // again 은 [다시 답하기] 를 누른 질문, kept 는 쓰는 사이 AI 가 답을 적은 질문, gone 은 쓰는 사이 지워진 질문,
@@ -9669,7 +9670,7 @@ async function readQuestions(run) {
 /** 읽은 것을 들인다. 쓰던 글이 있는 질문에 답이 적혔거나 질문이 지워졌으면 그 칸을 접거나 없애지 않는다. */
 function takeQuestions(out) {
   const ui = questionUi;
-  for (const q of questionsNow?.questions ?? []) if (questionDraft(q.id) && !out.questions.some((x) => x.id === q.id)) ui.gone.set(q.id, q);
+  for (const [key, q] of questionDraftOf) if (key === `${documentId} ${q.id}` && questionDraft(q.id) && !out.questions.some((x) => x.id === q.id)) ui.gone.set(q.id, q);
   questionsNow = { base: out.base, questions: out.questions };
   for (const q of out.questions) if (q.answer !== null && questionDraft(q.id) && !ui.again.has(q.id) && !ui.busy.has(q.id) && !ui.accepted.has(q.id)) ui.kept.add(q.id);
 }
@@ -9712,12 +9713,23 @@ function answerToSee(q) {
   return a !== null && !a.imported && !foldedAnswers().includes(a.id) && (a.how === 'chat' || (a.how === 'ai' && q.from.kind === 'human'));
 }
 
-/** 칸의 높이를 글에 맞춘다. 숨은 탭에서는 높이를 알 수 없어 탭을 열 때 다시 맞춘다. */
+/**
+ * 칸의 높이를 글에 맞춘다. 숨은 탭에서는 높이를 알 수 없어 탭을 열 때 다시 맞춘다. 높이를 재는 동안 옆 칸의 스크롤 막대가 없어졌다가 높이를 넣으면
+ * 다시 생겨 줄이 늘 수 있으므로, 모자라면 한 번 더 맞춘다.
+ */
 function growQuestion(el) {
   el.style.height = 'auto';
   if (el.scrollHeight) el.style.height = `${el.scrollHeight + 2}px`;
+  if (el.scrollHeight > el.clientHeight) el.style.height = `${el.scrollHeight + 2}px`;
 }
 const growQuestions = () => [askText, ...questionsEl.querySelectorAll('textarea')].forEach(growQuestion);
+// 옆 칸의 너비가 바뀌면 줄 수가 달라진다. 높이는 이 일이 스스로 바꾸므로 너비만 본다
+let questionWidth = 0;
+new ResizeObserver(([{ contentRect: { width } }]) => {
+  if (width === questionWidth) return;
+  questionWidth = width;
+  requestAnimationFrame(growQuestions);
+}).observe(questionPane);
 
 /** 위쪽 줄의 버튼과 목록. 한글을 조합하는 동안과 버튼을 누르는 동안에는 목록을 그리지 않고, 끝나면 한 번 그린다. 그대로면 다시 그리지 않는다. */
 function renderQuestions() {
@@ -9815,6 +9827,7 @@ function answerForm(q, gone) {
   const answer = gone ? null : button(t('답하기'), send, 'btn primary', { disabled: busy || questionDraft(q.id).trim() === '', 'data-question-send': q.id, 'data-home-field': `question-send-${q.id}` });
   const write = (text) => {
     setQuestionDraft(q.id, text);
+    questionDraftOf.set(`${documentId} ${q.id}`, q);
     if (answer) answer.disabled = ui.busy.has(q.id) || text.trim() === '';
     growQuestion(field);
   };
@@ -9919,12 +9932,22 @@ function questionSaid(out, sent, saved) {
   return `${saved}. ${localScreen() ? t('대화창에서 AI 에게 읽어 달라고 말하세요') : t('AI 가 이 작업을 다음에 읽을 때 봅니다')}`;
 }
 
-/** 질문함의 조작 하나를 보낸다. 읽은 뒤 AI 가 화면을 옮겼으면 거절되므로 다시 읽어 한 번 더 보낸다. 질문과 답은 화면과 상관없다. */
+/**
+ * 질문함의 조작 하나를 보낸다. 읽은 뒤 AI 가 화면을 옮겼으면 거절되므로 다시 읽어 한 번 더 보낸다. 질문과 답은 화면과 상관없다. 응답을 잃으면 저장됐는지
+ * 알 수 없으므로 같은 요청을 그대로 한 번 더 보낸다. 기준까지 같아야 코어가 이미 저장한 것을 알아본다.
+ */
 async function postQuestion(doc, step) {
   const requestId = newRequestId();
   const send = async () => {
     const base = [questionsNow?.base, currentBase()].filter(Boolean).reduce((a, b) => (seqOf(b) > seqOf(a) ? b : a));
-    return api(`/api/documents/${encodeURIComponent(doc)}/questions`, { method: 'POST', waitNote: false, body: JSON.stringify({ requestId, base, steps: [step] }) });
+    const path = `/api/documents/${encodeURIComponent(doc)}/questions`;
+    const init = { method: 'POST', waitNote: false, body: JSON.stringify({ requestId, base, steps: [step] }) };
+    try {
+      return await api(path, init);
+    } catch (err) {
+      if (!(err instanceof TypeError)) throw err;
+      return api(path, init);
+    }
   };
   try {
     let out = await send();
@@ -9951,6 +9974,8 @@ async function askAi() {
   say(long);
   if (long) return;
   ui.busy.add('');
+  // 버튼이 없어지기 전에 묻는 칸으로 돌아간다. 답이 온 뒤에 옮기면 그사이 사람이 쓰던 칸에서 초점을 빼앗는다
+  askText.focus();
   askSend.disabled = true;
   const out = await postQuestion(doc, { op: 'core.question.add', input: { text } });
   ui.busy.delete('');
@@ -9965,7 +9990,6 @@ async function askAi() {
     askText.value = '';
     askSend.hidden = true;
     growQuestion(askText);
-    askText.focus();
   }
   sayQuestion(questionSaid(out, t('질문을 보냈습니다'), t('질문을 저장했습니다')));
   refreshQuestions(true);

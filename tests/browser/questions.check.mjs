@@ -61,6 +61,7 @@ let id = 0;
 const waiting = new Map();
 const problems = [];
 const watches = [];
+let lost = 0; // 응답을 버릴 POST /questions 의 수
 let frame = null; // 플러그인 화면(따로 도는 sandbox iframe)의 세션
 
 function send(method, params = {}, sessionId) {
@@ -186,6 +187,11 @@ try {
     if (m.method === 'Target.attachedToTarget' && m.params.targetInfo.type === 'iframe') {
       frame = m.params.sessionId;
       send('Runtime.enable', {}, frame).catch(() => {});
+    }
+    if (m.method === 'Fetch.requestPaused') {
+      const drop = lost > 0 && m.params.request.method === 'POST';
+      if (drop) lost -= 1;
+      send(drop ? 'Fetch.failRequest' : 'Fetch.continueRequest', { requestId: m.params.requestId, ...(drop ? { errorReason: 'ConnectionReset' } : {}) }).catch(() => {});
     }
     if (m.method === 'Runtime.exceptionThrown') problems.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
   };
@@ -465,6 +471,86 @@ try {
     if (!(await text('#questionPane'))) await click('#sideQuestion');
     await click('#questions details summary');
     await waitFor(async () => /바다 검은색/.test(await text(card('ask9'))), '이름');
+  });
+
+  /** 질문 하나를 남기고 그 id 를 준다. */
+  const left = async (words) => {
+    await ask(ai, doc, { text: words, assumed: '가정' });
+    const id = (await read(doc)).at(-1).id;
+    await waitFor(() => text(card(id)), id);
+    return id;
+  };
+
+  await step('쓰던 질문이 지워지기 전이나 뒤에 다른 작업에 다녀와도 쓰던 글이 보인다', async () => {
+    const s = await ai('create_document', { title: '다른 작업', plugin: 'aic.story' });
+    const other = (await http(`/api/starts/${encodeURIComponent(s.start)}/choose`, { title: s.title })).start.document;
+    const go = async (to, title) => {
+      await hostEval(`openDocument(${JSON.stringify(to)})`);
+      await waitFor(() => hostEval(`document.getElementById('workTitle').textContent === ${JSON.stringify(title)} && questionsNow !== null`), title);
+      await sleep(600);
+    };
+    for (const when of ['먼저', '뒤에']) {
+      const id = await left(`${when} 옮기는 질문`);
+      await type(field(id), '쓰던 글');
+      if (when === '뒤에') {
+        await ask(ai, doc, { question: id }, 'remove');
+        await waitFor(async () => /이 질문은 지워졌습니다/.test(await text(card(id))), '지워짐');
+      }
+      await go(other, '다른 작업');
+      if (when === '먼저') await ask(ai, doc, { question: id }, 'remove');
+      await go(doc, '회원 가입');
+      assert.match(await text(card(id)), /이 질문은 지워졌습니다/, when);
+      assert.equal(await value(field(id)), '쓰던 글', when);
+      await click(`[data-question-close="${id}"]`);
+    }
+  });
+
+  await step('저장된 뒤 응답을 잃어도 답과 질문이 한 번만 저장된다', async () => {
+    const id = await left('응답을 잃는 질문');
+    const count = (await read(doc)).length;
+    /** 다음 POST 하나의 응답을 버린다. 코어는 이미 저장했다. */
+    const lose = async () => {
+      lost = 1;
+      await send('Fetch.enable', { patterns: [{ urlPattern: '*/questions', requestStage: 'Response' }] });
+    };
+    await lose();
+    await type(field(id), '한 번만');
+    await click(`[data-question-send="${id}"]`);
+    await waitFor(async () => /답을/.test(await status()), '상태 줄');
+    assert.deepEqual([lost, (await question(doc, id)).answers.length], [0, 1]);
+    await lose();
+    await type('#askText', '한 번만 묻기');
+    await click('#askSend');
+    await waitFor(async () => /질문을/.test(await status()), '상태 줄');
+    assert.deepEqual([lost, (await read(doc)).length, await text('#askError')], [0, count + 1, '']);
+    await send('Fetch.disable');
+  });
+
+  await step('답 칸은 글이 길어져도, 칸이 좁아져도 글을 가리지 않는다', async () => {
+    const ids = [await left('긴 답을 쓰는 질문'), await left('둘째 질문'), await left('셋째 질문')];
+    const hidden = () => hostEval(`(() => { const e = document.querySelector(${JSON.stringify(field(ids[0]))}); return [e.scrollHeight - e.clientHeight, side.scrollHeight > side.clientHeight]; })()`);
+    // 처음에는 스크롤 막대가 없고 글이 길어지면 생기는 높이로 본다. 막대가 생기면 칸이 좁아져 줄이 늘어난다
+    const [width, height] = await hostEval('[innerWidth, innerHeight + side.scrollHeight - side.clientHeight + 40]');
+    await size({ width, height, deviceScaleFactor: 1, mobile: false });
+    await sleep(300);
+    await click(field(ids[0]));
+    assert.equal((await hidden())[1], false);
+    let scrolled = false;
+    for (let i = 1; i <= 14; i += 1) {
+      await send('Input.insertText', { text: `${i}번째로 적는 문장은 칸의 너비보다 조금 길게 적습니다. ` });
+      const [cut, bar] = await hidden();
+      assert.equal(cut, 0, `${i}번째 문장 뒤에 ${cut}px 가려짐`);
+      scrolled ||= bar;
+    }
+    assert.equal(scrolled, true, '스크롤 막대가 생기는 길이까지 본다');
+    for (const px of [500, 240, 300]) {
+      await hostEval(`setSideWidth(${px}, false)`);
+      await sleep(200);
+      assert.equal((await hidden())[0], 0, `${px}px`);
+    }
+    await shot('15-긴-답');
+    await hostEval(`setSideWidth(null, false)`);
+    await send('Emulation.clearDeviceMetricsOverride');
   });
 
   await step('화면에 스크립트 오류가 없다', async () => assert.deepEqual(problems, []));

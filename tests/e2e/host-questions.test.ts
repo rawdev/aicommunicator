@@ -111,6 +111,9 @@ function host(language: 'ko' | 'en' = 'ko', opts: { local?: boolean } = {}) {
     STORAGE_REFUSALS: () => ({}),
     TRANSFER_REFUSALS: () => ({}),
     window: windowHeard,
+    questionPane: new FakeNode('div'),
+    TypeError,
+    ResizeObserver: class { observe() {} },
     document: { getElementById: (id: string) => elements.get(id), body, get activeElement() { return FakeNode.focused ?? body; } },
     h: (tag: string, props: Record<string, unknown> | null, ...children: unknown[]) => new FakeNode(tag, props ?? {}, children),
     button: (label: string, onClick: () => void, cls = 'btn', extra: Record<string, unknown> = {}) => new FakeNode('button', { class: cls, on: { click: onClick }, ...extra }, [label]),
@@ -375,4 +378,66 @@ test('원격 사람의 화면에서는 이 컴퓨터의 사람을 이름으로 �
   const a = host('ko', { local: false });
   await a.show([answered(1, ans(1, 'screen'))]);
   assert.match(a.list.text, /하늘 답 글 1/);
+});
+
+test('쓰던 질문이 지워져도, 지워지기 전이나 뒤에 다른 작업에 다녀와도 쓰던 글이 보인다', async () => {
+  for (const when of ['먼저 옮김', '뒤에 옮김']) {
+    const a = host();
+    await a.show([ask(1), ask(2)]);
+    a.write('쓰던 답');
+    if (when === '뒤에 옮김') await a.show([ask(2)]);
+    a.run("documentId = 'doc-2'; forgetQuestions()");
+    await a.show([ask(1)]);
+    assert.deepEqual([a.open(), a.at('text')!.value], [['ask1'], ''], '다른 작업의 것과 섞이지 않는다');
+    a.run("documentId = 'doc-1'; forgetQuestions()");
+    await a.show([ask(2)]);
+    assert.deepEqual(a.open(), ['ask1', 'ask2'], when);
+    assert.equal(a.at('text')!.value, '쓰던 답', when);
+    assert.match(a.list.text, /이 질문은 지워졌습니다/);
+    // 버린 글은 다시 나오지 않는다
+    await a.press(a.at('close'));
+    a.run('forgetQuestions()');
+    await a.show([ask(2)]);
+    assert.deepEqual(a.open(), ['ask2']);
+  }
+});
+
+test('응답을 잃으면 같은 요청을 그대로 한 번 더 보낸다. 코어의 거절은 다시 보내지 않는다', async () => {
+  const a = host();
+  const lost = () => { throw new TypeError('Failed to fetch'); };
+  await a.show([ask(1)]);
+  a.write('답');
+  a.s.replies = [() => { a.s.latest = 'h7'; return lost(); }, { ok: true, delivery: 'saved' }];
+  a.s.questions = [answered(1, ans(1, 'screen'))];
+  await a.press(a.at('send'));
+  assert.equal(a.posts.length, 2);
+  assert.deepEqual(a.posts[1], a.posts[0], '기준까지 같아야 코어가 같은 요청으로 본다');
+  assert.deepEqual([a.open(), a.statuses.length], [[], 1]);
+  await a.show([ask(2)]);
+  a.write('답', 'ask2');
+  a.s.replies = [lost, lost];
+  await a.press(a.at('send', 'ask2'));
+  assert.equal(a.posts.length, 4);
+  assert.match(a.list.text, /Failed to fetch/);
+  assert.equal(a.at('text', 'ask2')!.value, '답');
+  a.s.replies = [{ ok: false, reason: 'question_unknown', summary: 'x' }];
+  await a.press(a.at('send', 'ask2'));
+  assert.equal(a.posts.length, 5);
+});
+
+test('[AI 에게 묻기] 의 답이 늦게 와도 그사이 옮긴 초점을 빼앗지 않는다', async () => {
+  const a = host();
+  await a.show([ask(1)]);
+  const text = a.elements.get('askText')!;
+  text.value = '언제 끝나?';
+  text.fire('input');
+  let arrive = (_: unknown) => {};
+  a.s.replies = [() => new Promise((r) => { arrive = r; })];
+  a.elements.get('askSend')!.fire('click');
+  assert.equal(FakeNode.focused, text, '누른 때에는 묻는 칸으로 돌아온다');
+  a.at('text')!.focus();
+  arrive({ ok: true, delivery: 'saved' });
+  await a.settle();
+  assert.equal(FakeNode.focused, a.at('text'));
+  assert.equal(text.value, '');
 });
