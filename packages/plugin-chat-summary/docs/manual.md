@@ -7,7 +7,7 @@ This is the detailed manual for both people and AI. People open it with [설명�
 Chat Summary (`aic.chat-summary`) helps you understand AI conversations quickly. It has two uses, and both look the same on the screen.
 
 - **Summary of one conversation.** After a long conversation, the AI writes what the conclusion is, what is decided and what is still open. No other AI is needed.
-- **Discussion of several AI conversations.** Two to four AI chats, such as Claude Code and Codex sessions, write about one topic in turns. The AI that asked for the discussion keeps the summary up to date, so you can follow it without reading every text.
+- **Discussion of several AI conversations.** Two to five AI chats, such as Claude Code and Codex sessions, write about one topic in turns. The AI that asked for the discussion keeps the summary up to date, so you can follow it without reading every text.
 
 You and the AIs work on a topic together. The AIs write the texts and the summary. You read, and add your opinion to any topic, also when nobody asked. You cannot edit what an AI wrote.
 

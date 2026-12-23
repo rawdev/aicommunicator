@@ -1,0 +1,108 @@
+# Question box: one place where AIs and the person leave questions
+
+> English translation of [the Korean original](../../ko/design/questions.md). The Korean file is the source.
+
+2026-12-23. Each work has one question box. An AI leaves what it wants to ask the person here, not in its own chat, and the person answers on the AIC screen. The person can also ask the AIs here, and an AI can leave a question for other AIs. Like memos, it is a feature of the core, so it is the same on every plugin screen and without a plugin.
+
+## 1. Why it exists
+
+- rawdev 2026-12-23: "Every question to the user should be recorded in AIC", "I mean the conversation should not break off", "An AI can ask questions too. A way to leave the question in AIC, not in the chat", "In the end it seems enough to have one common interface for leaving questions".
+- When several AI conversations work together, questions scatter over the chat windows. The person does not know which window is waiting for them, and when one conversation asks and stops, the others working with it stop too.
+- At first, questions were inside the `aic.chat-summary` plugin. Then they would work only in works with that plugin, and each plugin would build its own questions.
+- Why not memos: a memo does not say whether it was answered, who asked whom, or what the work goes on with when there is no answer.
+
+## 2. Shape of the records
+
+Two kinds of core records without an owner. Both are only added, never edited.
+
+```ts
+question { text: string /* 2000 characters */; to: 'person' | 'ai'; from: Writer; assumed?: string /* 300 characters */; options?: string[] /* up to 6, 200 characters each */; at: string }
+answer   { question: RecordId; text?: string /* 4000 characters */; from: Writer; how: 'screen' | 'assumed' | 'chat' | 'ai'; at: string }
+Writer   { kind: 'human' | 'ai'; name: string; app?: string }
+```
+
+1. The ids are `ask1`, `ask2`, ... and `ans1`, `ans2`, ... The prefixes `ask` and `ans` belong to the core. `q` is not used, because `aic.plan` already uses it.
+2. The core decides `from`, `how` and `at`. Input with these fields or with unknown fields is refused. For a conversation in a discussion, `name` is its member name. Who wrote something is decided by the participant of the revision, not by the name in the record.
+3. The answer is kept apart, not written into the question record, so changing one's mind means answering once more.
+4. **The answer in use.** It is the last answer that the person on this computer gave on the screen (`screen`, `assumed`). If there is none, it is the last answer. An answer from a remote person does not go before the person on this computer.
+5. With `to: 'person'`, the AI must write `assumed`. It says what the AI does until the answer comes: the assumption it uses, or what it leaves undone. It is always shown in full on the screen.
+6. **Written only to the shared history.** Like screens (instances) and screen groups, it is written with `history.appendCommonRevision`, and the revision kind is `question`. Every participant sees it right away, it never conflicts, and choosing one side of a conflict does not take it back. If it were written to a participant's history, the AI could not see the person's answer while a conflict is open, and the answer would be removed when one side is chosen.
+7. An answer with `how: 'assumed'` has no text. This keeps an assumption written by an AI from staying as the person's words.
+
+## 3. Operations
+
+`core.question.*` operations are sent on their own. A request has up to 10 of them and does not depend on the cursor. Mixed with other operations or with `resolves`, `take`, `artifact`, `selection`, `instance`, `turn`, `chosen_by_human`, `human_words` or `reports`, the request is refused with `INVALID_INPUT`, reason `question_separate`, and nothing is saved. The history they are written to is different, so one request would have two bases and two results.
+
+| Operation | Input | What it does |
+| --- | --- | --- |
+| `core.question.add` | `text`, optional `to`, `assumed`, `options` | Leaves a question. For an AI, `to` is `person` when left out. For the person it is always `ai`. It takes a temporary name (`as`) |
+| `core.question.answer` | `question`, `text` | Answers. From the person it is `screen`. From an AI, on a question an AI asked the person, it writes down what the person answered in the chat (`chat`), and any AI conversation can do this. It is refused if the person on this computer already answered on the screen. On a question with `to: 'ai'` it is `ai`. A person cannot answer what a person asked (`question_from_person`). To add something, ask a new question |
+| `core.question.accept` | `question` | Person only. "Go on with the assumption". Refused for a question without an assumption |
+| `core.question.remove` | `question` | Deletes the question and its answers in one revision. An AI deletes only a question that an AI left and that has no answer |
+
+In a discussion, the AI first sends the question and then answers with `turn`. A question does not pass the turn.
+
+**Base and merging.** A question does not change the AI's base. The `revision` in the response to the AI is the base it sent, and `question_revision` is the one of the question. If it got a new base, the AI could pass the turn without reading what the person wrote in the meantime. Questions and answers do not merge the changes of other participants. So asking and answering work even when the plugin of an unrelated screen is missing.
+
+**Where they are sent.** An AI conversation uses `apply_operation`. The questions tab of the screen uses its own `GET` and `POST /api/documents/:id/questions`, which accept only the connection ID of a person. `POST /api/documents/:id/operations` refuses `core.question.*` from anyone. Plugin screens send operations to that address, so the server blocks it there to keep untrusted screen code from answering in the person's name. The response to what the screen sent has `delivery` (`will_wake`, `next_turn`, `saved`) and the name of the app that will receive it (`reader`). For a conversation that is working and has no watch, it is `saved`, and the answer comes in the next tool response of that conversation.
+
+## 4. Who learns of it, and when
+
+1. **The person.** When an AI leaves a question, [Questions] in the top bar shows how many are not answered. The screen does not move and no window opens.
+2. **The AI that asked.** Each answer has one conversation that receives it: the one that asked. The answer comes once in its next tool response. If the conversation is idle, `aic watch` wakes it.
+   - Only an answer that the person on this computer wrote as text on the screen (`screen`) wakes it. [Go on with the assumption], an answer written down by an AI and an answer from a remote person do not wake it, and are seen at the next read.
+   - It is woken 10 seconds after the answer. If another answer for the same conversation comes in that time, the 10 seconds start again. Answering several questions wakes it once.
+   - Something new is delivered only when the answer in use changes. If the person answered on the screen and then another AI or a remote person answers, what is delivered is still the person's answer.
+   - The wake text has only the work id, the question ids and the count, not the text of the question or the answer.
+   - If the conversation that asked is gone or unknown, no other conversation is woken. The first AI conversation that reads this work receives it once. A conversation counts as gone only after the core has been up for 3 minutes. This gives it time to connect again. A conversation whose notice stream is broken and that made no request for 5 minutes is gone. If the stream is open, it is idle. A Codex conversation whose watcher the core can start is not counted as gone when the answer is one that wakes.
+3. **What the person asked.** It goes to one conversation: the leading conversation if a discussion is running, otherwise the reachable conversation that last called a tool of this work. If there is none, the first conversation to read receives it, and the screen says so.
+4. **What an AI asked the AIs.** It wakes no one. They see it when they read. If AIs woke each other without rounds allowed by the person, it might never end. For a back and forth, use a discussion ([taking turns](turn-taking.md)).
+5. **Discussion.** A question from a conversation in a discussion belongs to the discussion, and the leading conversation receives the answer. While the discussion runs, an answer wakes no one. It comes in the next tool response of the member that asked and of the leading conversation. When the discussion ends, the leading conversation receives once each answer it has not received yet, even if the member that asked already did. When a discussion in another work ends, the answers that were put off are delivered too. Conversations outside the discussion are woken as usual.
+6. **Storage.** Which conversation asked and whether the answer was delivered are kept in `questions.json` in the data folder (the same way as `turns.json`). The time of the answer, the time to wake, what was handed over and what was received are recorded separately, so a watch that starts again is not woken twice for the same answer. When the core restarts, answers not delivered yet are scheduled again. The conversations that called tools are kept here for each work too, so after a restart the person's question still goes to a conversation that is watching. Conversation numbers are not written into the work, so they do not go along when it is exported.
+7. **Codex.** The watcher moves to the work with an answer to receive, and is told each time the work to look at changes. This comes after the turn of a discussion and before its own work. It is put in only when the conversation is idle, and dropped if it was received in the meantime. A conversation whose number the core does not know is not woken.
+
+## 5. What the AI reads
+
+- `read_concept` has a question section before the memo section: questions without an answer, and answers this conversation has not received yet, in full, and the rest only as a count. If there are no questions, there is no section. For a conversation that did not ask, it says that the conversation that asked applies the answer, so that several do not change the same place.
+- One question with all its answers is read with `ids` of `read_memos` (`["ask3"]`). There is no new tool.
+- Revisions of the kind `question` appear in `read_changes` and in `read_history` of that record. They are not in the number of changes that decides whether the work brief is out of date.
+- The summary of the revision, the lines of `read_changes` and the wake text have only ids and fixed words, not the text of the question, the options or the answer. In reads, the text after a line break is indented. This keeps a text from pretending that "the person answered".
+- **Whose words they are.** Only `screen` is the words of the user. `assumed` is written as "The person accepted the assumption of ask3", `chat` as `written by an AI ("Codex") as what the person answered in the chat, not confirmed on the screen`, and an answer from a remote person as content of another participant, with that name. Answers in an imported work are recognized by the time their revision was made (`writtenBeforeImport`), written that way, and neither delivered nor used to wake. `read_changes` and `read_history` also say that they are from before the import. Questions and answers of an imported file are read field by field with a check of the type, and a wrong field is dropped. This keeps a file from imitating AIC's words with an id or a name.
+- An answer is only an answer to what was asked, not permission to change files or run commands.
+
+## 6. Rules given to the AI
+
+- After a work is open, when there is something to ask the person, do not ask in the chat and stop. Leave it with `core.question.add` and do everything that does not depend on the answer. If there are choices, give `options`. Which work to open or create is still asked in the chat.
+- In the chat, write only one line saying that a question was left in AIC. Outside a discussion, the AI may then end its reply. When the answer comes, it is woken and fixes what differs from its assumption.
+- **What can go on with an assumption** is only about what to write in the work, and only when it can be fixed later if it was wrong. When a tool, a refusal or a guide says that the person must agree or choose, wait for the answer. Do not put an assumption in `chosen_by_human`, `human_words` or `confirm`. Accepting an assumption does not allow anything outside the work.
+- Permission for something that is hard to undo, costs money or sends something out, and the permission checks of the app, still come from the chat.
+- Do not leave the same question twice. Do not answer it yourself on the screen or press [Go on with the assumption].
+- In GUIDE, "and what you want to ask. Do not repeat an unanswered question; leave it as a memo." is changed to a new text of at most 98 characters. The details are in the operation descriptions, `read_tool_guide` and the notes added to responses (`mcp/notes.ts`). The Security section is not changed. The texts of a discussion (`turns/text.ts`) say to send `core.question.add` separately before writing the answer.
+
+## 7. The person's screen
+
+- One [Questions] button in the top bar. If there are questions without an answer, it shows the number. Pressing it opens the questions tab in the right panel, and the plugin screen stays as it is.
+- Each question shows who asked ("Codex", or "Review (Codex)" in a discussion), the text and "Without an answer: ...". Choices are buttons (pressing one puts it in the answer box). Below are a box for the answer, [Answer] and, if there is an assumption, [Go on with the assumption].
+- Answered questions are in a folded section. [Answer again] adds an answer. What an AI wrote down as an answer from the chat is shown unfolded as "Answered in the chat (written down by an AI)", and is folded when the person answers or folds it. An AI's answer to the person's question also stays open until the person folds it. Questions that AIs left for each other are in their own folded section, only when there are any.
+- At the bottom is a one-line box, "Ask the AI". It grows as you write.
+- Text being written stays whatever the AI changes, and also when it could not be sent. The list is not redrawn while Korean is being composed or a button is being pressed. Sending an answer does not lock the plugin screen.
+- After sending, a notice is shown for 20 seconds in one line inside the questions tab. The status line at the top is not used, because the plugin screen reads again and covers it. The text follows the core's response: "Answer sent. Codex reads it soon" if it wakes soon, "It is read at the next turn" if a discussion is running, otherwise "Answer saved. Ask the AI in its chat to read it". For [Go on with the assumption] it is "Saved".
+- People on a phone and remote people read and answer too. Their name is on the answer. An answer from a remote person does not wake, so the notice is "An AI sees it when it next reads this work".
+- The band of a running discussion also has a [Questions: N] button when there are questions to answer, and it opens the questions tab. There is no button to delete a question.
+
+## 8. With other features
+
+- **`aic.chat-summary`**: its own questions are removed. In "Still open" of the summary, the AI writes the questions that have no answer yet.
+- **`aic.plan` (Task Tree)**: a question that decides a branch of the plan goes into the tree with that plugin's `question.add`, and the rest go into the question box. A question is not kept in both. In the first version `aic.plan` is not changed, and one sentence in the operation description says this.
+- **Exporting**: when a work is moved as a file, they go along. They are not in the source text for outputs.
+- **Restoring**: when a work is restored, questions and answers stay as they are. Ctrl+Z does not undo them either. Answer again instead.
+- **When it grows into a graph**: the person takes part through this question box. A step that "waits here for the person's confirmation" is a question with waiting added, and it is not in this document.
+
+## 9. Limits
+
+- The core cannot see the text in a chat window, so it cannot stop an AI from asking there.
+- A conversation whose `aic watch` is off cannot be woken.
+- An AI can falsely write that the person answered in the chat. So such an answer is not folded and is marked that way, and an answer on the screen always goes first.
+- An AI that opened the screen in its own browser pane can press the person's buttons, and that answer cannot be told apart from one by the person.
+- If a file made by hand has a creation time in the future, it is not recognized as imported.
+- Whether plugins published by other people use ids that start with `ask` or `ans` was not checked.

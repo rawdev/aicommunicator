@@ -1,6 +1,6 @@
 # Chat Summary
 
-Chat Summary (`aic.chat-summary`) is a concept screen for understanding AI conversations quickly. It shows two things in the same form: the summary of one conversation, and a discussion that several AI conversations write in turns. The AIs write, and the person reads and adds an opinion to any topic. The design is in section 9 of [turn-taking.md](../../docs/ko/design/turn-taking.md) (Korean).
+Chat Summary (`aic.chat-summary`) is a concept screen for understanding AI conversations quickly. It shows two things in the same form: the summary of one conversation, and a discussion that several AI conversations write in turns. The AIs write, and the person reads and adds an opinion to any topic. The design is in section 9 of [turn-taking.md](../../docs/en/design/turn-taking.md).
 
 The plugin does not run the turns. The core decides whose turn it is, wakes the conversations and shows the [Start] and [Stop] buttons. The plugin only stores what a request with the `turn` field of `apply_operation` brings, with the writer, the time and the agreement that the core states.
 

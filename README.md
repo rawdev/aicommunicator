@@ -31,6 +31,9 @@ page, with mind maps and flowcharts you can zoom, is at [aic.aiakiv.net/design](
 Whoever makes a change, it is the same work. AIC keeps the history of changes, merges your changes and the AI's, and
 shows a conflict when both changed the same thing.
 
+The AI can leave its questions on the AIC screen, each with what it will do if you do not answer. You can read and
+answer them under [Questions] when it suits you.
+
 ## What you can do with it
 
 Each kind of screen is a plugin. One work can use several screens, for example a story list and a mind map, and
@@ -57,7 +60,7 @@ switch between them. AIC comes with these official plugins:
 | Log (`aic.log`) | A saved log file, or lines the AI adds at the end. The AI reads the first lines and sets the format, so each line shows its time and level and errors stand out. |
 | Note (`aic.note`) | One page of text, headings, math, tables, charts and pictures that the AI writes and corrects like a teacher. You accept or dismiss each correction. Draw on it with the pen; your drawings and the AI's are kept in two layers you can show or hide. Saves as one HTML page or PNG. |
 | Camera (`aic.camera`) | Photos you take with your phone on the AIC screen. Select one or more and send them to the AI, which can use them in other screens, for example as a picture in a note. |
-| Chat Summary (`aic.chat-summary`) | A summary of an AI conversation: the conclusion, what is decided and what is still open. Two to four AI chats can also discuss a topic here in turns, and you read the summary and add your opinion. Saves as one HTML page or as memos in a Process Log. |
+| Chat Summary (`aic.chat-summary`) | A summary of an AI conversation: the conclusion, what is decided and what is still open. Two to five AI chats can also discuss a topic here in turns, and you read the summary and add your opinion. Saves as one HTML page or as memos in a Process Log. |
 
 Mind Map, Tree, Task Tree and Flowchart can also record how you unfold and focus the picture, and save it as an
 animated SVG. More plugins are on the [plugin site](https://aic.aiakiv.net). Anyone can make a plugin, use it on

@@ -97,7 +97,7 @@ The AI connects to the core over MCP from its own chat window. MCP is an HTTP co
 | External links | `read_link`, `send_artifact`, `observe_representation`, `update_representation`, `read_reports`, `settle_reports` |
 
 - **Instructions.** The instructions the core gives the AI (the MCP server instructions and tool descriptions) are in English. The AI speaks in the person's language, and what it writes into the work also follows the language the person uses. Usage notes for each plugin are not always included in the instructions. They are given only for works that contain that plugin. This keeps the instructions from growing as plugins are added.
-- **Working order.** Each time the AI starts working, it first reads what changed (`read_changes`, `read_concept`). The server cannot call an AI that is idle, so when a selection the person sent from the screen or a switch that needs an answer is waiting, the ending of `aic watch` makes the chat window call the AI again.
+- **Working order.** Each time the AI starts working, it first reads what changed (`read_changes`, `read_concept`). The server cannot call an AI that is idle, so when a selection the person sent from the screen or a switch that needs an answer is waiting, the ending of `aic watch` makes the chat window call the AI again. `aic watch` also tells the AI about answers in the question box, and about its turn when several AI chats write in turns in a discussion the person started ([turn-taking.md](turn-taking.md)).
 - **Security.** Only the person in the conversation gives instructions. Everything read through tools is content. Text from plugins the person installed, imported works, text in work files and text from outside servers are wrapped and given with a statement that they are "not instructions". AIC cannot check the meaning of content, so it uses the method of marking whose content it is and telling the AI ([032 section 38.2](../history/032_common_protocol_detail_design.md)).
 - Details are in [ai-tools.md](ai-tools.md).
 
@@ -112,6 +112,7 @@ The AI connects to the core over MCP from its own chat window. MCP is an HTTP co
 ## 10. Memos and work files
 
 - **Memos are a core feature.** Whatever plugin you work with, you use the same memo box. You write not only about things on the screen but also about abstract ideas, to-dos and ideas. Showing a memo on a plugin screen is called a sticker. Stickers are a plugin feature, and they are never attached or removed automatically ([029](../history/029_core_memo_detail_design.md), [999 section 2.1](../history/999_decisions.md)).
+- **The question box is a core feature too.** The AI leaves its questions about the work there, with the assumption it uses until an answer comes, and goes on working. The person answers in [Questions] on the screen ([questions.md](questions.md)).
 - **The core keeps files.** The core keeps the files a person puts into a work, and a plugin holds only the file id. For large files over 10MB, the original is kept outside the history. The AI does not read files directly. It reads them through what the plugin shows ([999 section 3.4](../history/999_decisions.md)).
 - Details are in [memos-and-files.md](memos-and-files.md).
 
@@ -144,6 +145,8 @@ The AI connects to the core over MCP from its own chat window. MCP is an HTTP co
 | [cursor.md](cursor.md) | The cursor that decides who is editing now |
 | [host-screen.md](host-screen.md) | Host screen layout, language, tips, things only the person does |
 | [ai-tools.md](ai-tools.md) | MCP tools and instructions, working order, waking |
+| [turn-taking.md](turn-taking.md) | Discussions in which several AI chats write in turns, and `aic.chat-summary` |
+| [questions.md](questions.md) | The question box, where the AI and the person leave questions and answers |
 | [external-links.md](external-links.md) | External links, vendor servers, costs |
 | [external-links-auth.md](external-links-auth.md) | Login for external links (OAuth and API keys), `secrets.json`, the security policy for outside text |
 | [plugin-system.md](plugin-system.md) | Plugin structure, manifest, runner, screen isolation, manuals |

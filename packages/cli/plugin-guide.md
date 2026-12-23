@@ -371,7 +371,7 @@ The core checks the following rules. If any is broken, the whole request is reje
 - `id` and `type` must be text. `type` must not be `"instance"`.
 - Change only the records of your own instance. You cannot change records of other instances or core records (`memo3`, `intent1`).
 - An id that does not start with `$` must be an existing record.
-- A new record (temporary name) must have a `prefix`. Make the `prefix` a few lowercase English letters, and do not end it with a digit. `memo` and `intent` are used by the core, so they are not accepted. Also avoid `p` and `h`, which instances and revisions use.
+- A new record (temporary name) must have a `prefix`. Make the `prefix` a few lowercase English letters, and do not end it with a digit. `memo`, `intent`, `brief`, `lnk`, `ask` and `ans` are used by the core, so they are not accepted. Also avoid `p` and `h`, which instances and revisions use.
 - `after` is the whole content. Even when you change only some fields, write the whole content again, as in `{ ...r.content, done: true }`.
 - If one request changes the same record several times, the core merges them into one.
 
@@ -450,6 +450,9 @@ interface CallContext {
   tempNames: string[];   // All as names in this request
   stepIndex: number;     // The position of this operation in the request (from 0)
   artifact?: { id: string; unconfirmed: boolean; sections: Array<{ key: string; label: string; text: string }> };
+  writer?: { kind: 'human' | 'ai'; name: string; app?: string };  // Who sent this request. Missing in an older core
+  turn?: { do: 'ask' | 'give' | 'answer' | 'finish'; agree?: boolean; agreed?: boolean };  // Only for a text of an AI discussion
+  at?: string;           // When this request is handled (ISO). Missing in an older core
 }
 type PlanResult = { changes: Change[]; summary: string; files?: PlanFile[] } | { error: ErrorCode; summary: string };
 interface PlanFile { name: string; text: string; fileName: string }  // new files of the work (section 3.9, AIC 1.21.0 or later)
@@ -616,7 +619,7 @@ Put the name people see (`title`), the introduction (`about`, `examples`) and th
 
 - **Determinism.** Return the same result for the same input. Do not depend on the time, random numbers or global state. Sort lists by id or by a fixed order value, and build objects so that their key order does not change. The core calls the same function many times and trusts that the results are the same.
 - **Do not keep state in globals.** Each call gets a new context (section 3.2).
-- **Reserved names.** Operation names do not start with `core.`. Do not use `memo` or `intent` as a `prefix`. Do not use `aic.link` as a plugin id.
+- **Reserved names.** Operation names do not start with `core.`. Do not use `memo`, `intent`, `brief`, `lnk`, `ask` or `ans` as a `prefix`. Do not use `aic.link` as a plugin id.
 - **Finish within the limits.** Do not go over 10 seconds per call or 8MB per return value. While a call runs, the core answers no other request, so keep calls short. If a screen may get very many records, make the `text` of `project` readable in a narrowed form with a scope (`scope`).
 - **Do not trust input.** The AI may send wrong fields in `step.input`. Check the shape of each field, and reject with a message that says how to fix it.
 - **Reject text in content that is the same as a temporary name** (section 3.4).
@@ -1754,7 +1757,7 @@ If you want to tell the AI at length how to use your plugin, you can publish a s
 **Logic**
 
 - [ ] The `id` and `version` of `describe()` match the manifest.
-- [ ] Operation names do not start with `core.`, and `prefix` is not `memo` or `intent` and does not end in a number.
+- [ ] Operation names do not start with `core.`, and `prefix` is not one the core uses (`memo`, `intent`, `brief`, `lnk`, `ask`, `ans`) and does not end in a number.
 - [ ] It does not use `Date`, `Math.random` or global state.
 - [ ] All functions are present. If it makes no output, `prepareGeneration` returns `UNSUPPORTED_CAPABILITY` and `interpretSelection` returns empty candidates.
 - [ ] Expected rejections are returned as `{ error, summary }` instead of thrown, and `summary` says how to fix it.

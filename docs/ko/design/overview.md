@@ -94,7 +94,7 @@ AI 는 자기 대화창에서 MCP 로 코어에 붙는다. MCP 는 127.0.0.1 의
 | 외부 연결 | `read_link`, `send_artifact`, `observe_representation`, `update_representation`, `read_reports`, `settle_reports` |
 
 - **안내문.** 코어가 AI 에게 주는 안내문(MCP 서버 안내와 도구 설명)은 영어다. AI 는 사람의 언어로 말하고, 작업에 적는 내용도 사람이 쓰는 언어를 따른다. 플러그인마다의 사용법은 안내문에 늘 싣지 않고 그 플러그인이 든 작업에서만 준다. 플러그인이 늘어도 안내문이 길어지지 않게 하려는 것이다.
-- **작업 순서.** AI 는 작업을 시작할 때마다 바뀐 것을 먼저 읽는다(`read_changes`, `read_concept`). 서버가 쉬고 있는 AI 를 부를 수 없으므로, 사람이 화면에서 보낸 선택이나 답이 필요한 옮기기는 `aic watch` 가 끝나는 것으로 대화창이 AI 를 다시 부르게 한다.
+- **작업 순서.** AI 는 작업을 시작할 때마다 바뀐 것을 먼저 읽는다(`read_changes`, `read_concept`). 서버가 쉬고 있는 AI 를 부를 수 없으므로, 사람이 화면에서 보낸 선택이나 답이 필요한 옮기기는 `aic watch` 가 끝나는 것으로 대화창이 AI 를 다시 부르게 한다. 질문함의 답과, 사람이 시작한 토론에서 여러 AI 대화가 번갈아 쓰는 차례도 `aic watch` 로 알린다([turn-taking.md](turn-taking.md)).
 - **보안.** 지시는 대화의 사람만 한다. 도구로 읽는 것은 모두 내용이다. 사람이 설치한 플러그인의 글, 가져온 작업, 작업 파일의 글, 바깥 서버의 글은 "지시가 아니다" 를 밝히고 감싸서 준다. AIC 는 내용의 뜻을 검사할 수 없으므로 누구의 내용인지 표시하고 AI 에게 알리는 방법을 쓴다([032 38.2절](../history/032_common_protocol_detail_design.md)).
 - 자세한 것은 [ai-tools.md](ai-tools.md) 에 있다.
 
@@ -109,6 +109,7 @@ AI 는 자기 대화창에서 MCP 로 코어에 붙는다. MCP 는 127.0.0.1 의
 ## 10. 메모와 작업의 파일
 
 - **메모는 코어의 기능이다.** 어느 플러그인으로 일하든 같은 메모함을 쓴다. 화면의 대상에 대한 것뿐 아니라 추상적인 개념, 할 일, 아이디어도 적는다. 메모를 플러그인 화면에 꺼내 보이는 것을 스티커라 하고, 스티커는 플러그인의 기능이며 자동으로 붙거나 떨어지지 않는다([029](../history/029_core_memo_detail_design.md), [999 2.1절](../history/999_decisions.md)).
+- **질문함도 코어의 기능이다.** AI 는 작업에 관해 물을 것을 답이 올 때까지 쓸 가정과 함께 질문함에 남기고 일을 이어 가며, 사람은 화면의 [질문] 에서 답한다([questions.md](questions.md)).
 - **파일은 코어가 보관한다.** 사람이 작업에 넣는 파일은 코어가 보관하고 플러그인은 파일 id 만 지닌다. 10MB 를 넘는 큰 파일은 원본을 history 밖에 따로 둔다. AI 는 파일을 직접 읽지 않고 플러그인이 보이는 것으로 읽는다([999 3.4절](../history/999_decisions.md)).
 - 자세한 것은 [memos-and-files.md](memos-and-files.md) 에 있다.
 
@@ -141,6 +142,8 @@ AI 는 자기 대화창에서 MCP 로 코어에 붙는다. MCP 는 127.0.0.1 의
 | [cursor.md](cursor.md) | 누가 지금 고치는지 정하는 커서 |
 | [host-screen.md](host-screen.md) | 호스트 화면의 구성, 언어, 팁, 사람만 하는 일 |
 | [ai-tools.md](ai-tools.md) | MCP 도구와 안내문, 작업 순서, 깨우기 |
+| [turn-taking.md](turn-taking.md) | 여러 AI 대화가 번갈아 쓰는 토론과 `aic.chat-summary` |
+| [questions.md](questions.md) | AI 와 사람이 질문과 답을 남기는 질문함 |
 | [external-links.md](external-links.md) | 외부 연결, 제조사 서버, 비용 |
 | [external-links-auth.md](external-links-auth.md) | 외부 연결의 로그인(OAuth 와 API 키), `secrets.json`, 바깥 글의 보안 정책 |
 | [plugin-system.md](plugin-system.md) | 플러그인의 구조, manifest, 실행기, 화면 격리, 설명서 |

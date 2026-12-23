@@ -129,7 +129,7 @@ yourname-checklist/
 | --- | --- | --- |
 | `describe()` | 예 | id, 버전, 이름, 조작 목록(`operations`: 이름, 입력 설명, 요약, 예), 글 속 표시 쓰는 법(`markGuide`), 화면 사용법(`aiGuide`), 보기 조건(`views`, 8절), 화면이 내보내고 받는 데이터(`data`, 아래) |
 | `initialize(input, ctx)` | 예 | 인스턴스를 처음 만들 때의 record |
-| `plan(state, op, ctx)` | 예 | 조작 하나를 변경 목록과 요약으로 바꾼다. 거절은 `{ error, summary }` |
+| `plan(state, op, ctx)` | 예 | 조작 하나를 변경 목록과 요약으로 바꾼다. 거절은 `{ error, summary }`. 조작 요청을 계산할 때만 `ctx` 에 쓴 이(`writer`), 토론의 차례(`turn`), 때(`at`)가 있다. 옛 코어에는 없으므로 선택 칸이다([번갈아 쓰기](turn-taking.md) 4절) |
 | `validate(candidate, changed)` | 예 | 바뀐 상태가 맞는지. `error` 와 `notice` 두 수준 |
 | `project(state, scope, mine)` | 예 | AI 와 화면이 읽는 글과 JSON(`read_concept`, 화면의 `readConcept`) |
 | `extractRefs(record)` | 예 | record 가 가리키는 다른 record 와 메모. 코어가 참조 색인에 쓴다. 코어가 여러 record 를 한 실행 문맥에서 부를 수 있으므로 모듈 전역 변수에 값을 남기거나 읽지 않는다(4절) |

@@ -131,7 +131,7 @@ The logic file puts the functions below on `globalThis.__aicPlugin`. Types and h
 | --- | --- | --- |
 | `describe()` | Yes | id, version, name, operation list (`operations`: name, input description, summary, examples), how to write marks in text (`markGuide`), screen usage (`aiGuide`), view conditions (`views`, section 8), data the screen exports and imports (`data`, below) |
 | `initialize(input, ctx)` | Yes | The records when an instance is first created |
-| `plan(state, op, ctx)` | Yes | Turns one operation into a list of changes and a summary. Rejection is `{ error, summary }` |
+| `plan(state, op, ctx)` | Yes | Turns one operation into a list of changes and a summary. Rejection is `{ error, summary }`. Only when an operation request is computed, `ctx` has who wrote it (`writer`), the discussion turn (`turn`) and the time (`at`). Older cores do not give them, so they are optional ([taking turns](turn-taking.md) section 4) |
 | `validate(candidate, changed)` | Yes | Whether the changed state is valid. Two levels: `error` and `notice` |
 | `project(state, scope, mine)` | Yes | The text and JSON that the AI and the screen read (`read_concept`, the screen's `readConcept`) |
 | `extractRefs(record)` | Yes | Other records and memos that a record points to. The core uses it for the reference index. The core may call it for several records in one context, so it must not keep or read module state (section 4) |

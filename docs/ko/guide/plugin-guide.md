@@ -373,7 +373,7 @@ interface Change {
 - `id` 와 `type` 은 글이어야 합니다. `type` 은 `"instance"` 이면 안 됩니다.
 - 내 인스턴스의 record 만 바꿉니다. 다른 인스턴스의 record 나 코어의 record(`memo3`, `intent1`)는 바꿀 수 없습니다.
 - `$` 로 시작하지 않는 id 는 있는 record 여야 합니다.
-- 새 record(임시 이름)에는 `prefix` 가 있어야 합니다. `prefix` 는 영어 소문자 몇 글자로 짓고 숫자로 끝내지 않습니다. `memo` 와 `intent` 는 코어가 쓰므로 받지 않습니다. 인스턴스와 revision 이 쓰는 `p` 와 `h` 도 피합니다.
+- 새 record(임시 이름)에는 `prefix` 가 있어야 합니다. `prefix` 는 영어 소문자 몇 글자로 짓고 숫자로 끝내지 않습니다. `memo`, `intent`, `brief`, `lnk`, `ask`, `ans` 는 코어가 쓰므로 받지 않습니다. 인스턴스와 revision 이 쓰는 `p` 와 `h` 도 피합니다.
 - `after` 는 내용 전체입니다. 필드 몇 개만 바꿀 때도 `{ ...r.content, done: true }` 처럼 내용 전체를 다시 씁니다.
 - 요청 하나가 같은 record 를 여러 번 바꾸면 코어가 하나로 합칩니다.
 
@@ -452,6 +452,9 @@ interface CallContext {
   tempNames: string[];   // 이 요청의 모든 as 이름
   stepIndex: number;     // 요청 안에서 이 operation 의 위치(0 부터)
   artifact?: { id: string; unconfirmed: boolean; sections: Array<{ key: string; label: string; text: string }> };
+  writer?: { kind: 'human' | 'ai'; name: string; app?: string };  // 이 요청을 보낸 쪽. 옛 코어에는 없음
+  turn?: { do: 'ask' | 'give' | 'answer' | 'finish'; agree?: boolean; agreed?: boolean };  // AI 토론의 글일 때만
+  at?: string;           // 이 요청을 처리하는 때(ISO). 옛 코어에는 없음
 }
 type PlanResult = { changes: Change[]; summary: string; files?: PlanFile[] } | { error: ErrorCode; summary: string };
 interface PlanFile { name: string; text: string; fileName: string }  // 새 작업 파일(3.9절, AIC 1.21.0 부터)
@@ -618,7 +621,7 @@ AI 는 플러그인의 코드를 볼 수 없습니다. AI 가 플러그인에 �
 
 - **결정성.** 같은 입력에는 같은 결과를 돌려줍니다. 시간, 난수, 전역 상태에 기대지 않습니다. 목록은 id 나 정해진 순서 값으로 정렬하고, 객체는 키 순서가 바뀌지 않게 만듭니다. 코어는 같은 함수를 여러 번 부르고 결과가 같다고 믿습니다.
 - **상태를 전역에 두지 않습니다.** 부를 때마다 새 실행 환경을 받습니다(3.2절).
-- **남겨 둔 이름.** operation 이름은 `core.` 로 시작하지 않습니다. `memo` 와 `intent` 를 `prefix` 로 쓰지 않습니다. `aic.link` 를 플러그인 id 로 쓰지 않습니다.
+- **남겨 둔 이름.** operation 이름은 `core.` 로 시작하지 않습니다. `memo`, `intent`, `brief`, `lnk`, `ask`, `ans` 를 `prefix` 로 쓰지 않습니다. `aic.link` 를 플러그인 id 로 쓰지 않습니다.
 - **한도 안에서 끝냅니다.** 한 번 부를 때 10초, 돌려주는 값 8MB 를 넘지 않습니다. 호출이 도는 동안 코어는 다른 요청에 답하지 못하므로 호출을 짧게 둡니다. 화면에 record 가 아주 많아질 수 있다면 `project` 의 `text` 를 범위(`scope`)로 좁혀서 읽을 수 있게 만듭니다.
 - **입력을 믿지 않습니다.** AI 는 `step.input` 에 틀린 필드를 보낼 수 있습니다. 필드마다 모양을 확인하고, 고치는 방법을 알려 주는 메시지로 거절합니다.
 - **내용 안의 글이 임시 이름과 같으면 거절합니다**(3.4절).
@@ -1756,7 +1759,7 @@ aic plugin publish yourname-checklist
 **Logic**
 
 - [ ] `describe()` 의 `id` 와 `version` 이 manifest 와 맞습니다.
-- [ ] operation 이름이 `core.` 로 시작하지 않고, `prefix` 는 `memo` 나 `intent` 가 아니며 숫자로 끝나지 않습니다.
+- [ ] operation 이름이 `core.` 로 시작하지 않고, `prefix` 는 코어가 쓰는 `memo`, `intent`, `brief`, `lnk`, `ask`, `ans` 가 아니며 숫자로 끝나지 않습니다.
 - [ ] `Date`, `Math.random`, 전역 상태를 쓰지 않습니다.
 - [ ] 모든 함수가 있습니다. 결과물을 만들지 않으면 `prepareGeneration` 이 `UNSUPPORTED_CAPABILITY` 를, `interpretSelection` 이 빈 후보를 돌려줍니다.
 - [ ] 예상한 거절은 던지지 않고 `{ error, summary }` 로 돌려주며, `summary` 가 고치는 방법을 말합니다.
