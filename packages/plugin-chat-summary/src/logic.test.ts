@@ -213,7 +213,10 @@ test('의견: AI 가 요약을 쓰는 사이에 온 것은 글의 수로 다룬 
   const tp = await opened(w);
   const base = await w.latest();
   await w.done(person, [opinion(tp, 'Wait')]);
-  ok(await w.apply({ ...w.ai, ...give } as typeof w.ai, base, [say(tp, 'Blind'), summary(tp)]));
+  // 차례를 넘기는 글은 코어가 거절한다. 차례 없이 요약만 고치는 것은 받는다
+  const blind = await w.apply({ ...w.ai, ...give } as typeof w.ai, base, [say(tp, 'Blind'), summary(tp)]);
+  assert.deepEqual([blind.ok, (blind as Any).reason], [false, 'person_wrote_after_base']);
+  ok(await w.apply(w.ai, base, [summary(tp)]));
   await w.done(answer, [say(tp, 'Next')]);
   assert.match(await w.read(), /^New from the person[^\n]*\n[^\n]*Wait/m);
   await refused(w, give, [say(tp)], 'INVALID_STATE', /"Wait"/);
