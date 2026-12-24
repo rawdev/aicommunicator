@@ -104,6 +104,15 @@ test('화면의 모양: 대화의 번호가 없고 열쇠는 작업마다 다르
   assert.ok(!JSON.stringify(u).includes('session:'));
 });
 
+test('까닭: 깨울 수 없는 대화에만 붙이고, 없으면 칸도 없다', () => {
+  const s = stage();
+  for (const chat of [A, B, X]) s.r.called(DOC, 'Default', chat);
+  s.world.reach.set(X, 'unreachable');
+  s.world.reach.set(B, 'unreachable');
+  s.r.note = (chat) => (chat === B ? null : 'not verified');
+  assert.deepEqual(s.view().chats.map((c) => ('note' in c ? c.note : 'none')), ['not verified', 'none', 'none']);
+});
+
 test('한도: 닫힌 오래된 대화와 작업부터 버리고, 사람이 고른 것은 남긴다', () => {
   const s = stage();
   s.r.called(DOC, 'Default', A);

@@ -46,7 +46,7 @@
      내려가고 안내가 한 줄을 다 쓴다. 전에는 중간 너비 창에서 상태 줄이 60px 남짓까지 좁아져 안내가 열 줄 넘게 늘어났다 */
   #status.has-notice { flex-basis: 320px; color: var(--text); font-weight: 600; }
   #status .status-notice { display: inline-block; max-width: 100%; padding: 1px 6px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 16%, transparent); }
-  /* AI 에게 알림(aic bridge, aic watch) 표시. 켜짐은 강조색, 꺼짐은 경고색이고 잠시 꺼짐은 흐린 색이다. 꺼짐은 작은 아이콘 색만으로는 눈에 띄지 않아(rawdev 2026-12-04)
+  /* AI 에게 알림(aic bridge, aic watch) 표시. 받는 대화 버튼이 없는 원격 화면과 옛 코어에서만 보인다. 켜짐은 강조색, 꺼짐은 경고색이고 잠시 꺼짐은 흐린 색이다. 꺼짐은 작은 아이콘 색만으로는 눈에 띄지 않아(rawdev 2026-12-04)
      경고색 테두리와 옅은 경고색 바탕, 굵은 선, 조금 큰 아이콘으로 보인다. 계속 움직이는 효과는 두지 않는다 */
   #watchState[data-watch="on"] { color: var(--accent); }
   #watchState[data-watch="off"] { color: var(--warn); border-color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
@@ -56,9 +56,10 @@
   #watchState[data-watch="other"] { color: var(--warn); border-color: var(--warn); border-style: dashed; }
   /* 켜져 있지만 이 대화창을 깨우지 못함(rawdev 2026-12-08). 연결은 있으므로 눈은 뜬 아이콘이고, 꺼짐처럼 경고색 테두리와 옅은 경고색 바탕으로 보인다 */
   #watchState[data-watch="stuck"] { color: var(--warn); border-color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
-  /* 받는 대화(chat-receiver.md 6절). 버튼은 위쪽 줄에 맞게 좁고 이름이 길면 줄인다. 고른 대화를 깨울 수 없으면 경고색이다. 목록은 위쪽 줄 바로 아래의
+  /* 받는 대화(chat-receiver.md 6절). 버튼은 위쪽 줄에 맞게 좁고 이름이 길면 줄인다. 너비가 늘 같아 대화가 오가도 옆의 버튼이 움직이지 않는다. 글은
+     오른쪽에 붙인다. 보낸 것을 깨울 수 없는 대화가 받게 되어 있으면 경고색이다. 목록은 위쪽 줄 바로 아래의
      오른쪽에 떠서, 버튼이 어느 줄에 있어도 창 밖으로 나가지 않는다 */
-  .receiver-btn { display: inline-flex; align-items: center; gap: 3px; min-width: 0; max-width: 220px; height: 28px; padding: 0 4px 0 6px; background: transparent; border: 1px solid transparent; border-radius: 6px; color: var(--muted); font-size: 13px; }
+  .receiver-btn { display: inline-flex; align-items: center; justify-content: flex-end; gap: 3px; box-sizing: border-box; flex: none; width: 220px; height: 28px; padding: 0 4px 0 6px; background: transparent; border: 1px solid transparent; border-radius: 6px; color: var(--muted); font-size: 13px; }
   .receiver-btn:hover, .receiver-btn[aria-expanded="true"] { background: var(--bg); color: var(--text); }
   .receiver-btn[aria-expanded="true"] { border-color: var(--line); }
   .receiver-btn.warn { color: var(--warn); border-color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
@@ -70,6 +71,9 @@
   #receiverMenu { position: absolute; top: 100%; right: 8px; z-index: 50; box-sizing: border-box; width: min(360px, calc(100vw - 16px)); max-height: min(60vh, 480px); overflow: auto; padding: 6px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 14px rgba(0, 0, 0, .15); font-size: 13px; }
   #receiverMenu[hidden] { display: none; }
   #receiverMenu p { margin: 2px 6px 6px; overflow-wrap: anywhere; }
+  #receiverMenu .invite { margin: 2px 6px 6px; }
+  #receiverMenu .invite p { margin: 0 0 6px; }
+  #receiverMenu .invite textarea { box-sizing: border-box; }
   #receiverMenu .note, #receiverMenu .line { color: var(--muted); font-size: 12px; }
   .receiver-row { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; align-items: center; gap: 1px 8px; width: 100%; padding: 6px; background: transparent; border: 0; border-radius: 4px; text-align: left; }
   .receiver-row:hover, .receiver-row:focus-visible { background: var(--bg); }
@@ -631,8 +635,6 @@
   #updateLine .update-body a { color: var(--accent); }
   /* 사이트의 글 가운데 공지 앞에 붙는 표시(rawdev 2026-12-16) */
   #updateLine .update-notice-mark { font-weight: 600; color: var(--warn); }
-  /* AI 에게 알림이 꺼졌을 때 흐르는 글 맨 앞의 경고(rawdev 2026-12-17). 위쪽 줄의 눈 표시의 title 과 같은 글이다 */
-  #updateLine .update-watch-off { font-weight: 600; color: var(--warn); }
   /* 보일 소식이 있으면 알림 줄의 글이 늘 오른쪽에서 왼쪽으로 흐른다(rawdev 2026-12-16 "main 화면 상단에 marquee로 보여야해"). 글은 한 번만 있고, 앞에
      줄 너비만큼 빈칸을 두어 왼쪽으로 다 나가면 오른쪽에서 다시 들어온다. 걸리는 시간과 처음 위치(글이 왼쪽 끝에서 시작)는 host.js 가 글 너비로 정해
      초당 40px 쯤으로 느리게 흐른다. 재지 못했을 때의 기본값도 느린 쪽이다. 마우스를 올리거나 줄 안에 포커스가 있으면 멈춘다. 움직임을 줄이는
@@ -772,7 +774,7 @@
     /* AI 연결 칸은 위쪽 줄 아래에 그대로 펼친다(너비는 줄이지 않는다). 좁은 창에서는 스스로 열지 않고 위쪽 줄의 버튼으로 연다(host.js 의 refreshGuide) */
     #guidePanel { max-height: 45vh; }
     /* 받는 대화 버튼은 이름만 남긴다. 무엇인지는 title 과 aria-label 에 있다 */
-    .receiver-btn { max-width: 150px; }
+    .receiver-btn { width: 150px; }
     .receiver-btn .lead { display: none; }
   }
 </style>
@@ -833,7 +835,7 @@
     <!-- 외부 연결이 바깥 도구와 주고받는 표시(external-links.md 11절 6번, rawdev 2026-12-05). 연결마다 이름과 등 하나이고 자세한 것은 title 에 있다 -->
     <span id="linkLights" class="link-lights" role="group" aria-label="외부 연결 표시" hidden></span>
     <button type="button" class="icon-btn" id="watchState" hidden></button>
-    <!-- 화면에서 보낸 것을 받을 AI 대화(chat-receiver.md 6절, rawdev 2026-12-23). 이 작업을 쓴 대화가 있을 때 이 컴퓨터의 화면에만 보인다. 글과 이름은 host.js 가 넣는다 -->
+    <!-- 화면에서 보낸 것을 받을 AI 대화(chat-receiver.md 6절, rawdev 2026-12-23). 작업을 연 동안 이 컴퓨터의 화면에만 늘 보이고, 받을 대화가 없으면 없다고 적는다. 바로 앞의 눈은 이 버튼이 없는 원격 화면과 옛 코어의 것이다. 글과 이름은 host.js 가 넣는다 -->
     <button type="button" class="receiver-btn" id="receiverOpen" aria-haspopup="dialog" aria-expanded="false" aria-controls="receiverMenu" hidden>
       <span class="text"></span>
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>

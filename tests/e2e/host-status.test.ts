@@ -200,9 +200,8 @@ test('aic watch 표시의 stuck: 영어 화면의 글과, 아이콘 모양은 �
   assert.match(slice('function renderWatchState()', '\n}\n'), /state === 'on' \|\| state === 'other' \|\| state === 'stuck' \? 'eye' : 'eyeOff'/);
 });
 
-/** renderWatchState 를 가짜 눈 표시로 돌린다. 위쪽 소식 줄에 넘긴 경고(noteWatchOff)를 모은다. */
-function watchRender(lang: Record<string, unknown> = koreanHost()) {
-  const notes: Array<string | null> = [];
+/** renderWatchState 를 가짜 눈 표시로 돌린다. local 은 이 컴퓨터의 화면인가, refused 는 코어가 받는 대화를 주지 않았는가다. */
+function watchRender(o: { local: boolean; refused: boolean }, lang: Record<string, unknown> = koreanHost()) {
   const el = {
     hidden: true,
     dataset: {} as Record<string, string>,
@@ -213,12 +212,13 @@ function watchRender(lang: Record<string, unknown> = koreanHost()) {
     },
     replaceChildren: () => undefined,
   };
-  const env = vm.createContext({ ...lang, watchStateEl: el, homeEl: { hidden: true }, documentId: 'doc-1', activityState: null, lineIcon: () => null, noteWatchOff: (text: string | null) => notes.push(text) });
+  const env = vm.createContext({ ...lang, watchStateEl: el, homeEl: { hidden: true }, documentId: 'doc-1', activityState: null, lineIcon: () => null, localScreen: () => o.local });
   vm.runInContext(
     [
       slice('const RECENT_CALL_MS', '\n\nfunction waitingProposal()'),
       slice('/** 여러 AI 의 것 가운데 가장 나중의 것. */', '\n\nfunction openWaitBox()'),
-      slice('/** 코어가 켠 Codex watcher 의 상태 가운데', '\n// 누르면 상태 줄에'),
+      slice('/** 이 컴퓨터의 AI 의 참여자 id', '\n// 누르면 상태 줄에'),
+      `receiverRefused = ${o.refused};`,
       'this.render = renderWatchState;',
     ].join('\n'),
     env,
@@ -227,37 +227,31 @@ function watchRender(lang: Record<string, unknown> = koreanHost()) {
   const show = (ai: unknown[] | null) => {
     ctx.activityState = ai ? { doc: 'doc-1', ai } : null;
     ctx.render();
-    return notes.at(-1);
+    return el.hidden ? 'hidden' : el.dataset.watch;
   };
-  return { show, el, notes, ctx };
+  return { show, el, ctx };
 }
 
-test('알림 꺼짐은 위쪽 소식 줄에도 눈 표시의 title 과 같은 글로 알린다. 꺼짐이 아닌 상태와 숨은 눈 표시에서는 내린다(rawdev 2026-12-17)', async () => {
-  const w = watchRender();
+test('눈은 받는 대화 버튼이 없는 원격 화면과 옛 코어에만 보인다. 이 컴퓨터의 화면에서는 어떤 상태든 숨는다(rawdev 2026-12-24)', () => {
+  const states: Array<[string, Record<string, unknown>]> = [
+    ['on', {}],
+    ['off', { watching: false }],
+    ['other', { watching: false, watchingOther: { id: 'doc-2', title: '다른' } }],
+    ['busy', { watching: false, lastCall: { tool: 'read_selection', at: new Date().toISOString() } }],
+    ['stuck', { wakes: wakes(1, [], { codex: 1, other: 0 }) }],
+  ];
   const { WATCH_TEXT } = watchStateCode();
-  assert.equal(w.show([row({ watching: false })]), WATCH_TEXT('').off);
-  assert.equal(w.el.dataset.watch, 'off');
-  assert.equal(w.notes.at(-1), w.el.title, '눈 표시의 title 과 같은 글이다');
-  // 켜짐, 다른 작업, 잠시 꺼짐, 깨우지 못함은 경고가 아니다
-  assert.equal(w.show([row()]), null);
-  assert.equal(w.show([row({ watching: false, watchingOther: { id: 'doc-2', title: '다른' } })]), null);
-  assert.equal(w.show([row({ watching: false, lastCall: { tool: 'read_selection', at: new Date().toISOString() } })]), null);
-  assert.equal(w.show([row({ wakes: wakes(1, [], { codex: 1, other: 0 }) })]), null);
-  // 눈 표시가 숨으면(AI 가 없거나 처음 화면) 내린다
-  assert.equal(w.show([row({ watching: false })]), WATCH_TEXT('').off);
-  assert.equal(w.show(null), null);
-  assert.equal(w.el.hidden, true);
-  w.show([row({ watching: false })]);
-  w.ctx.homeEl.hidden = false;
-  assert.equal(w.show([row({ watching: false })]), null, '처음 화면에서는 내린다');
-  // 영어 화면은 영어 글이다
-  const { hostLang } = await import('./host-lang.ts');
-  const en = hostLang('en');
-  const e = watchRender({ t: en.t, tIn: en.tIn, fillText: en.fillText, dateLocale: en.dateLocale, LANGUAGE_NAMES: en.LANGUAGE_NAMES, lang: 'en' });
-  const off = e.show([row({ watching: false })]);
-  assert.match(String(off), /^Notices to the AI are off/);
-  assert.equal(off, e.el.title);
-  assert.deepEqual(en.warnings, []);
-  // 경고의 색은 index.html 의 경고색이다
-  assert.match(rule('#updateLine .update-watch-off'), /color: var\(--warn\)/);
+  for (const o of [{ local: false, refused: false }, { local: true, refused: true }]) {
+    const w = watchRender(o);
+    for (const [state, over] of states) {
+      assert.equal(w.show([row(over)]), state);
+      assert.equal(w.el.title, WATCH_TEXT('다른')[state]);
+      assert.equal(w.el.attrs['aria-label'], w.el.title);
+    }
+    assert.equal(w.show(null), 'hidden', '활동을 읽기 전에는 숨는다');
+    w.ctx.homeEl.hidden = false;
+    assert.equal(w.show([row()]), 'hidden', '처음 화면에서는 숨는다');
+  }
+  const mine = watchRender({ local: true, refused: false });
+  for (const [, over] of states) assert.equal(mine.show([row(over)]), 'hidden');
 });

@@ -274,7 +274,7 @@ try {
     assert.equal(l.label, '기록 도구: 바깥 도구와 주고받는 중');
     assert.equal(l.background, GREEN);
     assert.equal(l.groupLabel, '외부 연결 표시');
-    assert.equal(l.afterWatch, 'watchState', 'aic watch 표시 바로 앞(왼쪽)에 있다');
+    assert.equal(l.afterWatch, 'watchState', '눈과 받는 대화 버튼의 바로 앞(왼쪽)에 있다');
     assert.match(l.tip, /결과: 진행 중/);
     noSecrets(l);
     await shot('01-녹색-보내는-중');

@@ -87,7 +87,7 @@ function host(language: 'ko' | 'en' = 'ko', opts: { local?: boolean } = {}) {
   const later: Array<() => void> = [];
   const windowHeard = new FakeNode('window');
   const body = new FakeNode('body');
-  const s = { questions: [] as QuestionView[], base: 'h2', latest: 'h2', replies: [] as any[], band: 0, reads: 0 };
+  const s = { questions: [] as QuestionView[], base: 'h2', latest: 'h2', replies: [] as any[], band: 0, reads: 0, lost: null as { text: string } | null };
   FakeNode.focused = null;
   const env = vm.createContext({
     ...lang,
@@ -102,6 +102,7 @@ function host(language: 'ko' | 'en' = 'ko', opts: { local?: boolean } = {}) {
     sideTab: 'memo',
     toggleSide: () => undefined,
     localScreen: () => opts.local !== false,
+    lostMessage: () => s.lost,
     seqOf: (r: string) => Number(r.slice(1)),
     currentBase: () => s.latest,
     newRequestId: () => 'req-1',
@@ -365,6 +366,19 @@ test('[AI 에게 묻기] 는 글을 쓰면 버튼이 나오고, 보낸 글만 �
   assert.deepEqual(a.posts[1].steps, [{ op: 'core.question.add', input: { text: '언제 끝나?', screen: 'p1' } }]);
   assert.deepEqual([text.value, send.hidden, error.hidden], ['', true, true]);
   assert.deepEqual(a.statuses, ['질문을 보냈습니다. Claude Code 가 곧 읽습니다']);
+});
+
+test('물은 것을 지금 받을 AI 가 없으면 그 글을 보인다. 받는 AI 가 있으면 보이지 않는다', async () => {
+  const lost = '질문을 저장했습니다. 지금 받을 AI 대화가 없습니다. 대화창에서 AI 에게 이 작업을 열어 달라고 하세요';
+  for (const [delivery, text] of [['saved', lost], ['will_wake', '질문을 보냈습니다. AI 가 곧 읽습니다']]) {
+    const a = host('ko', {});
+    await a.show([]);
+    a.s.lost = { text: lost };
+    a.s.replies = [{ ok: true, delivery }];
+    a.run(`askText.value = '색은?'`);
+    await a.run('askAi()');
+    assert.deepEqual(a.statuses, [text]);
+  }
 });
 
 test('영어 화면도 같은 것을 보인다', async () => {

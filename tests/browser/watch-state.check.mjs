@@ -1,5 +1,6 @@
 // 위쪽 줄의 aic watch 표시(rawdev 2026-11-29 "aic watch가 켜져 있는지 사용자가 명확히 인지할 필요가 있어")를 실제 브라우저로 본다.
-// npm test 에는 넣지 않는다.
+// 이 컴퓨터의 화면에서는 받는 대화 버튼이 이것을 대신하므로(rawdev 2026-12-24, receiver.check.mjs), 받는 대화를 주지 않는 옛 코어를 흉내 내어 눈이 남는
+// 화면을 본다. npm test 에는 넣지 않는다.
 //   node tests/browser/watch-state.check.mjs
 // 빈 데이터 폴더로 aic start(소스)를 켜고 작업 하나를 연 뒤, 실제 aic watch 를 켜고 끄며 표시가 켜짐, 잠시 꺼짐, 꺼짐으로 바뀌는지,
 // 누르면 상태 줄에 다 보이는지, 처음 화면에서는 숨는지, 좁은 창에서 넘치지 않는지 본다. Edge 나 Chrome 이 필요하다. 포트는
@@ -171,9 +172,11 @@ try {
   await send('Page.enable');
   const WIDE = { width: 1300, height: 900, deviceScaleFactor: 1, mobile: false };
   await send('Emulation.setDeviceMetricsOverride', WIDE);
+  // 옛 코어: 받는 대화를 묻는 주소가 없다
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `{ const real = window.fetch; window.fetch = (u, o) => (/\\/receiver$/.test(String(u)) ? Promise.resolve(new Response('{}', { status: 404 })) : real(u, o)); }` });
   await send('Page.navigate', { url: `${U}/#key=${keys.human}` });
   await waitFor(() => hostEval(`document.getElementById('status').textContent !== '연결하는 중'`), '화면', 15000);
-  await waitFor(() => hostEval(`document.getElementById('workTitle').textContent === 'watch 표시 확인'`), '작업이 열림', 15000);
+  await waitFor(() => hostEval(`document.getElementById('workTitle').textContent === 'watch 표시 확인' && renderedRevs.size > 0 && drawnRev !== null`), '작업이 열리고 그려짐', 20000);
   const visible = (selector) => hostEval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); return !!el && el.getClientRects().length > 0; })()`);
 
   const state = () => hostEval(`(() => { const el = document.getElementById('watchState'); return el.hidden ? 'hidden' : el.dataset.watch; })()`);
@@ -209,7 +212,7 @@ try {
   // 선택을 AI 에게 보낸 뒤의 안내가 흐린 글이라 지나치기 쉬웠다(rawdev 2026-12-04). shareSelection 이 부르는 것과 같은 setStatus 를 부른다
   const SENT = `t('선택 {selection} 을 AI 에게 보냈습니다. 반응이 없으면 대화창에서 "화면에서 보낸 것 읽어 줘" 라고 말하세요', { selection: 'sel-9' })`;
   const statusLook = () => hostEval(`(() => { const s = document.getElementById('status'); const c = getComputedStyle(s); const n = s.querySelector('.status-notice'); const h = document.querySelector('header').getBoundingClientRect(); const w = document.getElementById('watchState').getBoundingClientRect(); const r = s.getBoundingClientRect(); return { notice: s.classList.contains('has-notice'), color: c.color, weight: c.fontWeight, background: n ? getComputedStyle(n).backgroundColor : null, cut: s.scrollWidth > s.clientWidth, widths: s.scrollWidth + '/' + s.clientWidth, header: Math.round(h.height), sameRow: r.top < w.bottom && r.bottom > w.top, lines: n ? Math.round((n.getBoundingClientRect().height - 2) / parseFloat(getComputedStyle(n).lineHeight)) : 0 }; })()`);
-  await step('선택을 보낸 뒤의 안내는 본문 색의 굵은 글이 옅은 강조색 바탕에 보이고, 줄지 않으며 위쪽 줄 한 줄에 든다', async () => {
+  await step('선택을 보낸 뒤의 안내는 본문 색의 굵은 글이 옅은 강조색 바탕에 보이고, 줄지 않으며 위쪽 줄을 두 줄로 나누지 않는다', async () => {
     const before = await statusLook();
     await hostEval(`setStatus(${SENT}, false, true, null, true)`);
     const look = await statusLook();
@@ -219,8 +222,9 @@ try {
     assert.notEqual(look.background, 'rgba(0, 0, 0, 0)');
     assert.equal(look.cut, false);
     assert.equal(look.sameRow, true, 'aic watch 표시와 같은 줄에 있다');
-    assert.equal(look.lines, 1, '넓은 창에서는 한 줄이다');
-    assert.ok(look.header <= before.header + 4, `위쪽 줄이 높아지지 않는다(${before.header} -> ${look.header})`);
+    // 버튼이 늘어 글 한 줄은 다 들지 않는다. 두 줄까지는 위쪽 줄의 높이 안이다
+    assert.ok(look.lines >= 1 && look.lines <= 2, `안내는 두 줄까지다(${look.lines})`);
+    assert.ok(look.header <= before.header + 14, `위쪽 줄이 높아지지 않는다(${before.header} -> ${look.header})`);
     await shot('05-선택-보냄-안내');
   });
 

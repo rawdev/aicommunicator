@@ -1000,6 +1000,12 @@ export function startCoreServer(opts: {
     return 'unreachable';
   };
   receivers.reach = reachOf;
+  // 할 일의 명령에 대화의 번호가 들어 있다. 없어도 도는 명령이라 뺀다
+  receivers.note = (chat) => {
+    const thread = chat.startsWith('codex:') ? chat.slice('codex:'.length) : null;
+    const note = thread && aiConnection.codexWatches?.find((w) => w.thread === thread)?.note;
+    return note ? note.replaceAll(` --thread ${thread}`, '').replaceAll(thread, 'this chat') : null;
+  };
   receivers.discussion = (documentId, chat) => turns.partOf(documentId, chat);
   questions.chosen = (documentId) => receivers.chosen(documentId);
   questions.before = (documentId) => {

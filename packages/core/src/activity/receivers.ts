@@ -139,6 +139,8 @@ export class Receivers {
 
   /** 그 대화가 이 작업에서 보낸 것을 받을 수 있는가. 서버가 정한다. */
   reach: (documentId: string, chat: string) => ReceiverChat['reach'] = () => 'closed';
+  /** 깨울 수 없는 Codex 대화의 watcher 가 남긴 글. 없으면 null 이다. 서버가 정한다. */
+  note: (chat: string) => string | null = () => null;
   /** 기다리거나 도는 토론에서의 몫. 서버가 정한다. */
   discussion: (documentId: string, chat: string) => ReceiverChat['discussion'] = () => null;
 
@@ -209,7 +211,10 @@ export class Receivers {
     };
     const known = o.auto.chat !== null && !o.auto.chat.startsWith('session:');
     const chats: ReceiverChat[] = [
-      ...rows.map((c) => ({ ...label(c.chat), reach: c.reach, lastAt: iso(c.lastAt), discussion: this.discussion(documentId, c.chat) })),
+      ...rows.map((c) => {
+        const note = c.reach === 'unreachable' ? this.note(c.chat) : null;
+        return { ...label(c.chat), reach: c.reach, ...(note ? { note } : {}), lastAt: iso(c.lastAt), discussion: this.discussion(documentId, c.chat) };
+      }),
       ...o.unknown.map((u) => ({ id: null, name: null, app: u.app, number: null, reach: u.reach, lastAt: iso(u.lastAt), discussion: null })),
     ].sort((a, b) => (a.lastAt === b.lastAt ? 0 : (a.lastAt ?? '') < (b.lastAt ?? '') ? 1 : -1));
     return {

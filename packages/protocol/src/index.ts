@@ -648,6 +648,8 @@ export interface ReceiverChat {
   number: number | null;
   /** ready: 바로 받는다. connecting: 연결을 확인하거나 다시 잇는 중이다. unreachable: 붙어 있지만 깨울 방법이 없다. closed: 닫혔다. */
   reach: 'ready' | 'connecting' | 'unreachable' | 'closed';
+  /** 깨울 수 없는(unreachable) Codex 대화의 watcher 가 남긴 까닭과 할 일. 대화의 번호는 뺀 글이다. 없으면 이 칸이 없다. */
+  note?: string;
   /** 이 작업의 도구를 마지막으로 부른 때(ISO). 모르면 null 이다. */
   lastAt: string | null;
   /** 기다리거나 도는 토론에서의 몫. role 은 참가자의 이름이고 진행 대화면 null 이다. 토론에 들지 않았으면 이 칸이 null 이다. */

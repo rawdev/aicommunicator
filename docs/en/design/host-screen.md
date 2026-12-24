@@ -39,7 +39,8 @@ It is one thin row. From the left:
 | Memo box | `sideMemo` | Opens and closes the "Work intent and memo box" tab of the right panel |
 | Questions | `sideQuestion`, `questionCount` | Opens and closes the questions tab of the right panel (section 3 item 7). A number and the accent color appear only when there are questions the person has not answered |
 | Results | `sideArtifact` | Opens and closes the results tab of the right panel. If a new result arrives while it is hidden, a dot (`sideBadge`) appears |
-| notice state | `watchState` | An eye icon showing whether the AI gets the notices of the current work, that is, whether `aic bridge` or `aic watch` is watching it (section 6) |
+| receiving chat | `receiverOpen` | The AI conversation that gets what the person sends from the screen. When there is none it reads "Goes to: no one". Clicking it opens the list to choose from ([chat-receiver.md](chat-receiver.md) section 6) |
+| notice state | `watchState` | Only on remote screens and with old cores, an eye icon showing whether the AI gets the notices of the current work (section 6) |
 | AI connection | `guideOpen`, `aiDot` | Opens the AI connection panel (section 7) |
 | New work | `newWork` | Opens the new work window |
 | Plugins | `pluginsOpen` | Opens the plugin window (installation, manuals, registry site) |
@@ -130,12 +131,14 @@ The person does not know what the AI can be asked to do, and some things, like a
 
 ## 6. The notice state icon
 
+**On the screen of this computer, the receiving chat button takes the place of this icon (rawdev 2026-12-24 "합치기", merge them).** The button and the icon said similar things side by side, and the red text that scrolled in the news line while notices were off also appeared to a person who was only looking at the work. The states below are told by the button's text, its title and its list ([chat-receiver.md](chat-receiver.md) section 6). The eye icon stays only on remote screens and with old cores, which cannot read the receiver, and nothing is said in the news line.
+
 When there is no way to wake the AI's conversation, the AI does not react even if the person sends a selection from the screen. This icon lets the person know (rawdev 2026-11-29). For Claude Code, `aic bridge` itself usually does the waking. For conversations where it cannot, and for Codex, `aic watch` does ([taking turns](turn-taking.md) section 5). So the texts on the screen say whether notices to the AI are on, not whether aic watch is on, and name `aic watch` only when the person has to ask for it (2026-12-23).
 
 1. The eye icon in the top bar shows whether the AI's notice connection is watching the work open now. On (the AI's connection ID's notice connection is open, an eye in the accent color), watching another work (no connection for this work, but that AI's connection is open in another work; an open eye in the warning color with a dashed border), briefly off (not open, but watch ended or the AI called a tool within 2 minutes, a dim color), and off (warning color, a crossed-out eye). When more than one fits, they are chosen in this order. Off means that no bridge or watch of that AI is watching any work. Claude Code's watch ends when it wakes the AI and is turned on again after the AI finishes its work, so "briefly off" is separate. The watching of the bridge stays on while the AI works. A connection that cannot wake the AI (a Codex watcher that could not deliver, or a plain `aic watch` when all conversations are Codex) is shown separately in the warning color. This is decided from `wakes`, which the core puts in the activity. When a conversation that the bridge wakes is watching this work (`wakes.inbox` is 1 or more), the state is on.
    - "Watching another work" was added on 2026-12-07. In Codex, after "aic 시작" (start AIC), watch did not watch the work the person was looking at, and the eye icon showed off, so the person could not even tell whether watch was running (rawdev: "aic 시작을 했는데, 내가 하던 작업을 감시하지 않고 있어", I started AIC, but it is not watching the work I was doing). The Korean text is "AI 가 다른 작업({title})의 알림을 받는 중입니다. 이 작업에서 보낸 것은 AI 가 바로 알지 못합니다. AI 에게 이 작업에서 일해 달라고 하세요", and the English screen shows "The AI is getting notices from another work ({title}). The AI does not learn right away what you send from this work. Ask the AI to work in this work".
 2. The icon's `title` says what to do, and clicking it shows that text in full in the status line. It is hidden on the first screen (the work list). It is redrawn every 15 seconds.
-3. After a selection is sent, the status line shows "Sent selection {selection} to the AI. If it does not respond, say "Read what I sent from the screen" in the chat" without shortening it. This works whichever way wakes the AI.
+3. After a selection is sent, the status line shows "Sent selection {selection} to the AI. If it does not respond, say "Read what I sent from the screen" in the chat" without shortening it. This works whichever way wakes the AI. The screen of this computer knows who receives, so it names the receiving chat, or says that there is none, instead.
 
 ## 7. The AI connection panel
 

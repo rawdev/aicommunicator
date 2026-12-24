@@ -96,7 +96,7 @@ async function stage(t: TestContext) {
     const aiConnection = newAiConnection();
     setCodex = (thread, status) => {
       const rest = (aiConnection.codexWatches ?? []).filter((w) => w.thread !== thread);
-      aiConnection.codexWatches = status === null ? rest : [...rest, { thread, status, note: '' }];
+      aiConnection.codexWatches = status === null ? rest : [...rest, { thread, status, note: status === 'uncertain' ? `Next: aic watch --check-codex --thread ${thread}` : '' }];
       core.server.notifyAiConnection();
     };
     core = await startCore({
@@ -1136,6 +1136,10 @@ test('Codex 에 넣은 선택은 이어졌는지 확인하지 못해도(uncertai
   assert.deepEqual(v.chats.filter((c) => c.id === v.receiver).map((c) => [c.name, c.reach]), [['코덱스', 'connecting']]);
   const next = await s.select(doc);
   await eventually('새 선택', () => inbox.texts.some((x) => x.includes(next)));
+  // 화면의 줄에는 watcher 가 남긴 까닭을 붙인다. 대화의 번호는 뺀다
+  const after = await receiver(s, doc);
+  assert.deepEqual(after.chats.filter((c) => c.name === '코덱스').map((c) => [c.reach, (c as { note?: string }).note]), [['unreachable', 'Next: aic watch --check-codex']]);
+  assert.ok(!JSON.stringify(after).includes(uuid(34)));
 });
 
 test('코어를 다시 켠 뒤 세션 없이 지켜보던 aic watch 가 선택을 받고 끝나도, 그 대화가 일하는 동안 다른 대화에 주지 않는다', { timeout: 120_000 }, async (t) => {
