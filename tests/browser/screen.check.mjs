@@ -118,12 +118,14 @@ async function mcp(tool, args) {
   return j.result.content[0].text;
 }
 
-// 브라우저 조종. 플러그인 화면은 sandbox 라 따로 붙는다.
+// 브라우저 조종. 플러그인 화면은 sandbox 라 따로 붙는다. Edge 는 새 프로필에서 동기화 확인 대화상자(edge://sync-confirmation-dialog)도 page 로 띄운다.
+// 거기에 화면을 열면 Esc 에 창이 닫히므로, 켤 때 준 about:blank 만 잡는다.
+const blankPage = (x) => x.type === 'page' && x.url === 'about:blank';
 const list = await waitFor(async () => {
   const t = await (await fetch(`http://127.0.0.1:${DEBUG}/json`)).json();
-  return t.find((x) => x.type === 'page') ? t : null;
+  return t.find(blankPage) ? t : null;
 }, '브라우저', 15000);
-const ws = new WebSocket(list.find((t) => t.type === 'page').webSocketDebuggerUrl);
+const ws = new WebSocket(list.find(blankPage).webSocketDebuggerUrl);
 await new Promise((r) => { ws.onopen = r; });
 let id = 0;
 const waiting = new Map();
@@ -916,8 +918,7 @@ try {
     // 그냥 다시 누르면 그 하나를 고른 채로 두고, Esc 가 비운다(novel.md 25절)
     await click('.node-row button.node', '철수');
     assert.equal(await frameEval(`document.querySelector('.node-row button.node.on')?.textContent`), '철수');
-    // 여기서 press('Escape') 로 실제 키를 보내면 headless Edge 159 의 창이 닫혀 확인이 멈춘다(2026-12-24, 까닭은 모른다). 그래서 이벤트로 보낸다
-    await frameEval(`document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); true`);
+    await press('Escape');
     await waitFor(() => frameEval(`document.querySelectorAll('.hit').length === 0 && !document.querySelector('.node-row button.node.on')`), '해제');
   });
 
