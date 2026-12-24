@@ -29,7 +29,7 @@ The leading conversation is in the middle for two reasons. With three or more co
 
 ## 3. The `turn` field
 
-It is an optional field of `apply_operation`. Like `done`, it is not part of the check for the same request and is not stored. The user's words (`after`, `words`, `leaves_out`) and the result (`result`) are described in [what a discussion is told](discussion-context.md), and jobs (`jobs`), common rules (`rules`) and saved teams (`team`) in [jobs and saved teams](discussion-teams.md).
+It is an optional field of `apply_operation`. Like `done`, it is not part of the check for the same request and is not stored. The user's words (`after`, `words`, `leaves_out`) and the result (`result`) are described in [what a discussion is told](discussion-context.md), and jobs (`jobs`), common rules (`rules`) and saved teams (`team`) in [jobs and saved teams](discussion-teams.md). The fields that are only for making something together (`make`, `task`, `changed`, `ran`, `check`, `result.unchecked`) are in [AI joint work](joint-work.md) section 3.
 
 ```ts
 turn?:
@@ -54,7 +54,7 @@ turn?:
 11. The response has `turn: { state, rounds, left?: { name: rounds left }, waiting?: string[], reason?, note }`. The `note` of `ask` has the AI tell the user to pick an open chat for each name from the list in the AIC window and press [Start]. If the chats of the last discussion are already in some roles (section 6), it names those roles and has the AI tell the user to check them and pick the rest. It also says that for a chat that is not in the list, the window has a folded line to copy and paste. It says that another AI chat that uses this work may also take a free role by itself, and tells the asking AI not to join or start other chats. The line itself is not given to the AI. If the AI passed on a changed line and the person pasted it, that text would become the person's instruction. The `note` of `join` gives the name and, for a Claude Code conversation that cannot be woken now, also the `aic watch` command that watches this work. For a conversation that the bridge wakes by itself (section 5 item 10), the responses of `ask`, `join` and `give` do not have this command. The `note` of `give` says to keep one round for the final confirmation. If the leading conversation cannot be woken, it says to start `aic watch`. The `note` of `finish` says to tell the result in the chat.
 12. **`change` (rawdev 2026-12-24)**: the conversation that asked changes the settings of its own request while it waits for the start. It carries what the user said in the chat into the window, and still only the person presses Start. Only the fields that are sent change. `members` and `leaves_out` are whole new lists, `words` are added after the earlier ones, and `jobs` and `chats` change only the roles they name. The chats, the codes of the lines and the jobs of the roles that stay are kept. A role the person removed comes back only when `members` names it. `steps` may be empty; if there are any, they continue the opening text. All fields are checked before saving and put in at once, so a request is never half changed. If the person presses [Start] or [Decline] while the text is being saved, only the text stays, the settings do not change, and the note says so. It is refused with `turn_started` after the start, `turn_ended` after the end, `turn_not_yours` for the request of another chat, `turn_not_started` when nothing waits, and `turn_old_request` for a request from before the words were passed on. The same values succeed too and count as a change, and the note says that the window now shows them.
 
-The core does not block a write without `turn`. Only texts for the discussion are blocked, by the plugin (section 9). If a text without the mark were saved, the discussion would stop with no one woken.
+The core does not block a write without `turn`. Only [AI joint work](joint-work.md) section 8 is different. Only texts for the discussion are blocked, by the plugin (section 9). If a text without the mark were saved, the discussion would stop with no one woken.
 
 ## 4. Which conversation it is
 
@@ -159,6 +159,8 @@ A `ref` that names a conversation is a hash of a random text of the work (in `re
 **What cannot be blocked.** An AI with a shell can read the person's connection ID and call [Start]. It can also press [Start] on an AIC screen open in the browser pane of its own chat. The core cannot tell the difference. The guide forbids it, and each start leaves one line in the core's log.
 
 ## 7. When it ends, and the rules
+
+This section is about a discussion in which the AIs only write texts. In a discussion asked for with `make`, they may change files in the allowed folder and the screens of this work, and the waiting times and the conditions for the end are different too ([AI joint work](joint-work.md) sections 4, 6 and 7).
 
 | Reason | When | Who tells the result |
 | --- | --- | --- |
