@@ -46,72 +46,72 @@ const ARTWORK_URI = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(ARTWO
 const LAYOUTS: Layout[] = [
   {
     key: 'cover',
-    title: '표지',
+    title: 'Cover',
     html: `<div class="page cover" data-aic-key="page">
-  <p class="kicker" data-aic-key="kicker">2026 가을 강의</p>
-  <h1 class="title" data-aic-key="title">빛으로 그리는 풍경</h1>
-  <p class="subtitle" data-aic-key="subtitle">색과 거리의 기초</p>
-  <a class="go" href="#next" data-aic-key="start">시작하기</a>
+  <p class="kicker" data-aic-key="kicker">Fall 2026 lecture</p>
+  <h1 class="title" data-aic-key="title">Painting Landscapes with Light</h1>
+  <p class="subtitle" data-aic-key="subtitle">The basics of color and distance</p>
+  <a class="go" href="#next" data-aic-key="start">Start</a>
 </div>`,
     elements: [
-      { key: 'page', label: '페이지 바탕', kind: 'block' },
-      { key: 'kicker', label: '머리 글', kind: 'text' },
-      { key: 'title', label: '제목', kind: 'text' },
-      { key: 'subtitle', label: '부제', kind: 'text' },
-      { key: 'start', label: '시작하기 링크', kind: 'link' },
+      { key: 'page', label: 'Page background', kind: 'block' },
+      { key: 'kicker', label: 'Kicker', kind: 'text' },
+      { key: 'title', label: 'Title', kind: 'text' },
+      { key: 'subtitle', label: 'Subtitle', kind: 'text' },
+      { key: 'start', label: 'Start link', kind: 'link' },
     ],
   },
   {
     key: 'list',
-    title: '제목과 목록',
+    title: 'Title and list',
     html: `<div class="page list" data-aic-key="page">
-  <h2 class="heading" data-aic-key="heading">오늘 다룰 것</h2>
+  <h2 class="heading" data-aic-key="heading">What we cover today</h2>
   <ul class="points" data-aic-key="points">
-    <li data-aic-key="point-1">빛의 방향과 그림자</li>
-    <li data-aic-key="point-2">가까운 색과 먼 색</li>
-    <li data-aic-key="point-3">한 장면에 한 가지 중심</li>
+    <li data-aic-key="point-1">Where light comes from, and shadows</li>
+    <li data-aic-key="point-2">Near colors and far colors</li>
+    <li data-aic-key="point-3">One focus in each scene</li>
   </ul>
 </div>`,
     elements: [
-      { key: 'page', label: '페이지 바탕', kind: 'block' },
-      { key: 'heading', label: '제목', kind: 'text' },
-      { key: 'points', label: '목록', kind: 'block' },
-      { key: 'point-1', label: '목록 1', kind: 'text' },
-      { key: 'point-2', label: '목록 2', kind: 'text' },
-      { key: 'point-3', label: '목록 3', kind: 'text' },
+      { key: 'page', label: 'Page background', kind: 'block' },
+      { key: 'heading', label: 'Title', kind: 'text' },
+      { key: 'points', label: 'List', kind: 'block' },
+      { key: 'point-1', label: 'List item 1', kind: 'text' },
+      { key: 'point-2', label: 'List item 2', kind: 'text' },
+      { key: 'point-3', label: 'List item 3', kind: 'text' },
     ],
   },
   {
     key: 'picture',
-    title: '그림과 설명',
+    title: 'Picture and caption',
     html: `<div class="page picture" data-aic-key="page">
-  <img class="art" src="asset:artwork" alt="강과 언덕 그림" data-aic-key="art">
+  <img class="art" src="asset:artwork" alt="Painting of a river and hills" data-aic-key="art">
   <div class="words" data-aic-key="words">
-    <h2 class="heading" data-aic-key="heading">먼 곳은 옅게</h2>
-    <p class="caption" data-aic-key="caption">멀리 있는 언덕일수록 하늘색에 가까워진다.</p>
+    <h2 class="heading" data-aic-key="heading">Paler with distance</h2>
+    <p class="caption" data-aic-key="caption">The farther a hill is, the closer its color gets to the sky.</p>
   </div>
 </div>`,
     elements: [
-      { key: 'page', label: '페이지 바탕', kind: 'block' },
-      { key: 'art', label: '그림', kind: 'image' },
-      { key: 'words', label: '설명 묶음', kind: 'block' },
-      { key: 'heading', label: '제목', kind: 'text' },
-      { key: 'caption', label: '설명', kind: 'text' },
+      { key: 'page', label: 'Page background', kind: 'block' },
+      { key: 'art', label: 'Picture', kind: 'image' },
+      { key: 'words', label: 'Text group', kind: 'block' },
+      { key: 'heading', label: 'Title', kind: 'text' },
+      { key: 'caption', label: 'Caption', kind: 'text' },
     ],
   },
   {
     key: 'closing',
-    title: '마무리',
+    title: 'Closing',
     html: `<div class="page closing" data-aic-key="page">
-  <h2 class="title" data-aic-key="title">고맙습니다</h2>
-  <p class="contact" data-aic-key="contact">질문은 강의 게시판에 남겨 주세요</p>
-  <a class="go" href="#first" data-aic-key="again">처음으로</a>
+  <h2 class="title" data-aic-key="title">Thank you</h2>
+  <p class="contact" data-aic-key="contact">Please leave questions on the class board</p>
+  <a class="go" href="#first" data-aic-key="again">Back to start</a>
 </div>`,
     elements: [
-      { key: 'page', label: '페이지 바탕', kind: 'block' },
-      { key: 'title', label: '제목', kind: 'text' },
-      { key: 'contact', label: '안내 글', kind: 'text' },
-      { key: 'again', label: '처음으로 링크', kind: 'link' },
+      { key: 'page', label: 'Page background', kind: 'block' },
+      { key: 'title', label: 'Title', kind: 'text' },
+      { key: 'contact', label: 'Note', kind: 'text' },
+      { key: 'again', label: 'Back to start link', kind: 'link' },
     ],
   },
 ];
@@ -173,9 +173,9 @@ export function canonicalSample(s: Pick<Sample, 'css' | 'assets' | 'layouts' | '
 export const SAMPLES: Sample[] = [
   {
     id: 'light-lecture',
-    version: '1',
-    title: '밝은 강의',
-    about: '밝은 바탕에 왼쪽 정렬, 제목은 크게 두고 내용은 조용히 따라온다. 강의나 설명이 긴 발표에 맞는다.',
+    version: '2',
+    title: 'Light lecture',
+    about: 'A light background, left aligned, with large titles and quiet body text. Good for lectures and talks with a lot of explanation.',
     css: LIGHT_CSS,
     assets: { artwork: ARTWORK_URI },
     layouts: LAYOUTS,
@@ -184,9 +184,9 @@ export const SAMPLES: Sample[] = [
   },
   {
     id: 'dark-keynote',
-    version: '1',
-    title: '어두운 발표',
-    about: '어두운 바탕에 아주 큰 제목과 한 가지 강조색. 그림은 페이지 절반을 채운다. 무대 발표나 짧은 소개에 맞는다.',
+    version: '2',
+    title: 'Dark keynote',
+    about: 'A dark background with very large titles and one accent color. Pictures fill half the page. Good for stage talks and short introductions.',
     css: DARK_CSS,
     assets: { artwork: ARTWORK_URI },
     layouts: LAYOUTS,
@@ -197,8 +197,8 @@ export const SAMPLES: Sample[] = [
 
 // digest 는 QuickJS 에 해시가 없어 미리 계산해 적는다. logic.test 가 node:crypto 로 같은지 본다.
 const DIGESTS: Record<string, string> = {
-  'light-lecture@1': '75b2a9540b2233ec7ee16193b057a800483ff0866aee8be90bb5eb891dc51a4b',
-  'dark-keynote@1': '0d83158031b98f67fd8d7a112b56fed9b6eab44a6c242dc2bc760ba70bec5507',
+  'light-lecture@2': '8b1b2d60f57d390a4eb799ffbb17381ed1aa094b6ee587a5fe904e7a5e117003',
+  'dark-keynote@2': '6f08570fe2c428a472515f7db4dddb6b6dbaa475d70e0561b127bc6c2757906d',
 };
 for (const s of SAMPLES) s.digest = DIGESTS[`${s.id}@${s.version}`] ?? '';
 

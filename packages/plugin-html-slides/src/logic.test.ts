@@ -86,9 +86,9 @@ test('deck.start(샘플 복사): 페이지 넷, 요소 번호는 발표 자료 �
   assert.equal(deck, 'dk1');
   const d = (await content(w, deck))!;
   assert.equal(d.v, 3);
-  assert.deepEqual(d.sample, { id: 'light-lecture', version: '1', title: '밝은 강의' });
-  assert.equal(d.title, '빛으로 그리는 풍경');
-  assert.equal(d.lang, 'ko');
+  assert.deepEqual(d.sample, { id: 'light-lecture', version: '2', title: 'Light lecture' });
+  assert.equal(d.title, 'Painting Landscapes with Light');
+  assert.equal(d.lang, 'en');
   assert.equal(d.nav, true);
   assert.deepEqual(d.order, [slide(1), slide(2), slide(3), slide(4)]);
   assert.doesNotMatch(d.css, /asset:/);
@@ -98,14 +98,14 @@ test('deck.start(샘플 복사): 페이지 넷, 요소 번호는 발표 자료 �
   // 첫 페이지는 샘플의 이름을 지키고, 뒤 페이지에서 겹치는 이름은 새 번호가 된다
   const keys = json.slides.flatMap((s: any) => s.elements.map((e: any) => e.key));
   assert.equal(new Set(keys).size, keys.length);
-  assert.ok(json.slides[0].elements.some((e: any) => e.key === 'title' && e.original === '빛으로 그리는 풍경'));
-  assert.equal(json.slides[3].elements.find((e: any) => e.original === '고맙습니다').key.startsWith('e'), true);
+  assert.ok(json.slides[0].elements.some((e: any) => e.key === 'title' && e.original === 'Painting Landscapes with Light'));
+  assert.equal(json.slides[3].elements.find((e: any) => e.original === 'Thank you').key.startsWith('e'), true);
   const start = json.slides[0].elements.find((e: any) => e.key === 'start');
   assert.deepEqual(start.link, { href: '#next', resolved: slide(2) });
   const text = await aiText(w);
-  assert.match(text, /Deck \(dk1\): title "빛으로 그리는 풍경", lang ko, started from sample light-lecture \(밝은 강의\) version 1/);
-  assert.match(text, new RegExp(`Page 1 \\(${slide(1)}\\): "빛으로 그리는 풍경", source \\d+ characters, can be saved to AiAkiv`));
-  assert.match(text, new RegExp(`- a \\[start\\] "시작하기" link #next \\(next page, now ${slide(2)}\\)`));
+  assert.match(text, /Deck \(dk1\): title "Painting Landscapes with Light", lang en, started from sample light-lecture \(Light lecture\) version 2/);
+  assert.match(text, new RegExp(`Page 1 \\(${slide(1)}\\): "Painting Landscapes with Light", source \\d+ characters, can be saved to AiAkiv`));
+  assert.match(text, new RegExp(`- a \\[start\\] "Start" link #next \\(next page, now ${slide(2)}\\)`));
   const f = fail(await w.apply(w.ai, rev, [{ op: 'deck.start', input: { sample: 'dark-keynote', reason: '다시' } }]), 'INVALID_STATE');
   assert.match(f.summary, /There is only one deck/);
   assert.deepEqual(await w.rebuild(), { ok: true, differences: [] });
@@ -113,7 +113,7 @@ test('deck.start(샘플 복사): 페이지 넷, 요소 번호는 발표 자료 �
 
 test('발표 자료가 없을 때: AI 읽기는 두 샘플을 보이고, 페이지 없이 시작하거나 다른 조작은 거절한다', async () => {
   const w = await world('sqlite::memory:', [htmlSlides]);
-  assert.match(await aiText(w), /There is no deck yet[\s\S]*light-lecture \(밝은 강의\)[\s\S]*dark-keynote \(어두운 발표\)/);
+  assert.match(await aiText(w), /There is no deck yet[\s\S]*light-lecture \(Light lecture\)[\s\S]*dark-keynote \(Dark keynote\)/);
   fail(await w.apply(w.ai, w.first, [{ op: 'deck.write', input: { sample: 'nope' } }]), 'TARGET_NOT_FOUND');
   fail(await w.apply(w.ai, w.first, [{ op: 'deck.write', input: { title: 'x' } }]), 'INVALID_INPUT');
   fail(await w.apply(w.ai, w.first, [{ op: 'deck.write', input: { slides: [] } }]), 'INVALID_INPUT');
@@ -167,7 +167,7 @@ test('slide.write, slide.add, move, remove: 차례, 이동 줄의 번호와 #nex
   assert.match(section(j.current.html, n), /^<section[^>]*hidden/);
   // 사람이 샘플 구성을 복사해 더한다
   const r2 = ok(await w.apply(w.ai, r1.revision, [{ op: 'slide.add', as: '$m', input: { layout: 'picture' } }]));
-  assert.match(r2.summary, /copied the 그림과 설명 layout of light-lecture, page 6 of 6/);
+  assert.match(r2.summary, /copied the Picture and caption layout of light-lecture, page 6 of 6/);
   // 페이지를 다시 쓰면 그 페이지만 바뀌고, 남은 번호를 지킨다
   const heading = keyByText(j, 2, '일정');
   const r3 = ok(await w.apply(w.ai, r2.revision, [{ op: 'slide.write', input: { slide: heading, html: `<div class="page list"><h2 class="heading" data-aic-key="${heading}">새 일정</h2></div>` } }]));
@@ -207,12 +207,12 @@ test('link.set: 페이지 id 를 가리키면 차례를 바꿔도 그 페이지�
 
 test('text.set, style.set, element.write: 그 요소 하나만 바뀐다. 상태 스타일과 막는 값', async () => {
   const { w, rev, slide, json } = await started();
-  const heading = keyByText(json, 2, '오늘 다룰 것');
+  const heading = keyByText(json, 2, 'What we cover today');
   const r1 = ok(await w.apply(w.ai, rev, [
     { op: 'text.set', input: { element: heading, text: '오늘의 <세 가지>' } },
     { op: 'style.set', input: { element: heading, property: 'font-size', value: '96px' } },
   ]));
-  assert.match(r1.summary, new RegExp(`page 2 element ${heading} \\(h2\\) text "오늘 다룰 것" to "오늘의 <세 가지>"`));
+  assert.match(r1.summary, new RegExp(`page 2 element ${heading} \\(h2\\) text "What we cover today" to "오늘의 <세 가지>"`));
   let j = await screen(w);
   assert.match(section(j.current.html, slide(2)), /오늘의 &lt;세 가지&gt;/);
   assert.match(j.current.css, new RegExp(`\\[data-aic-key="${heading}"\\][^{]*\\{font-size:96px\\}`));
@@ -271,7 +271,7 @@ test('describeSelection: 페이지 번호, 측정값, 차례가 바뀐 뒤, 다�
     deck: 'dk1',
     slide: slide(1),
     number: 1,
-    sample: { id: 'light-lecture', version: '1' },
+    sample: { id: 'light-lecture', version: '2' },
     plugin: '0.2.0',
     renderer: 'test',
     rev,
@@ -286,10 +286,10 @@ test('describeSelection: 페이지 번호, 측정값, 차례가 바뀐 뒤, 다�
   };
   let out = callExtra('describeSelection', [await snap(w), { selection: sel }]);
   assert.match(out.text, new RegExp(`page ${slide(1)} \\(page 1\\), page 1920×1080, screen scale 40%`));
-  assert.match(out.text, /vertical gap between \[title\] h1 "빛으로 그리는 풍경" and \[subtitle\] p "색과 거리의 기초": 28 CSS px/);
+  assert.match(out.text, /vertical gap between \[title\] h1 "Painting Landscapes with Light" and \[subtitle\] p "The basics of color and distance": 28 CSS px/);
   assert.match(out.text, /waiting for measurement/);
   assert.deepEqual(out.targets, ['title', 'subtitle']);
-  const el: SlidesSelection = { ...sel, kind: 'element', element: 'start', path: ['start', 'page'], area: undefined, candidates: undefined, gap: undefined, texts: { start: '시작하기' } };
+  const el: SlidesSelection = { ...sel, kind: 'element', element: 'start', path: ['start', 'page'], area: undefined, candidates: undefined, gap: undefined, texts: { start: 'Start' } };
   const pointed = callExtra('describeSelection', [await snap(w), { selection: el }]);
   assert.match(pointed.text, /Wrapping elements \(inside to outside\): \[page\] div/);
   assert.match(pointed.text, new RegExp(`Link: href #next, now goes to ${slide(2)} \\(page 2\\)`));
@@ -297,8 +297,8 @@ test('describeSelection: 페이지 번호, 측정값, 차례가 바뀐 뒤, 다�
   const redrawn = { rev: r1.revision, slide: slide(1), viewport: { width: 1920, height: 1080, scale: 0.5 }, renderer: 'test', measured: { title: { x: 160, y: 380, width: 1100, height: 132 } }, gap: { ...sel.gap!, px: 20 }, missing: ['subtitle'] };
   out = callExtra('describeSelection', [await snap(w), { selection: sel, redrawn, current: r1.revision }]);
   assert.match(out.text, /page 1 then, page 2 now/);
-  assert.match(out.text, /"색과 거리의 기초": 20 CSS px \(was 28\)/);
-  assert.match(out.text, /\[subtitle\] p "색과 거리의 기초": not on the redrawn screen/);
+  assert.match(out.text, /"The basics of color and distance": 20 CSS px \(was 28\)/);
+  assert.match(out.text, /\[subtitle\] p "The basics of color and distance": not on the redrawn screen/);
   const stale = callExtra('describeSelection', [await snap(w), { selection: sel, redrawn, current: 'r99' }]);
   assert.match(stale.text, /has not redrawn the current base r99 yet/);
   const gone = callExtra('describeSelection', [await snap(w), { selection: { ...sel, slide: 'sl999', candidates: ['x9'], labels: { x9: '옛 요소' }, gap: null } }]);
@@ -315,7 +315,7 @@ test('describeSelection: 함께 고른 요소들은 고른 차례로 당시 글�
     deck: 'dk1',
     slide: slide(1),
     number: 1,
-    sample: { id: 'light-lecture', version: '1' },
+    sample: { id: 'light-lecture', version: '2' },
     plugin: '0.5.0',
     renderer: 'test',
     rev,
@@ -324,7 +324,7 @@ test('describeSelection: 함께 고른 요소들은 고른 차례로 당시 글�
     elements: ['subtitle', 'title', 'x9'],
     paths: { subtitle: ['subtitle', 'page'], title: ['title', 'page'], x9: ['x9'] },
     labels: { title: 'h1', subtitle: 'p', x9: '옛 요소' },
-    texts: { title: '예전 제목', subtitle: '색과 거리의 기초' },
+    texts: { title: '예전 제목', subtitle: 'The basics of color and distance' },
     measured: { title: { x: 160, y: 380, width: 1100, height: 132 }, subtitle: { x: 160, y: 540, width: 400, height: 53, lines: 1 } },
   };
   const out = callExtra('describeSelection', [await snap(w), { selection: sel }]);
@@ -333,8 +333,8 @@ test('describeSelection: 함께 고른 요소들은 고른 차례로 당시 글�
   const lines = out.text.split('\n');
   assert.match(lines[0], new RegExp(`^At selection: base ${rev}, page ${slide(1)} \\(page 1\\), page 1920×1080, screen scale 40%`));
   assert.equal(lines[1], 'Picked elements (3, in the order picked):');
-  assert.equal(lines[2], '  [subtitle] p "색과 거리의 기초", text at that time "색과 거리의 기초". x 160, y 540, 400×53, 1 line');
-  assert.equal(lines[3], '  [title] h1 "빛으로 그리는 풍경", text at that time "예전 제목", text now "빛으로 그리는 풍경". x 160, y 380, 1100×132');
+  assert.equal(lines[2], '  [subtitle] p "The basics of color and distance", text at that time "The basics of color and distance". x 160, y 540, 400×53, 1 line');
+  assert.equal(lines[3], '  [title] h1 "Painting Landscapes with Light", text at that time "예전 제목", text now "Painting Landscapes with Light". x 160, y 380, 1100×132');
   assert.equal(lines[4], '  [x9] 옛 요소 (gone now). no measurement');
   assert.equal(lines[5], 'The person picked these together. Apply the request to all of them unless the message names one.');
   assert.match(lines[6], /^No redrawn values: .*waiting for measurement/);
@@ -343,13 +343,13 @@ test('describeSelection: 함께 고른 요소들은 고른 차례로 당시 글�
   const moved = callExtra('describeSelection', [await snap(w), { selection: sel }]);
   assert.match(moved.text, /page 1 then, page 2 now/);
   assert.doesNotMatch(moved.text, /Now on page/);
-  ok(await w.apply(w.ai, r1.revision, [{ op: 'element.write', input: { element: 'subtitle', html: '' } }, { op: 'slide.write', input: { html: '<div><p data-aic-key="subtitle">색과 거리의 기초</p></div>' } }]));
+  ok(await w.apply(w.ai, r1.revision, [{ op: 'element.write', input: { element: 'subtitle', html: '' } }, { op: 'slide.write', input: { html: '<div><p data-aic-key="subtitle">The basics of color and distance</p></div>' } }]));
   const elsewhere = callExtra('describeSelection', [await snap(w), { selection: sel }]);
-  assert.match(elsewhere.text, /\[subtitle\] p "색과 거리의 기초", text at that time "색과 거리의 기초"\. x 160, y 540, 400×53, 1 line\. Now on page 5 \(sl\d+\)/);
+  assert.match(elsewhere.text, /\[subtitle\] p "The basics of color and distance", text at that time "The basics of color and distance"\. x 160, y 540, 400×53, 1 line\. Now on page 5 \(sl\d+\)/);
   // 다시 그린 값은 고른 요소마다 당시 값과 나란히 적는다
   const redrawn = { rev: r1.revision, slide: slide(1), viewport: { width: 1920, height: 1080, scale: 0.5 }, renderer: 'test', measured: { title: { x: 160, y: 360, width: 1100, height: 132 } }, missing: ['x9'] };
   const again = callExtra('describeSelection', [await snap(w), { selection: sel, redrawn }]);
-  assert.match(again.text, /\[title\] h1 "빛으로 그리는 풍경": x 160, y 360, 1100×132 \(was x 160, y 380, 1100×132\)/);
+  assert.match(again.text, /\[title\] h1 "Painting Landscapes with Light": x 160, y 360, 1100×132 \(was x 160, y 380, 1100×132\)/);
   assert.match(again.text, /\[x9\] 옛 요소 \(gone now\): not on the redrawn screen/);
   // 목록이 비었거나, 없거나, 글이 아닌 것이 있으면 선택 형식이 아니다
   for (const elements of [[], undefined, ['title', 3], 'title']) {
@@ -364,12 +364,12 @@ test('renderOutput: 모든 페이지, 이동 스크립트, 전체화면 버튼�
   assert.equal(out.ok, true);
   assert.equal(out.fileName, 'dark-keynote-slides.html');
   assert.equal(out.mediaType, 'text/html; charset=utf-8');
-  assert.match(out.content, /^<!doctype html>\n<html lang="ko">/);
-  assert.match(out.content, /<title>빛으로 그리는 풍경<\/title>/);
+  assert.match(out.content, /^<!doctype html>\n<html lang="en">/);
+  assert.match(out.content, /<title>Painting Landscapes with Light<\/title>/);
   for (let i = 1; i <= 4; i += 1) assert.match(out.content, new RegExp(`<section class="aic-slide" id="${slide(i)}"`));
   assert.ok(out.content.includes(DECK_RUNTIME));
-  assert.match(out.content, /<button type="button" class="aic-fs" hidden>전체화면<\/button>/);
-  assert.match(out.content, /generator" content="aic.html-slides 0.9.1; deck dk1; sample dark-keynote@1; revision r2"/);
+  assert.match(out.content, /<button type="button" class="aic-fs" hidden>Full screen<\/button>/);
+  assert.match(out.content, /generator" content="aic.html-slides 0.9.1; deck dk1; sample dark-keynote@2; revision r2"/);
   assert.doesNotMatch(out.content, /asset:/);
   assert.deepEqual(out.assets, []);
   assert.equal(out.basis.pages.length, 4);
@@ -420,7 +420,7 @@ test('옛 작업: 예전 모양 그대로 보이고, 처음 고칠 때 같은 �
   assert.deepEqual(view.json.deck.order, ['sl2', 'sl20']);
   const title = view.json.slides[0].elements.find((e: any) => e.original === '옛 제목');
   assert.match(title.key, /^se\d+$/);
-  assert.match(view.json.current.html, new RegExp(`href="#sl20" data-aic-key="se\\d+">시작하기<`));
+  assert.match(view.json.current.html, new RegExp(`href="#sl20" data-aic-key="se\\d+">Start<`));
   assert.match(view.json.current.html, /src="data:image\/svg\+xml/);
   assert.match(view.json.current.css, /font-size:50px/);
   const plan = runner.call(htmlSlides, 'plan', [s, { op: 'text.set', input: { element: title.key, text: '새 제목' } }, { tempNames: [], stepIndex: 0 }]) as any;

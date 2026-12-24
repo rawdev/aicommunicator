@@ -121,16 +121,16 @@ test('page.write: AI 가 쓴 문서를 그대로 받아 덩어리로 나누고 �
 test('page.write sample: 샘플을 복사해 시작하고 샘플의 키를 번호로 쓴다. 그 뒤는 다른 페이지와 같다', async () => {
   const { w, page } = await fromSample();
   const p = (await content(w, page))!;
-  assert.deepEqual(p.sample, { id: 'photo-first', version: '1', title: '사진이 먼저' });
-  assert.equal(p.title, '물결 위의 정원');
-  assert.equal(p.lang, 'ko');
+  assert.deepEqual(p.sample, { id: 'photo-first', version: '2', title: 'Photo first' });
+  assert.equal(p.title, 'Garden on the Water');
+  assert.equal(p.lang, 'en');
   assert.equal(p.reason, '사진이 먼저 눈에 들어와서');
   assert.equal(p.css, SAMPLES[0].css);
   const json = await screenJson(w);
   for (const k of ['title', 'cta', 'about-cta', 'photo', 'footer']) assert.ok(json.elements.some((e: any) => e.key === k), k);
   // 키가 없던 요소(main, figure, nav 등)에도 번호가 붙는다
   assert.ok(json.elements.some((e: any) => e.tag === 'figure' && /^e\d+$/.test(e.key)));
-  assert.match(json.current.html, /<img src="data:image\/svg\+xml;charset=utf-8,[^"]+" alt="물결 위의 정원" data-aic-key="photo">/);
+  assert.match(json.current.html, /<img src="data:image\/svg\+xml;charset=utf-8,[^"]+" alt="Garden on the Water" data-aic-key="photo">/);
   fail(await w.apply(w.ai, await w.latest(), [{ op: 'page.write', input: { sample: 'nope' } }]), 'TARGET_NOT_FOUND');
 });
 
@@ -188,7 +188,7 @@ test('style.set: 속성 목록 없이 폭과 상태 조건으로 덧칠하고, �
   assert.match(css, /@media \(min-width:601px\)\{\n[^}]*\[data-aic-key="title"\][^{]*\{font-family:Georgia, serif\}/);
   assert.match(css, /:is\(\[data-aic-key="cta"\],#aic-none#aic-none#aic-none\):hover\{background-color:#113322\}/);
   assert.match(css, /\{filter:grayscale\(1\)\}/);
-  assert.match(await aiText(w), /- a \[cta\] "자세히 보기"\n\s+style All widths background-color: #aa1122\n\s+style All widths \(on hover\) background-color: #113322/);
+  assert.match(await aiText(w), /- a \[cta\] "See more"\n\s+style All widths background-color: #aa1122\n\s+style All widths \(on hover\) background-color: #113322/);
   for (const value of ['red;} body{display:none', 'red</style>', 'a{b}']) fail(await w.apply(w.ai, await w.latest(), [{ op: 'style.set', input: { element: 'title', property: 'color', value } }]), 'INVALID_INPUT');
   fail(await w.apply(w.ai, await w.latest(), [{ op: 'style.set', input: { element: 'title', property: 'color: red', value: 'x' } }]), 'INVALID_INPUT');
   fail(await w.apply(w.ai, await w.latest(), [{ op: 'style.set', input: { element: 'title', property: 'color', value: 'red', media: 'tablet' } }]), 'INVALID_INPUT');
@@ -215,13 +215,13 @@ const selectionBase = (over: Partial<HtmlSelection>): HtmlSelection => ({
 
 test('선택 설명: 번호로 가리킨 요소, 같은 글의 다른 버튼, 감싼 요소, 덩어리, 측정 대기', async () => {
   const { w } = await fromSample();
-  const sel = selectionBase({ kind: 'element', element: 'cta', path: ['cta', 'hero'], labels: { cta: 'a "자세히 보기"' }, texts: { cta: '자세히 보기' }, measured: { cta: { x: 16, y: 600, width: 130, height: 48, lines: 1 } } });
+  const sel = selectionBase({ kind: 'element', element: 'cta', path: ['cta', 'hero'], labels: { cta: 'a "See more"' }, texts: { cta: 'See more' }, measured: { cta: { x: 16, y: 600, width: 130, height: 48, lines: 1 } } });
   const out = callExtra('describeSelection', [await snap(w), { selection: sel }]);
   assert.deepEqual(out.targets, ['cta']);
   assert.match(out.text, /At selection: base r2, width 390×760 \(document width 375\)/);
-  assert.match(out.text, /Pointed element: \[cta\] a "자세히 보기", text at that time "자세히 보기"\. x 16, y 600, 130×48, 1 line/);
+  assert.match(out.text, /Pointed element: \[cta\] a "See more", text at that time "See more"\. x 16, y 600, 130×48, 1 line/);
   assert.match(out.text, /In block pb\d+\. Read the block in scope/);
-  assert.match(out.text, /Other elements with the same text: \[about-cta\] a "자세히 보기"\. To change only this element, send the operation to cta only/);
+  assert.match(out.text, /Other elements with the same text: \[about-cta\] a "See more"\. To change only this element, send the operation to cta only/);
   assert.match(out.text, /Wrapping elements \(inside to outside\): \[hero\] section/);
   assert.match(out.text, /No redrawn values: .*waiting for measurement/);
   assert.equal(callExtra('describeSelection', [await snap(w), { selection: { format: 'x' } }]).error, 'INVALID_INPUT');
@@ -244,7 +244,7 @@ test('선택 설명: 영역의 간격과 다시 그린 값, 조건이 달라진 
   };
   const out = callExtra('describeSelection', [await snap(w), { selection: sel, redrawn }]);
   assert.match(out.text, /No element is in the area/);
-  assert.match(out.text, /Two adjacent elements: vertical gap between \[photo\] img and \[title\] h1 "물결 위의 정원": 40 CSS px/);
+  assert.match(out.text, /Two adjacent elements: vertical gap between \[photo\] img and \[title\] h1 "Garden on the Water": 40 CSS px/);
   assert.match(out.text, /vertical gap between .*: 24 CSS px \(was 40\)/);
   assert.match(out.text, /3 lines \(was x 16, y 500, 343×76, 2 lines\)/);
   const wide = callExtra('describeSelection', [await snap(w), { selection: sel, redrawn: { ...redrawn, viewport: { width: 1280, height: 800 } } }]);
@@ -263,8 +263,8 @@ test('선택 설명: 함께 고른 요소들은 고른 차례로 당시 글, 잰
     kind: 'elements',
     elements: ['cta', 'title', 'we99'],
     paths: { cta: ['cta', 'hero'], title: ['title', 'hero'], we99: ['we99'] },
-    labels: { cta: 'a "자세히 보기"', title: 'h1', we99: '옛 요소' },
-    texts: { cta: '자세히 보기', title: '예전 제목' },
+    labels: { cta: 'a "See more"', title: 'h1', we99: '옛 요소' },
+    texts: { cta: 'See more', title: '예전 제목' },
     measured: { cta: { x: 16, y: 600, width: 130, height: 48, lines: 1 }, title: { x: 16, y: 484, width: 343, height: 76, lines: 2 } },
   });
   const out = callExtra('describeSelection', [await snap(w), { selection: sel }]);
@@ -273,15 +273,15 @@ test('선택 설명: 함께 고른 요소들은 고른 차례로 당시 글, 잰
   const lines = out.text.split('\n');
   assert.match(lines[0], /^At selection: base r2, width 390×760 \(document width 375\)/);
   assert.equal(lines[1], 'Picked elements (3, in the order picked):');
-  assert.match(lines[2], /^ {2}\[cta\] a "자세히 보기", text at that time "자세히 보기"\. x 16, y 600, 130×48, 1 line\. In block pb\d+$/);
-  assert.match(lines[3], /^ {2}\[title\] h1 "물결 위의 정원", text at that time "예전 제목", text now "물결 위의 정원"\. x 16, y 484, 343×76, 2 lines\. In block pb\d+$/);
+  assert.match(lines[2], /^ {2}\[cta\] a "See more", text at that time "See more"\. x 16, y 600, 130×48, 1 line\. In block pb\d+$/);
+  assert.match(lines[3], /^ {2}\[title\] h1 "Garden on the Water", text at that time "예전 제목", text now "Garden on the Water"\. x 16, y 484, 343×76, 2 lines\. In block pb\d+$/);
   assert.equal(lines[4], '  [we99] 옛 요소 (gone now). no measurement');
   assert.equal(lines[5], 'The person picked these together. Apply the request to all of them unless the message names one.');
   assert.match(lines[6], /^No redrawn values: .*waiting for measurement/);
   // 다시 그린 값은 고른 요소마다 당시 값과 나란히 적는다(redrawn.measured 를 그대로 쓴다)
   const redrawn: Remeasure = { rev: 'r3', viewport: { width: 390, height: 760 }, state: { open: [] }, renderer: 'srcdoc iframe', measured: { cta: { x: 16, y: 600, width: 168, height: 48, lines: 1 } }, missing: ['we99'] };
   const again = callExtra('describeSelection', [await snap(w), { selection: sel, redrawn }]);
-  assert.match(again.text, /\[cta\] a "자세히 보기": x 16, y 600, 168×48, 1 line \(was x 16, y 600, 130×48, 1 line\)/);
+  assert.match(again.text, /\[cta\] a "See more": x 16, y 600, 168×48, 1 line \(was x 16, y 600, 130×48, 1 line\)/);
   assert.match(again.text, /\[we99\] 옛 요소 \(gone now\): not on the redrawn screen/);
   // 같은 요소가 두 번 있어도 대상은 한 번이다
   assert.deepEqual(callExtra('describeSelection', [await snap(w), { selection: { ...sel, elements: ['cta', 'cta', 'title'] } }]).targets, ['cta', 'title']);

@@ -397,7 +397,7 @@ const OPERATIONS: Record<string, Handler> = {
       pages = samplePages(sample);
       css ??= inlineAssets(sample.css, sample.assets, true);
       title ??= slideTitle(pages[0]) || sample.title;
-      lang ??= 'ko';
+      lang ??= 'en';
     }
     if (has('slides')) {
       if (!Array.isArray(input.slides)) throw new Reject('INVALID_INPUT', 'slides is a list of page HTML, one item per page');
@@ -824,7 +824,7 @@ function scopeIds(s: S, scope: Scope | null): string[] | null {
 function catalogDoc(sample: Sample) {
   // 샘플을 미리 볼 때 쓰는 문서. 작업 record 가 아니므로 id 는 구성 키로 만든다
   const order = sample.start.map((k) => `${sample.id}-${k}`);
-  const d: DeckV3 = { v: 3, title: sample.title, lang: 'ko', css: inlineAssets(sample.css, sample.assets, true), nav: true, order, sample: null, reason: '' };
+  const d: DeckV3 = { v: 3, title: sample.title, lang: 'en', css: inlineAssets(sample.css, sample.assets, true), nav: true, order, sample: null, reason: '' };
   return deckBody(d, samplePages(sample).map((html, i) => ({ id: order[i], html, styles: {}, files: {} })));
 }
 

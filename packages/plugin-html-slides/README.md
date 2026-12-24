@@ -8,7 +8,7 @@ The core program loads this package automatically once it is built. In a freshly
 
 1. Ask the AI to make a new work with HTML Slides. The AI gives `create_document` the value `plugin: "aic.html-slides"`.
 2. Tell the AI what the deck is about. The AI writes the pages with `deck.write`.
-3. Or compare the two built-in samples with [밝은 강의] (light lecture) and [어두운 발표] (dark keynote) in the menu at the far left of the top bar, and press [Start a deck from this sample]. The samples are only references; four pages are copied (cover, list, picture and closing) and the AI changes them from there.
+3. Or compare the two built-in samples with [Light lecture] and [Dark keynote] in the menu at the far left of the top bar, and press [Start a deck from this sample]. The samples are only references; four pages are copied (cover, list, picture and closing) and the AI changes them from there.
 
 ## Working with pages
 

@@ -37,7 +37,7 @@ const humanKey = await auth.issue(HUMAN_ID);
 const engine = new Engine(storage, runner, plugins);
 const reads = new Reads(engine);
 const generations = new Generations(engine, reads);
-const made = await engine.createDocument({ documentId: '', participant: AI_ID, tool: { name: 'check' } }, { title: '전시 소개 페이지', plugin: 'aic.html-design' });
+const made = await engine.createDocument({ documentId: '', participant: AI_ID, tool: { name: 'check' } }, { title: 'Exhibition page', plugin: 'aic.html-design' });
 const doc = made.documentId;
 const ai = { documentId: doc, participant: AI_ID, tool: { name: 'check' } };
 let reqNo = 0;
@@ -196,13 +196,13 @@ try {
   await waitDrawn(await latest());
 
   // 1. 사람이 두 샘플을 번갈아 보고, 고른 이유를 적어 화면에서 시작한다
-  await clickButton('제목이 먼저');
-  await waitFor(async () => /Sample: 제목이 먼저/.test(await sideText()), '제목이 먼저 펼침');
-  await clickButton('사진이 먼저');
-  await waitFor(async () => /Sample: 사진이 먼저/.test(await sideText()), '사진이 먼저 펼침');
-  await typeInto('Reason for the choice', '전시 사진이 먼저 눈에 들어와서');
+  await clickButton('Title first');
+  await waitFor(async () => /Sample: Title first/.test(await sideText()), 'Title first 펼침');
+  await clickButton('Photo first');
+  await waitFor(async () => /Sample: Photo first/.test(await sideText()), '사진이 먼저 펼침');
+  await typeInto('Reason for the choice', 'The exhibition photo catches the eye first');
   await clickButton('Start a working copy from this sample');
-  await waitFor(async () => /사진이 먼저 \(photo-first\) version 1/.test(await sideText()), '작업본');
+  await waitFor(async () => /Photo first \(photo-first\) version 2/.test(await sideText()), '작업본');
   await waitDrawn(await latest());
   log('1. 사람이 사진이 먼저로 시작');
 
@@ -211,13 +211,13 @@ try {
   await sleep(200);
   const b = (await boxes(['cta'])).cta;
   await clickInner({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
-  await waitFor(async () => /Picked element[\s\S]*a "자세히 보기" \(cta\)/.test(await sideText()), '가리킨 버튼');
-  await typeInto('Message to the AI about what you picked', '이 버튼 문구만 "작품 보러 가기" 로 바꿔 줘. 아래 소개의 버튼은 그대로 둬');
+  await waitFor(async () => /Picked element[\s\S]*a "See more" \(cta\)/.test(await sideText()), '가리킨 버튼');
+  await typeInto('Message to the AI about what you picked', 'Change only the text of this button to "View the works". Leave the button in the about section as it is.');
   await clickButton('Send to AI');
   const first = await waitFor(currentSelection, '코어에 보관된 선택');
   assert.match(await readSelection(), /Other elements with the same text/);
   const cta = await idOf('cta');
-  await aiApply([{ op: 'text.set', input: { element: cta, text: '작품 보러 가기' } }], null, first.id);
+  await aiApply([{ op: 'text.set', input: { element: cta, text: 'View the works' } }], null, first.id);
   await waitDrawn(await latest());
   log('2. 버튼 하나의 문구');
 
@@ -228,7 +228,7 @@ try {
   const y = (g.caption.bottom + g.title.y) / 2;
   await dragInner({ x: 40, y: y - 3 }, { x: 300, y: y + 3 });
   await waitFor(async () => /Picked area/.test(await sideText()), '가리킨 영역');
-  await typeInto('Message to the AI about what you picked', '모바일에서 사진 설명과 제목 사이가 너무 멀어. 모바일에서만 줄여 줘');
+  await typeInto('Message to the AI about what you picked', 'On mobile, the photo caption and the title are too far apart. Bring them closer on mobile only.');
   await clickButton('Send to AI');
   const second = await waitFor(async () => { const s = await currentSelection(); return s && s.id !== first.id ? s : null; }, '새 선택');
   assert.match(await readSelection(), /vertical gap between .*: [\d.]+ CSS px/);
@@ -240,7 +240,7 @@ try {
   log('3. 모바일에서만 간격');
 
   // 3b. 사람이 말로 부탁하면 AI 가 새 덩어리의 HTML 을 직접 쓴다(0.3.0, rawdev 2026-11-25). 바깥 링크도 그대로 쓴다
-  await aiApply([{ op: 'block.write', input: { html: '<section class="about" id="visit">\n  <h2>관람 안내</h2>\n  <ul>\n    <li>화요일부터 일요일까지 11시에서 19시</li>\n    <li>입장료는 없습니다</li>\n  </ul>\n  <a class="btn ghost" href="mailto:hello@example.com">문의 메일 보내기</a>\n</section>', after: 'about' } }], '소개 아래에 관람 시간과 입장료를 적은 안내를 넣고, 문의 메일 버튼도 달아 줘');
+  await aiApply([{ op: 'block.write', input: { html: '<section class="about" id="visit">\n  <h2>Visit</h2>\n  <ul>\n    <li>Open Tuesday to Sunday, 11 am to 7 pm</li>\n    <li>Admission is free</li>\n  </ul>\n  <a class="btn ghost" href="mailto:hello@example.com">Send us an email</a>\n</section>', after: 'about' } }], 'Below the about section, add visiting information with the opening hours and the admission fee, and a button to email us.');
   await waitDrawn(await latest());
   log('3b. AI 가 관람 안내를 씀');
 
