@@ -10,6 +10,7 @@ names. If the two languages differ, the Korean file is the one to follow.
 ## Using AIC
 
 - [How to use AIC](guide/usage_guide.md): good working orders we learned from real use, grouped by kind of work.
+- [Working on several works at once](guide/several-works.md): how to use one AIC with a different work in each AI chat and each browser tab.
 - [A discussion between several AI chats in one work](guide/ai-discussion.md): how to start a discussion, add your opinion while it runs, answer the question box, and what to do when you are stuck.
 - Installation and the full `aic` command are in [packages/cli/README.md](../../packages/cli/README.md) (English).
 

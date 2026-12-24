@@ -31,6 +31,10 @@ page, with mind maps and flowcharts you can zoom, is at [aic.aiakiv.net/design](
 Whoever makes a change, it is the same work. AIC keeps the history of changes, merges your changes and the AI's, and
 shows a conflict when both changed the same thing.
 
+One running AIC handles several works at once. Each work has its own history, so they do not mix, and each AI chat and
+each browser tab can be on a different work. See
+[Working on several works at once](docs/en/guide/several-works.md).
+
 The AI can leave its questions on the AIC screen, each with what it will do if you do not answer. You can read and
 answer them under [Questions] when it suits you.
 
@@ -108,7 +112,8 @@ Viewer keeps and shows snippets, but AIC is not a coding tool), or when you cann
   and what has not been checked yet are in [packages/cli/README.md](packages/cli/README.md).
 - A plugin's logic runs in an isolated runner with no files, no network and no timers. A plugin's screen runs in a
   frame that cannot connect outside. So a plugin you get from the site cannot read files on your computer or send
-  your work outside.
+  your work outside. This protection is strongest in a recent Chrome or Edge. In other browsers, a few ways to connect
+  may still be open.
 - This isolation is on purpose and will stay. Plugins on the site are made to work inside it. A changed copy of AIC
   that removes the isolation loses this protection, and the risk belongs to the person who runs it.
 - You can connect an outside tool that receives an output from a work (for example AiAkiv). Only you set these up,

@@ -8,6 +8,7 @@
 ## 사용 안내
 
 - [AIC 사용 방법](guide/usage_guide.md): 실제로 쓰면서 알게 된 좋은 사용 순서를 작업 종류별로 모은 글입니다.
+- [여러 작업을 함께 하기](guide/several-works.md): AIC 하나로 대화창과 브라우저 탭마다 다른 작업을 하는 방법입니다.
 - [여러 AI 대화가 한 작업에서 토론하기](guide/ai-discussion.md): 토론을 시작하고, 도는 동안 의견을 더하고, 질문함에 답하고, 막힐 때 할 일을 적은 안내입니다.
 - 설치와 `aic` 명령 전체는 [packages/cli/README.md](../../packages/cli/README.md)(영어)에 있습니다.
 
