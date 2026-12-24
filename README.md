@@ -108,7 +108,8 @@ Viewer keeps and shows snippets, but AIC is not a coding tool), or when you cann
   and what has not been checked yet are in [packages/cli/README.md](packages/cli/README.md).
 - A plugin's logic runs in an isolated runner with no files, no network and no timers. A plugin's screen runs in a
   frame that cannot connect outside. So a plugin you get from the site cannot read files on your computer or send
-  your work outside.
+  your work outside. This protection is strongest in a recent Chrome or Edge. In other browsers, a few ways to connect
+  may still be open.
 - This isolation is on purpose and will stay. Plugins on the site are made to work inside it. A changed copy of AIC
   that removes the isolation loses this protection, and the risk belongs to the person who runs it.
 - You can connect an outside tool that receives an output from a work (for example AiAkiv). Only you set these up,
