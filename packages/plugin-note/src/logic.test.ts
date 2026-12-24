@@ -7,10 +7,11 @@ import path from 'node:path';
 import type { StateSnapshot } from '@aic/plugin-sdk';
 import { pluginSnapshot, Undos } from '../../core/src/index.ts';
 import { WorkFiles } from '../../core/src/files/files.ts';
+import { exportWork, importStorage } from '../../core/src/store/transfer.ts';
 import { fail, ok, runner, world, type World } from '../../../tests/conformance/helpers.ts';
 import { note } from './load.ts';
 import { noteInline, noteInlinePlain, noteInlineWiden } from './inline.js';
-import { noteAnchorState } from './note.js';
+import { noteAnchorState, noteFrame, noteWidthOf } from './note.js';
 
 type Step = { op: string; as?: string; input?: Record<string, unknown> };
 const blank = () => world('sqlite::memory:', [note]);
@@ -505,6 +506,119 @@ test('describeSelection: 고른 선은 층과 번호, 붙은 블록과 그 아�
     assert.equal(callExtra('describeSelection', [s, { selection: { format: 'aic.note/selection-1', rev, items: bad } }]).error, 'INVALID_INPUT', JSON.stringify(bad));
   }
   await w.storage.close();
+});
+
+test('너비: note.set 의 width 는 400 이나 800 이고, 블록이 하나라도 있으면 까닭과 함께 거절한다. 제목만 고치면 너비가 남는다', async () => {
+  const w = await blank();
+  for (const bad of [{ width: 500 }, { width: '400' }, { width: null }, { width: 400, height: 1 }, {}]) fail(await send(w, [{ op: 'note.set', input: bad }]), 'INVALID_INPUT');
+  assert.match(ok(await send(w, [{ op: 'note.set', input: { width: 400 } }])).summary, /Set the width of nt1 to 400 px\./);
+  assert.match(ok(await send(w, [{ op: 'note.set', input: { title: 'For the phone' } }])).summary, /^Set the title of nt1 to "For the phone"\.$/);
+  assert.deepEqual(await records(w, 'note'), [{ id: 'nt1', title: 'For the phone', width: 400 }]);
+  assert.match(await read(w), /0 blocks, 400 px wide\./);
+  // 한 요청에서 너비를 먼저 정하고 블록을 넣을 수 있다. 블록이 든 뒤에는 바꾸지 못한다
+  ok(await send(w, [{ op: 'note.set', input: { width: 800 } }, { op: 'note.set', input: { title: 'T', width: 400 } }, { op: 'block.add', input: { kind: 'text', text: 'Step 1.' } }]));
+  const no = fail(await send(w, [{ op: 'note.set', input: { width: 800 } }]), 'INVALID_STATE');
+  assert.match(no.summary, /400 px wide and has 1 block, so its width cannot change: lines would break at other words and drawings would leave their places/);
+  assert.match(ok(await send(w, [{ op: 'note.set', input: { width: 400 } }])).summary, /The width is already that\. Nothing changed/);
+  ok(await send(w, [{ op: 'note.set', input: { title: 'New title', width: 400 } }]));
+  assert.deepEqual(await records(w, 'note'), [{ id: 'nt1', title: 'New title', width: 400 }]);
+  ok(await send(w, [{ op: 'block.remove', input: { block: 'bk1' } }, { op: 'note.set', input: { width: 800 } }]));
+  assert.equal((await records(w, 'note'))[0].width, 800);
+  await w.storage.close();
+});
+
+test('너비는 쓴 블록을 따른다: note record 만 되살리거나, 사람이 너비를 되돌리거나, 다른 참여자가 옛 기준에서 너비를 바꾸어도 이미 쓴 노트의 너비는 그대로다. 다른 너비의 옛 블록은 되살리지 못한다', async () => {
+  const text = (t: string) => ({ op: 'block.add', input: { kind: 'text', text: t } });
+  const set = (width: number) => ({ op: 'note.set', input: { width } });
+  const shown = async (w: Awaited<ReturnType<typeof blank>>, who: { documentId: string; participant: string } = w.ai) => { const r = (await w.reads.readConcept({ ...w.ai, ...who }, null, null, { forScreen: true })) as any; const b = r.withOthers ?? r.body; assert.ok(b.blocks.every((x: object) => !('page' in x)) && b.strokes.every((x: object) => !('page' in x)), '화면에는 보내지 않는다'); return b.width; };
+  let no = 0;
+  const restore = async (w: Awaited<ReturnType<typeof blank>>, to: string, records: string[]) => w.engine.restore(w.ai, { requestId: `restore-${(no += 1)}`, base: await w.latest(), to: to as never, records: records as never });
+  // note record 만 되살리기
+  let w = await blank();
+  const start = await w.latest();
+  ok(await send(w, [set(400)]));
+  ok(await send(w, [text('a')]));
+  ok(await restore(w, start, ['nt1']));
+  assert.equal(await shown(w), 400);
+  assert.match(await read(w), /1 block, 400 px wide\./);
+  fail(await send(w, [set(800)]), 'INVALID_STATE');
+  await w.storage.close();
+  // 사람이 자기가 정한 너비를 되돌리기
+  w = await blank();
+  ok(await person(w, [set(400)]));
+  ok(await send(w, [text('a')]));
+  ok(await new Undos(w.engine).undo(w.human, { requestId: 'undo-width', base: await w.latest(), instance: 'p1' }) as never);
+  assert.deepEqual([await shown(w), await shown(w, w.human)], [400, 400]);
+  ok(await send(w, [text('b'), { op: 'note.set', input: { title: 'T' } }]));
+  assert.equal(await shown(w), 400);
+  await w.storage.close();
+  // 다른 참여자가 블록을 보지 못한 옛 기준에서 너비를 바꾸기
+  w = await blank();
+  const base = await w.latest();
+  ok(await send(w, [text('a')]));
+  ok(await w.apply(w.human, base, [set(400)]));
+  assert.deepEqual([await shown(w), await shown(w, w.human)], [800, 800]);
+  await w.storage.close();
+  // 노트를 비우고 너비를 바꾼 뒤 옛 블록만 되살리기: 비었으면 그 블록의 너비이고, 다른 블록이 있으면 거절한다
+  w = await blank();
+  ok(await send(w, [text('a')]));
+  ok(await send(w, [{ op: 'stroke.add', input: { layer: 'ai', strokes: [{ block: 'bk1', points: [[0, 0], [700, 10]] }] } }]));
+  const old = await w.latest();
+  ok(await send(w, [{ op: 'block.remove', input: { block: 'bk1' } }, set(400)]));
+  assert.equal(await shown(w), 400);
+  ok(await restore(w, old, ['bk1']));
+  assert.equal(await shown(w), 800);
+  ok(await send(w, [{ op: 'block.remove', input: { block: 'bk1' } }, set(400), text('b')]));
+  assert.match(fail(await restore(w, old, ['bk1']) as never, 'INVALID_STATE').summary, /bk1 was written while the note was 800 px wide, and the note is now 400 px wide/);
+  // 800 에서 그린 선은 400 노트의 블록에 그대로 붙지 않는다. 새 점을 주면 붙는다
+  assert.match(fail(await send(w, [{ op: 'stroke.attach', input: { layer: 'ai', stroke: 'sk1', block: 'bk2' } }]), 'INVALID_STATE').summary, /drawn while the note was 800 px wide \(a block 704 px wide\).*its points do not fit\. Give new points/);
+  ok(await send(w, [{ op: 'stroke.attach', input: { layer: 'ai', stroke: 'sk1', block: 'bk2', points: [[0, 0], [360, 10]] } }, text('c')]));
+  ok(await send(w, [{ op: 'stroke.attach', input: { layer: 'ai', stroke: 'sk1', block: 'bk3' } }]));
+  // 전체를 되살리면 너비도 함께 돌아온다
+  ok(await w.engine.restore(w.ai, { requestId: 'restore-all', base: await w.latest(), to: old }));
+  assert.equal(await shown(w), 800);
+  await w.storage.close();
+});
+
+test('너비 400 의 읽기: 블록의 너비 368 과 여백 16 을 적고, 화면 데이터에 400 이 가며, 되돌리기와 내보내기와 가져오기 뒤에도 너비가 남는다', async () => {
+  assert.deepEqual([noteFrame(400), noteFrame(800)], [{ pad: 16, block: 368 }, { pad: 48, block: 704 }]);
+  const w = await blank();
+  ok(await send(w, [{ op: 'note.set', input: { width: 400 } }, { op: 'block.add', input: { kind: 'text', text: 'Step 1.' } }]));
+  ok(await send(w, [{ op: 'stroke.add', input: { layer: 'ai', strokes: [{ block: 'bk1', points: [[0, 0], [368, 20]] }] } }]));
+  assert.match(await read(w), /A block is 368 px wide and its x 0 is 16 px from the left edge of the page\./);
+  assert.match(await read(w, 'sk1'), /A block is 368 px wide/);
+  const s = await snap(w);
+  const out = callExtra('describeSelection', [s, { selection: { format: 'aic.note/selection-1', rev: 'r1', items: [], marks: [{ n: 1, color: '#e5484d', colorName: 'red', width: 3, kind: 'pen', closed: false, points: [[0, 0]], bbox: [0, 0, 0, 0] }] } }]);
+  assert.match(out.text, /the page is 400 px wide/);
+  const width = async () => ((await w.reads.readConcept(w.ai, null, null, { forScreen: true })) as any).body.width;
+  assert.equal(await width(), 400);
+  ok(await person(w, [{ op: 'note.set', input: { title: 'Mine' } }]));
+  const undone = await new Undos(w.engine).undo(w.human, { requestId: 'undo-title', base: await w.latest(), instance: 'p1' });
+  assert.equal(undone.ok, true, JSON.stringify(undone));
+  assert.deepEqual((await records(w, 'note')).map((r) => [r.title, r.width]), [['', 400]]);
+  // 내보낸 파일을 다른 저장소에 가져와도 400 이다
+  const file = path.join(fileDir, 'note.sqlite');
+  await exportWork(w.storage, w.documentId, file);
+  const other = await blank();
+  const got = await importStorage(other.storage, file);
+  const state = await other.storage.transaction(got.works[0].id, async (t) => other.engine.history.view(t, w.ai.participant));
+  assert.equal(([...state.values()].find((r) => r.type === 'note')!.content as { width: number }).width, 400);
+  await other.storage.close();
+  await w.storage.close();
+});
+
+test('0.2.0 의 노트: 너비가 적혀 있지 않거나 800 인 노트는 800 으로 읽히고 검사를 지난다. 다른 너비는 검사가 막는다', () => {
+  assert.deepEqual([undefined, {}, { width: 800 }, { width: 400 }, { width: 640 }].map((n) => noteWidthOf(n)), [800, 800, 800, 400, 800]);
+  const state = (content: object) => ({ records: { nt1: { id: 'nt1', type: 'note', content }, bk1: { id: 'bk1', type: 'block', content: { kind: 'text', order: 1, text: 'Old' } }, sk1: { id: 'sk1', type: 'stroke', content: { layer: 'ai', block: 'bk1', color: '#000000', width: 2, mode: 'free', closed: false, points: [[0, 0]] } } } });
+  for (const content of [{ title: 'Old' }, { title: 'Old', width: 800 }]) {
+    assert.deepEqual(callExtra('validate', [state(content), ['nt1', 'bk1']]), []);
+    const p = callExtra('project', [state(content), null]);
+    assert.equal(p.json.width, 800);
+    assert.match(p.text, /1 block, 800 px wide\./);
+    assert.match(p.text, /A block is 704 px wide and its x 0 is 48 px from the left edge of the page\./);
+  }
+  assert.deepEqual(callExtra('validate', [state({ title: 'New', width: 400 }), ['nt1']]), []);
+  assert.match(JSON.stringify(callExtra('validate', [state({ title: 'Odd', width: 640 }), ['nt1']])), /bad_note.*width is 400 or 800/);
 });
 
 test('0.1.0 의 노트: 선 record 가 없는 노트는 그대로 읽히고, 화면 데이터의 strokes 는 빈 목록이다. 검사는 모양이 틀린 선 record 를 막는다', async () => {

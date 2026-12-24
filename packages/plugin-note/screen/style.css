@@ -9,16 +9,21 @@ body { background: var(--bg); color: var(--text); font: 14px/1.4 -apple-system, 
 #status { color: var(--muted); font-size: 12.5px; white-space: nowrap; }
 #tools { display: flex; align-items: center; gap: 4px; }
 button.icon { width: 30px; height: 30px; display: inline-grid; place-items: center; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--text); cursor: pointer; padding: 0; }
+button.icon[hidden] { display: none !important; } /* The rule above would show it */
 button.icon:hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
 button.icon[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 16%, transparent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
 button.icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 button.icon.small { width: 22px; height: 22px; }
 button.icon.small svg { width: 14px; height: 14px; }
-#page { flex: 1; overflow: auto; position: relative; padding: 28px 24px 120px; box-sizing: border-box; }
+/* One finger scrolls the page (the browser does it). Two fingers zoom and move the note (touch.js) */
+#page { flex: 1; min-height: 0; overflow: auto; position: relative; padding: 28px 24px 120px; box-sizing: border-box; touch-action: pan-x pan-y; }
+#page.drawing { touch-action: none; }
 #sheet { margin: 0 auto; }
 /* A frame narrower than the page (a phone, a tablet held upright): the 800px page keeps its layout and is shown smaller to fit the width. main.js sets the scale and pulls in the space the scaled page no longer takes. */
 #page.fit { padding-left: 8px; padding-right: 8px; }
 #page.fit #sheet { margin: 0; transform-origin: 0 0; }
+/* A note made for a phone uses the whole width of a phone */
+#page.flush, body.narrow #page.flush { padding: 0 0 32px; }
 #empty { text-align: center; color: #59636e; margin: 40px 0 0; }
 #note .nb { cursor: default; }
 #note .nb.changed { animation: changed 2.4s ease-out; }
@@ -45,10 +50,10 @@ button.icon.small svg { width: 14px; height: 14px; }
 #talkCount { font-size: 12px; color: var(--muted); max-width: 120px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #talkSaid { flex: 1; min-width: 0; font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; }
 button.send { font: inherit; padding: 5px 12px; border-radius: 6px; border: 0; background: var(--accent); color: #fff; cursor: pointer; }
-#menu, #layers { position: fixed; z-index: 30; min-width: 250px; padding: 6px; background: var(--bar); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); display: flex; flex-direction: column; }
-#menu[hidden], #layers[hidden] { display: none; }
-#menu button, #layers button { text-align: left; font: inherit; padding: 6px 10px; border: 0; border-radius: 5px; background: none; color: inherit; cursor: pointer; }
-#menu button:hover:not(:disabled), #layers button:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 8%, transparent); }
+#menu, #layers, #more { position: fixed; z-index: 30; min-width: 250px; padding: 6px; background: var(--bar); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); display: flex; flex-direction: column; }
+#menu[hidden], #layers[hidden], #more[hidden] { display: none; }
+#menu button, #layers button, #more button { text-align: left; font: inherit; padding: 6px 10px; border: 0; border-radius: 5px; background: none; color: inherit; cursor: pointer; }
+#menu button:hover:not(:disabled), #layers button:hover:not(:disabled), #more button:hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
 #menu button:disabled, #layers button:disabled { opacity: .5; cursor: default; }
 #menu .m-check, #layers .m-check { display: flex; align-items: center; gap: 6px; padding: 6px 10px; }
 #menu .m-note, #layers .m-note { margin: 4px 10px; color: var(--muted); font-size: 12px; max-width: 260px; }
@@ -72,3 +77,60 @@ button.send { font: inherit; padding: 5px 12px; border-radius: 6px; border: 0; b
 #problem { position: fixed; z-index: 40; left: 10px; right: 10px; bottom: 10px; margin: 0; padding: 8px 12px; border-radius: 6px; background: #b42318; color: #fff; }
 #problem[hidden] { display: none; }
 .export-host { position: absolute; left: -30000px; top: 0; }
+
+/* The place under the page: the card of one correction (where cards are not in the margin), the buttons for words selected by finger, and on a narrow screen the box for the AI. The page gets shorter while they show, so they never cover the note. When there is little room (a keyboard is open), the card gets shorter and scrolls, and the box for the AI stays whole. */
+#dock { flex: none; display: flex; flex-direction: column; max-height: max(calc(100vh - 170px), min(calc(100vh - 56px), 150px)); overflow: auto; background: var(--bar); color: var(--text); position: relative; z-index: 10; }
+@media (max-height: 420px) { #dock { max-height: max(calc(100vh - 130px), min(calc(100vh - 56px), 150px)); } } /* A phone on its side */
+#dock > :not([hidden]) { flex: none; border-top: 1px solid var(--line); animation: rise .16s ease-out; }
+@keyframes rise { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { #dock > :not([hidden]) { animation: none; } }
+#dock > #cards { flex: 0 1 auto; min-height: 0; }
+#cards { position: static; width: auto; max-height: 40vh; overflow: auto; box-sizing: border-box; }
+#cards[hidden] { display: none; }
+#cards .card { position: static; width: auto; max-width: 640px; margin: 0 auto; border-top: 0; border-right: 0; border-bottom: 0; border-radius: 0; box-shadow: none; padding: 6px 8px 10px 12px; font-size: 15px; }
+#cards .cd-head { margin: 0; }
+#cards .cd-kind, #cards .cd-where, #cards .cd-state { font-size: 13px; }
+#cards .cd-close { margin-left: auto; width: 44px; height: 44px; color: #1f2328; }
+#cards .cd-state + .cd-close { margin-left: 0; }
+#cards .cd-acts { display: flex; gap: 8px; position: sticky; bottom: 0; margin: 10px 0 -10px; padding-bottom: 10px; background: #ffffff; }
+#cards .cd-acts button { flex: 1; min-height: 44px; font: inherit; border-radius: 6px; border: 1px solid #d0d7de; background: #f6f8fa; color: #1f2328; cursor: pointer; }
+#cards .cd-acts button.ok { background: #2f9e44; border-color: #2f9e44; color: #fff; }
+#pickBar { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 8px; user-select: none; -webkit-user-select: none; }
+#pickBar[hidden] { display: none; }
+#pickText { flex: 1; min-width: 0; max-width: 300px; font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#pickBar button { min-height: 44px; min-width: 64px; padding: 0 16px; font: inherit; font-size: 15px; border-radius: 6px; cursor: pointer; }
+#pickBar button[hidden] { display: none; }
+#pickAdd { border: 1px solid var(--line); background: none; color: inherit; }
+
+/* A narrow screen (a phone, a tablet held upright): the whole title, a pen button and one menu. Everything to press is at least 44px, also on a wide tablet (body.touch). */
+#moreBtn { display: none; }
+body.narrow #bar { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0 2px; padding: 2px 4px 2px 12px; }
+body.narrow #bar > :is(.grow, #marksBtn, #closedBtn, #layersBtn, #saveBtn, #helpBtn) { display: none; }
+body.narrow #noteTitle { grid-column: 1; align-self: end; max-width: none; max-height: 30vh; overflow: auto; white-space: normal; overflow-wrap: anywhere; text-overflow: clip; font-size: 15px; line-height: 1.3; }
+body.narrow #status { grid-column: 1; grid-row: 2; align-self: start; font-size: 12px; white-space: normal; }
+body.narrow #tools { grid-column: 2; grid-row: 1 / 3; }
+body.narrow #moreBtn { grid-column: 3; grid-row: 1 / 3; align-self: center; display: inline-grid; }
+body.narrow #moreBtn svg { stroke-width: 3; }
+body:is(.narrow, .touch) :is(#bar, #dock, #talk) button.icon { width: 44px; height: 44px; }
+body.narrow :is(#menu, #layers, #more) { max-width: calc(100vw - 16px); max-height: calc(100vh - 70px); overflow: auto; box-sizing: border-box; }
+body:is(.narrow, .touch) :is(#menu, #layers, #more) button, body:is(.narrow, .touch) :is(#menu, #layers) .m-check { min-height: 44px; font-size: 15px; }
+body:is(.narrow, .touch) :is(#menu, #layers) .m-check input { width: 20px; height: 20px; }
+body.narrow #talk { position: sticky; bottom: 0; flex-wrap: wrap; width: auto; max-width: none; padding: 4px 8px 8px; border-width: 1px 0 0; border-radius: 0; box-shadow: none; }
+body.narrow #talk[hidden] { display: none; }
+body.narrow #talkCount { flex: 1 0 100%; max-width: none; }
+body.narrow #talk.with-card #talkCount { display: none; } /* The card says it already */
+/* The gutter keeps the width when a scroll bar comes or goes, so that fitting the note cannot start it again and again */
+body.narrow #page { padding-top: 12px; padding-bottom: 32px; scrollbar-gutter: stable; }
+body:is(.narrow, .touch) #talkSaid { min-height: 44px; box-sizing: border-box; font-size: 16px; }
+body:is(.narrow, .touch) #talkSend { min-height: 44px; min-width: 64px; font-size: 15px; }
+body.touch #margin .cd-acts button { min-height: 44px; }
+body.narrow #help { top: 56px; max-height: calc(100vh - 70px); }
+body.narrow #toast { z-index: 25; top: 64px; bottom: auto; box-sizing: border-box; width: max-content; }
+body.narrow .mp-panel { position: fixed; left: 8px; right: 8px; top: 56px; width: auto; max-width: none; max-height: 60vh; overflow: auto; flex-direction: column; box-sizing: border-box; font-size: 14px; }
+body.narrow .mp-swatches { display: flex; gap: 4px; width: 100%; overflow-x: auto; padding: 2px; box-sizing: border-box; } /* One row, so that the note under it can be drawn on at once */
+body:is(.narrow, .touch) .mp-swatch { flex: none; width: 44px; height: 44px; }
+body.narrow .mp-side { width: 100%; }
+body:is(.narrow, .touch) .mp-row { min-height: 44px; }
+body:is(.narrow, .touch) .mp-row button { min-height: 44px; min-width: 72px; }
+body.narrow .mp-row input[type=range] { flex: 1; height: 44px; }
+body.narrow .mp-note { display: none; }

@@ -19,9 +19,11 @@
   <span id="status" role="status"></span>
   <span id="tools"></span>
   <button type="button" id="marksBtn" class="icon" aria-pressed="true" title="Hide corrections" aria-label="Hide corrections" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 4h13v9.5h-7L6 16.5v-3H3.5z"/><path d="M7 8.8l2 2 4-4"/></svg></button>
+  <button type="button" id="closedBtn" class="icon" aria-pressed="false" title="Show closed corrections" aria-label="Show closed corrections" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v3.5H3zM4.5 7.5V16h11V7.5M8 10.8h4"/></svg></button>
   <button type="button" id="layersBtn" class="icon" aria-haspopup="true" aria-expanded="false" title="Drawing layers" aria-label="Drawing layers" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3 2.5 7 10 11l7.5-4z"/><path d="M2.5 10.5 10 14.5l7.5-4M2.5 14 10 18l7.5-4"/></svg></button>
   <button type="button" id="saveBtn" class="icon" aria-haspopup="true" aria-expanded="false" title="Save as an HTML page or a PNG picture" aria-label="Save"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v9M6.5 8.5 10 12l3.5-3.5M4 14v3h12v-3"/></svg></button>
   <button type="button" id="helpBtn" class="icon" aria-pressed="false" title="How to use this screen" aria-label="Help"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M7.8 8a2.3 2.3 0 1 1 3.2 2.1c-.6.3-1 .8-1 1.5v.6M10 14.6v.1"/></svg></button>
+  <button type="button" id="moreBtn" class="icon" aria-haspopup="true" aria-expanded="false" title="More" aria-label="More"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.5v.1M10 10v.1M10 15.5v.1"/></svg></button>
 </header>
 <div id="page" tabindex="-1">
   <div id="sheet" class="sheet">
@@ -38,6 +40,15 @@
   </div>
   <p id="empty" hidden></p>
 </div>
+<div id="dock">
+  <div id="cards" class="margin" role="region" aria-label="Correction" hidden></div>
+  <div id="pickBar" role="group" aria-label="Use the words you selected" hidden>
+    <span id="pickText"></span>
+    <button type="button" id="pickUse" class="send">Use this part</button>
+    <button type="button" id="pickAdd">Add</button>
+  </div>
+</div>
+<div id="more" role="menu" aria-label="More" hidden></div>
 <div id="menu" role="menu" hidden></div>
 <div id="layers" role="menu" aria-label="Drawing layers" hidden></div>
 <div id="help" role="dialog" aria-label="How to use this screen" hidden></div>
@@ -49,5 +60,6 @@
 <script>
 /*SCREEN*/
 </script>
+<script type="application/json" id="note-font">/*NOTE_FONT*/</script>
 </body>
 </html>

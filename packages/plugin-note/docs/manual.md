@@ -4,7 +4,7 @@ This is the full manual for the Note (`aic.note`) screen. Both people and the AI
 
 ## What this screen is for
 
-This screen shows one note: a single page, 800 px wide, that grows in length. The AI writes the note as blocks: text, headings, math, tables, charts, pictures and dividers. The AI also corrects the note, the way a teacher marks a page: it strikes out words, writes new ones, circles a formula or leaves a comment in the margin.
+This screen shows one note: a single page that grows in length. The page is 800 px wide, or 400 px wide when it is made to be read on a phone. The AI writes the note as blocks: text, headings, math, tables, charts, pictures and dividers. The AI also corrects the note, the way a teacher marks a page: it strikes out words, writes new ones, circles a formula or leaves a comment in the margin.
 
 You read the note, accept or dismiss each correction, and select the places you mean to tell the AI what to change. You do not edit the text yourself, but you can draw on the note with the pen, by finger on a phone or a tablet or with the mouse. When you are done, you save it as one HTML page or as a PNG picture.
 
@@ -13,14 +13,28 @@ Some uses:
 - A worked solution of a math problem, with the AI's corrections of your own answer.
 - A short report with a table, a chart and a few paragraphs.
 - Feedback on a piece of writing, with changes you accept one by one.
+- A note you read and mark on your phone, for example a problem from a book with its solution line by line.
 - A page to put into a web page, a blog or a document as a picture.
 
 ## How the screen looks
 
 - The note takes most of the screen, on white paper. The corrections are in the right margin next to the place they mark.
-- The bar at the top shows the title of the note, the number of blocks and open corrections, and these buttons: [Pen], [Hide corrections], [Drawing layers], [Save] and [Help]. [Hide corrections] shows only when there are corrections, and [Drawing layers] only when there are drawings.
+- The bar at the top shows the title of the note, the number of blocks and open corrections, and these buttons: [Pen], [Hide corrections], [Drawing layers], [Save] and [Help]. [Hide corrections] shows only when there are corrections, [Show closed corrections] only when some are closed, and [Drawing layers] only when there are drawings.
 - When you select something, a small box opens next to it: "What should change here?". Write there and press Enter or [Send].
-- On a phone, or a tablet held upright, the screen is narrower than the page. The page keeps its layout and is shown smaller, so you see its whole width and can draw without scrolling sideways. Zoom in with two fingers when the pen is off. The correction cards stay to the right of the page; scroll sideways to read them.
+
+### On a phone or a narrow screen
+
+- The page keeps its layout and is fitted to the width of the screen. A note 400 px wide fits a phone with its text at full size; a note 800 px wide is shown smaller.
+- Move two fingers apart to zoom in, up to 3 times, and move them to move the page.
+- Press a number on the note to open its card at the bottom of the screen. The page gets shorter, so the card does not cover the number. Press the number again, or ×, to close it.
+- The bar has the whole title, [Pen] and [More]. [More] holds the other buttons.
+- The box for your words to the AI is at the bottom of the screen.
+
+A note 400 px wide shows its cards this way on a wide screen too.
+
+### The width of a note
+
+Tell the AI that you will read the note on a phone, and it makes the note 400 px wide. The width is set before the first block and cannot change afterwards, because the lines would break at other words and drawings would leave their places. In a note 400 px wide, words wrap inside table cells, and a table, a formula or a picture that is still too wide is shown smaller, on the screen and in saved files. Such a note uses its own font, so its lines break at the same words on every device. This is also true for Korean inside a formula. Chinese characters and emoji are the exception: they use the fonts of the device, so a line that has them can break at another word on another device. A saved HTML file of such a note gets smaller on a phone that is narrower than 400 px, so nothing is cut at the right.
 
 ### Blocks
 
@@ -55,13 +69,19 @@ Press [Accept] or [Dismiss] on a card. Accepting a change is your change of the 
 
 When the AI changes a block, its corrections keep their place if the text they mark is still there. If it is not, the card says that the correction lost its place and why. A correction that lost its place can only be dismissed. The screen never guesses a new place.
 
-[Hide corrections] hides the colors and the cards, to read the note as it is. Press it again to see them.
+[Hide corrections] hides the colors and the cards, to read the note as it is. Press it again to see them. The screen remembers this in this browser.
+
+### Closed corrections
+
+Accepted and dismissed corrections are closed and do not show. [Show closed corrections] shows them again: a dotted gray line or a gray shade marks the place, with a small check mark (accepted) or × (dismissed), and the card is gray and only for reading. The words on the note do not change or move. When the text there has changed since, the place is not known any more, so only the card shows, next to its block. The screen remembers this switch in this browser.
 
 ## Selecting and telling the AI
 
 | What you do | What is selected |
 | --- | --- |
 | Click a paragraph, heading, formula, table, chart or picture | That block |
+| Hold a word on a phone, then drag the handles | Two buttons open at the bottom. [Use this part] selects those characters. [Add] adds them to what you selected before |
+| Press another place on a phone, then [Add] | What you selected before, and that place |
 | Drag over a few words | Just those characters. The AI gets them as they are written, with their Markdown |
 | Click a formula, then drag over part of the LaTeX shown under it | That part of the formula |
 | Click a table cell | That cell. Click it again for its row |
@@ -84,7 +104,7 @@ The note has two drawing layers over the page:
 
 ### The pen
 
-Press [Pen] and draw on the note with a finger, a stylus or the mouse. Choose a color, a width, and drawn lines or straight lines (a straight line ends with a double click; closing it makes a shape). While the pen is on, the page does not scroll or zoom under your finger. Press Esc or [Pen] again to stop.
+Press [Pen] and draw on the note with a finger, a stylus or the mouse. Choose a color, a width, and drawn lines or straight lines (a straight line ends with a double click; closing it makes a shape). While the pen is on, one finger draws. When a second finger touches, the line being drawn is dropped, and the two fingers move and zoom the page. Once a stylus touches the note, fingers and your palm do not draw until you turn the pen off; two fingers still move the page. Press Esc or [Pen] again to stop.
 
 Each line you draw is saved in your layer as soon as you lift the finger or the mouse. Undo (Ctrl+Z) takes back the last line. Your lines have small numbers, in the order you drew them.
 
@@ -114,7 +134,7 @@ To delete your own drawings, select them and press Delete, or press the bin in t
 
 - **HTML page (.html)**: one file that opens on its own in a browser. It has no scripts and loads nothing from the internet: the math fonts and the pictures are inside the file. You can also put it into another web page with an `<iframe>`.
 - **PNG picture (.png)**: a picture of the note at twice the screen size.
-- **Include corrections**: with it, the file shows the corrections in color and the cards in the margin. Without it, the file shows the note alone.
+- **Include corrections**: with it, the file shows the corrections in color and the cards in the margin, or under the page in a note 400 px wide. Closed corrections are in the file only while you show them on the screen. Without it, the file shows the note alone.
 - **Include drawings**: with it, the file shows the drawings of the layers you show on the screen, without their numbers. Without it, the file has no drawings.
 
 The saved file is added to the work and kept with the note as a saved file. When the work has a folder, it is also written there; otherwise the browser downloads it. Saved files are listed at the bottom of the menu, where you can save one again.
@@ -139,12 +159,14 @@ A very long note may not fit in one picture. Save it as an HTML page instead.
 ## For the AI
 
 - Write a note with one `apply_operation` of several `block.add` steps. Give a table `"as": "$t"` and use `"$t"` as the `table` of a chart in a later step.
+- For a note to be read on a phone, set the width before you add blocks: `note.set` with `{ "width": 400 }` as the first step of the same request. Without it a note is 800 px wide. Once the note has a block, the width cannot change.
+- In a 400 px note write one line of a solution as one block, with each formula in its own math block, so that a correction or a drawing belongs to one line. Keep formulas and tables short.
 - `quote` of `mark.add` is copied exactly from the block's text, with its Markdown, such as `product **2**`. When it occurs more than once, give `occurrence`.
 - Rows count from 1, the first row under the header. Columns are named by their names.
 - Points of `ink` go from 0,0 at the top left to 1,1 at the bottom right of the marked place. They may go a little outside, from -1 to 2.
 - Do not accept or dismiss corrections for the person unless asked.
 - `read_concept` lists the blocks with their ids, the open corrections and the closed ones, and the drawings of each layer by block. A long table shows its first 20 rows; read more with scope `bk4:21-80`. Read all points of a drawing with scope `sk3`. This screen has no picture for `read_image`.
-- Draw on your layer with `stroke.add` and always give `layer: "ai"`. Points are px from the top left of the block, which is 704 px wide. Several drawings fit in one step. Remove them with `stroke.remove`, attach a lost one to another block with `stroke.attach`, and clear your layer with `stroke.clear`.
+- Draw on your layer with `stroke.add` and always give `layer: "ai"`. Points are px from the top left of the block. A block is 704 px wide in an 800 px note, where x 0 is 48 px from the left edge of the page, and 368 px wide in a 400 px note, where x 0 is 16 px from it. So points made for one width do not fit the other. Several drawings fit in one step. Remove them with `stroke.remove`, attach a lost one to another block with `stroke.attach`, and clear your layer with `stroke.clear`.
 - Use `mark.add` with `kind: "ink"` for a numbered correction the person can accept or dismiss. Use `stroke.add` for free drawing that is not a correction.
 - The person's layer (`layer: "me"`) is the person's. Read it, but do not add to it, change it or remove it.
 - When `block.remove` removes a block with drawings, they are kept as lost and not drawn.
@@ -160,4 +182,6 @@ A very long note may not fit in one picture. Save it as an HTML page instead.
 | [Drawing layers] says some drawings lost their block | Their block was removed. Delete yours from that menu, or ask the AI to attach its own to another block |
 | The pen is not in the bar | The screen is shown for another work, or AIC is too old to let a screen send your changes |
 | [Save] says files cannot be saved | Saving needs a recent AIC, and the screen open for your work (not a screen shown for another work) |
+| The AI says the width cannot change | The note has blocks already. Ask the AI to make a new Note screen with the other width and write the note there |
+| Your finger does not draw | A stylus touched the note, so only the stylus draws. Turn the pen off and on again to draw with a finger |
 | The PNG is not made | The note is too long for one picture. Save it as an HTML page |

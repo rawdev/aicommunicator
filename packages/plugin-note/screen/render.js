@@ -8,6 +8,9 @@ import { esc } from './dom.js';
 
 /** 차트 그림의 크기(px). 노트의 안쪽 너비에 맞춘다. */
 export const CHART_SIZE = { width: 720, height: 360 };
+/** 너비 400 노트의 차트. 안쪽 너비(368px)로 그려야 글자가 작아지지 않는다. 범례가 있으면 그림이 좁아지지 않게 조금 크게 그려 줄인다. */
+const CHART_400 = { width: 368, height: 250 };
+const CHART_400_LEGEND = { width: 460, height: 300 };
 
 const mathCache = new Map();
 /** KaTeX 로 그린 수식. 그리지 못하면 { error } 다. trust 는 첨삭 칠하기(\htmlClass)에만 준다. */
@@ -58,19 +61,23 @@ function tableHtml(b) {
 }
 
 /** 차트의 SVG 와 계열마다의 열 이름. 계열의 차례는 그림의 data-series 와 같다. */
-export function chartParts(b, byId) {
+export function chartParts(b, byId, noteWidth = 800) {
   const data = noteChartData(b, byId);
   if (!data || !b.chart) return { svg: '', columns: [], problem: 'The chart has no data' };
   const table = noteTcTable(data.columns);
-  const scene = tcChartScene(b.chart, table, data.rows, { width: CHART_SIZE.width, height: CHART_SIZE.height });
-  const columns = tcSeries(b.chart, table, data.rows).series.map((s) => s.column);
-  return { svg: tcSvgText(scene.svg), columns, problem: scene.info.problem };
+  const series = tcSeries(b.chart, table, data.rows).series;
+  const columns = series.map((s) => s.column);
+  // 좁은 차트의 제목은 그림 안에서 잘리므로 그림 위에 글로 둔다
+  const narrow = noteWidth === 400;
+  const size = !narrow ? CHART_SIZE : series.length > 1 || ['pie', 'donut'].includes(b.chart.kind) ? CHART_400_LEGEND : CHART_400;
+  const scene = tcChartScene(narrow ? { ...b.chart, title: '' } : b.chart, table, data.rows, { width: size.width, height: size.height });
+  return { svg: tcSvgText(scene.svg), columns, title: narrow ? b.chart.title ?? '' : '', problem: scene.info.problem };
 }
 
 const caption = (b) => (b.caption ? `<div class="cap">${esc(b.caption)}</div>` : '');
 
 /**
- * 블록 하나의 HTML. pics 는 파일 id 에서 data: 주소로(없으면 자리만), byId 는 블록 id 에서 내용으로, files 는 파일의 사실이다.
+ * 블록 하나의 HTML. width 는 노트의 너비(400 이면 차트를 좁게 그린다), pics 는 파일 id 에서 data: 주소로(없으면 자리만), byId 는 블록 id 에서 내용으로, files 는 파일의 사실이다.
  * 수식 블록에 첨삭이 있으면 mathParts 의 [{ id, from, to }] 로 그 부분을 \htmlClass 로 감싼다(못 그리면 수식 전체를 칠한다).
  */
 export function blockHtml(b, ctx) {
@@ -108,8 +115,8 @@ export function blockHtml(b, ctx) {
     case 'table':
       return `<div class="nb nb-table" ${at}>${tableHtml(b)}${caption(b)}</div>`;
     case 'chart': {
-      const c = chartParts(b, ctx.byId);
-      return `<div class="nb nb-chart" ${at} data-columns="${esc(JSON.stringify(c.columns))}"><div class="cw">${c.svg}</div>${c.problem ? `<div class="err-msg">${esc(c.problem)}</div>` : ''}${caption(b)}</div>`;
+      const c = chartParts(b, ctx.byId, ctx.width);
+      return `<div class="nb nb-chart" ${at} data-columns="${esc(JSON.stringify(c.columns))}">${c.title ? `<div class="ct">${esc(c.title)}</div>` : ''}<div class="cw">${c.svg}</div>${c.problem ? `<div class="err-msg">${esc(c.problem)}</div>` : ''}${caption(b)}</div>`;
     }
     case 'image': {
       const url = ctx.pics?.get(b.file);

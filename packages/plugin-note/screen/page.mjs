@@ -1,6 +1,6 @@
 // 사람의 화면(ui/index.html)과 그 라이선스 글(ui/THIRD_PARTY_LICENSES.txt)을 만든다. build.mjs 가 파일로 쓰고, 시험(src/screen.test.ts)이 같은
 // 것을 만들어 규칙을 본다. 화면은 샌드박스 안에서 열려 다른 파일을 불러오지 못하므로(CSP) 필요한 것을 모두 안에 둔다:
-// KaTeX(글꼴은 woff2 만 data: 주소로)와 화면 코드(screen/main.js 를 묶은 것)다. 화면 코드는 다른 패키지의 파일을 그대로 묶어 쓴다:
+// KaTeX(글꼴은 woff2 만 data: 주소로), 너비 400 노트의 글꼴(fonts/pretendard)과 화면 코드(screen/main.js 를 묶은 것)다. 화면 코드는 다른 패키지의 파일을 그대로 묶어 쓴다:
 // 차트 계산(packages/plugin-table/src/chart.js), 펜(packages/mark-pen/src/mark-pen.js), 혼자 열리는 HTML(packages/plugin-sdk/src/html-page.js).
 import { build } from 'esbuild';
 import fs from 'node:fs';
@@ -43,6 +43,25 @@ export function katexCss(root) {
   return out;
 }
 
+const PRETENDARD = 'fonts/pretendard';
+/** fonts/pretendard 의 버전. SOURCE.txt 의 첫 줄에 적혀 있다. */
+const pretendardVersion = (root) => /^Pretendard (\S+),/.exec(fs.readFileSync(path.join(root, PRETENDARD, 'SOURCE.txt'), 'utf8'))[1];
+
+/**
+ * #note-font 칸의 JSON. 조각을 굵기마다 번호 차례로 data: 주소로 담는다(screen/font.js 가 읽는다). 비공개
+ * 검사(scripts/private-rules.mjs)는 data: 주소 안의 글자를 보지 않는다. 앞머리 없이 담으면 우연히 나온 글자가 걸린다. 라이선스의 저작권 표시(credit)는 저장 파일에
+ * 조각과 함께 들어간다. 글꼴 이름 Pretendard 는 고친 글꼴에 쓸 수 없으므로 조각은 npm 의 것을 그대로 넣는다.
+ */
+export function noteFontJson(root) {
+  const dir = path.join(root, PRETENDARD);
+  const ranges = JSON.parse(fs.readFileSync(path.join(dir, 'ranges.json'), 'utf8'));
+  const slices = {};
+  for (const [weight, name] of [[400, 'Regular'], [700, 'Bold']]) slices[weight] = ranges.map((_, i) => `data:font/woff2;base64,${fs.readFileSync(path.join(dir, `Pretendard-${name}.subset.${i}.woff2`)).toString('base64')}`);
+  const out = JSON.stringify({ credit: `Pretendard ${pretendardVersion(root)}, Copyright (c) 2021 Kil Hyung-jin, SIL Open Font License 1.1`, ranges, slices });
+  if (/[<]/.test(out)) throw new Error('The font data would end its <script> block early');
+  return out;
+}
+
 /** ui/THIRD_PARTY_LICENSES.txt 의 글. */
 export function licensesText(root) {
   const dir = pkgDir(root, 'katex');
@@ -51,13 +70,19 @@ export function licensesText(root) {
     'Third-party software in index.html of the Note plugin (aic.note)',
     '',
     'The Note plugin itself is under the MIT License (LICENSE in the plugin folder).',
-    'index.html contains the following package from npm, under the license that follows it.',
+    'index.html contains the following packages from npm, each under the license that follows it.',
     '',
     '='.repeat(78),
     `katex ${pkg.version} (${pkg.license}): KaTeX, draws the math, with its fonts`,
     '='.repeat(78),
     '',
     fs.readFileSync(path.join(dir, 'LICENSE'), 'utf8').replaceAll('\r\n', '\n').trim(),
+    '',
+    '='.repeat(78),
+    `pretendard ${pretendardVersion(root)} (OFL-1.1): the font of notes 400 px wide, Regular and Bold, unchanged`,
+    '='.repeat(78),
+    '',
+    fs.readFileSync(path.join(root, PRETENDARD, 'LICENSE.txt'), 'utf8').replaceAll('\r\n', '\n').trim(),
     '',
   ].join('\n');
 }
@@ -92,7 +117,8 @@ export async function buildPage(root) {
   const credits = [
     '<!--',
     '  Note, an official AiCommunicator plugin (aic.note). MIT License.',
-    `  This file contains KaTeX ${version} with its fonts. Its license is in THIRD_PARTY_LICENSES.txt next to this file.`,
+    `  This file contains KaTeX ${version} with its fonts, and the font Pretendard ${pretendardVersion(root)}.`,
+    '  Their licenses are in THIRD_PARTY_LICENSES.txt next to this file.',
     '-->',
   ].join('\n');
   const pieces = {
@@ -101,6 +127,7 @@ export async function buildPage(root) {
     '/*STYLE*/': `${read('screen/note.css').trim()}\n${read('screen/style.css').trim()}`,
     '/*KATEX*/': scriptSafe(katexJs.trim(), 'katex.min.js'),
     '/*SCREEN*/': scriptSafe(outputFiles[0].text.trim(), 'screen/main.js'),
+    '/*NOTE_FONT*/': noteFontJson(root),
   };
   let page = read('screen/page.html');
   for (const [mark, text] of Object.entries(pieces)) {

@@ -6,8 +6,13 @@ const NOTE_MARK_KINDS = ['replace', 'insert', 'delete', 'comment', 'underline', 
 const NOTE_MARK_STATES = ['open', 'accepted', 'dismissed'];
 const NOTE_COLUMN_TYPES = ['number', 'text', 'date', 'bool'];
 const NOTE_FILE_ID = /^file-[1-9][0-9]*$/;
-/** 노트의 너비(px). 길이만 늘어난다. */
+/** 노트의 너비(px). 길이만 늘어난다. 적혀 있지 않은 노트(0.2.0 까지)는 800 이다. 400 은 휴대폰에서 볼 노트다(0.3.0, rawdev 2026-12-25). */
 const NOTE_WIDTH = 800;
+const NOTE_WIDTHS = [400, 800];
+/** 노트 하나의 너비. 모르는 값은 800 으로 읽는다. */
+const noteWidthOf = (note) => (note && note.width === 400 ? 400 : NOTE_WIDTH);
+/** 본문이 시작하는 곳(px)과 블록의 너비(px). 블록의 왼쪽 위 x 0 은 쪽의 왼쪽 끝에서 pad 만큼 안쪽이다(screen/note.css 의 .note 여백). */
+const noteFrame = (width) => { const pad = width === 400 ? 16 : 48; return { pad, block: width - 2 * pad }; };
 
 /** 한도(rawdev 2026-12-21). bytes 는 블록과 첨삭의 내용을 JSON 으로 적은 UTF-8 바이트의 합이다. 그림은 작업 파일이라 들지 않는다. */
 const NOTE_LIMITS = {
@@ -153,6 +158,9 @@ export {
   NOTE_COLUMN_TYPES,
   NOTE_FILE_ID,
   NOTE_WIDTH,
+  NOTE_WIDTHS,
+  noteWidthOf,
+  noteFrame,
   NOTE_LIMITS,
   NOTE_LAYERS,
   NOTE_STROKE_MODES,

@@ -39,6 +39,8 @@ export interface BlockContent {
   file?: string;
   alt?: string;
   width?: number;
+  /** 이 블록을 만든 노트의 너비. 너비 400 노트의 블록에만 있고, 없으면 800 이다. */
+  page?: 400;
 }
 
 export type Anchor =
@@ -61,6 +63,9 @@ export const NOTE_MARK_STATES: MarkState[];
 export const NOTE_COLUMN_TYPES: ColumnType[];
 export const NOTE_FILE_ID: RegExp;
 export const NOTE_WIDTH: number;
+export const NOTE_WIDTHS: number[];
+export function noteWidthOf(note: { width?: unknown } | null | undefined): number;
+export function noteFrame(width: number): { pad: number; block: number };
 export const NOTE_LIMITS: {
   blocks: number; marks: number; bytes: number; columns: number; rows: number; charts: number; title: number; text: number; tex: number; cell: number;
   caption: number; alt: number; columnName: number; markText: number; comment: number; strokes: number; strokePoints: number;
@@ -78,6 +83,8 @@ export interface StrokeContent {
   closed: boolean;
   points: number[][];
   created?: string;
+  /** 이 선을 그린 노트의 너비. 너비 400 노트의 선에만 있고, 없으면 800 이다. */
+  page?: 400;
 }
 export const NOTE_LAYERS: NoteLayer[];
 export const NOTE_STROKE_MODES: StrokeMode[];

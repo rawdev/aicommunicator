@@ -1,0 +1,10 @@
+Pretendard 1.3.9, Copyright (c) 2021 Kil Hyung-jin, SIL Open Font License 1.1 (LICENSE.txt)
+
+The .woff2 files are copied unchanged from the npm package pretendard 1.3.9,
+folder dist/web/static/woff2-dynamic-subset (Regular and Bold, 92 slices each).
+ranges.json holds the unicode-range of each slice, in the order of the slice
+number, from dist/web/static/Pretendard-Regular.css (Pretendard-Bold.css has
+the same ranges). build.mjs puts them into ui/index.html.
+
+npm integrity of pretendard-1.3.9.tgz:
+sha512-PaQAADyLY5v4kYFwkpSJHbSSYIkiriY/1xXw75TKoZ9UQQqeU+tvP05yTdZAWibiIYoo8ZKtRv8PM7w0IaywSw==
