@@ -4,6 +4,7 @@ import type { Language } from '../settings/language.ts';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { revisionSeq, type LimitedTurnsView, type OperationFail, type OperationOk, type RevisionId, type TurnAnswer, type TurnEndReason, type TurnMemberView, type TurnPartyView, type TurnPost, type TurnRequest, type TurnsView, type WaitingTurn } from '@aic/protocol';
 import type { CallContext } from '@aic/plugin-sdk';
+import type { StartedTalk } from '../activity/receivers.ts';
 import { appKind, appTitle, cursorQuietMs } from '../cursor/cursor.ts';
 import { AicError } from '../engine/engine.ts';
 import { realClock, type ShowClock } from '../show/show.ts';
@@ -132,6 +133,13 @@ const present = (e: Exchange) => e.members.filter((m) => m.dropped === null);
 const partiesOf = (e: Exchange): TurnParty[] => [e.control, ...e.members];
 const partyOf = (e: Exchange, chat: string) => partiesOf(e).find((p) => p.chat === chat) ?? null;
 const isMember = (e: Exchange, p: TurnParty): p is TurnMember => p !== e.control;
+/** 역할을 비운다. */
+const vacate = (m: TurnMember) => {
+  Object.assign(m, { chat: null, app: null, joinedBy: null });
+  delete m.before;
+};
+/** 앞 토론을 보고 미리 넣었을 뿐인 역할. 사람이 그 대화를 다른 역할에 넣으면 비운다. */
+const prefilled = (e: Exchange, chat: string) => e.members.find((m) => m.chat === chat && m.before) ?? null;
 /** 끝난 것은 작업마다 마지막 하나만 남긴다. */
 const lastEnded = (all: Exchange[]) =>
   all.filter((e, i) => live(e) || !all.some((x, j) => !live(x) && x.document === e.document && (x.endedAt! > e.endedAt! || (x.endedAt === e.endedAt && j > i))));
@@ -169,6 +177,15 @@ function memberNames(raw: string[], app: string, people: string[]): string[] {
   return members;
 }
 
+/** 시작한 토론의 대화와 몫. 시작 전에 뺀 참가자는 대화가 없다. */
+const talkOf = (e: Exchange): StartedTalk => ({
+  document: e.document,
+  storage: e.storage,
+  documentCreatedAt: e.documentCreatedAt,
+  at: e.startedAt!,
+  parts: [...(e.control.chat ? [{ chat: e.control.chat, leads: true, role: null }] : []), ...e.members.flatMap((m) => (m.chat ? [{ chat: m.chat, leads: false, role: m.name }] : []))],
+});
+
 /** 아직 아무도 맡지 않은 대화의 칸. */
 const emptyParty = (name: string): TurnParty => ({ name, chat: null, app: null, turn: null, tellEnd: false });
 
@@ -198,6 +215,10 @@ export class Turns {
   unreachable: (documentId: string, chat: string) => string | null = () => null;
   /** 사람이 화면에서 고른 대화를 토론에 넣을 수 있으면 null, 아니면 까닭. 지금 깨울 수 없어도 코어가 시작한 뒤 깨우는 명령을 켤 수 있으면 된다. 서버가 정한다. */
   unpickable: (documentId: string, chat: string) => string | null = (documentId, chat) => this.unreachable(documentId, chat);
+  /** 이 작업의 앞 토론에서 그 역할을 맡았고 지금 열려 있는 대화. 없으면 null 이다. 서버가 정한다. */
+  before: (documentId: string, role: string) => PickedChat | null = () => null;
+  /** 토론을 시작했다. 서버가 대화마다 맡은 역할을 적어 다음 토론에 쓴다. */
+  onStart: (talk: StartedTalk) => void = () => {};
   /** 그 대화의 지켜보기가 이 작업을 보고 있는가. 사람의 선택은 작업을 지켜보는 연결로만 닿는다. 서버가 정한다. */
   watching: (documentId: string, chat: string) => boolean = (documentId, chat) => this.unreachable(documentId, chat) === null;
   /** 그 대화가 지금 붙어 있는가. watch 가 끝나 깨울 수 없는 동안에도 참이다. 서버가 정한다. */
@@ -277,6 +298,13 @@ export class Turns {
     return e ? partiesOf(e).flatMap((p) => (p.chat ? [p.chat] : [])) : [];
   }
 
+  /** 작업마다 마지막으로 시작한 토론. 끝난 것도 준다. 맡은 역할을 적기 전의 코어가 시작한 것을 옮기는 데 쓴다. */
+  startedTalks(): StartedTalk[] {
+    const last = new Map<string, Exchange>();
+    for (const e of this.all) if (e.startedAt !== null && e.startedAt >= (last.get(e.document)?.startedAt ?? 0)) last.set(e.document, e);
+    return [...last.values()].map(talkOf);
+  }
+
   /** 이 작업에 기다리거나 도는 토론이 있는가. */
   isLive(documentId: string): boolean {
     return this.liveOf(documentId) !== null;
@@ -306,6 +334,12 @@ export class Turns {
   /** 이 대화가 든, 기다리거나 도는 토론의 화면. 토론에서 남긴 질문은 그 화면의 것이다(questions.md 2절 8번). */
   screenFor(documentId: string, chat: string): string | null {
     return this.partOf(documentId, chat) ? this.liveOf(documentId)!.post?.instance || null : null;
+  }
+
+  /** 기다리거나 도는 토론에서 지금 그 역할을 맡은 대화. 아무도 맡지 않았으면 null 이다. */
+  holderOf(documentId: string, role: string): string | null {
+    const e = this.liveOf(documentId);
+    return e ? (present(e).find((m) => same(m.name, role))?.chat ?? null) : null;
   }
 
   /** 기다리거나 도는 토론에서 이 대화의 몫(chat-receiver.md 5절). role 은 참가자의 이름이다. 토론에 들지 않았거나 빠졌으면 null 이다. */
@@ -407,7 +441,7 @@ export class Turns {
     const members = e.members.map((m): TurnMemberView => ({
       ...party(m),
       joined: m.chat !== null,
-      joinedBy: m.chat === null ? null : (m.joinedBy ?? 'line'),
+      joinedBy: m.chat === null ? null : m.before ? 'before' : (m.joinedBy ?? 'line'),
       answers: m.answers,
       left: e.rounds - m.answers,
       agreed: m.agree,
@@ -498,11 +532,12 @@ export class Turns {
       this.hand(e.control, work.latest, now);
       this.recordPress(() => this.write([...this.all, e]));
       this.log(`AI discussion opened by the person in ${documentId}: ${names.length} member(s), ${e.rounds} round(s)`);
+      this.onStart(talkOf(e));
       this.onChange(documentId, e.id);
     });
   }
 
-  /** 사람이 화면의 목록에서 역할에 대화를 넣는다. 줄을 붙여 넣은 것과 같고, 앞서 맡은 대화를 바꾼다. 시작 전에만 된다. */
+  /** 사람이 화면의 목록에서 역할에 대화를 넣는다. 줄을 붙여 넣은 것과 같고, 앞서 맡은 대화를 바꾼다. AIC 가 미리 넣은 다른 역할은 비운다. 시작 전에만 된다. */
   assign(documentId: string, o: { id: string; member: string; seen?: string; to: PickedChat }): void {
     const e = this.shown(documentId, o.id);
     if (e.state !== 'waiting') throw refuse('turn_started', 'The discussion has already started. Chats can be chosen only before the start');
@@ -510,13 +545,16 @@ export class Turns {
     const m = present(e).find((x) => x.name === o.member);
     if (!m) throw new AicError('TARGET_NOT_FOUND', `There is no member "${o.member}"`);
     const now = partyOf(e, o.to.chat);
-    if (now && now !== m) throw refuse('turn_chat_taken', 'That chat already has another part in this discussion');
+    const old = prefilled(e, o.to.chat);
+    if (now && now !== m && now !== old) throw refuse('turn_chat_taken', 'That chat already has another part in this discussion');
     if (this.busyElsewhere(documentId, o.to.chat)) throw refuse('turn_chat_busy', 'That chat takes part in another discussion');
     this.recordPress(() => this.change(e, (n) => {
       const me = n.members.find((x) => x.name === m.name)!;
+      if (old && old !== m) vacate(n.members.find((x) => x.name === old.name)!);
       me.chat = o.to.chat;
       me.app = o.to.app;
       me.joinedBy = 'line';
+      delete me.before;
     }));
     this.onChange(documentId, e.id);
   }
@@ -556,6 +594,7 @@ export class Turns {
       this.give(n, first.length ? first : present(n), o.latest, now);
     });
     this.log(`AI discussion started in ${documentId}: ${present(e).length} member(s), ${o.rounds ?? e.rounds} round(s)`);
+    this.onStart(talkOf({ ...e, startedAt: now }));
     this.onChange(documentId, e.id);
   }
 
@@ -582,9 +621,7 @@ export class Turns {
     this.change(e, (n) => {
       const m = n.members.find((x) => x.name === member)!;
       m.dropped = 'person';
-      m.chat = null;
-      m.app = null;
-      m.joinedBy = null;
+      vacate(m);
     });
     this.onChange(documentId, e.id);
   }
@@ -754,7 +791,9 @@ export class Turns {
       members: members.map((name) => ({ ...emptyParty(name), code: newCode(), answers: 0, agree: null, answeredGive: 0, dropped: null, joinedBy: null })),
       requests: [],
     };
-    const answer = this.answerOf(e, TURN_NOTES.asked(this.watchFor(e, chat, caller)));
+    this.fillFromBefore(e);
+    const roles = (filled: boolean) => e.members.filter((m) => (m.chat !== null) === filled).map((m) => m.name);
+    const answer = this.answerOf(e, TURN_NOTES.asked(this.watchFor(e, chat, caller), roles(true), roles(false)));
     e.requests.push({ chat, id: call.requestId, do: 'ask', saved: saving, answer });
     try {
       this.write([...this.all, e]);
@@ -767,8 +806,17 @@ export class Turns {
     return { out: { ...out, turn: answer }, changed: e.id };
   }
 
+  /** 앞 토론의 대화를 같은 역할에 미리 넣는다. 목록에서 고른 것과 같은 것만 보고, 시작은 그대로 사람이 누른다. 닫혔거나 다른 토론에 든 대화의 역할은 비워 둔다. */
+  private fillFromBefore(e: Exchange): void {
+    for (const m of e.members) {
+      const c = this.before(e.document, m.name);
+      if (!c || partyOf(e, c.chat) || this.busyElsewhere(e.document, c.chat) || this.unpickable(e.document, c.chat) !== null) continue;
+      Object.assign(m, { chat: c.chat, app: c.app, joinedBy: 'line', before: true });
+    }
+  }
+
   /**
-   * 참가. as 가 이름과 코드면 사람이 붙여 넣은 줄이고, 앞서 맡은 대화를 바꾼다. 이름만이면 AI 가 아직 아무도 맡지 않은 역할을 스스로 맡는 것이다
+   * 참가. as 가 이름과 코드면 사람이 붙여 넣은 줄이고, 앞서 맡은 대화를 바꾼다. 붙여 넣은 대화를 AIC 가 미리 넣은 다른 역할은 비운다. 이름만이면 AI 가 아직 아무도 맡지 않은 역할을 스스로 맡는 것이다
    * (chat-receiver.md 3절). 이름에 '-' 가 들 수 있어 코드가 맞는 것을 먼저 본다.
    */
   private async join(documentId: string, caller: TurnCaller, chat: string, call: TurnCall, as: string, io: TurnIo): Promise<{ out: TurnReply; changed: string | null }> {
@@ -779,20 +827,25 @@ export class Turns {
     const lined = cut > 0 ? e.members.find((x) => same(x.name, as.slice(0, cut).trim()) && x.code === as.slice(cut + 1).trim()) : undefined;
     const m = lined ?? e.members.find((x) => same(x.name, as.trim()));
     if (!m || m.dropped === 'person') throw refuse('turn_name', TURN_REFUSALS.wrongLine);
-    const now = partyOf(e, chat);
+    // 시작 전에 사람이 다른 역할의 줄을 붙여 넣었으면 미리 넣은 역할을 비운다. AI 가 스스로 옮기지는 못한다
+    const filled = lined && e.state === 'waiting' ? prefilled(e, chat) : null;
+    const old = filled === m ? null : filled;
+    const now = old ? null : partyOf(e, chat);
     if ((now && now !== m) || !this.holdsRole(e, caller.session, chat, false)) throw refuse('turn_name', TURN_REFUSALS.secondName);
     // 사람이 같은 줄을 두 번 붙여 넣을 수 있다. 이미 든 대화면 지금 상태를 답한다
     if (!now && e.state !== 'waiting') throw refuse('turn_not_member', TURN_REFUSALS.notMember);
     if (!lined && m.chat !== null && m.chat !== chat) throw refuse('turn_role_taken', TURN_REFUSALS.roleTaken(m.name, present(e).filter((x) => x.chat === null).map((x) => x.name)));
     // 스스로 맡은 대화에 사람이 줄을 붙여 넣으면 사람이 정한 것이 된다. 이름만 다시 보낸 것은 바꾸지 않는다
     const by = lined ? 'line' : now ? (m.joinedBy ?? 'line') : 'self';
-    const moved = !now || by !== (m.joinedBy ?? 'line');
+    const moved = !now || by !== (m.joinedBy ?? 'line') || (lined !== undefined && m.before === true);
     let answer: TurnAnswer;
     try {
       answer = this.change(e, (n) => {
         const me = n.members.find((x) => x.name === m.name)!;
+        if (old) vacate(n.members.find((x) => x.name === old.name)!);
         me.chat = chat;
         me.joinedBy = by;
+        if (lined || !now) delete me.before;
         me.app = appTitle(caller.app);
         const a = this.answerOf(n, TURN_NOTES.joined(me.name, this.watchFor(n, chat, caller)));
         keepRequest(n, { chat, id: call.requestId, do: 'join', saved: false, answer: a });

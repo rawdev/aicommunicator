@@ -39,6 +39,8 @@ export interface BridgeWakeOptions {
   inbox: ClaudeInbox;
   /** 이 bridge 의 번호(CHAT_HEADER). */
   chat: string;
+  /** 이 대화창의 프로세스 번호(PID_HEADER). 지켜보기 연결에도 싣는다. */
+  pid?: string;
   /** bridge 가 메시지를 옮기는 코어의 주소. 코어를 켜지 않고, 꺼져 있으면 null 이다. 이을 때마다 부른다. */
   address: () => string | null;
   /** 이을 때마다 다시 읽는 AI 키. */
@@ -110,7 +112,7 @@ export class BridgeWake {
     this.started = true;
     const { address, key, chat } = this.o;
     followFocus(
-      { url: address, key, chat, signal: this.stopping.signal, retryMs: this.timing.retryMs },
+      { url: address, key, chat, pid: this.o.pid, signal: this.stopping.signal, retryMs: this.timing.retryMs },
       {
         works: (v) => this.watch(v),
         start: () => void this.readStart(),
@@ -158,7 +160,7 @@ export class BridgeWake {
     this.works.set(document, stop);
     const { address, key, chat } = this.o;
     observeChat(
-      { url: address, key, chat, document, retryMs: this.timing.retryMs, signal: AbortSignal.any([this.stopping.signal, stop.signal]) },
+      { url: address, key, chat, pid: this.o.pid, document, retryMs: this.timing.retryMs, signal: AbortSignal.any([this.stopping.signal, stop.signal]) },
       { wakes: (wakes) => this.take(wakes), unsent: (wakes) => wakes.some((w) => !this.taken.has(w.key)) },
     )
       .then((r) => {

@@ -9,7 +9,7 @@ import path from 'node:path';
 import type { ChatWatchView, SwitchProposalView, WaitingCursor, WaitingQuestions, WaitingRead, WaitingSelection, WaitingTurn } from '@aic/protocol';
 import { saysWords, selectionWakeText, WAKE_RECORDS_MAX, type WakeSelection } from '../../core/src/activity/wake-words.ts';
 import { questionWakeText } from '../../core/src/questions/text.ts';
-import { WAKE_INBOX } from '../../core/src/host/start-guide.ts';
+import { PID_HEADER, WAKE_INBOX } from '../../core/src/host/start-guide.ts';
 import { turnWakeText } from '../../core/src/turns/text.ts';
 import type { ClaudeInbox } from './claude-inbox.ts';
 import { DEFAULT_PORT, defaultDataDir, type Layout } from './paths.ts';
@@ -31,6 +31,8 @@ export interface WatchOptions {
   retryForMs?: number;
   /** 코어가 이 대화의 명령에 넣은 번호(turn-taking.md 4절). 주면 그 대화의 차례와 커서와 시작의 결과만 받는다. */
   chat?: string;
+  /** aic bridge 가 싣는 대화창의 프로세스 번호(PID_HEADER). */
+  pid?: string;
   /** 이 대화창의 받은 편지함. 없으면 차례도 이 명령이 끝나는 것으로 깨운다. */
   inbox?: ClaudeInbox | null;
   /** 차례를 알리고 끝날 때 다시 켜라고 적을 명령. --chat 과 --document 는 여기서 붙인다. */
@@ -339,7 +341,7 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
   if (o.signal?.aborted) return STOPPED;
   o.signal?.addEventListener('abort', onAbort, { once: true });
   const timer = o.timeoutMs !== undefined ? setTimeout(() => ending.end(TIMED_OUT), o.timeoutMs) : undefined;
-  const headers = () => ({ authorization: `Bearer ${typeof o.key === 'function' ? (o.key() ?? '') : o.key}` });
+  const headers = () => ({ authorization: `Bearer ${typeof o.key === 'function' ? (o.key() ?? '') : o.key}`, ...(o.pid ? { [PID_HEADER]: o.pid } : {}) });
   // Codex 대화의 watcher 는 대화 번호를 붙여, 그 대화가 연 시작할 작업의 결과만 받는다(rawdev 2026-12-09)
   const chatQuery = !observe && o.chat ? `?chat=${encodeURIComponent(o.chat)}` : '';
   const waitingPath = observe?.chat
@@ -686,14 +688,14 @@ export type WorkFrom = 'ai' | 'screen' | 'turn' | 'question' | 'sent';
  * 알림마다 불린다. 다시 잇는 간격은 다섯 배까지 는다. 답에 inbox 칸이 없으면 옛 코어다.
  */
 export async function followFocus(
-  o: { url: string | (() => string | null); key: string | (() => string | null); thread?: string; chat?: string; signal: AbortSignal; retryMs?: number },
+  o: { url: string | (() => string | null); key: string | (() => string | null); thread?: string; chat?: string; pid?: string; signal: AbortSignal; retryMs?: number },
   on: { change?: (document: string, from: WorkFrom) => void; works?: (v: ChatWatchView) => void; start?: () => void; known: (yes: boolean) => void },
 ): Promise<void> {
   const id = o.chat ?? o.thread!;
   const query = o.chat ? inboxQuery(o.chat) : `?thread=${encodeURIComponent(o.thread!)}`;
   const retryMs = o.retryMs ?? 2000;
   let base = '';
-  const headers = () => ({ authorization: `Bearer ${typeof o.key === 'function' ? (o.key() ?? '') : o.key}` });
+  const headers = () => ({ authorization: `Bearer ${typeof o.key === 'function' ? (o.key() ?? '') : o.key}`, ...(o.pid ? { [PID_HEADER]: o.pid } : {}) });
   let last: string | null = null;
   /** 읽고 바뀌었으면 알린다. 옛 코어면 false 다. from 이 없는 옛 코어의 답은 AI 의 작업이다. */
   const read = async (): Promise<boolean> => {

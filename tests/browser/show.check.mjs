@@ -7,6 +7,7 @@
 // 다른 곳을 누르면 띠가 닫히는지, supports 를 밝히지 않은 화면에는 show 와 show-clear 를 보내지 않는지, 다시 열면 GET .../show 로 띠를
 // 다시 보이는지, 390, 768, 1300px 창에서 위쪽 줄과 띠가 넘치지 않는지 본다. Edge 나 Chrome 이 필요하다. 다른 곳에 있으면 AIC_BROWSER 에
 // 경로를 적는다. 포트는 AIC_PORT(기본 4461)와 그다음 번호(브라우저 조종)를 쓴다. 화면 사진은 AIC_SHOTS 폴더에 남긴다.
+import '../test-env.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';

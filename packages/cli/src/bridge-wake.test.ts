@@ -672,6 +672,11 @@ test('편지함의 주소와 토큰은 코어로 가는 요청, 코어의 기록
   await eventually('선택', () => inbox.texts.some((x) => x.includes('sent selection')));
   assert.ok(seen.some((l) => l.includes(`/api/documents/${doc}/events?chat=`) && l.includes('&wake=inbox')));
   assert.ok(seen.filter((l) => l.startsWith('POST /mcp')).every((l) => l.includes('"x-aic-wake":"inbox"')));
+  // 대화창의 프로세스 번호는 MCP 요청과 지켜보기 연결에 모두 싣는다. 코어를 다시 켠 뒤 쉬는 대화의 제목도 알게 한다
+  for (const at of ['POST /mcp', 'GET /api/events?', 'GET /api/watch-focus?', `GET /api/documents/${doc}/events?`]) {
+    const sent = seen.filter((l) => l.startsWith(at));
+    assert.ok(sent.length > 0 && sent.every((l) => /"x-aic-claude-pid":"[1-9]\d*"/.test(l)), at);
+  }
   const name = inbox.address.split(/[\\/]/).at(-1)!;
   for (const [where, text] of Object.entries({ 요청: seen.join('\n'), 기록: s.logs.join('\n'), 출력: chat.errors + chat.notMcp.join('\n') })) {
     assert.ok(!text.includes(TOKEN) && !text.includes(name), where);

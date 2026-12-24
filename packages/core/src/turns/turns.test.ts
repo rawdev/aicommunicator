@@ -979,3 +979,110 @@ test('100회: 사람만 고른다. 요청의 기록은 대화마다 마지막 �
   assert.equal(turnOf(await s.send(CONTROL, { do: 'finish' })).reason, 'agreed');
   t.diagnostic(`turns.json: ${writes.count} writes, ${(writes.ms / writes.count).toFixed(2)} ms each, ${fs.statSync(file).size} bytes`);
 });
+
+/** 앞 토론의 대화를 아는 서버처럼 답한다. */
+const remember = (s: ReturnType<typeof stage>, chats: Record<string, string>) => {
+  s.turns.before = (_doc, role) => (chats[role] ? { chat: chats[role], app: 'Codex' } : null);
+};
+const joinedBy = (s: ReturnType<typeof stage>) => s.turns.view(DOC)!.members.map((m) => m.joinedBy);
+
+test('요청할 때 앞 토론의 대화를 같은 역할에 넣는다. 고를 수 없는 대화, 다른 토론에 든 대화, 요청한 대화는 넣지 않고, 시작은 사람이 누른다', async () => {
+  const s = stage();
+  const stuck = 'codex:stuck';
+  s.turns.unpickable = (_doc, chat) => (chat === stuck ? 'watch_missing' : null);
+  await s.turns.open('doc-2', { topic: '다른 일', instance: 'p1', lead: { chat: 'claude:z', app: 'Claude Code' }, members: [{ chat: 'codex:busy', app: 'Codex', name: '검토' }], work: async () => ({ latest: 'h1', storage: 'Default', createdAt: '2026-12-23T00:00:00.000Z', people: [] }) });
+  remember(s, { 가: 'codex:a', 나: stuck, 다: 'codex:busy', 라: CONTROL });
+  const { note, state } = turnOf(await s.send(CONTROL, { do: 'ask', topic: '주제', members: ['가', '나', '다', '라'] }));
+  assert.deepEqual([state, joinedBy(s)], ['waiting', ['before', null, null, null]]);
+  assert.match(note, /already put the chats of the last discussion in this role: "가"\. Tell your user: in the discussion window of AIC, check that chat, pick an open chat for the rest \("나", "다", "라"\) from the list, then press Start\. For a chat/);
+  s.turns.decline(DOC, s.turns.view(DOC)!.id);
+  // 한 대화는 한 자리만 채운다. 모두 채우면 고르라는 말이 없다
+  remember(s, { 가: 'codex:a', 나: 'codex:b', 다: 'codex:a' });
+  turnOf(await s.send(CONTROL, { do: 'ask', topic: '주제', members: ['가', '다'] }));
+  assert.deepEqual(joinedBy(s), ['before', null]);
+  s.turns.decline(DOC, s.turns.view(DOC)!.id);
+  const all = turnOf(await s.send(CONTROL, { do: 'ask', topic: '주제', members: ['가', '나'] })).note;
+  assert.match(all, /these roles: "가", "나"\. Tell your user: in the discussion window of AIC, check those chats, then press Start\./);
+  assert.equal(s.turns.view(DOC)!.startable, true);
+  s.start();
+  assert.deepEqual([s.turns.view(DOC)!.state, s.turns.view(DOC)!.waiting], ['running', ['가', '나']]);
+  // 채운 것이 없으면 글이 그대로다
+  assert.equal(TURN_NOTES.asked(null, [], ['가']), TURN_NOTES.asked(null));
+});
+
+test('미리 넣은 표시: 사람이 고르거나 줄을 붙여 넣으면 사람이 정한 것이 되고, 이름만 다시 보내면 그대로다. 빼면 없어진다', async () => {
+  const s = stage();
+  remember(s, { 가: 'codex:a', 나: 'codex:b', 다: 'codex:c' });
+  turnOf(await s.send(CONTROL, { do: 'ask', topic: '주제', members: ['가', '나', '다'] }));
+  assert.deepEqual(joinedBy(s), ['before', 'before', 'before']);
+  turnOf(await s.send('codex:a', { do: 'join', as: '가' }));
+  assert.equal(joinedBy(s)[0], 'before');
+  const changes = s.changes.length;
+  turnOf(await s.join('codex:a', '가'));
+  assert.deepEqual([joinedBy(s)[0], s.changes.length], ['line', changes + 1], '화면에 알린다');
+  const v = s.turns.view(DOC)!;
+  s.turns.assign(DOC, { id: v.id, member: '나', seen: v.seen, to: { chat: 'codex:x', app: 'Codex' } });
+  s.turns.drop(DOC, v.id, '다');
+  assert.deepEqual(joinedBy(s), ['line', 'line', null]);
+});
+
+test('미리 넣은 대화는 다른 역할로 옮길 수 있다. 고르거나 줄을 붙여 넣으면 앞의 역할이 비고, 사람이 정한 역할과 AI 스스로는 옮기지 못한다', async () => {
+  const s = stage();
+  remember(s, { fable: 'codex:a', sol: 'codex:b' });
+  turnOf(await s.send(CONTROL, { do: 'ask', topic: '주제', members: ['fable', 'sol', 'astra'] }));
+  const chats = () => ['fable', 'sol', 'astra'].map((r) => s.turns.holderOf(DOC, r));
+  const assign = (member: string, chat: string) => { const v = s.turns.view(DOC)!; s.turns.assign(DOC, { id: v.id, member, seen: v.seen, to: { chat, app: 'Codex' } }); };
+  // 둘을 서로 바꾼다
+  assign('fable', 'codex:b');
+  assert.deepEqual([chats(), joinedBy(s)], [['codex:b', null, null], ['line', null, null]]);
+  assign('sol', 'codex:a');
+  assert.deepEqual(chats(), ['codex:b', 'codex:a', null]);
+  assert.throws(() => assign('astra', 'codex:a'), /already has another part/, '사람이 정한 역할이다');
+  s.turns.decline(DOC, s.turns.view(DOC)!.id);
+  turnOf(await s.send(CONTROL, { do: 'ask', topic: '주제', members: ['fable', 'sol', 'astra'] }));
+  await refused(s.send('codex:a', { do: 'join', as: 'astra' }), 'turn_name');
+  turnOf(await s.join('codex:a', 'astra'));
+  assert.deepEqual([chats(), joinedBy(s)], [[null, 'codex:b', 'codex:a'], [null, 'before', 'line']]);
+  await refused(s.join('codex:a', 'fable'), 'turn_name');
+  assert.throws(() => assign('sol', CONTROL), /already has another part/);
+  // 시작한 뒤에는 옮기지 못한다
+  assign('fable', 'codex:c');
+  const line = `fable-${s.code('fable')}`;
+  s.start();
+  await refused(s.send('codex:b', { do: 'join', as: line }), 'turn_name');
+  assert.deepEqual(chats(), ['codex:c', 'codex:b', 'codex:a']);
+});
+
+test('turns.json: 미리 넣은 표시는 따로 둔 칸이고 옛 코어가 읽는 값은 line 이다. 시작하면 대화마다 몫을 알리고, 거절한 토론은 알리지 않는다', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-turns-before-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'turns.json');
+  const s = stage({ store: new FileTurnStore(file) });
+  const talks: unknown[] = [];
+  s.turns.onStart = (talk) => talks.push(talk);
+  remember(s, { 가: 'codex:a' });
+  turnOf(await s.send(CONTROL, { do: 'ask', topic: '주제', members: ['가', '나', '다'] }));
+  const raw = JSON.parse(fs.readFileSync(file, 'utf8')).exchanges[0].members;
+  assert.deepEqual(raw.map((m: any) => [m.joinedBy, m.before]), [['line', true], [null, undefined], [null, undefined]]);
+  const again = () => stage({ store: new FileTurnStore(file), clock: s.time }).turns;
+  assert.equal(again().view(DOC)!.members[0].joinedBy, 'before');
+  assert.deepEqual(again().startedTalks(), []);
+  s.turns.decline(DOC, s.turns.view(DOC)!.id);
+  assert.deepEqual(talks, []);
+  turnOf(await s.send(CONTROL, { do: 'ask', topic: '주제', members: ['가', '나', '다'] }));
+  turnOf(await s.join('codex:b', '나'));
+  s.turns.drop(DOC, s.turns.view(DOC)!.id, '다');
+  s.start();
+  const parts = [{ chat: CONTROL, leads: true, role: null }, { chat: 'codex:a', leads: false, role: '가' }, { chat: 'codex:b', leads: false, role: '나' }];
+  const talk = { document: DOC, storage: 'Default', documentCreatedAt: '2026-12-23T00:00:00.000Z', at: s.time.clock.now(), parts };
+  assert.deepEqual(talks, [talk]);
+  s.turns.stop(DOC, s.turns.view(DOC)!.id);
+  assert.deepEqual(again().startedTalks(), [talk], '끝난 토론에서도 옮긴다');
+  // 새 요청이 기다리는 동안에도 마지막으로 시작한 것은 앞의 토론이다
+  turnOf(await s.send(CONTROL, { do: 'ask', topic: '주제', members: ['라'] }));
+  assert.deepEqual(again().startedTalks(), [talk]);
+  await opens(s, ['검토']).catch(() => undefined);
+  s.turns.decline(DOC, s.turns.view(DOC)!.id);
+  await opens(s, ['검토']);
+  assert.equal(talks.length, 2, '사람이 화면에서 시작한 것도 알린다');
+});

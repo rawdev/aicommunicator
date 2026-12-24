@@ -5,6 +5,7 @@
 // AIC_PORT(기본 4397)와 그다음 번호(브라우저 조종)를 쓴다. 화면 사진은 AIC_SHOTS 폴더에 남긴다.
 // 2026-11-25 에 작업 시작의 선택창에서 저장 장소 고르기와 [전체 가져오기] 를 뺐다(032 35.2절 6번). 선택창에서 보던 것은 작업 목록 위의
 // 가져오기 버튼과 전체 설정의 [폴더 더하기] 에서 본다.
+import '../test-env.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';

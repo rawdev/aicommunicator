@@ -550,8 +550,11 @@ export interface TurnPartyView {
 
 export interface TurnMemberView extends TurnPartyView {
   joined: boolean;
-  /** 어떻게 들어왔는가(chat-receiver.md 3절). line 은 사람이 붙여 넣은 줄이나 화면의 목록에서 고른 것, self 는 AI 가 빈 역할을 스스로 맡은 것이다. 아직 들어오지 않았으면 null 이다. */
-  joinedBy: 'line' | 'self' | null;
+  /**
+   * 어떻게 들어왔는가(chat-receiver.md 3절). line 은 사람이 붙여 넣은 줄이나 화면의 목록에서 고른 것, self 는 AI 가 빈 역할을 스스로 맡은 것, before 는
+   * 앞 토론에서 그 역할을 맡은 대화를 AIC 가 미리 넣은 것이다(turn-taking.md 6절). 아직 들어오지 않았으면 null 이다.
+   */
+  joinedBy: 'line' | 'self' | 'before' | null;
   /** 답한 횟수와 남은 횟수. */
   answers: number;
   left: number;
@@ -563,11 +566,21 @@ export interface TurnMemberView extends TurnPartyView {
   pasteLine: string | null;
 }
 
+/** 토론에서 대화 하나의 몫. role 은 참가자의 이름이고 진행 대화면 null 이다. */
+export interface ChatPart {
+  leads: boolean;
+  role: string | null;
+}
+
 /**
  * 토론에 넣을 수 있는, 지금 열려 있는 대화 하나(GET /api/documents/:id/turn-chats, turn-taking.md 6절). 이 컴퓨터의 사람에게만 주고 대화의 번호는 싣지
  * 않는다. name 과 number 는 그 대화가 쓰는 작업의 받는 대화 목록과 같다.
  */
 export interface TurnChatView {
+  /** 사람이 앱에서 보는 대화창의 제목. 모르면 null 이다. 이 컴퓨터의 사람의 화면에만 주고 AI, 파일, 기록에는 넣지 않는다. */
+  title: string | null;
+  /** 이 작업에서 마지막으로 시작한 토론에서의 몫. 그 토론에 들지 않았으면 null 이다. */
+  last: ChatPart | null;
   /** 고를 때 보내는 값. 작업마다 다르고, 대화의 번호를 되짚을 수 없으며, 코어를 다시 켜도 같다. */
   ref: string;
   app: string;
@@ -643,7 +656,7 @@ export interface AiActivityView {
 export interface ReceiverChat {
   /** 고를 때 보내는 열쇠. 작업마다 다르고 대화의 번호를 알 수 없다. 고를 수 없는 대화(번호를 모르는 것)면 null 이다. */
   id: string | null;
-  /** AI 가 join_work 로 적은 이름. 없으면 null 이다. */
+  /** 부르는 이름. AI 가 join_work 로 적은 이름이고, 그것이 없거나 앱의 이름뿐이면 앞 토론에서 맡은 역할이다. 둘 다 없으면 null 이다. */
   name: string | null;
   app: string;
   /** 이름이 없고 같은 앱의 대화가 둘 이상일 때의 번호. 작업에서 바뀌지 않는다. 아니면 null 이다. */
@@ -652,6 +665,10 @@ export interface ReceiverChat {
   reach: 'ready' | 'connecting' | 'unreachable' | 'closed';
   /** 깨울 수 없는(unreachable) Codex 대화의 watcher 가 남긴 까닭과 할 일. 대화의 번호는 뺀 글이다. 없으면 이 칸이 없다. */
   note?: string;
+  /** 사람이 앱에서 보는 대화창의 제목. TurnChatView 의 title 과 같다. */
+  title: string | null;
+  /** 이 작업에서 마지막으로 시작한 토론에서의 몫. TurnChatView 의 last 와 같다. */
+  last: ChatPart | null;
   /** 이 작업의 도구를 마지막으로 부른 때(ISO). 모르면 null 이다. */
   lastAt: string | null;
   /** 기다리거나 도는 토론에서의 몫. role 은 참가자의 이름이고 진행 대화면 null 이다. 토론에 들지 않았으면 이 칸이 null 이다. */

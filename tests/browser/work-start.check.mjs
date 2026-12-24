@@ -4,6 +4,7 @@
 // 줄의 내보내기 버튼으로 받은 파일(zip 묶음)을 가져오기 버튼과 끌어다 놓기로 다시 넣는다. AI 의 create_document 가 여는 줄인 선택창과 /api/home 이
 // 없는 옛 코어의 모양도 본다. 마지막에 저장소를 하나 더해 작업 목록의 저장소 탭을 보고, 처음 화면의 저장 위치에서 그 저장소를 목록에서 뺀 뒤, 작업 하나를 휴지통으로 옮기고 되살리고 영구 삭제한다(영구 삭제한 id 는 purged 로 거절된다). Edge 나 Chrome 이 필요하다. 다른 곳에 있으면 AIC_BROWSER 에 경로를 적는다. 포트는 AIC_PORT(기본 4401)와
 // 그다음 번호(브라우저 조종)를 쓴다. 화면 사진은 AIC_SHOTS 폴더에 남긴다.
+import '../test-env.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';

@@ -48,6 +48,7 @@ async function stage(t: TestContext) {
       language: 'ko',
       pluginDirs: [packages],
       watchCommand: WATCH,
+      titleFolders: { claude: path.join(data, 'apps', 'claude'), codex: path.join(data, 'apps', 'codex') },
       aiConnection: connection,
       openScreen: (url) => (opened.push(url), true),
       codexWatch: (thread) => {
@@ -115,7 +116,14 @@ async function stage(t: TestContext) {
     const v = await turns(doc);
     return http(`/api/documents/${doc}/turns`, { action, id: v.id, seen: v.seen, ...more });
   };
-  return { boot, down, http, ai, claude, work, watch, waiting, latest, holder, turns, act, opened, watched, get core() { return core; }, get connection() { return connection; } };
+  /** 두 앱이 두는 제목의 파일. 시험의 폴더에만 쓴다. */
+  const title = (app: 'claude' | 'codex', id: number, name: string) => {
+    const file = app === 'claude' ? path.join(data, 'apps', 'claude', 'sessions', `${id}.json`) : path.join(data, 'apps', 'codex', 'session_index.jsonl');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    if (app === 'claude') fs.writeFileSync(file, JSON.stringify({ pid: id, sessionId: 'x', name }));
+    else fs.appendFileSync(file, `${JSON.stringify({ id: uuid(id), thread_name: name, updated_at: '2026-12-24T00:00:00Z' })}\n`);
+  };
+  return { data, title, boot, down, http, ai, claude, work, watch, waiting, latest, holder, turns, act, opened, watched, get core() { return core; }, get connection() { return connection; } };
 }
 type Stage = Awaited<ReturnType<typeof stage>>;
 
@@ -572,6 +580,13 @@ test('멈추기와 휴지통: 그 뒤의 답은 저장 전에 거절하고 다�
   assert.equal((await s.http(`/api/documents/${again.doc}/trash`, { confirm: true })).ok, true);
   assert.equal((await s.http(`/api/documents/${again.doc}/trash/restore`, {})).ok, true);
   assert.deepEqual([(await s.turns(again.doc)).state, (await s.turns(again.doc)).reason], ['ended', 'work_gone']);
+  // 휴지통에 있는 작업의 역할은 코어를 켤 때 turns.json 에서 되살리지 않는다
+  assert.equal((await s.http(`/api/documents/${again.doc}/trash`, { confirm: true })).ok, true);
+  await s.down();
+  await s.boot();
+  const read = (file: string) => JSON.parse(fs.readFileSync(path.join(s.data, file), 'utf8'));
+  assert.ok(read('turns.json').exchanges.some((e: any) => e.document === again.doc && e.startedAt !== null), '시작한 토론은 남아 있다');
+  assert.deepEqual(read('receivers.json').works, []);
 });
 
 test('저장소를 목록에서 빼면 그 저장소의 토론을 지운다. 같은 이름으로 더한 다른 저장소에 앞의 허락이 붙지 않는다', { timeout: 60_000 }, async (t) => {
@@ -1002,4 +1017,87 @@ test('코어를 다시 켜면 스스로 다시 붙은 대화가 아무 도구도
   const instance = (await s.http(`/api/documents/${doc}/instances`)).editing.id;
   const started = await s.http(`/api/documents/${doc}/turns`, { action: 'open', instance, topic: TOPIC, lead: now[3].ref, members: [{ ref: now[1].ref, name: '검토' }] });
   assert.equal(started.turns?.state, 'running', JSON.stringify(started));
+});
+
+test('다음 토론을 요청하면 앞 토론의 대화가 같은 역할에 들어 있다. 제목은 이 컴퓨터의 사람의 화면에만 나온다', { timeout: 90_000 }, async (t) => {
+  const s = await stage(t);
+  const TITLES = ['회의 진행 창', '표 다듬는 창', '코덱스 설계 창'];
+  s.title('claude', 101, TITLES[0]);
+  s.title('claude', 102, TITLES[1]);
+  s.title('codex', 3, TITLES[2]);
+  const chat = (n: number, pid: number) => s.ai('claude-code', { 'x-aic-chat': uuid(n), 'x-aic-claude-pid': String(pid) });
+  const control = await chat(1, 101);
+  const doc = await s.work(control, '회의');
+  await s.watch(doc, `?chat=${CONTROL}`);
+  await control.call('read_changes', { document: doc });
+  const two = await chat(2, 102);
+  await two.call('read_changes', { document: doc });
+  await s.watch(doc, `?chat=${uuid(2)}`);
+  const codex = await s.ai('codex-mcp-client', { 'x-aic-codex-thread': uuid(3) });
+  await codex.call('read_changes', { document: doc });
+  const listed = async () => s.http(`/api/documents/${doc}/turn-chats`);
+  const rows = async () => (await listed()).chats as any[];
+  const facts = async () => (await rows()).map((c) => [c.title, c.last]).sort();
+  assert.deepEqual(await facts(), TITLES.map((x) => [x, null]).sort());
+  const refOf = async (title: string) => (await rows()).find((c) => c.title === title).ref as string;
+
+  // 처음 요청에는 넣을 것이 없다. 거절한 토론은 역할을 남기지 않는다
+  const ask = () => send(s, control, doc, { do: 'ask', topic: TOPIC, members: ['fable', 'sol'], rounds: 1 });
+  assert.doesNotMatch((await ask()).turn.note, /last discussion/);
+  await s.act(doc, 'assign', { member: 'fable', chat: await refOf(TITLES[1]) });
+  await s.act(doc, 'decline');
+  assert.doesNotMatch((await ask()).turn.note, /last discussion/);
+  await s.act(doc, 'assign', { member: 'fable', chat: await refOf(TITLES[1]) });
+  await s.act(doc, 'assign', { member: 'sol', chat: await refOf(TITLES[2]) });
+  await eventually('시작할 수 있다', async () => (await s.turns(doc)).startable);
+  assert.equal((await s.act(doc, 'start')).turns.state, 'running');
+  await s.act(doc, 'stop');
+  const last = [[TITLES[0], { leads: true, role: null }], [TITLES[1], { leads: false, role: 'fable' }], [TITLES[2], { leads: false, role: 'sol' }]];
+  assert.deepEqual(await facts(), [...last].sort());
+
+  const asked = await ask();
+  assert.match(asked.turn.note, /already put the chats of the last discussion in these roles: "fable", "sol"/);
+  const now = await s.turns(doc);
+  assert.deepEqual([now.state, now.members.map((m: any) => [m.joinedBy, m.app])], ['waiting', [['before', 'Claude Code'], ['before', 'Codex']]]);
+  await s.act(doc, 'decline');
+
+  // 이름을 적지 않은 대화는 역할로 부른다. 받는 대화의 목록에도 제목이 있고, AI 의 답에는 이름만 있다
+  const receiver = await s.http(`/api/documents/${doc}/receiver`);
+  assert.deepEqual(receiver.chats.map((c: any) => [c.title, c.name]).sort(), [[TITLES[0], null], [TITLES[1], 'fable'], [TITLES[2], 'sol']].sort());
+  const answers = [asked, await two.call('join_work', { document: doc, name: 'Claude' }), await control.call('join_work', { document: doc, name: '진행' }), await control.call('read_changes', { document: doc }), await s.waiting(doc, `?chat=${CONTROL}`)];
+  assert.ok(answers[1].chats.some((c: any) => c.name === 'fable'), JSON.stringify(answers[1]));
+  const files = () => fs.readdirSync(s.data).filter((f) => /\.(json|jsonl|log)$/.test(f)).map((f) => fs.readFileSync(path.join(s.data, f), 'utf8'));
+  // 다른 컴퓨터의 사람은 목록을 보지 못한다. 다른 참여자의 연결이 같은 번호를 대도 믿지 않는다
+  const pia = await s.http('/api/participants', { kind: 'human', name: 'Pia' });
+  await s.http(`/api/documents/${doc}/participants`, { participant: pia.participant.id, allowed: true });
+  const far = await Promise.all(['turn-chats', 'receiver', 'turns'].map((p) => s.http(`/api/documents/${doc}/${p}`, undefined, pia.key)));
+  assert.deepEqual([far[0].reason, far[1].reason], ['local_only', 'local_only']);
+  for (const [where, x] of Object.entries({ answers, far, files: files() })) assert.ok(!TITLES.some((title) => JSON.stringify(x).includes(title)), where);
+  assert.ok(!files().some((x) => x.includes('x-aic-claude-pid')));
+  const other = await s.http('/api/participants', { kind: 'ai', name: 'Far AI' });
+  await s.http(`/api/documents/${doc}/participants`, { participant: other.participant.id, allowed: true });
+  s.title('claude', 666, '속인 창');
+  await s.ai('claude-code', { 'x-aic-chat': uuid(1), 'x-aic-claude-pid': '666' }, other.key);
+  await fetch(`${s.core.url}/api/watch-focus?chat=${uuid(1)}`, { headers: { authorization: `Bearer ${other.key}`, 'x-aic-claude-pid': '666' } }).then((r) => r.text());
+  assert.ok((await rows()).some((c) => c.title === TITLES[0]) && !(await rows()).some((c) => c.title === '속인 창'));
+
+  // 닫힌 대화는 몫만 준다. 이 칸이 없던 파일이면 turns.json 의 마지막으로 시작한 토론에서 옮긴다
+  await s.down();
+  const file = path.join(s.data, 'receivers.json');
+  const old = JSON.parse(fs.readFileSync(file, 'utf8'));
+  for (const c of old.works.flatMap((w: any) => w.chats)) delete c.part;
+  fs.writeFileSync(file, JSON.stringify(old));
+  // 마지막으로 끝난 토론은 거절한 것이라 시작한 때가 없다. 시작한 것이 남아 있던 때로 되돌린다
+  const turnsFile = path.join(s.data, 'turns.json');
+  const talks = JSON.parse(fs.readFileSync(turnsFile, 'utf8'));
+  Object.assign(talks.exchanges[0], { startedAt: talks.exchanges[0].askedAt + 1, reason: 'stopped' });
+  fs.writeFileSync(turnsFile, JSON.stringify(talks));
+  await s.boot();
+  await eventually('옮긴다', async () => (await listed()).closed.length === 3);
+  assert.deepEqual((await listed()).closed.map((p: any) => p.role).sort(), ['fable', 'sol', null].sort());
+  // 쉬는 대화의 지켜보기만 다시 붙어도 제목을 안다
+  const stop = new AbortController();
+  t.after(() => stop.abort());
+  void (await fetch(`${s.core.url}/api/events?chat=${uuid(2)}&wake=inbox`, { headers: { authorization: `Bearer ${s.core.keys.ai}`, 'x-aic-claude-pid': '102' }, signal: stop.signal })).body!.pipeTo(new WritableStream()).catch(() => undefined);
+  await eventually('제목', async () => (await rows()).some((c) => c.title === TITLES[1] && c.last?.role === 'fable'));
 });

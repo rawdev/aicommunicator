@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { ReceiverChat } from '@aic/protocol';
 import { AicError } from '../engine/engine.ts';
-import { FileReceiverStore, MemoryReceiverStore, RECEIVER_CHATS_MAX, RECEIVER_NAME_MAX, RECEIVER_WORKS_MAX, Receivers, type ReceiverStore } from './receivers.ts';
+import { FileReceiverStore, MemoryReceiverStore, RECEIVER_CHATS_MAX, RECEIVER_NAME_MAX, RECEIVER_WORKS_MAX, Receivers, type ReceiverStore, type StartedTalk } from './receivers.ts';
 
 const DOC = 'doc-1';
 const CREATED = '2026-12-23T00:00:00.000Z';
@@ -176,4 +176,92 @@ test('같은 id 의 다른 작업, 휴지통, 뺀 저장소의 것은 지운다.
   s.r.called('x', 'extra', A);
   s.r.forgetStorage('extra');
   assert.deepEqual(s.store.read(), []);
+});
+
+const talk = (at: number, parts: Record<string, string | null>, createdAt = CREATED): StartedTalk => ({ document: DOC, storage: 'Default', documentCreatedAt: createdAt, at, parts: Object.entries(parts).map(([chat, role]) => ({ chat, leads: role === null, role })) });
+
+test('토론을 시작하면 대화마다 맡은 몫을 적는다. 한 역할은 한 대화의 것이고, 들지 않은 대화의 것은 남는다', () => {
+  const s = stage();
+  s.r.called(DOC, 'Default', A);
+  s.r.started(talk(1, { [A]: null, [B]: '검토', [X]: 'Sol' }));
+  assert.deepEqual([s.r.withRole(DOC, '검토'), s.r.withRole(DOC, ' sol '), s.r.withRole(DOC, 'fable'), s.r.withRole('doc-2', '검토')], [B, X, null, null]);
+  assert.deepEqual(s.r.lastTalk(DOC), [{ chat: A, leads: true, role: null }, { chat: B, leads: false, role: '검토' }, { chat: X, leads: false, role: 'Sol' }]);
+  s.r.started(talk(2, { [B]: null, 'claude:c': '검토' }));
+  assert.deepEqual([s.r.withRole(DOC, '검토'), s.r.withRole(DOC, 'sol')], ['claude:c', X], '새 대화가 역할을 이어받고 옛 토론의 것은 남는다');
+  assert.deepEqual(s.r.lastTalk(DOC).map((p) => p.chat), [B, 'claude:c']);
+  // 역할을 서로 바꿔도 둘 다 남는다
+  s.r.started(talk(3, { [X]: '검토', 'claude:c': 'sol' }));
+  assert.deepEqual([s.r.withRole(DOC, '검토'), s.r.withRole(DOC, 'sol')], [X, 'claude:c']);
+  // 같은 id 의 다른 작업이면 앞의 것을 버린다
+  s.r.started(talk(4, { [A]: 'fable' }, '2026-12-24T00:00:00.000Z'));
+  assert.deepEqual([s.r.withRole(DOC, '검토'), s.r.withRole(DOC, 'fable')], [null, A]);
+  assert.deepEqual(new Receivers().lastTalk(DOC), []);
+});
+
+test('화면에 주는 앞 토론의 몫은 마지막으로 시작한 토론의 것뿐이다. 더 앞의 토론을 이끈 대화를 앞 토론의 진행이라고 하지 않는다', () => {
+  const s = stage();
+  s.r.started(talk(1, { [A]: null, [X]: 'fable' }));
+  s.r.started(talk(2, { [B]: null }));
+  assert.deepEqual(Object.fromEntries(s.view().chats.map((c) => [s.r.chatOf(DOC, c.id!)!, c.last])), { [A]: null, [X]: null, [B]: { leads: true, role: null } });
+});
+
+test('이 칸이 생기기 전에 시작한 토론의 몫은 적어 둔 것이 없는 작업에만 옮긴다', () => {
+  const s = stage();
+  s.r.join(DOC, 'Default', A, '정리');
+  s.r.seed(talk(1, { [A]: '검토' }));
+  assert.equal(s.r.withRole(DOC, '검토'), A);
+  s.r.seed(talk(2, { [B]: '검토' }));
+  assert.equal(s.r.withRole(DOC, '검토'), A);
+});
+
+test('부르는 이름: 앱의 이름뿐이면 앞 토론의 역할로 부른다. 다른 대화가 적은 이름과 같으면 쓰지 않는다. 적은 이름은 그대로다', () => {
+  const s = stage();
+  const names = () => Object.fromEntries(s.view().chats.map((c) => [s.r.chatOf(DOC, c.id!)!, c.name ?? `#${c.number}`]));
+  s.r.join(DOC, 'Default', A, 'Claude 2');
+  s.r.called(DOC, 'Default', B);
+  s.r.join(DOC, 'Default', X, '문서 정리');
+  assert.deepEqual(names(), { [A]: 'Claude 2', [B]: '#2', [X]: '문서 정리' });
+  s.r.started(talk(1, { [A]: 'fable', [B]: 'sol', [X]: 'astra' }));
+  assert.deepEqual(names(), { [A]: 'fable', [B]: 'sol', [X]: '문서 정리' });
+  assert.deepEqual(s.view().chats.find((c) => c.name === '문서 정리')!.last, { leads: false, role: 'astra' });
+  assert.throws(() => s.r.join(DOC, 'Default', 'claude:n', 'claude 2'), /already uses the name/, '저장한 이름은 그대로다');
+  s.r.join(DOC, 'Default', X, 'SOL');
+  assert.deepEqual(names(), { [A]: 'fable', [B]: '#2', [X]: 'SOL' });
+  // 지금 토론에서 다른 대화가 맡은 역할로도 부르지 않는다
+  s.r.holder = (_doc, role) => (role === 'fable' ? 'claude:new' : null);
+  assert.deepEqual(names(), { [A]: 'Claude 2', [B]: '#2', [X]: 'SOL' });
+  s.r.holder = (_doc, role) => (role === 'fable' ? A : null);
+  assert.equal(names()[A], 'fable');
+  s.r.holder = () => null;
+  // 앱의 이름과 번호뿐인 역할은 대화를 알려 주지 못한다
+  for (const app of ['Claude', 'claude code', 'Codex 3', 'ChatGPT', 'Claude Code 12']) {
+    s.r.started(talk(2, { [A]: app }));
+    assert.equal(names()[A], 'Claude 2', app);
+  }
+  // 진행하던 대화는 역할의 이름이 없다
+  s.r.started(talk(3, { [B]: null }));
+  assert.deepEqual([names()[B], s.view().chats.find((c) => c.last?.leads)?.number], ['#2', 2]);
+});
+
+test('receivers.json: 몫이 없는 옛 파일을 읽고, 틀린 몫은 그것만 버린다. 대화창의 제목은 적지 않는다', (t) => {
+  const file = folder(t);
+  const s = stage(new FileReceiverStore(file));
+  s.r.title = () => '비밀 제목';
+  s.r.join(DOC, 'Default', A, '정리');
+  s.r.join(DOC, 'Default', B, '표');
+  s.r.choose(DOC, A);
+  assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /"part"/);
+  s.r.started(talk(5, { [A]: 'fable', [B]: null }));
+  assert.equal(s.view().chats[0].title, '비밀 제목');
+  assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /비밀 제목|title/);
+  const again = () => stage(new FileReceiverStore(file));
+  assert.deepEqual([again().r.withRole(DOC, 'fable'), again().r.lastTalk(DOC).length], [A, 2]);
+  const good = fs.readFileSync(file, 'utf8');
+  for (const part of [null, 3, {}, { leads: false, role: null, at: 1 }, { leads: true, role: 'x', at: 1 }, { leads: false, role: 'x', at: 'y' }]) {
+    const raw = JSON.parse(good);
+    raw.works[0].chats[0].part = part;
+    fs.writeFileSync(file, JSON.stringify(raw));
+    const r = again().r;
+    assert.deepEqual([r.withRole(DOC, 'fable'), r.named(DOC, A), r.chosen(DOC), r.lastTalk(DOC).map((p) => p.chat)], [null, true, A, [B]], JSON.stringify(part));
+  }
 });

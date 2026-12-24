@@ -15,7 +15,7 @@ import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from '@modelcontextprotocol/sdk/shared/stdio.js';
 import { toolCallWires, WIRE_META_KEY, type ToolCallWire } from '../../core/src/mcp/tool-usage.ts';
 import { codexThreadId } from '../../core/src/data-folder.ts';
-import { CHAT_HEADER, CODEX_THREAD_HEADER, codexThreadOf, WAKE_ENDED, WAKE_HEADER, WAKE_INBOX } from '../../core/src/host/start-guide.ts';
+import { CHAT_HEADER, CODEX_THREAD_HEADER, codexThreadOf, PID_HEADER, pidOf, WAKE_ENDED, WAKE_HEADER, WAKE_INBOX } from '../../core/src/host/start-guide.ts';
 import { BridgeWake, wakesByInbox, type BridgeWakeOptions } from './bridge-wake.ts';
 import { dropInboxEnv } from './claude-inbox.ts';
 
@@ -246,12 +246,13 @@ export type BridgeTarget = () => Promise<{ url: string; key: string }>;
 /**
  * 코어로 가는 요청에 더할 머리글(rawdev 2026-12-11). 이 bridge 를 띄운 대화창이 환경에 Codex 의 대화 번호(CODEX_THREAD_ID)를 넣었으면 그 번호를
  * 싣는다. 코어는 이 컴퓨터의 연결일 때만 그 번호를 이 MCP 세션의 것으로 적는다. 대화 번호의 모양이 아니면 싣지 않는다. chat 은 이 bridge 의
- * 번호이고, Codex 의 대화 번호가 없을 때만 싣는다. 코어가 그 번호로 대화를 가린다(turn-taking.md 4절).
+ * 번호이고, Codex 의 대화 번호가 없을 때만 싣는다. 코어가 그 번호로 대화를 가린다(turn-taking.md 4절). 그때는 이 bridge 를 켠 Claude Code 의 프로세스
+ * 번호도 싣는다(PID_HEADER). Claude Code 가 CLAUDE_PID 로 주지 않으면 부모 프로세스다.
  */
 export function bridgeHeaders(env: NodeJS.ProcessEnv = process.env, chat?: string): Record<string, string> {
   const thread = codexThreadOf(codexThreadId(env));
   if (thread) return { [CODEX_THREAD_HEADER]: thread };
-  return chat ? { [CHAT_HEADER]: chat } : {};
+  return chat ? { [CHAT_HEADER]: chat, [PID_HEADER]: String(pidOf(env.CLAUDE_PID) ?? process.ppid) } : {};
 }
 
 /** 이 대화를 스스로 깨우는 데 쓰는 것. 편지함과, 코어를 켜지 않고 읽는 주소와 키다. aic bridge 만 준다. */
@@ -276,7 +277,7 @@ export async function runBridge(source: string | BridgeTarget, key?: string, wak
     const chat = extra[CHAT_HEADER];
     if (m.method !== 'initialize' || waker || !wake || !chat || !wakesByInbox((m.params as { clientInfo?: unknown } | undefined)?.clientInfo)) return;
     headers[WAKE_HEADER] = WAKE_INBOX;
-    waker = new BridgeWake({ ...wake, chat, onEnd: () => (headers[WAKE_HEADER] = WAKE_ENDED), log: (l) => console.error(l) });
+    waker = new BridgeWake({ ...wake, chat, pid: extra[PID_HEADER], onEnd: () => (headers[WAKE_HEADER] = WAKE_ENDED), log: (l) => console.error(l) });
   };
   const connect = async (): Promise<Transport> => {
     const t = await target();

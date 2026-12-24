@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import type { TurnChatView, TurnMemberView, TurnPartyView, TurnsView } from '@aic/protocol';
+import type { ChatPart, TurnChatView, TurnMemberView, TurnPartyView, TurnsView } from '@aic/protocol';
 import { hostLang } from './host-lang.ts';
 
 const HOST = fs.readFileSync(new URL('../../packages/host-ui/src/host.js', import.meta.url), 'utf8');
@@ -89,7 +89,8 @@ const view = (o: Partial<TurnsView> = {}): TurnsView => ({
 });
 const running = (o: Partial<TurnsView> = {}) => view({ state: 'running', round: 2, members: [ready('검토'), ready('설계', 'Claude Code')], ...o });
 
-function host(o: { language?: 'ko' | 'en'; stored?: Map<string, string>; local?: Map<string, string> } = {}) {
+/** fresh 를 주면 확인 창이 나타난 뒤 [시작] 을 누를 수 없는 1초가 지나지 않은 채로 둔다. */
+function host(o: { fresh?: boolean; language?: 'ko' | 'en'; stored?: Map<string, string>; local?: Map<string, string> } = {}) {
   const lang = hostLang(o.language ?? 'ko');
   const elements = new Map(['turnBand', 'turnDialog', 'turnBody', 'turnTitle', 'turnCopied', 'home'].map((id) => [id, new FakeNode('div', { hidden: ['turnBand', 'turnDialog', 'home'].includes(id) })]));
   const [band, dialog, body] = ['turnBand', 'turnDialog', 'turnBody'].map((id) => elements.get(id)!);
@@ -103,7 +104,7 @@ function host(o: { language?: 'ko' | 'en'; stored?: Map<string, string>; local?:
   const intervals = new Set<() => void>();
   const timeouts = new Set<() => void>();
   const win = new FakeNode('window');
-  const s = { turns: null as TurnsView | null, now: NOW, reads: 0, asked: [] as string[], askedOf: [] as unknown[], opened: [] as unknown[], viewed: [] as string[], clipboard: true, reply: null as Record<string, unknown> | null, read: null as (() => Promise<unknown>) | null, chats: [] as TurnChatView[], apps: null as Record<string, unknown> | null, local: true, held: false, modal: false, launched: [] as unknown[] };
+  const s = { turns: null as TurnsView | null, now: NOW, reads: 0, asked: [] as string[], askedOf: [] as unknown[], opened: [] as unknown[], viewed: [] as string[], clipboard: true, reply: null as Record<string, unknown> | null, read: null as (() => Promise<unknown>) | null, chats: [] as TurnChatView[], closed: [] as ChatPart[], apps: null as Record<string, unknown> | null, local: true, held: false, modal: false, launched: [] as unknown[] };
   FakeNode.focused = null;
   const env = vm.createContext({
     ...lang,
@@ -141,7 +142,7 @@ function host(o: { language?: 'ko' | 'en'; stored?: Map<string, string>; local?:
     h: (tag: string, props: Record<string, unknown> | null, ...children: unknown[]) => new FakeNode(tag, props ?? {}, children),
     button: (label: string, onClick: () => void, cls = 'btn', extra: Record<string, unknown> = {}) => new FakeNode('button', { class: cls, on: { click: onClick }, ...extra }, [label]),
     api: async (p: string, init: { method?: string; body?: string } = {}) => {
-      if (p.endsWith('/turn-chats')) return { ok: true, chats: s.chats };
+      if (p.endsWith('/turn-chats')) return { ok: true, chats: s.chats, closed: s.closed };
       if (p.startsWith('/api/launch')) {
         if (init.method !== 'POST') return s.apps ? { ok: true, apps: s.apps } : { ok: false, reason: 'launch_unavailable' };
         s.launched.push([p, JSON.parse(init.body!)]);
@@ -162,6 +163,7 @@ function host(o: { language?: 'ko' | 'en'; stored?: Map<string, string>; local?:
   const show = async (v: TurnsView | null) => {
     s.turns = v;
     await run('refreshTurns()');
+    if (!o.fresh) run('if (turnFresh) { turnFresh(); renderTurns(); }');
   };
   const at = (name: string) => dialog.hidden ? undefined : body.find('data-turn', name);
   const press = async (n: FakeNode | undefined) => {
@@ -635,7 +637,7 @@ test('버튼을 누르는 사이에 AI 가 들어와도 창과 띠를 다시 그
   assert.deepEqual([a.band.hidden, a.dialog.hidden], [true, true]);
 });
 
-const chat = (ref: string, o: Partial<TurnChatView> = {}): TurnChatView => ({ ref, app: 'Codex', name: null, number: null, work: '다른 일', here: false, lastAt: '2026-12-23T09:00:00Z', state: 'ready', note: null, discussion: null, ...o });
+const chat = (ref: string, o: Partial<TurnChatView> = {}): TurnChatView => ({ ref, title: null, last: null, app: 'Codex', name: null, number: null, work: '다른 일', here: false, lastAt: '2026-12-23T09:00:00Z', state: 'ready', note: null, discussion: null, ...o });
 const turnsAround = async () => { for (let i = 0; i < 3; i += 1) await new Promise((r) => setImmediate(r)); };
 
 test('AI 가 요청한 토론의 역할마다 열린 대화를 목록에서 고른다. 다른 몫이 있는 대화는 없고, 넣을 수 없는 대화는 까닭과 함께 흐리다', async () => {
@@ -746,6 +748,85 @@ test('화면에서 시작하기: 플러그인은 창을 열었다는 것만 받�
   assert.equal(a.dialog.hidden, true);
   assert.deepEqual(a.messages, [{ event: 'discussion-started' }], '창을 연 화면은 시작했다는 것만 안다');
   assert.equal(a.band.text, 'AI 토론 진행하는 대화가 여는 글을 쓰는 중입니다. 멈추기');
+});
+
+test('앞 토론에서 그 역할을 맡은 대화가 이미 들어 있으면 그렇게 적고, 목록에는 앞 토론의 역할과 대화창의 제목이 함께 나온다', async () => {
+  const a = host();
+  const last = (role: string | null) => ({ leads: role === null, role });
+  a.s.chats = [
+    chat('c1', { name: '이음', last: last('검토'), title: '설계 검토', here: true, discussion: { leads: false, role: '검토' } }),
+    chat('c2', { name: '설계', last: last('설계'), title: '표 다듬기' }),
+    chat('c3', { app: 'Claude Code', last: last(null), here: true }),
+  ];
+  await a.show(view({ members: [ready('검토', 'Codex', { joinedBy: 'before' }), member('설계')] }));
+  await turnsAround();
+  assert.match(a.row('검토')!.text, /앞 토론과 같은 대화/);
+  assert.doesNotMatch(a.row('설계')!.text, /앞 토론과 같은 대화/);
+  assert.deepEqual(a.body.find('data-turn-assign', '검토')!.all((n) => n.tag === 'option').map((n) => n.text), [
+    '열려 있는 대화에서 고르기',
+    '이음(Codex), 대화창 제목: 설계 검토',
+    '설계(Codex), 대화창 제목: 표 다듬기, 다른 일',
+    'Claude Code, 앞 토론의 진행',
+  ]);
+  // 미리 넣은 대화는 다른 역할로 옮길 수 있고, 사람이 정한 대화는 싣지 않는다
+  const options = () => a.body.find('data-turn-assign', '설계')!.all((n) => n.tag === 'option').map((n) => n.text);
+  assert.equal(options()[1], '이음(Codex), 토론에서 맡은 역할: 검토, 대화창 제목: 설계 검토');
+  await a.show(view({ seen: 'seen-2', members: [ready('검토', 'Codex'), member('설계')] }));
+  assert.ok(!options().some((x) => x.startsWith('이음')));
+});
+
+test('확인 창이 나타난 뒤 1초 동안은 [시작] 을 누를 수 없다. 그 뒤 다시 그리지 않고 버튼만 켠다. 요청이 바뀌면 다시 1초다', async () => {
+  const a = host({ fresh: true });
+  const all = { members: [ready('검토', 'Codex', { joinedBy: 'before' })], startable: true };
+  await a.show(view(all));
+  const start = a.at('start')!;
+  assert.equal(start.disabled, true);
+  assert.equal(a.at('why'), undefined);
+  a.run('turnFresh()');
+  assert.deepEqual([start.disabled, a.at('start') === start], [false, true]);
+  await a.show(view({ ...all, seen: 'seen-2' }));
+  assert.equal(a.at('start')!.disabled, false);
+  await a.show(view({ ...all, id: 'turn-2' }));
+  assert.equal(a.at('start')!.disabled, true, '열린 창의 요청이 바뀌었다');
+  // 그사이 준비되지 않게 되었으면 켜지 않는다
+  await a.show(view({ id: 'turn-2', members: [member('검토')] }));
+  a.run('turnFresh()');
+  assert.equal(a.at('start')!.disabled, true);
+});
+
+test('시작하는 창은 앞 토론의 대화를 미리 고르지 않고, 버튼을 누르면 준비된 대화와 진행과 역할 이름을 채운다', async () => {
+  const a = host();
+  await a.show(null);
+  const last = (role: string | null) => ({ leads: role === null, role });
+  a.s.chats = [chat('c1', { last: last('sol') }), chat('c2', { app: 'Claude Code', last: last(null) }), chat('c3', { state: 'busy', last: last('astra') }), chat('c4', { name: '다른 대화' }), chat('c5', { app: 'Claude Code', number: 2, last: last('검색 및 내용 확인') })];
+  a.s.closed = [{ leads: false, role: 'fable' }];
+  a.run("openDiscussionFor({ topic: '주제' })");
+  await turnsAround();
+  const picked = () => a.body.all((n) => n.props['data-turn-pick'] !== undefined && n.props.checked).map((n) => n.props['data-turn-pick']);
+  assert.deepEqual(picked(), []);
+  assert.equal(a.at('fill-missing')!.text, '닫혔거나 지금 고를 수 없는 앞 토론의 대화: astra, fable');
+  a.run("turnChats.closed = [{ leads: true, role: null }]; renderTurns()");
+  assert.match(a.at('fill-missing')!.text, /: astra, 진행하던 대화$/);
+  a.body.find('data-turn-pick', 'c4')!.props.on.change({ target: { checked: true } });
+  await a.press(a.at('fill'));
+  assert.deepEqual(picked(), ['c1', 'c2', 'c5']);
+  assert.equal(a.body.find('data-turn-lead', 'c2')!.props.checked, true);
+  assert.deepEqual(['c1', 'c5'].map((r) => a.body.find('data-turn-role', r)!.value), ['sol', '검색 및 내용 확인']);
+  assert.equal(a.at('open-start')!.disabled, false);
+  // 채운 뒤에도 바꿀 수 있다
+  a.body.find('data-turn-pick', 'c2')!.props.on.change({ target: { checked: false } });
+  assert.deepEqual([picked(), a.body.find('data-turn-lead', 'c1')!.props.checked], [['c1', 'c5'], true]);
+  // 열린 것이 하나도 없으면 버튼이 없다
+  a.run("turnChats.list = turnChats.list.filter((c) => c.ref === 'c4'); renderTurns()");
+  assert.deepEqual([a.at('fill'), a.at('fill-missing')], [undefined, undefined]);
+  const en = host({ language: 'en' });
+  await en.show(null);
+  en.s.chats = [chat('c1', { last: last('sol'), title: 'Table design' }), chat('c2', { last: last(null) })];
+  en.s.closed = a.s.closed;
+  en.run("openDiscussionFor({ topic: 'x' })");
+  await turnsAround();
+  assert.match(en.body.text, /Role in the last discussion: sol, Chat title: Table design/);
+  assert.deepEqual(en.warnings, []);
 });
 
 test('역할의 기본 이름은 목록에 있는 다른 대화를 부르는 이름과 같지 않고, 한 번 보인 뒤에는 목록이 바뀌어도 그대로다', async () => {

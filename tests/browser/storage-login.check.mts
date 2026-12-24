@@ -4,6 +4,7 @@
 // 데이터베이스를 만들고 끝나면 지운다. 변수가 없는 서버는 건너뛰고, 둘 다 없으면 아무것도 하지 않는다. 임시 data 폴더와 4320 이 아닌 포트
 // (AIC_PORT, 기본 4401, 브라우저 조종은 그다음 번호)로 코어를 켜고(AIC_NO_BROWSER=1), 전체 설정의 [+ 데이터베이스] 에서 로그인, 목록 고르기,
 // 더하기, 접속 시험, 로그인 바꾸기를 하고, 처음 화면에서 그 저장소에 새 작업을 만든다. 비밀번호는 출력에 쓰지 않는다. Edge 나 Chrome 이 필요하다.
+import '../test-env.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';

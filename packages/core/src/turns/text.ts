@@ -106,12 +106,15 @@ export function turnWakeText(documentId: string, turn: WaitingTurn, opts: { code
   return out.join('\n');
 }
 
+/** 붙여 넣는 줄의 늘 같은 앞부분. 앱이 이것을 대화의 제목으로 삼으면 제목으로 쓰지 않는다(chat-titles.ts). */
+export const PASTE_START = 'Use AIC. Call start_work and follow its note, then join the discussion in work';
+
 /**
  * 사람이 참가자로 넣을 대화창에 붙여 넣는 한 줄(turn-taking.md 6절). 사람의 답(GET /turns)에만 싣고 AI 에게는 주지 않는다. 코드는 AI 가 스스로 만든
  * 줄로는 들어오지 못하게 하고, 주제는 싣지 않는다. 줄이 영어라 한국어 화면에서 복사했으면 한국어로 말하라고 덧붙인다(실제 Codex 가 영어로 답했다, 2026-12-23).
  */
 export function pasteLine(documentId: string, name: string, code: string, language: Language = 'en'): string {
-  return `Use AIC. Call start_work and follow its note, then join the discussion in work ${documentId} with apply_operation, steps [] and turn {do:"join", as:"${name}-${code}"}. When AIC tells you it is your turn, answer there, up to the number of rounds I start. Do not write before that. During the discussion, do not ask me anything in this chat or wait for me: take an assumption, say it in your text and go on. Besides the tools and commands of AIC, use nothing that needs my permission.${language === 'ko' ? ' Talk to me and write in the discussion in Korean.' : ''}`;
+  return `${PASTE_START} ${documentId} with apply_operation, steps [] and turn {do:"join", as:"${name}-${code}"}. When AIC tells you it is your turn, answer there, up to the number of rounds I start. Do not write before that. During the discussion, do not ask me anything in this chat or wait for me: take an assumption, say it in your text and go on. Besides the tools and commands of AIC, use nothing that needs my permission.${language === 'ko' ? ' Talk to me and write in the discussion in Korean.' : ''}`;
 }
 
 const background = (watch: string) => `start this command in the background (in PowerShell, put & at the very front): ${watch}`;
@@ -121,8 +124,13 @@ const NO_WAITING = 'During the discussion, do not ask your user in the chat or w
 
 /** turn 요청의 답에 드는 note. watch 는 이 대화가 켤 aic watch 명령이고, 켤 필요가 없으면 null 이다. */
 export const TURN_NOTES = {
-  asked: (watch: string | null) =>
-    `The request is on the person's AIC screen. Tell your user: in the discussion window of AIC, pick an open chat for each member from the list, then press Start. For a chat that is not in the list, the window also has a line to copy and paste into that chat, folded under each member. An AI chat that already works on this work may also take a free role by itself. Do not take a role, start other chats or write the line yourself. ${NO_WAITING}${watch ? ` So that AIC can wake you, also ${background(watch)}.` : ''} Then end your reply. AIC wakes you when the members have answered.`,
+  /** filled 는 앞 토론의 대화를 이미 넣은 역할이고 left 는 아직 빈 역할이다. */
+  asked: (watch: string | null, filled: readonly string[] = [], left: readonly string[] = []) =>
+    `The request is on the person's AIC screen. ${
+      filled.length
+        ? `AIC already put the chats of the last discussion in ${filled.length > 1 ? 'these roles' : 'this role'}: ${names(filled)}. Tell your user: in the discussion window of AIC, check ${filled.length > 1 ? 'those chats' : 'that chat'}, ${left.length ? `pick an open chat for the rest (${names(left)}) from the list, ` : ''}then press Start.`
+        : 'Tell your user: in the discussion window of AIC, pick an open chat for each member from the list, then press Start.'
+    } For a chat that is not in the list, the window also has a line to copy and paste into that chat, folded under each member. An AI chat that already works on this work may also take a free role by itself. Do not take a role, start other chats or write the line yourself. ${NO_WAITING}${watch ? ` So that AIC can wake you, also ${background(watch)}.` : ''} Then end your reply. AIC wakes you when the members have answered.`,
   joined: (name: string, watch: string | null) =>
     `You joined as "${name}".${watch ? ` So that AIC can wake you, ${background(watch)}.` : ''} Tell your user that you joined, then end your reply. Do not write in the discussion before AIC tells you it is your turn. ${NO_WAITING}`,
   gave: (watch: string | null) =>

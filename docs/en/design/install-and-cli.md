@@ -41,7 +41,7 @@ Change it with the environment variable `AIC_HOME` or `--data`. When starting fr
 | `settings.json` | The screen language, and the setting that passes the cursor when an AI asks (`cursorToAi`, [cursor](cursor.md) section 6 item 8) |
 | `turns.json` | The permission the person gave for a discussion between AIs, and whose turn it is ([taking turns](turn-taking.md) section 8). Not put in the DB or in exports |
 | `questions.json` | Which conversation asked each question in the question box, and whether the answer was delivered ([question box](questions.md) section 4). It has no text of questions or answers. Not put in the DB or in exports |
-| `receivers.json` | For each work, the receiving chat the person chose and the names the AIs registered by themselves ([the receiving chat](chat-receiver.md) section 4). Not put in the DB or in exports |
+| `receivers.json` | For each work, the receiving chat the person chose, the names the AIs registered by themselves, and the role of each conversation in its last discussion ([the receiving chat](chat-receiver.md) section 4). The titles of chat windows are not kept here. Not put in the DB or in exports |
 | `registry.json` | The registry site address and the publish key |
 | `update-check.json` | The last result of the new version check (section 7) |
 | `usage-stats.json` | Whether usage stats are on, the counts of days not sent yet, and the last report sent (section 7, [registry.md](registry.md) section 6). Not there at first |

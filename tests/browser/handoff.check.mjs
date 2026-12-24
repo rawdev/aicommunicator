@@ -5,6 +5,7 @@
 // 풀 폴더를 바꿔 다시 확인한 뒤 가져온다. 비밀번호 칸은 서버 DB 가 있어야 하므로 여기서는 보지 않는다(tests/e2e/handoff.test.ts 가 API 로 본다).
 // Edge 나 Chrome 이 필요하다. 다른 곳에 있으면 AIC_BROWSER 에 경로를 적는다. 포트는 AIC_PORT(기본 4521)와 그다음 번호(브라우저 조종)를 쓴다.
 // 화면 사진은 AIC_SHOTS 폴더에 남긴다.
+import '../test-env.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';

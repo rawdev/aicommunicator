@@ -45,6 +45,8 @@ export interface TurnMember extends TurnParty {
   dropped: 'person' | 'quiet' | null;
   /** 사람이 정했는가(line: 붙여 넣은 줄이나 화면의 목록), AI 가 스스로 맡았는가(self). 나중에 생겨 옛 파일에는 없다. 없으면 사람이 정한 것이다. */
   joinedBy?: 'line' | 'self' | null;
+  /** 앞 토론에서 이 역할을 맡은 대화를 AIC 가 넣었다. joinedBy 는 line 이다. 옛 코어는 모르는 값이 든 파일을 읽지 못하므로 칸을 따로 둔다. */
+  before?: true;
 }
 
 /** 받아들인 요청 하나. saved 는 엔진에 글을 저장한 요청인가다. */
@@ -177,7 +179,7 @@ const isExchangeRow = shaped({
   answers: listOf(isPost),
   openedBy: oneOf('person', undefined),
   control: shaped(PARTY),
-  members: listOf(shaped({ ...PARTY, code: isText, answers: isNumber, agree: orNull(isFlag), answeredGive: isNumber, dropped: oneOf('person', 'quiet', null), joinedBy: oneOf('line', 'self', null, undefined) })),
+  members: listOf(shaped({ ...PARTY, code: isText, answers: isNumber, agree: orNull(isFlag), answeredGive: isNumber, dropped: oneOf('person', 'quiet', null), joinedBy: oneOf('line', 'self', null, undefined), before: oneOf(true, undefined) })),
   requests: listOf(shaped({ chat: isText, id: isText, do: oneOf('ask', 'join', 'give', 'answer', 'finish'), saved: isFlag, answer: isRow })),
 });
 const isExchange = (v: unknown): v is Exchange => isExchangeRow(v);

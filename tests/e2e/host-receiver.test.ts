@@ -30,6 +30,7 @@ function host(language: 'ko' | 'en' = 'ko') {
       slice('const RECENT_CALL_MS', '\n\nfunction waitingProposal()'),
       slice('/** 여러 AI 의 것 가운데 가장 나중의 것. */', '\n\nfunction openWaitBox()'),
       slice('/** 이 컴퓨터의 AI 의 참여자 id', '\nconst WATCH_TEXT'),
+      slice('/** 앞 토론에서의 몫을 적는 글. */', '\n/** 고르는 목록에 적는 대화의 일과'),
       slice('/** 깨울 수 없는 까닭과 할 일. note 는', '\n/** 새 요청이면 확인 창을'),
       'let receiverNow = null;',
       slice('/**\n * 대화를 사람에게 적는 이름.', '\n/** 받는 대화를 다시 읽는다.'),
@@ -64,7 +65,7 @@ function host(language: 'ko' | 'en' = 'ko') {
 
 const ai = (over: Partial<AiActivityView> = {}): AiActivityView => ({ participant: 'ai-1', name: 'AI', watching: false, watchEndedAt: null, lastCall: null, doing: null, watchingOther: null, wakes: { plain: 0, codex: [], inbox: 0, chats: { codex: 0, other: 0 } }, ...over });
 const wakes = (over: Partial<NonNullable<AiActivityView['wakes']>>) => ({ plain: 0, codex: [], inbox: 0, chats: { codex: 0, other: 0 }, ...over });
-const chat = (over: Partial<ReceiverChat> = {}): ReceiverChat => ({ id: 'k1', name: null, app: 'Claude Code', number: null, reach: 'ready', lastAt: null, discussion: null, ...over });
+const chat = (over: Partial<ReceiverChat> = {}): ReceiverChat => ({ id: 'k1', name: null, app: 'Claude Code', number: null, reach: 'ready', title: null, last: null, lastAt: null, discussion: null, ...over });
 const view = (over: Partial<ReceiverView> = {}): ReceiverView => ({ chosen: null, receiver: null, why: null, passed: null, chats: [], ...over });
 const NOW = new Date().toISOString();
 
@@ -185,6 +186,15 @@ test('고른 대화를 깨울 수 없으면 경고색이다. 활동이나 받는
   look(view(), [ai()]);
   run('local = false');
   assert.equal(run(`lostMessage('question')`), null, '원격 화면은 모른다');
+});
+
+test('목록의 줄에 앞 토론의 역할과 대화창의 제목을 적는다. 역할이 곧 부르는 이름이면 되풀이하지 않는다', () => {
+  const { look } = host();
+  const rows = look(view({ chats: [chat({ name: '문서 정리', title: '표 다듬기', last: { leads: false, role: 'fable' } }), chat({ id: 'k2', name: 'sol', title: '설계', last: { leads: false, role: 'sol' } }), chat({ id: 'k3', last: { leads: true, role: null } })] }), [ai()]).rows;
+  assert.deepEqual(rows, ['앞 토론의 역할: fable 대화창 제목: 표 다듬기', '대화창 제목: 설계', '앞 토론의 진행']);
+  // 도는 토론을 앞 토론이라고 하지 않는다
+  const now = { leads: true, role: null };
+  assert.deepEqual(look(view({ chats: [chat({ last: now, discussion: now }), chat({ id: 'k2', name: '문서 정리', last: { leads: false, role: 'fable' }, discussion: { leads: false, role: 'sol' } })] }), [ai()]).rows, ['토론을 이끄는 대화', '앞 토론의 역할: fable 토론에서 맡은 역할: sol']);
 });
 
 test('영어 화면의 글', () => {

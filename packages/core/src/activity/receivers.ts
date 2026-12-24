@@ -1,10 +1,10 @@
-// 사람이 화면에서 보낸 것을 받을 대화(chat-receiver.md). 작업마다 사람이 고른 대화, AI 가 스스로 등록한 이름과 받겠다고 한 때, 이름 없는 대화의 번호를
-// 안다. 이 컴퓨터의 데이터 폴더의 receivers.json 이고 DB, history, 내보내기에는 넣지 않는다. 지금 누가 받는지는 서버가 bridges.ts, turns.ts 와 함께 정하고,
+// 사람이 화면에서 보낸 것을 받을 대화(chat-receiver.md). 작업마다 사람이 고른 대화, AI 가 스스로 등록한 이름과 받겠다고 한 때, 이름 없는 대화의 번호,
+// 앞 토론에서 맡은 역할을 안다. 이 컴퓨터의 데이터 폴더의 receivers.json 이고 DB, history, 내보내기에는 넣지 않는다. 지금 누가 받는지는 서버가 bridges.ts, turns.ts 와 함께 정하고,
 // 대화의 번호는 화면에 내지 않고 작업마다 다른 열쇠로 바꾼다.
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { ReceiverChat, ReceiverView } from '@aic/protocol';
+import type { ChatPart, ReceiverChat, ReceiverView } from '@aic/protocol';
 import { AicError } from '../engine/engine.ts';
 
 export const RECEIVER_NAME_MAX = 30;
@@ -24,6 +24,17 @@ export interface ReceiverRow {
   /** 같은 앱의 대화를 가르는 번호. 처음 본 차례이고 바뀌지 않는다. */
   number: number;
   lastAt: number | null;
+  /** 이 작업에서 마지막으로 든 토론에서의 몫과 그 토론을 시작한 때. 나중에 생겨 옛 파일에는 없다. */
+  part?: ChatPart & { at: number };
+}
+
+/** 시작한 토론 하나의 대화와 몫(turns.ts 가 준다). */
+export interface StartedTalk {
+  document: string;
+  storage: string;
+  documentCreatedAt: string;
+  at: number;
+  parts: Array<ChatPart & { chat: string }>;
 }
 
 export interface ReceiverWork {
@@ -70,6 +81,8 @@ export class FileReceiverStore implements ReceiverStore {
       const raw = JSON.parse(fs.readFileSync(this.file, 'utf8')) as { format?: unknown; works?: unknown };
       if (raw.format !== FORMAT || !Array.isArray(raw.works)) throw new Error('unknown format');
       const all = raw.works.filter(isWork);
+      // 앞 토론의 몫만 틀렸으면 그것만 버린다. 이름과 고른 것까지 잃지 않게 한다
+      for (const c of all.flatMap((w) => w.chats)) if (c.part !== undefined && !isPart(c.part)) delete c.part;
       if (all.length < raw.works.length) this.log(`receivers.json: ignored ${raw.works.length - all.length} damaged row(s)`);
       return all;
     } catch (e) {
@@ -92,6 +105,10 @@ export class FileReceiverStore implements ReceiverStore {
 
 const isText = (v: unknown): v is string => typeof v === 'string';
 const isTime = (v: unknown): boolean => v === null || (typeof v === 'number' && Number.isFinite(v));
+const isPart = (v: unknown): boolean => {
+  const p = v as Partial<NonNullable<ReceiverRow['part']>> | null;
+  return typeof p === 'object' && p !== null && typeof p.at === 'number' && Number.isFinite(p.at) && (p.leads === true ? p.role === null : p.leads === false && isText(p.role) && p.role !== '');
+};
 const isRow = (v: unknown): v is ReceiverRow => {
   const r = v as ReceiverRow | null;
   return typeof r === 'object' && r !== null && isText(r.chat) && /^(claude|codex):./.test(r.chat) && (r.name === null || isText(r.name)) && isTime(r.askedAt) && isTime(r.lastAt) && Number.isInteger(r.number);
@@ -109,6 +126,8 @@ export const receiverApp = (chat: string): 'Claude Code' | 'Codex' => (chat.star
 /** 눈에 보이는 글자만 남긴 이름. 풀어 쓴 한글과 합친 한글, 보이지 않는 글자, 빈칸의 수, 대소문자가 다른 것을 같은 이름으로 본다. */
 const seen = (name: string) => name.normalize('NFKC').replace(/[\p{Default_Ignorable_Code_Point}\u2800]/gu, '').replace(/\s+/g, ' ').trim().toLocaleLowerCase();
 const same = (a: string, b: string) => seen(a) === seen(b);
+/** 앱의 이름에 번호만 붙인 이름. 어느 대화인지 알려 주지 못한다. */
+const onlyApp = (name: string) => /^(?:claude|claude code|codex|chatgpt)(?: ?\d+)?$/.test(seen(name));
 const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
 
 /** join_work 의 이름. 사람의 화면과 다른 AI 의 답에 나오므로 줄바꿈과 제어 문자를 받지 않는다. */
@@ -143,6 +162,10 @@ export class Receivers {
   note: (chat: string) => string | null = () => null;
   /** 기다리거나 도는 토론에서의 몫. 서버가 정한다. */
   discussion: (documentId: string, chat: string) => ReceiverChat['discussion'] = () => null;
+  /** 기다리거나 도는 토론에서 지금 그 역할을 맡은 대화. 없으면 null 이다. 서버가 정한다. */
+  holder: (documentId: string, role: string) => string | null = () => null;
+  /** 사람이 앱에서 보는 그 대화창의 제목. 모르면 null 이다. 서버가 정한다. */
+  title: (chat: string) => string | null = () => null;
 
   constructor(o: { store?: ReceiverStore; log?: (line: string) => void; now?: () => number } = {}) {
     this.store = o.store ?? new MemoryReceiverStore();
@@ -169,14 +192,26 @@ export class Receivers {
     return { chosen: all.filter((w) => w.chosen === chat).map((w) => w.document), asked: all.filter((w) => w.chats.some((c) => c.chat === chat && c.askedAt !== null)).map((w) => w.document) };
   }
 
-  /** 대화마다 쓴 작업. 나중에 쓴 것이 앞이다. 토론에 넣을 대화의 목록이 쓴다(turn-taking.md 6절). */
+  /** 대화마다 쓴 작업. 나중에 쓴 것이 앞이다. 토론에 넣을 대화의 목록이 쓴다(turn-taking.md 6절). 토론에 들었을 뿐 아직 도구를 부르지 않은 작업은 뺀다. */
   uses(): Array<{ chat: string; document: string; lastAt: number }> {
-    return [...this.works.values()].flatMap((w) => w.chats.map((c) => ({ chat: c.chat, document: w.document, lastAt: c.lastAt ?? 0 }))).sort((a, b) => b.lastAt - a.lastAt);
+    return [...this.works.values()].flatMap((w) => w.chats.filter((c) => c.lastAt !== null || !c.part).map((c) => ({ chat: c.chat, document: w.document, lastAt: c.lastAt ?? 0 }))).sort((a, b) => b.lastAt - a.lastAt);
   }
 
   /** 그 대화가 join_work 로 이름을 적었는가. */
   named(documentId: string, chat: string): boolean {
     return this.row(documentId, chat)?.name != null;
+  }
+
+  /** 앞 토론에서 그 역할을 맡은 대화. 없으면 null 이다. 토론을 요청할 때 그 역할에 미리 넣는다(turn-taking.md 6절). */
+  withRole(documentId: string, role: string): string | null {
+    return this.works.get(documentId)?.chats.find((c) => c.part?.role != null && same(c.part.role, role))?.chat ?? null;
+  }
+
+  /** 이 작업에서 마지막으로 시작한 토론의 대화와 몫. 역할을 다른 대화가 이어받은 옛 토론의 것은 넣지 않는다. */
+  lastTalk(documentId: string): Array<ChatPart & { chat: string }> {
+    const rows = (this.works.get(documentId)?.chats ?? []).flatMap((c) => (c.part ? [{ chat: c.chat, ...c.part }] : []));
+    const at = Math.max(...rows.map((r) => r.at));
+    return rows.filter((r) => r.at === at).map(({ chat, leads, role }) => ({ chat, leads, role }));
   }
 
   private row(documentId: string, chat: string): ReceiverRow | undefined {
@@ -190,7 +225,7 @@ export class Receivers {
 
   /**
    * 사람의 화면이 보는 모양. callers 는 도구를 부른 대화(나중 것이 앞), unknown 은 번호를 모르는 대화다. 닫힌 대화는 고른 것일 때만 싣는다. 이름 없는
-   * 대화의 번호는 같은 앱의 것이 둘 이상 보일 때만 싣는다.
+   * 대화의 번호는 같은 앱의 것이 둘 이상 보일 때만 싣는다. AI 가 적은 이름이 없거나 앱의 이름뿐이면 앞 토론에서 맡은 역할로 부른다.
    */
   view(documentId: string, o: { callers: string[]; unknown: Array<{ app: string; reach: ReceiverChat['reach']; lastAt: number | null }>; auto: AutoReceiver }): ReceiverView {
     const w = this.works.get(documentId);
@@ -202,10 +237,19 @@ export class Receivers {
       .sort((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0) || order.indexOf(a.chat) - order.indexOf(b.chat));
     const first = !chosen && o.auto.first !== null && o.auto.first !== o.auto.chat ? o.auto.first : null;
     const shown = [...new Set([...rows.map((c) => c.chat), ...(first && !first.startsWith('session:') ? [first] : [])])];
+    const before = this.lastTalk(documentId);
+    const last = (chat: string): ChatPart | null => {
+      const p = before.find((x) => x.chat === chat);
+      return p ? { leads: p.leads, role: p.role } : null;
+    };
     const label = (chat: string) => {
       const app = receiverApp(chat);
       const row = this.row(documentId, chat);
-      const name = row?.name ?? null;
+      const wrote = row?.name ?? null;
+      const role = row?.part?.role ?? null;
+      // 보이는 다른 대화가 적은 이름과 같거나 지금 토론에서 다른 대화가 맡은 역할은 쓰지 않는다. 두 대화를 같은 이름으로 부르지 않게 한다
+      const usable = role !== null && !onlyApp(role) && [null, chat].includes(this.holder(documentId, role)) && !shown.some((c) => c !== chat && same(this.row(documentId, c)?.name ?? '', role));
+      const name = usable && (wrote === null || onlyApp(wrote)) ? role : wrote;
       const several = shown.filter((c) => receiverApp(c) === app).length + o.unknown.filter((u) => u.app === app).length > 1;
       return { id: w && row ? this.keyOf(w, chat) : null, name, app, number: name === null && several ? (row?.number ?? null) : null };
     };
@@ -213,9 +257,9 @@ export class Receivers {
     const chats: ReceiverChat[] = [
       ...rows.map((c) => {
         const note = c.reach === 'unreachable' ? this.note(c.chat) : null;
-        return { ...label(c.chat), reach: c.reach, ...(note ? { note } : {}), lastAt: iso(c.lastAt), discussion: this.discussion(documentId, c.chat) };
+        return { ...label(c.chat), reach: c.reach, ...(note ? { note } : {}), title: this.title(c.chat), last: last(c.chat), lastAt: iso(c.lastAt), discussion: this.discussion(documentId, c.chat) };
       }),
-      ...o.unknown.map((u) => ({ id: null, name: null, app: u.app, number: null, reach: u.reach, lastAt: iso(u.lastAt), discussion: null })),
+      ...o.unknown.map((u) => ({ id: null, name: null, app: u.app, number: null, reach: u.reach, title: null, last: null, lastAt: iso(u.lastAt), discussion: null })),
     ].sort((a, b) => (a.lastAt === b.lastAt ? 0 : (a.lastAt ?? '') < (b.lastAt ?? '') ? 1 : -1));
     return {
       chosen: w && chosen ? this.keyOf(w, chosen) : null,
@@ -322,6 +366,23 @@ export class Receivers {
     if (receive === false) row.askedAt = null;
     this.save();
     return name;
+  }
+
+  /** 토론을 시작했다. 그 대화들의 몫을 적는다. 한 역할은 한 대화의 것이라 앞서 맡은 대화의 것은 지운다. 이번에 들지 않은 대화의 것은 남긴다. */
+  started(talk: StartedTalk): void {
+    this.created(talk.document, talk.documentCreatedAt);
+    const w = this.work(talk.document, talk.storage);
+    w.documentCreatedAt = talk.documentCreatedAt;
+    for (const p of talk.parts) {
+      for (const c of w.chats) if (c.part?.role != null && p.role !== null && same(c.part.role, p.role)) delete c.part;
+      this.add(w, p.chat).part = { leads: p.leads, role: p.role, at: talk.at };
+    }
+    this.save();
+  }
+
+  /** 이 칸이 생기기 전에 시작한 토론의 몫을 한 번 옮긴다. 적어 둔 몫이 하나라도 있으면 그대로 둔다. */
+  seed(talk: StartedTalk): void {
+    if (!this.closed && !this.works.get(talk.document)?.chats.some((c) => c.part)) this.started(talk);
   }
 
   // ---- 작업과 코어의 수명 ----

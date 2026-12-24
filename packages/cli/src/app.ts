@@ -4,6 +4,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { titleFolders } from '../../core/src/activity/chat-titles.ts';
 import { lanAddresses } from '../../core/src/auth/auth.ts';
 import { assertDataWritable } from '../../core/src/data-folder.ts';
 import { openInBrowser } from '../../core/src/host/open-browser.ts';
@@ -225,6 +226,7 @@ export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore
         // AIC_NO_BROWSER 가 있으면 화면을 열지 않는다(시험, 화면이 없는 컴퓨터). 폴더 고르는 창도 같고, 창을 띄울 도구가 없는 컴퓨터면 folderPicker 가
         // undefined 다(work-folder.md 12절 30번)
         ...(process.env.AIC_NO_BROWSER ? {} : { openScreen: (url: string) => openInBrowser(url), openFolder: (folder: string) => openInBrowser(folder), pickFolder: folderPicker() }),
+        titleFolders: titleFolders(),
         // AIC_NO_CODEX_WATCH 가 있으면 Codex 대화를 깨우는 명령을 켜지 않는다(시험이 같은 일을 이 프로세스 안에서 한다)
         ...(process.env.AIC_NO_CODEX_WATCH ? {} : { codexWatch }),
         ...(o.onStopRequest ? { requestStop: o.onStopRequest } : {}),

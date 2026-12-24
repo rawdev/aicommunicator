@@ -7,6 +7,7 @@
 // 실패해도 색은 같고 설명에 실패라고 적는지, 겹친 호출은 마지막 끝부터 시간을 재는지, 누르면 그 연결의 외부 연결 화면을 보기로 여는지 본다.
 // 처음 10초는 실제 시간으로 보고, 그 뒤는 linkLightHoldMs 를 줄여 본다. Edge 나 Chrome 이 필요하다. 포트는 AIC_PORT(기본 4395)와 그다음
 // 번호(브라우저 조종)를 쓴다. 화면 사진은 AIC_SHOTS 폴더에 남긴다.
+import '../test-env.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';

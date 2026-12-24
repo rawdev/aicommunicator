@@ -5,6 +5,7 @@
 // 2026-11-25 에 대화창마다 다르던 긴 글이 한 줄(START)이 되어, 대화창마다 글을 견주던 것을 등록 명령만 견주는 것으로 바꿨다.
 // 2026-12-09 에 사람이 닫은 칸이 같은 대화의 상태가 바뀌어도 다시 열리지 않는 것, 문제로 연 칸이 문제가 풀리면 닫히는 것, 말풍선 버튼의 경고색 점을
 // 더했다(rawdev "닫기를 눌러도 수시로 나오네"). 진짜 watcher 로 만들기 어려운 상태(연결됨, 멈춤, 불명)는 브라우저 조종(Fetch)으로 코어의 응답을 바꿔 본다.
+import '../test-env.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';

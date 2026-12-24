@@ -14,6 +14,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type {
   AiActivityView,
+  ChatPart,
   ChatWatchView,
   ArchiveMoveRequest,
   ConceptPickInput,
@@ -36,6 +37,7 @@ import type {
 } from '@aic/protocol';
 import { Activity } from '../activity/activity.ts';
 import { BridgeWatches, type NoticeKind } from '../activity/bridges.ts';
+import { ChatTitles } from '../activity/chat-titles.ts';
 import { receiverApp, Receivers, type AutoReceiver } from '../activity/receivers.ts';
 import { Tips } from '../activity/tips.ts';
 import { Archives } from '../archive/archive.ts';
@@ -69,7 +71,7 @@ import { CursorSetting } from '../settings/cursor.ts';
 import { isLanguage, LANGUAGES, LanguageSetting, type Language } from '../settings/language.ts';
 import { FolderListError, listFolders } from '../store/folders.ts';
 import type { PickFolder } from './pick-folder.ts';
-import { CHAT_HEADER, chatOf, CODEX_THREAD, CODEX_THREAD_HEADER, codexThreadOf, newAiConnection, startGuideView, WAKE_ENDED, WAKE_HEADER, WAKE_INBOX, type AiConnection, type InboxState, type SessionHooks } from './start-guide.ts';
+import { CHAT_HEADER, chatOf, CODEX_THREAD, CODEX_THREAD_HEADER, codexThreadOf, newAiConnection, PID_HEADER, startGuideView, WAKE_ENDED, WAKE_HEADER, WAKE_INBOX, type AiConnection, type InboxState, type SessionHooks } from './start-guide.ts';
 import { StorageUnavailableError } from '../store/routing.ts';
 import { checkHandoff, exportHandoffWork, importHandoff, type HandoffDeps } from './handoff.ts';
 import { BUNDLE_MAX_BYTES } from '../store/bundle.ts';
@@ -256,6 +258,8 @@ export function startCoreServer(opts: {
   questions?: QuestionDeliveries;
   /** 사람이 보낸 것을 받을 대화(chat-receiver.md). turns 와 같다. */
   receivers?: Receivers;
+  /** AI 앱이 둔 대화창의 제목(chat-receiver.md 6절). 빼면 제목을 모른다. */
+  chatTitles?: ChatTitles;
   hostUiDir?: string;
   watchCommand?: string;
   /** 플러그인 창과 search_registry(036 8절). 없으면 둘 다 "사이트를 쓰지 않는다" 로 답한다. */
@@ -367,6 +371,7 @@ export function startCoreServer(opts: {
   const turns = opts.turns ?? new Turns({ log });
   const questions = opts.questions ?? new QuestionDeliveries({ log });
   const receivers = opts.receivers ?? new Receivers({ log });
+  const chatTitles = opts.chatTitles ?? new ChatTitles();
   // 저장소를 목록에서 빼거나 그 데이터베이스가 바뀌면 그 저장소의 외부 연결 로그인을 모든 연결에서 지운다(032 46.3절 3번, 5번). 그 저장소의 중개기
   // 허락도 지운다. 같은 이름으로 다시 더한 저장소가 옛 허락을 이어받지 않게 하기 위해서다
   if (opts.storages) {
@@ -559,6 +564,7 @@ export function startCoreServer(opts: {
   /** 머리글을 요청마다 새로 읽는다. bridge 가 그만두면 값이 바뀌므로 그때 지켜보기도 끝난 것으로 본다. */
   const noteWake = (chat: Chat, req: http.IncomingMessage) => {
     if (!chat.id) return;
+    chatTitles.runBy(chat.id, req.headers[PID_HEADER]);
     const wake = req.headers[WAKE_HEADER] === WAKE_INBOX;
     if (chat.wake && !wake) bridges.forget(chat.id);
     if (wake || req.headers[WAKE_HEADER] === WAKE_ENDED) chat.waked = true;
@@ -1016,6 +1022,13 @@ export function startCoreServer(opts: {
     return note ? note.replaceAll(` --thread ${thread}`, '').replaceAll(thread, 'this chat') : null;
   };
   receivers.discussion = (documentId, chat) => turns.partOf(documentId, chat);
+  receivers.holder = (documentId, role) => turns.holderOf(documentId, role);
+  receivers.title = (chat) => chatTitles.of(chat);
+  turns.onStart = (talk) => receivers.started(talk);
+  turns.before = (documentId, role) => {
+    const chat = receivers.withRole(documentId, role);
+    return chat !== null && openChats().has(chat) ? { chat, app: receiverApp(chat) } : null;
+  };
   questions.chosen = (documentId) => receivers.chosen(documentId);
   questions.before = (documentId) => {
     const leader = turns.leaderOf(documentId);
@@ -1079,13 +1092,11 @@ export function startCoreServer(opts: {
     return workTitles.of;
   };
   /**
-   * 지금 이 컴퓨터에 열려 있고 AIC 를 쓴 Claude Code 와 Codex 대화. 어느 작업을 쓰든 싣고, 대화마다 하나이며 나중에 쓴 것이 앞이다. 코어를 다시 켠 뒤 쉬는
-   * 대화는 세션이 없다. 그 대화의 지켜보기(aic bridge, aic watch --chat, Codex 의 watcher)가 스스로 다시 붙었으면 싣는다. 사람이 그 대화창에 아무 말도
-   * 하지 않아도 목록에 나온다.
+   * 지금 이 컴퓨터에 열려 있고 AIC 를 쓴 Claude Code 와 Codex 대화와 마지막으로 쓴 작업. 어느 작업을 쓰든 싣는다. 코어를 다시 켠 뒤 쉬는 대화는 세션이
+   * 없다. 그 대화의 지켜보기(aic bridge, aic watch --chat, Codex 의 watcher)가 스스로 다시 붙었으면 싣는다. 사람이 그 대화창에 아무 말도 하지 않아도 열린
+   * 것이다. 고르는 목록과 앞 토론의 대화를 미리 넣는 일이 함께 쓴다.
    */
-  const turnChats = async (documentId: string): Promise<Array<{ chat: string; view: TurnChatView }>> => {
-    const uses = receivers.uses();
-    const storage = starts.places.route(documentId).slot.name;
+  const openChats = (uses = receivers.uses()): Map<string, { work: string | null; at: number }> => {
     const open = new Map<string, { work: string | null; at: number }>();
     const add = (chat: string, work: string | null, at: number) => {
       const last = uses.find((u) => u.chat === chat);
@@ -1105,6 +1116,14 @@ export function startCoreServer(opts: {
     for (const u of uses) if (!open.has(u.chat) && watched(u)) add(u.chat, u.document, u.lastAt);
     // 작업을 쓴 적 없이 start_work 만 부른 대화는 적어 둔 것이 없다. bridge 의 연결만으로 싣는다
     for (const id of bridges.living()) if (!open.has(`claude:${id}`)) add(`claude:${id}`, null, 0);
+    return open;
+  };
+  /** 토론에 넣을 수 있는 열린 대화의 목록. 나중에 쓴 것이 앞이다. */
+  const turnChats = async (documentId: string): Promise<Array<{ chat: string; view: TurnChatView }>> => {
+    const uses = receivers.uses();
+    const storage = starts.places.route(documentId).slot.name;
+    const open = openChats(uses);
+    const before = receivers.lastTalk(documentId);
     const titles = await titlesOf([...new Set([...open.values()].flatMap((o) => (o.work === null ? [] : [o.work])))]);
     const views = new Map<string, ReceiverView>();
     const labelOf = (work: string | null, chat: string) => {
@@ -1119,7 +1138,10 @@ export function startCoreServer(opts: {
         const at = uses.find((u) => u.chat === chat)?.lastAt || o.at;
         const busy = turns.busyElsewhere(documentId, chat);
         const note = busy ? null : turns.unpickable(documentId, chat);
+        const part = before.find((p) => p.chat === chat);
         const view: TurnChatView = {
+          title: chatTitles.of(chat),
+          last: part ? { leads: part.leads, role: part.role } : null,
           ref: receivers.refOf(documentId, storage, chat),
           app: receiverApp(chat),
           name: label?.name ?? null,
@@ -1335,6 +1357,7 @@ export function startCoreServer(opts: {
     const thread = (url.searchParams.get('thread') ?? '').toLowerCase() || null;
     const local = localCaller(req, participant);
     const chat = local && !thread ? chatOf(url.searchParams.get('chat')) : null;
+    if (chat) chatTitles.runBy(chat, req.headers[PID_HEADER]);
     return { thread, chat, turn: !local ? null : thread ? `codex:${thread}` : chat ? `claude:${chat}` : null, inbox: chat !== null && url.searchParams.get('wake') === WAKE_INBOX };
   };
   const isAi = async (participant: ParticipantId) => (await engine.storage.participant(participant))?.kind === 'ai';
@@ -3168,7 +3191,10 @@ export function startCoreServer(opts: {
         if (await isAi(participant)) throw new AicError('PERMISSION_DENIED', 'Only the person picks the chats of a discussion, on the AIC screen', 'person_only');
         if (ctx.local === false) return localOnly(res);
         if (req.method !== 'GET') return json(res, 405, { error: 'GET' });
-        return json(res, 200, { ok: true, chats: (await turnChats(ctx.documentId)).map((c) => c.view) });
+        const chats = await turnChats(ctx.documentId);
+        // 앞 토론의 대화 가운데 닫힌 것. 화면이 채우지 못한 역할을 말하는 데 쓴다
+        const closed: ChatPart[] = receivers.lastTalk(ctx.documentId).filter((p) => !chats.some((c) => c.chat === p.chat)).map(({ leads, role }) => ({ leads, role }));
+        return json(res, 200, { ok: true, chats: chats.map((c) => c.view), closed });
       }
       case 'receiver': {
         // 사람이 화면에서 보낸 것을 받을 대화(chat-receiver.md 5절). GET 은 ReceiverView, POST { chat } 은 목록의 열쇠를 고르거나 null 로 자동에 맡기고 같은 모양을
@@ -3558,7 +3584,13 @@ export function startCoreServer(opts: {
     };
     await turns.resume(find('turns.json', 'its AI discussion stays'));
     await questions.resume(find('questions.json', 'its question box stays'));
-    await receivers.resume(find('receivers.json', 'its receiving chat stays'));
+    const received = find('receivers.json', 'its receiving chat stays');
+    await receivers.resume(received);
+    // 휴지통에 있는 작업의 것은 방금 지웠다. turns.json 에는 끝난 토론이 남아 있어도 다시 옮기지 않는다
+    for (const talk of turns.startedTalks()) {
+      const work = await received(talk.document);
+      if (work === 'unknown' || (work && !work.trashed)) receivers.seed(talk);
+    }
     for (const documentId of new Set(turns.chats().map((c) => c.documentId))) turnCodex(turns.view(documentId)!.id);
   };
 

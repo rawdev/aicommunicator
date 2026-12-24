@@ -5,6 +5,7 @@
 // 기다림 때문에 연 줄이 닫히는지, 좁은 창에서 넘치지 않는지 본다. 사람이 커서를 쥐면 팁 줄 바로 아래에 쥐고 있다는 줄이 보이고 요청 띠와 함께
 // 남으며 [완료] 로만 사라지는지도 본다(rawdev 2026-12-07). Edge 나 Chrome 이 필요하다. 다른 곳에 있으면 AIC_BROWSER 에 경로를
 // 적는다. 포트는 AIC_PORT(기본 4451)와 그다음 번호(브라우저 조종)를 쓴다. 화면 사진은 AIC_SHOTS 폴더에 남긴다.
+import '../test-env.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';

@@ -7,6 +7,7 @@
 // 부르면 등이 켜지는지, 표시를 누르면 띠가 다시 열리는지, 다른 중개기는 제 띠로 보이는지, 화면을 다시 읽으면 다시 띠로 보이는지, [끊기] 가 띠에
 // 그대로 있는지 본다. Edge 나 Chrome 이 필요하다. 포트는 AIC_PORT(기본 4511)와 그다음 번호(브라우저 조종)를 쓴다. 화면 사진은 AIC_SHOTS 폴더에
 // 남긴다. 화면의 글은 AIC_CHECK_LANG(기본 ko, en 도 된다)으로 본다. 키는 찍지 않는다.
+import '../test-env.mjs';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';

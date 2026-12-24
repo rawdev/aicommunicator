@@ -5,6 +5,7 @@
 // 빈 데이터 폴더로 aic start(소스)를 켜고 작업 하나를 연 뒤, 실제 aic watch 를 켜고 끄며 표시가 켜짐, 잠시 꺼짐, 꺼짐으로 바뀌는지,
 // 누르면 상태 줄에 다 보이는지, 처음 화면에서는 숨는지, 좁은 창에서 넘치지 않는지 본다. Edge 나 Chrome 이 필요하다. 포트는
 // AIC_PORT(기본 4461)와 그다음 번호(브라우저 조종)를 쓴다. 화면 사진은 AIC_SHOTS 폴더에 남긴다.
+import '../test-env.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';

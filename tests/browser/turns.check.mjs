@@ -401,7 +401,8 @@ try {
     await say(review, doc, { do: 'join', as: asOf((await turns(doc)).members[0].pasteLine) }, []);
     await waitFor(() => text('[data-turn-row="Review"] .help'), '들어옴');
     assert.equal(await hostEval(`document.querySelector('[data-turn-row="Review"] details').open`), true, '펼친 글은 다시 그려도 펼쳐 있다');
-    assert.doesNotMatch((await text('#turnDialog')) + (await text('#turnBand')), /[가-힣]/);
+    // 역할 이름은 AI 가 쓴 그대로라 뺀다. 이름을 적지 않은 대화는 앞 토론의 역할로 부른다
+    assert.doesNotMatch(((await text('#turnDialog')) + (await text('#turnBand'))).replaceAll('검토', '').replaceAll('보안', ''), /[가-힣]/);
     await shot('08-영어');
     await scheme('dark');
     await size(NARROW);
@@ -465,7 +466,7 @@ try {
     const busy = list.find((r) => r.state === 'busy');
     assert.ok(busy?.off && /다른 토론에 참가하고 있어/.test(busy.text), JSON.stringify(list));
     const here = list.filter((r) => r.text.includes('이 작업을 쓰는 대화'));
-    const codex = list.find((r) => r.name.startsWith('Codex'));
+    const codex = list.find((r) => r.name.endsWith('(Codex)')); // 앞 토론에서 맡은 역할로 부른다
     assert.equal(here.length, 2, JSON.stringify(list));
     assert.equal(await hostEval(`document.querySelector('[data-turn="open-start"]').disabled`), true);
     await click(`[data-turn-pick="${here[0].ref}"]`);
@@ -598,6 +599,37 @@ try {
     assert.equal(await text('#turnDialog'), '');
     assert.equal((await turns(work)).state, 'waiting');
     await click('[data-turn="open"]');
+    await click('[data-turn="decline"]');
+    await waitFor(async () => (await text('#turnDialog')) === '', '닫힘');
+  });
+
+  await step('앞 토론의 대화를 다시 쓴다: 여는 창은 버튼으로 채우고, AI 의 요청에는 미리 들어 있으며 1초 뒤에 [시작] 이 켜진다', async () => {
+    const work = await hostEval('documentId');
+    await press(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '새 토론')`);
+    await press(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '토론 준비하기')`);
+    await waitFor(() => hostEval(`Boolean(document.querySelector('[data-turn="fill"]'))`), '채우는 버튼');
+    const picked = () => hostEval(`document.querySelectorAll('[data-turn-pick]:checked').length`);
+    assert.equal(await picked(), 0, '미리 고르지 않는다');
+    await shot('17-앞-토론으로-채우기-앞');
+    await click('[data-turn="fill"]');
+    assert.equal(await picked(), 3);
+    assert.ok(await hostEval(`[...document.querySelectorAll('[data-turn-role]')].some((e) => e.value === '반대 의견')`));
+    await shot('17-앞-토론으로-채움');
+    await size(NARROW);
+    await sleep(200);
+    assert.equal(await fits(), true, '좁은 창에서 옆으로 넘치지 않는다');
+    await shot('17-앞-토론으로-채움-좁은-창');
+    await size(WIDE);
+    await click('[data-turn="open-close"]');
+    await waitFor(async () => (await text('#turnDialog')) === '', '닫힘');
+    const asked = await say(control, work, { do: 'ask', topic: '이름을 다시 정하자', members: ['반대 의견'] }, [{ op: 'topic.add', input: { title: '이름 다시' }, as: '$t' }, { op: 'topic.say', input: { topic: '$t', text: '다시 정합시다.' } }]);
+    assert.match(asked.turn.note, /반대 의견/);
+    // 창이 나타난 순간부터 [시작] 이 켜질 때까지를 화면 안에서 잰다
+    const held = await hostEval(`new Promise((done) => { let at = 0; const t = setInterval(() => { const b = document.querySelector('#turnDialog [data-turn="start"]'); if (!b) return; at ||= performance.now(); if (!b.disabled) { clearInterval(t); done(performance.now() - at); } }, 10); })`);
+    assert.ok(held > 800 && held < 3000, `${held}`);
+    assert.match(await text('#turnDialog'), /앞 토론과 같은 대화/);
+    assert.equal((await turns(work)).members[0].joinedBy, 'before');
+    await shot('18-앞-토론과-같은-대화');
     await click('[data-turn="decline"]');
     await waitFor(async () => (await text('#turnDialog')) === '', '닫힘');
   });

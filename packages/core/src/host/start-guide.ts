@@ -110,6 +110,18 @@ export const CHAT_HEADER = 'x-aic-chat';
 export const chatOf = codexThreadOf;
 
 /**
+ * aic bridge 가 CHAT_HEADER 와 함께 싣는, 자기를 켠 Claude Code 의 프로세스 번호. 코어는 이 컴퓨터의 연결일 때만 믿고, 사람의 화면에 그 대화창의 제목을
+ * 보이는 데만 쓴다(activity/chat-titles.ts). 지켜보기 연결에도 실어, 코어를 다시 켠 뒤 쉬는 대화의 제목도 안다.
+ */
+export const PID_HEADER = 'x-aic-claude-pid';
+
+/** 머리글이나 환경 변수의 값이 프로세스 번호의 모양이면 그 수, 아니면 null 이다. */
+export function pidOf(value: unknown): number | null {
+  const v = typeof value === 'string' ? value.trim() : '';
+  return /^[1-9]\d{0,9}$/.test(v) ? Number(v) : null;
+}
+
+/**
  * aic bridge 가 대화창의 받은 편지함으로 스스로 깨운다는 표시(turn-taking.md 5절). 값은 정해 둔 두 낱말뿐이고 주소와 토큰은 싣지 않는다. 코어는 AI 에게
  * 하는 말을 고르는 데만 쓴다. 깨울 수 있는지는 bridge 의 지켜보기 연결로 본다(activity/bridges.ts). bridge 가 그만두면 WAKE_ENDED 로 바꾼다. 대화에는
  * aic watch 를 켜지 말라는 안내문이 남아 있으므로, 그 뒤에 다시 켠 코어도 그 안내를 대신하는 말을 해야 한다.

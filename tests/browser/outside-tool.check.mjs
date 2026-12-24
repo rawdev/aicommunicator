@@ -5,6 +5,7 @@
 // 편집기의 상자를 만들고 옮기는지, 편집기에서 옮기면 record 가 바뀌는지(바깥 자료 표시와 함께), 편집기에서 고르면 read_selection 에 나오는지,
 // show_on_screen 이 편집기에서도 고르는지, 양쪽이 바꾸면 부딪힘과 두 버튼이 보이는지, 편집기에서 지우면 record 가 지워지는지 본다.
 // Edge 나 Chrome 이 필요하다(AIC_BROWSER 로 경로를 준다). 포트는 AIC_PORT(기본 4501)와 그다음 번호(브라우저 조종)를 쓴다. 키는 찍지 않는다.
+import '../test-env.mjs';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';

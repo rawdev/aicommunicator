@@ -24,6 +24,7 @@ import { highestPlugins, type StorageSlot } from './store/routing.ts';
 import { StorageCatalog, type StorageNote } from './store/storages.ts';
 import type { StoragePluginRow } from './store/store.ts';
 import { LINK_PACKAGE } from './switch/editing.ts';
+import { ChatTitles, type TitleFolders } from './activity/chat-titles.ts';
 import { FileReceiverStore, Receivers } from './activity/receivers.ts';
 import { QuestionDeliveries } from './questions/delivery.ts';
 import { FileQuestionStore } from './questions/store.ts';
@@ -70,6 +71,8 @@ export interface StartOptions {
    * 빼면 코어는 화면을 열지 않는다(시험).
    */
   openScreen?: (url: string) => boolean;
+  /** AI 앱이 대화창의 제목을 두는 폴더(chat-receiver.md 6절). aic 로 켤 때만 준다. 빼면 제목을 읽지 않는다(시험이 이 컴퓨터의 것을 읽지 않게 한다). */
+  titleFolders?: TitleFolders;
   /** Codex 대화를 깨우는 aic watch --thread 를 뒤에서 켜는 방법(032 35절). aic 로 켤 때만 준다. */
   codexWatch?: (thread: string, port: number) => CodexWatchStart;
   /**
@@ -623,6 +626,7 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
       turns,
       questions,
       receivers,
+      ...(opts.titleFolders ? { chatTitles: new ChatTitles(opts.titleFolders) } : {}),
       hostUiDir: opts.hostUiDir,
       watchCommand: opts.watchCommand,
       setupCommand: opts.setupCommand,

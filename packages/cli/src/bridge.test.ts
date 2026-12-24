@@ -109,8 +109,12 @@ test('bridgeHeaders: 환경에 Codex 의 대화 번호(CODEX_THREAD_ID)가 있�
 
 test('bridgeHeaders: 이 bridge 의 번호는 x-aic-chat 으로 싣고, Codex 의 대화 번호를 알면 싣지 않는다(turn-taking.md 4절)', () => {
   const chat = '00000000-0000-4000-8000-0000000000cd';
-  assert.deepEqual(bridgeHeaders({}, chat), { 'x-aic-chat': chat });
-  assert.deepEqual(bridgeHeaders({ CODEX_THREAD_ID: chat }, '00000000-0000-4000-8000-0000000000ef'), { 'x-aic-codex-thread': chat });
+  const parent = String(process.ppid);
+  assert.deepEqual(bridgeHeaders({}, chat), { 'x-aic-chat': chat, 'x-aic-claude-pid': parent });
+  // 이 bridge 를 켠 Claude Code 의 프로세스 번호도 싣는다. 모양이 아니면 부모 프로세스다
+  assert.equal(bridgeHeaders({ CLAUDE_PID: '4321' }, chat)['x-aic-claude-pid'], '4321');
+  for (const bad of ['0', '-3', '1.5', 'x', '12\r\nx-evil: 1']) assert.equal(bridgeHeaders({ CLAUDE_PID: bad }, chat)['x-aic-claude-pid'], parent, bad);
+  assert.deepEqual(bridgeHeaders({ CODEX_THREAD_ID: chat, CLAUDE_PID: '4321' }, '00000000-0000-4000-8000-0000000000ef'), { 'x-aic-codex-thread': chat });
 });
 
 test('WireTap: Codex 가 도구 호출의 _meta 에 실은 대화 번호(threadId)와 다른 칸은 그대로 코어로 간다', () => {
