@@ -18,7 +18,7 @@
     }
   ],
   "about": "A screen for understanding AI conversations quickly: the summary of one conversation, or a discussion that several AI chats write in turns. The AI writes a summary of a conversation: the conclusion, what is decided, and what is still open. When you want several opinions, two to five AI chats can discuss a topic here in turns, and you read what each one thinks and where they agree. Start it on this screen by writing the topic and picking the chats, or ask an AI in its chat. You are one of the participants: write your opinion under any topic, and the AIs read it first at their next turn. The content stays in the work, and you can have it saved as one HTML file or as memos in a Process Log.",
-  "requires": { "os": "any" },
+  "requires": { "os": "any", "aic": "1.31.0" },
   "examples": [
     {
       "ask": "Discuss this with several AI chats",
