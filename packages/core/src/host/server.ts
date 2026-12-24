@@ -119,6 +119,10 @@ const CONTENT_TYPES: Record<string, string> = {
 // media-src blob: 은 화면이 호스트에게 받은 작업 폴더의 파일(Blob)을 스스로 만든 blob: 주소로 <video>, <audio> 에 거는 것만 연다(work-folder.md
 // 9절 1번). 바깥 주소는 여전히 막힌다.
 const PLUGIN_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
+// CSP 가 다루지 않는 통로를 막는다. 미리 연결하기(preconnect, prerender), 이름 찾기(dns-prefetch), WebRTC 는 위의 CSP 와 sandbox 를 지나 바깥에 닿았다
+// (2026-12-25, Chrome 과 Edge 159, tests/browser/plugin-isolation.check.mts). 빈 목록은 이 문서와 그 안의 srcdoc 틀이 여는 연결을 모두 막고
+// data: 와 blob: 은 그대로 둔다. Chrome 은 152 부터 지키고(Edge 는 159 에서 확인) 이것을 모르는 브라우저는 그냥 넘긴다.
+const PLUGIN_CONNECTIONS = '()';
 // 메모의 그림은 키를 머리글로 보내 fetch 로 받고 URL.createObjectURL 로 보인다(032 10.3절). 그래서 img-src 에 blob: 이 있다.
 const HOST_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'self'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 // 그림 응답 자체도 문서로 열려 무엇을 실행하지 않게 한다.
@@ -1446,13 +1450,14 @@ export function startCoreServer(opts: {
 
   const body = (req: http.IncomingMessage): Promise<unknown> => rawBody(req).then((b) => b.value);
 
-  const sendFile = (res: http.ServerResponse, file: string, csp: string) => {
+  const sendFile = (res: http.ServerResponse, file: string, csp: string, extra: Record<string, string> = {}) => {
     if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return json(res, 404, { error: 'not found' });
     res.writeHead(200, {
       'content-type': CONTENT_TYPES[path.extname(file)] ?? 'application/octet-stream',
       'content-security-policy': csp,
       'x-content-type-options': 'nosniff',
       'cache-control': 'no-cache',
+      ...extra,
     });
     res.end(fs.readFileSync(file));
     return undefined;
@@ -3545,7 +3550,7 @@ export function startCoreServer(opts: {
       if (!plugin?.dir) return json(res, 404, { error: 'not found' });
       // 알림으로 막은 플러그인(036 18절)의 화면 파일은 내주지 않는다. 대표 아이콘은 그림(img)으로만 보이고 검사를 지난 파일이라 내준다
       if (engine.advisory(plugin)?.blocked && `ui/${pluginFile[2]}` !== plugin.manifest.icon) return json(res, 403, { error: 'This plugin was blocked by a notice from the registry site' });
-      return sendFile(res, path.join(plugin.dir, 'ui', pluginFile[2]), PLUGIN_CSP);
+      return sendFile(res, path.join(plugin.dir, 'ui', pluginFile[2]), PLUGIN_CSP, { 'connection-allowlist': PLUGIN_CONNECTIONS });
     }
 
     const needsKey = url.pathname === '/mcp' || url.pathname.startsWith('/api/');
