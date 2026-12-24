@@ -9711,17 +9711,11 @@ function closeTurnDialog() {
   turnBandEl.focus();
 }
 
-/** 대화창에 붙여 넣을 줄을 복사한다. 클립보드를 쓰지 못하면 접힌 글을 펴서 골라 둔다. */
+/** 대화창에 붙여 넣을 줄을 복사한다. 글을 펴 둔 채로 부른다. 클립보드를 쓰지 못하면 그 글을 골라 둔다. */
 async function copyTurnLine(m) {
-  const field = () => turnBody.querySelector(`[data-turn-line="${CSS.escape(m.name)}"]`);
-  let ok = await copyText(m.pasteLine, field());
-  if (!ok) {
-    turnUi.open.add(m.name);
-    renderTurnDialog();
-    ok = await copyText(m.pasteLine, field());
-  }
+  const ok = await copyText(m.pasteLine, turnBody.querySelector(`[data-turn-line="${CSS.escape(m.name)}"]`));
   const text = ok ? t('복사했습니다. 이제 "{name}" 역할을 맡길 대화창에 붙여 넣으세요.', { name: m.name }) : t('복사하지 못했습니다. 글을 골라 두었으니 Ctrl+C 로 복사합니다.');
-  turnUi.copied = { name: m.name, text };
+  turnUi.copied = { name: m.name, text, chat: m.joined ? turnPartChat(m.name)?.ref : null };
   document.getElementById('turnCopied').textContent = text;
 }
 
@@ -9840,8 +9834,8 @@ function turnEdit(o, key, what, label = t('고치기')) {
   };
   return button(open ? t('접기') : label, press, 'talk-more-btn turn-edit', { 'aria-expanded': String(open), 'aria-label': `${open ? t('접기') : label}: ${what}`, 'data-turn-edit': key, 'data-home-field': `turn-edit-${key}` });
 }
-/** 진행이나 역할 하나의 줄. 두 창이 함께 쓴다. 닫혀 있으면 이름, 대화, 상태, 맡은 일뿐이다. 대화가 없거나 깨울 수 없으면 고르는 칸(pick)이 저절로 나온다. top 과 more 는 편 줄에만 있다. */
-function partyRow(o, props, { key, name, chat, marks = [], state, text, edit, part, saved, last, pick, top, more, helps = [] }) {
+/** 진행이나 역할 하나의 줄. 두 창이 함께 쓴다. 닫혀 있으면 이름, 대화, 상태, 맡은 일과 버튼뿐이다. acts 는 [고치기] 옆에 늘 보인다(rawdev 2026-12-25). 대화가 없거나 깨울 수 없으면 고르는 칸(pick)이 저절로 나온다. top 과 more 는 편 줄에만 있다. */
+function partyRow(o, props, { key, name, chat, marks = [], state, text, edit, acts = [], part, saved, last, pick, top, more, helps = [] }) {
   const open = o.edit.has(key);
   const small = marks.filter(Boolean);
   return h(
@@ -9849,7 +9843,7 @@ function partyRow(o, props, { key, name, chat, marks = [], state, text, edit, pa
     { class: 'turn-row', 'data-turn-at': key, 'data-state': state, ...props },
     h('span', { class: 'who' }, name ? h('strong', null, name) : null, name && chat ? ' ' : null, chat, small.length ? h('span', { class: 'meta' }, ` ${small.join(', ')}`) : null),
     h('span', { class: 'state' }, text),
-    edit ? turnEdit(o, key, name || t('진행하는 대화')) : null,
+    edit ? h('span', { class: 'turn-acts' }, acts, turnEdit(o, key, name || t('진행하는 대화'))) : null,
     open ? top?.() : null,
     part ? (open ? jobPart(part, { last }) : jobText(o, part, saved)) : null,
     pick && (open || state !== 'ready') ? pick() : null,
@@ -9865,11 +9859,16 @@ function turnRow(p, removable) {
   const chat = state === 'missing' ? undefined : turnPartChat(member ? p.name : null);
   // 맥락을 전하기 전의 코어가 받은 요청에는 맡은 일도 전하지 못한다
   const part = member && turnsNow.talk ? turnParts().roles.find((r) => r.name === p.name) : null;
-  // 고를 대화가 없으면 대화창에 붙여 넣는 것이 할 일이다
+  // 새 대화창에 맡기는 방법이다. 누르면 글이 펴지면서 바로 복사된다
+  const shown = turnUi.open.has(p.name);
+  const togglePaste = () => {
+    turnUi.open[shown ? 'delete' : 'add'](p.name);
+    renderTurns();
+    if (!shown) copyTurnLine(p);
+  };
   const paste = () => h(
-    'details',
-    { open: turnUi.open.has(p.name), on: { toggle: (ev) => turnUi.open[ev.target.open ? 'add' : 'delete'](p.name) } },
-    h('summary', { 'data-home-field': `turn-line-${p.name}` }, t('다른 대화창에 붙여 넣기')),
+    'div',
+    { class: 'turn-paste' },
     h('p', { class: 'meta' }, t('이 글을 복사해, 이 역할을 맡길 Claude Code 나 Codex 대화창에 붙여 넣으세요.')),
     h('textarea', { readonly: true, rows: 4, value: p.pasteLine, 'aria-label': t('붙여 넣을 글: {name}', { name: p.name }), 'data-turn-line': p.name }),
     button(t('복사'), () => copyTurnLine(p), 'btn', { 'aria-label': t('{label} 복사', { label: p.name }), 'data-turn-copy': p.name, 'data-home-field': `turn-copy-${p.name}` }),
@@ -9892,19 +9891,19 @@ function turnRow(p, removable) {
     state,
     text: { missing: t('아직 없음'), stuck: t('깨울 수 없음'), ready: t('준비됨') }[state],
     edit: member,
+    acts: member ? [
+      button(t('다른 창에 붙여 넣기'), togglePaste, 'talk-more-btn turn-edit', { 'aria-expanded': String(shown), 'aria-label': `${t('다른 창에 붙여 넣기')}: ${p.name}`, 'data-turn-paste': p.name, 'data-home-field': `turn-line-${p.name}` }),
+      removable ? button(t('빼기'), () => turnAction('drop', { member: p.name }), 'talk-more-btn turn-edit', { 'aria-label': t('빼기: {name}', { name: p.name }), disabled: turnUi.busy, 'data-turn-drop': p.name, 'data-home-field': `turn-drop-${p.name}` }) : null,
+    ] : [],
     part,
     saved: askedRole(p.name)?.job,
     last: lastParts().find((x) => x.role === p.name)?.job,
     pick: member ? () => turnAssign(p) : null,
-    more: () => [
-      roleNote(askedRole(p.name)?.note),
-      paste(),
-      removable ? button(t('빼기'), () => turnAction('drop', { member: p.name }), 'btn', { 'aria-label': t('빼기: {name}', { name: p.name }), disabled: turnUi.busy, 'data-turn-drop': p.name, 'data-home-field': `turn-drop-${p.name}` }) : null,
-    ],
+    more: () => roleNote(askedRole(p.name)?.note),
     helps: [
       help ? h('p', { class: 'help' }, help) : null,
       state === 'missing' && !turnUi.edit.has(`role:${p.name}`) ? roleNoteShort(askedRole(p.name)?.note) : null,
-      state === 'missing' && !turnUi.edit.has(`role:${p.name}`) && turnChats.list && !turnChats.list.some((c) => c.state === 'ready' && !c.discussion) ? paste() : null,
+      member && shown ? paste() : null,
     ],
   });
 }
@@ -10013,8 +10012,13 @@ function renderTurnDialog() {
     : stuck.length
       ? t('아직 시작할 수 없습니다. 깨울 수 없는 AI: {names}', { names: turnNames(stuck) })
       : turnTalkWhy();
-  // 복사한 이름의 대화가 들어왔으면 붙여 넣으라는 글을 내린다
-  if (!missing.some((m) => m.name === turnUi.copied?.name)) turnUi.copied = null;
+  // 붙여 넣은 대화가 들어왔거나 앞의 대화를 대신했으면 붙여 넣으라는 글과 펴 둔 줄을 내린다
+  const pasted = turnUi.copied && all.find((m) => m.name === turnUi.copied.name);
+  const came = pasted?.joined ? turnPartChat(pasted.name)?.ref : null;
+  if (turnUi.copied && (!pasted || (pasted.joined && turnUi.copied.chat === null) || (came && turnUi.copied.chat && came !== turnUi.copied.chat))) {
+    turnUi.open.delete(turnUi.copied.name);
+    turnUi.copied = null;
+  }
   const now = turnUi.rounds ?? v.rounds;
   const [rounds, warn] = turnRoundsPick('rounds', now, (n) => { turnUi.rounds = n; turnBody.querySelector('[data-turn="start"]').textContent = startText(n); });
   drawTurnBody(
@@ -10664,9 +10668,9 @@ function turnSetRow(o, role, part) {
       list.map((c) => chatOption(c, c === chat, held(c))),
     ),
     helps: [why ? h('p', { class: 'help' }, why) : null, !chat && role && !o.edit.has(`role:${role.key}`) ? roleNoteShort(role.note) : null],
-    more: () => [
-      roleNote(role?.note),
-      role && set.roles.length > 1 ? button(t('이번에는 빼기'), drop, 'btn', { disabled: o.busy, 'aria-label': `${t('이번에는 빼기')}: ${name}`, 'data-set-drop': role.key, 'data-home-field': `turn-set-drop-${role.key}` }) : null,
+    more: () => roleNote(role?.note),
+    acts: [
+      role && set.roles.length > 1 ? button(t('이번에는 빼기'), drop, 'talk-more-btn turn-edit', { disabled: o.busy, 'aria-label': `${t('이번에는 빼기')}: ${name}`, 'data-set-drop': role.key, 'data-home-field': `turn-set-drop-${role.key}` }) : null,
     ],
   });
 }
@@ -10679,7 +10683,7 @@ function turnSetWhy(o) {
   const blank = set.roles.find((r) => !r.name.trim());
   if (blank) return t('역할 이름을 적으세요: {name}', { name: blank.key });
   const empty = set.roles.filter((r) => !turnChatOf(r.ref)).map((r) => r.name).join(', ');
-  if (empty) return set.roles.length > 1 ? t('대화를 고르지 않은 역할이 있습니다: {names}. 대화를 고르거나, [고치기] 를 눌러 이번에는 빼세요.', { names: empty }) : t('대화를 고르지 않은 역할이 있습니다: {names}. 대화를 고르세요.', { names: empty });
+  if (empty) return set.roles.length > 1 ? t('대화를 고르지 않은 역할이 있습니다: {names}. 대화를 고르거나 [이번에는 빼기] 를 누르세요.', { names: empty }) : t('대화를 고르지 않은 역할이 있습니다: {names}. 대화를 고르세요.', { names: empty });
   const lost = [lead, ...set.roles.map((r) => turnChatOf(r.ref))].filter((c) => c.state !== 'ready').map((c) => receiverName(c)).join(', ');
   if (lost) return t('지금 참가할 수 없는 대화가 있습니다. 기다리거나 다른 대화를 고르세요: {names}', { names: lost });
   const names = set.roles.map((r) => r.name.trim());

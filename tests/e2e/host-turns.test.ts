@@ -331,17 +331,22 @@ test('[복사] 는 코어가 준 줄을 그대로 복사하고, 복사하지 못
   const a = host();
   await a.show(view());
   await turnsAround();
-  await a.press(a.body.find('data-turn-copy', '설계'));
+  // 두 버튼은 [고치기] 를 누르지 않아도 줄에 있다(rawdev 2026-12-25). 누르면 글이 펴지면서 복사된다
+  assert.ok(a.body.find('data-turn-drop', '설계') && a.body.find('data-turn-paste', '검토'));
+  assert.equal(a.body.find('data-turn-line', '설계'), undefined);
+  await a.press(a.body.find('data-turn-paste', '설계'));
   assert.deepEqual(a.copied, ['line for 설계']);
   assert.match(a.body.find('id', 'turnCopied')!.text, /"설계" 역할을 맡길 대화창에 붙여 넣으세요/);
-  assert.equal(a.body.find('data-turn-line', '검토')!.value, 'line for 검토');
   a.s.clipboard = false;
-  await a.press(a.body.find('data-turn-copy', '검토'));
-  assert.equal(a.row('검토')!.all((n) => n.tag === 'details')[0].props.open, true);
+  await a.press(a.body.find('data-turn-paste', '검토'));
+  assert.equal(a.body.find('data-turn-line', '검토')!.value, 'line for 검토');
   assert.match(a.body.find('id', 'turnCopied')!.text, /Ctrl\+C/);
+  a.s.clipboard = true;
+  await a.press(a.body.find('data-turn-copy', '검토'));
+  assert.deepEqual(a.copied.at(-1), 'line for 검토');
+  await a.press(a.body.find('data-turn-paste', '설계'));
+  assert.equal(a.body.find('data-turn-line', '설계'), undefined, '다시 누르면 접힌다');
   a.s.turns = view({ members: [member('검토', { dropped: 'person', pasteLine: null }), member('설계')] });
-  await edit(a, 'role:검토');
-  await edit(a, 'role:설계');
   await a.press(a.body.find('data-turn-drop', '검토'));
   assert.deepEqual(a.posts, [{ action: 'drop', id: 'turn-1', member: '검토' }]);
   assert.equal(a.row('검토'), undefined);
@@ -621,18 +626,18 @@ test('버튼을 누르는 사이에 AI 가 들어와도 창과 띠를 다시 그
   const a = host();
   await a.show(view());
   const inButton = { button: 0, target: { closest: () => ({}) } };
-  const copy = a.body.find('data-turn-copy', '설계')!;
+  const copy = a.body.find('data-turn-paste', '설계')!;
   const band = a.band.text;
   a.dialog.fire('pointerdown', inButton);
   await a.show(view({ members: [ready('검토'), member('설계')], seen: 'seen-2' }));
-  assert.equal(a.body.find('data-turn-copy', '설계'), copy, '누르던 버튼이 그대로 있다');
+  assert.equal(a.body.find('data-turn-paste', '설계'), copy, '누르던 버튼이 그대로 있다');
   assert.equal(a.band.text, band);
   // 브라우저는 창이 먼저 받는 click(capture), 버튼, 창의 click 차례로 부른다
   // 체크의 change 는 click 이 끝난 뒤에 온다. 그 전에 그리면 누른 칸이 없어져 change 가 오지 않는다
   a.dialog.fire('click');
-  assert.equal(a.body.find('data-turn-copy', '설계'), copy);
+  assert.equal(a.body.find('data-turn-paste', '설계'), copy);
   a.tick();
-  assert.notEqual(a.body.find('data-turn-copy', '설계'), copy);
+  assert.notEqual(a.body.find('data-turn-paste', '설계'), copy);
   assert.match(a.band.text, /준비된 AI 1\/2/);
 
   // 버튼 밖에서 손을 떼 click 이 오지 않아도 멈춰 있지 않는다
@@ -676,7 +681,7 @@ test('AI 가 요청한 토론의 역할마다 열린 대화를 목록에서 고�
   assert.deepEqual(a.posts, [{ action: 'assign', id: 'turn-1', member: '검토', chat: 'c1', seen: 'seen-1' }]);
   assert.equal(a.at('start')!.disabled, false);
   assert.deepEqual(pick().all((n) => n.tag === 'option' && n.props.selected === true).map((n) => n.props.value), ['c1'], '다음 읽기를 기다리지 않고 고른 대화를 보인다');
-  assert.match(a.row('검토')!.text, /문서 정리\(Codex\).*다른 대화창에 붙여 넣기/);
+  assert.match(a.row('검토')!.text, /문서 정리\(Codex\).*다른 창에 붙여 넣기/);
   await edit(a, 'role:검토');
   assert.equal(pick(), undefined, '준비된 줄은 접으면 이름과 대화와 상태뿐이다');
 });
@@ -861,9 +866,8 @@ test('시작하는 창은 앞 토론의 구성을 미리 고르지 않고, 고�
   assert.match(setRow(a, 'astra').text, /아직 없음/);
   assert.equal(a.body.find('data-turn-pick', 'c4'), undefined, '한 가지 줄만 있다');
   assert.match(setRow(a, 'fable').text, /쉬운 말인지 본다/);
-  assert.equal(a.at('open-why')!.text, '대화를 고르지 않은 역할이 있습니다: astra, fable. 대화를 고르거나, [고치기] 를 눌러 이번에는 빼세요.');
+  assert.equal(a.at('open-why')!.text, '대화를 고르지 않은 역할이 있습니다: astra, fable. 대화를 고르거나 [이번에는 빼기] 를 누르세요.');
   setChat(a, 'fable').props.on.change({ target: { value: 'c4' } });
-  await edit(a, 'role:astra');
   await a.press(a.body.find('data-set-drop', 'astra'));
   assert.equal(a.at('open-why')!.text, '');
   assert.equal(a.at('open-start')!.disabled, true, '불러온 뒤 1초');
@@ -1037,7 +1041,6 @@ test('불러온 역할의 이름을 바꾼다. 일과 대화는 그대로이고,
   a.s.fill = { team, lead: 'c2', roles: [{ role: '조사', ref: 'c3', elsewhere: true }, { role: '반대', ref: 'c1' }, { role: '독자', ref: 'c4' }] };
   await loadSet(a, `team:${TEAM.name}`);
   assert.doesNotMatch(setRow(a, '조사').text, /다른 작업의 대화/, '이미 이 작업을 쓰는 대화다');
-  await edit(a, 'role:반대');
   await a.press(a.body.find('data-set-drop', '반대'));
   assert.equal(FakeNode.focused, a.body.find('data-turn-edit', 'role:독자'));
   await edit(a, 'role:조사');
@@ -1049,7 +1052,6 @@ test('불러온 역할의 이름을 바꾼다. 일과 대화는 그대로이고,
   await a.press(a.at('team-remove'));
   assert.equal(FakeNode.focused, a.at('team-remove'));
   await a.press(a.at('team-back'));
-  await edit(a, 'role:독자');
   await a.press(a.body.find('data-set-drop', '독자'));
   assert.equal(FakeNode.focused, a.body.find('data-turn-edit', 'role:조사'));
   a.run('turnFresh()');

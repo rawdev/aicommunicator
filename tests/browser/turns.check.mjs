@@ -222,8 +222,7 @@ try {
   });
 
   await step('[복사] 한 줄을 대화에 넣으면 새로 고치지 않아도 상태가 바뀌고, 고른 횟수와 초점이 남는다', async () => {
-    await click('[data-turn-row="검토"] summary');
-    await click('[data-turn-copy="검토"]');
+    await click('[data-turn-paste="검토"]');
     await waitFor(copiedLine, '복사');
     assert.match(await text('#turnCopied'), /"검토" 역할을 맡길 대화창/);
     await hostEval(`(() => { const s = document.querySelector('[data-turn="rounds"]'); s.focus(); s.value = '2'; s.dispatchEvent(new Event('change')); })()`);
@@ -267,8 +266,9 @@ try {
   let reviewWatch;
   await step('[복사] 를 누르고 있는 동안 다른 AI 의 상태가 바뀌어도 손을 떼면 복사된다', async () => {
     await hostEval(`navigator.clipboard.writeText('')`);
-    await edit('role:보안');
-    await click('[data-turn-row="보안"] summary');
+    await click('[data-turn-paste="보안"]');
+    await waitFor(async () => (await copiedLine())?.includes('보안-'), '누르면 바로 복사됨');
+    await hostEval(`navigator.clipboard.writeText('')`);
     const p = await hostEval(`(() => { const b = document.querySelector('[data-turn-copy="보안"]'); b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
     const mouse = (type) => send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', clickCount: 1 });
     await mouse('mousePressed');
@@ -423,10 +423,10 @@ try {
     await say(control, doc, { do: 'ask', topic: 'Mobile app first, or polish the web screen?', after: 'new', words: ['Mobile or web?'], members: ['Review', 'Security'] }, []);
     await waitFor(() => text('#turnDialog'), '확인 창');
     await edit('role:Review');
-    await click('[data-turn-row="Review"] summary');
+    await click('[data-turn-paste="Security"]');
     await say(review, doc, { do: 'join', as: asOf((await turns(doc)).members[0].pasteLine) }, []);
     await waitFor(() => text('[data-turn-row="Review"] .help'), '들어옴');
-    assert.equal(await hostEval(`document.querySelector('[data-turn-row="Review"] details').open`), true, '펼친 글은 다시 그려도 펼쳐 있다');
+    assert.ok(await hostEval(`document.querySelector('[data-turn-line="Security"]')?.value.length > 0`), '펼친 글은 다시 그려도 펼쳐 있다');
     // 역할 이름과 앞 토론의 주제는 AI 가 쓴 그대로라 뺀다. 이름을 적지 않은 대화는 앞 토론의 역할로 부른다
     assert.doesNotMatch(((await text('#turnDialog')) + (await text('#turnBand'))).replaceAll('검토', '').replaceAll('보안', '').replaceAll('<b>모바일 앱</b>을 먼저 만들지, 웹 화면을 다듬을지 정한다', ''), /[가-힣]/);
     await shot('08-영어');
@@ -630,6 +630,20 @@ try {
     await waitFor(async () => (await text('#turnDialog')) === '', '닫힘');
   });
 
+  const scrollTo = (selector) => hostEval(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: 'start' })`);
+  const looks = async (name, at) => {
+    for (const [n, s, mode] of [['', WIDE, 'light'], ['-좁은-창', NARROW, 'light'], ['-어두운-좁은-창', NARROW, 'dark'], ['-어두운-화면', WIDE, 'dark']]) {
+      await size(s);
+      await scheme(mode);
+      await sleep(200);
+      assert.equal(await fits(), true, `${name}${n} 가 옆으로 넘치지 않는다`);
+      if (at) await scrollTo(at);
+      await shot(`${name}${n}`);
+    }
+    await size(WIDE);
+    await scheme('light');
+  };
+
   await step('앞 토론의 대화를 다시 쓴다: 여는 창은 구성을 불러와 채우고, AI 의 요청에는 미리 들어 있으며 1초 뒤에 [시작] 이 켜진다', async () => {
     const work = await hostEval('documentId');
     // [새 토론] 은 누를 때마다 펴고 접는다. 앞 단계에서 편 칸이 그대로 있으므로 다시 누르지 않는다
@@ -657,6 +671,23 @@ try {
     assert.match(await text('#turnDialog'), /앞 토론과 같은 대화/);
     assert.equal((await turns(work)).members[0].joinedBy, 'before');
     await shot('18-앞-토론과-같은-대화');
+    // 앞 토론의 대화가 들어 있어도 [고치기] 없이 새 대화창의 대화로 바꾼다(rawdev 2026-12-25)
+    const row = '[data-turn-row="반대 의견"]';
+    const before = await text(row);
+    await hostEval(`navigator.clipboard.writeText('')`);
+    await click('[data-turn-paste="반대 의견"]');
+    await waitFor(async () => (await copiedLine())?.includes('반대 의견-'), '복사');
+    await sleep(3500); // 대화의 목록을 다시 읽고 그려도 안내가 남는다
+    assert.match(await text('#turnCopied'), /"반대 의견" 역할을 맡길 대화창/);
+    await looks('18-붙여-넣을-글');
+    const fresh = await chat('claude-code', { 'x-aic-chat': uuid(21) });
+    await fresh('start_work', { client: 'claude-code' });
+    await say(fresh, work, { do: 'join', as: asOf(await copiedLine()) }, []);
+    await watch(work, 21);
+    await waitFor(async () => (await text('#turnCopied')) === '' && !(await hostEval(`Boolean(document.querySelector('[data-turn-line="반대 의견"]'))`)), '새 대화가 들어와 안내를 내림');
+    assert.notEqual(await text(row), before);
+    assert.doesNotMatch(await text(row), /앞 토론과 같은 대화/);
+    assert.equal((await turns(work)).members[0].joinedBy, 'line');
     await click('[data-turn="decline"]');
     await waitFor(async () => (await text('#turnDialog')) === '', '닫힘');
   });
@@ -680,20 +711,7 @@ try {
   };
   const talkRowAt = (id) => `[data-talk="${id}"]`;
   const box = '#turnDialog .box';
-  const scrollTo = (selector) => hostEval(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: 'start' })`);
 
-  const looks = async (name, at) => {
-    for (const [n, s, mode] of [['', WIDE, 'light'], ['-좁은-창', NARROW, 'light'], ['-어두운-좁은-창', NARROW, 'dark'], ['-어두운-화면', WIDE, 'dark']]) {
-      await size(s);
-      await scheme(mode);
-      await sleep(200);
-      assert.equal(await fits(), true, `${name}${n} 가 옆으로 넘치지 않는다`);
-      if (at) await scrollTo(at);
-      await shot(`${name}${n}`);
-    }
-    await size(WIDE);
-    await scheme('light');
-  };
 
   await step('앞 토론 열 개와 참가자 넷과 긴 말이 있는 요청: 새 토론이면 전해지지 않는다고 알리고, 이어서 하기로 바꾸며, 넓은 창과 좁은 창에 들어간다', async () => {
     const made = await control('create_document', { title: '홍보할 곳', plugin: 'aic.chat-summary' });
@@ -1008,7 +1026,7 @@ try {
     assert.equal(await text('[data-turn="open-why"]'), '진행할 대화를 고르세요.');
     assert.equal(await hostEval(`document.querySelector('[data-turn="open-start"]').disabled`), true);
     assert.equal(await valueOf('[data-turn="open-rounds"]'), '3');
-    assert.match(await text(`[data-set-row="${NAMES[0]}"]`), /다른 작업의 대화: 홍보할 곳 준비됨 고치기 글에 나온 숫자와.*더 보기$/);
+    assert.match(await text(`[data-set-row="${NAMES[0]}"]`), /다른 작업의 대화: 홍보할 곳 준비됨 이번에는 빼기 고치기 글에 나온 숫자와.*더 보기$/);
     assert.equal(await text('[data-turn="elsewhere"]'), '다른 작업의 대화는 이 작업의 파일을 읽지 못할 수 있습니다.');
     await looks('34-불러온-팀');
     await edit(`role:${NAMES[0]}`);
@@ -1017,10 +1035,9 @@ try {
     // 진행을 고르는데 이미 역할을 맡은 대화면 그 역할이 빈다
     const lead = await hostEval(`[...document.querySelectorAll('[data-set-chat=""] option')].find((e) => e.value === turnOpen.set.roles.find((x) => x.name === '비용').ref).value`);
     await choose('[data-set-chat=""]', lead);
-    assert.equal(await text('[data-turn="open-why"]'), '대화를 고르지 않은 역할이 있습니다: 비용. 대화를 고르거나, [고치기] 를 눌러 이번에는 빼세요.');
+    assert.equal(await text('[data-turn="open-why"]'), '대화를 고르지 않은 역할이 있습니다: 비용. 대화를 고르거나 [이번에는 빼기] 를 누르세요.');
     await scrollTo('[data-set-row="비용"]');
     await shot('35-빈-역할');
-    await edit('role:비용');
     await click('[data-set-drop="비용"]');
     assert.equal(await text('[data-turn="open-why"]'), '');
     assert.equal(await hostEval('document.activeElement.dataset.turnEdit'), `role:${NAMES[2]}`, '초점이 다음 역할에 있다');
