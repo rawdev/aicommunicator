@@ -146,6 +146,8 @@ The AI connects to the core over MCP from its own chat window. MCP is an HTTP co
 | [host-screen.md](host-screen.md) | Host screen layout, language, tips, things only the person does |
 | [ai-tools.md](ai-tools.md) | MCP tools and instructions, working order, waking |
 | [turn-taking.md](turn-taking.md) | Discussions in which several AI chats write in turns, and `aic.chat-summary` |
+| [discussion-context.md](discussion-context.md) | How the person's first words and the conclusions of earlier discussions reach the next discussion |
+| [discussion-teams.md](discussion-teams.md) | The job of each role in a discussion, and saved teams |
 | [waking-other-apps.md](waking-other-apps.md) | Research and to-do list for waking Grok Build and Antigravity (not built yet) |
 | [chat-receiver.md](chat-receiver.md) | Which AI chat gets what the person sends from the screen, and `join_work` |
 | [questions.md](questions.md) | The question box, where the AI and the person leave questions and answers |
