@@ -11263,7 +11263,7 @@ function renderGuide() {
     guideBody.replaceChildren(h('p', { 'data-guide-state': 'connected' }, t('AI 가 {aiConnectedAt} 에 연결했습니다.', { aiConnectedAt: whenText(g.aiConnectedAt) })),
       ...(g.codexWatches ?? []).map((w) => h('section', { 'data-codex-watch': w.status },
         h('h3', {}, labels[w.status] ?? w.status),
-        w.status === 'waiting' ? h('p', {}, t('공유 서버에 연결됐습니다. 알림을 감시하며 대화창에서 수신이 확인되기를 기다립니다.')) : w.status !== 'ready' ? h('p', {}, t('자동 전달이 확인되지 않았습니다. 대화창에서 AI 에게 화면의 선택을 읽어 달라고 말해 주세요. 연결을 복구한 뒤 AI 에게 AIC 연결을 다시 확인해 달라고 말합니다. 이미 전달됐을 수 있는 알림은 대기열을 확인한 뒤에만 다시 보냅니다.')) : null,
+        w.status === 'waiting' ? h('p', {}, t('공유 서버에 연결됐습니다. 알림을 감시하며 대화창에서 수신이 확인되기를 기다립니다.')) : w.status === 'uncertain' ? h('p', {}, t('Codex 대화창이 아직 알림을 받아 가지 않은 것 같습니다. 그 대화창을 열어 보고, 그래도 움직이지 않으면 AIC 화면에서 보낸 것을 읽어 달라고 말해 주세요.')) : w.status !== 'ready' ? h('p', {}, t('자동 전달이 확인되지 않았습니다. 대화창에서 AI 에게 화면의 선택을 읽어 달라고 말해 주세요. 연결을 복구한 뒤 AI 에게 AIC 연결을 다시 확인해 달라고 말합니다. 이미 전달됐을 수 있는 알림은 대기열을 확인한 뒤에만 다시 보냅니다.')) : null,
         h('details', {}, h('summary', {}, t('연결 정보')), h('p', {}, w.thread), h('p', {}, w.note)))));
     return;
   }

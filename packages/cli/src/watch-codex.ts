@@ -29,6 +29,16 @@ interface Binding {
 }
 const HELD_MAX = 20;
 
+/**
+ * 넣은 알림을 Codex 대화가 가져가기를 기다리는 시간. 이 안에 처리되면 경고하지 않는다. 앱에 열려 있는 대화도 넣은 직후에는 이어졌는지 확인되지
+ * 않는 일이 많고, 실제로는 7초에서 18초 뒤에 가져갔다(rawdev 의 토론 기록, 2026-12-24). 환경 변수 AIC_CODEX_PICKUP_MS 로 바꾼다.
+ */
+export const CODEX_PICKUP_MS = 60_000;
+const pickupMs = (): number => {
+  const n = Number(process.env.AIC_CODEX_PICKUP_MS || NaN);
+  return Number.isFinite(n) && n >= 0 ? n : CODEX_PICKUP_MS;
+};
+
 function processExists(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -101,6 +111,8 @@ export async function runCodexWatch(o: CodexWatchOptions) {
   fs.mkdirSync(o.data, { recursive: true });
   const db = new Database(path.join(o.data, 'codex-watch.sqlite'));
   let ownsBinding = false;
+  /** 넣은 알림이 처리되기를 기다리는 타이머. 처리되거나 다른 작업으로 옮기면 지운다. */
+  let pickup: ReturnType<typeof setTimeout> | undefined;
   try {
     db.exec('CREATE TABLE IF NOT EXISTS binding (thread TEXT PRIMARY KEY, pid INTEGER, state TEXT NOT NULL)');
     const save = db.prepare('UPDATE binding SET state = ? WHERE thread = ?');
@@ -162,6 +174,7 @@ export async function runCodexWatch(o: CodexWatchOptions) {
       if (from === 'turn' || from === 'question' || from === 'sent') hold(binding.pending);
       binding.document = document;
       delete binding.pending;
+      clearTimeout(pickup);
       save.run(JSON.stringify(binding), o.thread);
       round.abort();
     };
@@ -192,6 +205,7 @@ export async function runCodexWatch(o: CodexWatchOptions) {
           o.log(`${result.line.replace(/\.?$/, '.')} Stopped watching work ${gone}.`);
           delete binding.document;
           delete binding.pending;
+          clearTimeout(pickup);
           save.run(JSON.stringify(binding), o.thread);
           if (latest && latest.document !== gone) {
             watchWork(latest.document, latest.from);
@@ -222,6 +236,7 @@ export async function runCodexWatch(o: CodexWatchOptions) {
           if (previous.kind === 'start' && previous.document) binding.document = previous.document;
           hold(previous);
           delete binding.pending;
+          clearTimeout(pickup);
           save.run(JSON.stringify(binding), o.thread);
           o.status?.('ready', previous.kind === 'cursor'
             ? 'The previous cursor approval is no longer pending in AIC. Waiting for the next notification.'
@@ -280,13 +295,20 @@ export async function runCodexWatch(o: CodexWatchOptions) {
           if (waitingForTurn && !signal.aborted) o.status?.('ready', `The ${what} is no longer pending in AIC. No notification was sent.`);
           continue;
         }
+        clearTimeout(pickup);
         if (warning) {
-          o.log(warning);
-          o.status?.('uncertain', warning);
+          const late = warning;
+          o.status?.('waiting', `Queued the ${wake.kind} notification in Codex. Waiting for the conversation to take it.`);
+          pickup = setTimeout(() => {
+            if (stopAll.signal.aborted || binding.pending !== kept) return;
+            o.log(late);
+            o.status?.('uncertain', late);
+          }, pickupMs());
         }
         o.log(`Queued the ${wake.kind} ${wake.id} notification in Codex. Waiting for it to be handled in AIC.`);
       }
     } finally {
+      clearTimeout(pickup);
       stopAll.abort();
       o.signal?.removeEventListener('abort', onStop);
       await follower;

@@ -102,7 +102,11 @@ test('Codex 자동 시작은 연결 전에 ready가 아니며, 연결 복구 뒤
   }
 });
 
-test('Codex 가 재개하지 못했다고 해도 넣은 뒤 대화가 열려 있으면 코어가 켠 감시는 ready 로 남고 한 줄만 적는다. 열려 있지 않으면 지금처럼 uncertain 이다', { timeout: 90_000 }, async () => {
+test('Codex 가 재개하지 못했다고 해도 넣은 뒤 대화가 열려 있으면 코어가 켠 감시는 ready 로 남고 한 줄만 적는다. 열려 있지 않고 가져가지도 않으면 uncertain 이다', { timeout: 90_000 }, async (t) => {
+  // 가져가기를 기다리는 시간. 코어가 켠 watcher 가 환경 변수를 물려받는다
+  const pickup = process.env.AIC_CODEX_PICKUP_MS;
+  process.env.AIC_CODEX_PICKUP_MS = '300';
+  t.after(() => { if (pickup === undefined) delete process.env.AIC_CODEX_PICKUP_MS; else process.env.AIC_CODEX_PICKUP_MS = pickup; });
   // rawdev 2026-12-09: 대화가 앱에 열려 있어 Codex 가 선택 알림을 처리했는데 눈 아이콘이 멈춤으로 보였다
   const thread = '00000000-0000-4000-8000-0000000000c2';
   for (const open of [true, false]) {
@@ -168,6 +172,46 @@ test('Codex 가 재개하지 못했다고 해도 넣은 뒤 대화가 열려 있
       await ai.close();
       await started.stop();
       if (before === undefined) delete process.env.AIC_CODEX_BIN; else process.env.AIC_CODEX_BIN = before;
+    }
+  }
+});
+
+test('이어졌는지 확인하지 못한 알림도 Codex 가 곧 가져가면 경고하지 않는다. 시간이 지나도 가져가지 않으면 그때 경고하고, 가져가면 사라진다', { timeout: 60_000 }, async (t) => {
+  // rawdev 2026-12-24: 토론 차례마다 "Codex 알림 전송 여부 확인 필요" 가 떴다. Codex 는 7초에서 18초 뒤에 모두 가져갔다
+  const pickup = process.env.AIC_CODEX_PICKUP_MS;
+  t.after(() => { if (pickup === undefined) delete process.env.AIC_CODEX_PICKUP_MS; else process.env.AIC_CODEX_PICKUP_MS = pickup; });
+  for (const quick of [true, false]) {
+    // 처리된 것은 2초쯤 뒤에 안다. 가져가는 쪽은 그보다 넉넉히 기다린다
+    process.env.AIC_CODEX_PICKUP_MS = quick ? '6000' : '300';
+    const data = tmp();
+    const started = await startWithoutCursor({ layout: layout(here), port: 0, data, log: () => undefined });
+    const ai = await connectAi(started, 'codex-mcp-client');
+    const states: string[] = [];
+    const stop = new AbortController();
+    let watching: Promise<unknown> = Promise.resolve();
+    const until = async (state: string) => {
+      for (let i = 0; i < 200; i++) { if (states.at(-1) === state) return; await sleep(50); }
+      assert.fail(`${state} 를 기다리다 끝났다: ${states.join(', ')}`);
+    };
+    try {
+      watching = runCodexWatch({
+        url: started.core.url, key: started.core.keys.ai, data, thread: '00000000-0000-4000-8000-0000000000c4', signal: stop.signal, log: () => undefined,
+        status: (state) => { states.push(state); },
+        send: async (_wake, delivery) => { delivery.markPending(); return 'not confirmed'; },
+      });
+      const opened = await call(ai, 'create_document', { title: '늦게 가져가는 알림', plugin: 'aic.story' });
+      assert.equal((await choose(started.core.url, started.core.keys.human, opened)).ok, true);
+      await until('waiting');
+      if (!quick) await until('uncertain');
+      await call(ai, 'list_documents', {});
+      await until('ready');
+      await sleep(quick ? 6500 : 500);
+      assert.deepEqual(states, quick ? ['ready', 'waiting', 'ready'] : ['ready', 'waiting', 'uncertain', 'ready']);
+    } finally {
+      stop.abort();
+      await watching;
+      await ai.close();
+      await started.stop();
     }
   }
 });
@@ -614,7 +658,10 @@ test('runWatch 와 실제 코어: 사람이 화면에서 고르기만 한 것으
   }
 });
 
-test('watch-codex 는 다시 켜도 같은 알림을 한 번만 보내고 AIC 응답 뒤 다음 알림을 보낸다', { timeout: 30_000 }, async () => {
+test('watch-codex 는 다시 켜도 같은 알림을 한 번만 보내고 AIC 응답 뒤 다음 알림을 보낸다', { timeout: 30_000 }, async (t) => {
+  const pickup = process.env.AIC_CODEX_PICKUP_MS;
+  process.env.AIC_CODEX_PICKUP_MS = '0';
+  t.after(() => { if (pickup === undefined) delete process.env.AIC_CODEX_PICKUP_MS; else process.env.AIC_CODEX_PICKUP_MS = pickup; });
   const data = tmp();
   const started = await startWithoutCursor({ layout: layout(here), port: 0, data, log: () => undefined });
   // 시작할 작업을 여는 것은 그 Codex 대화다. Codex 가 아닌 대화(Claude Code 같은 것)가 연 시작의 결과는 Codex 의 watcher 에 오지 않는다(rawdev 2026-12-09)

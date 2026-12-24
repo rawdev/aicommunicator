@@ -194,6 +194,7 @@ AI 와 AIC 의 통신은 MCP 하나다. CLI 는 AI 가 쓰는 통로가 아니�
 | `AIC_LANG` | 화면 언어를 정하지 않았을 때의 언어 |
 | `AIC_CURSOR`, `AIC_CURSOR_IDLE_MS` | 커서 끄기와 저절로 돌아오는 시간([cursor.md](cursor.md)) |
 | `AIC_CURSOR_QUIET_MS` | 도는 AI 토론에서 두고 간 커서를 거두는 시간([cursor.md](cursor.md) 6절 9번) |
+| `AIC_CODEX_PICKUP_MS` | 넣은 알림을 Codex 가 가져가기를 기다렸다가 경고하는 시간([turn-taking.md](turn-taking.md) 5절 4번) |
 | `AIC_PRESENCE_IDLE_MS` | 붙어 있는 AI 대화가 그 작업에 이만큼(밀리초) 요청이 없으면 위쪽 줄의 표시에서 빠진다. 기본 5분이고 0 이면 빼지 않는다. 대화 번호를 모르는 Codex 연결을 `aic watch` 에 이을 때도 이만큼 요청이 없는 연결은 후보에서 뺀다([cursor.md](cursor.md) 11절 2번, 12.8절) |
 
 ## 10. 없앤 것과 나중에 할 것

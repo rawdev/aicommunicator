@@ -11,6 +11,7 @@ globalThis.AIC_LANG_EN = {
   'Codex 알림 전송 여부 확인 필요': 'Check whether the Codex notification was delivered',
   'Codex 알림 전달 중지': 'Codex notification delivery stopped',
   '연결 정보': 'Connection details',
+  'Codex 대화창이 아직 알림을 받아 가지 않은 것 같습니다. 그 대화창을 열어 보고, 그래도 움직이지 않으면 AIC 화면에서 보낸 것을 읽어 달라고 말해 주세요.': 'The Codex chat does not seem to have taken the notification yet. Open that chat window. If it still does nothing, ask it to read what you sent from the AIC screen.',
   '자동 전달이 확인되지 않았습니다. 대화창에서 AI 에게 화면의 선택을 읽어 달라고 말해 주세요. 연결을 복구한 뒤 AI 에게 AIC 연결을 다시 확인해 달라고 말합니다. 이미 전달됐을 수 있는 알림은 대기열을 확인한 뒤에만 다시 보냅니다.': 'Automatic delivery has not been verified. Ask the AI in chat to read the selection from the screen. After restoring the connection, ask the AI to check its AIC connection again. Check the queue before resending a notification that may already have been delivered.',
   // ---- host.js: 기다림, 접속, 플러그인 화면의 부름 ----
   '저장하는 중입니다': 'Saving',
