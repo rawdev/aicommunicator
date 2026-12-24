@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import type { StateSnapshot } from '@aic/plugin-sdk';
-import { pluginSnapshot } from '../../../packages/core/src/index.ts';
+import { DEFAULT_LIMITS, pluginSnapshot } from '../../../packages/core/src/index.ts';
 import { pluginFileFacts } from '../../../packages/core/src/files/files.ts';
 import { jsonAssetProblem, jsonMergeText, mergedStream, type MergeSource } from '../../../packages/core/src/files/merge.ts';
 import { ok, runner, world } from '../../../tests/conformance/helpers.ts';
@@ -17,6 +17,8 @@ import { drawSnap, harbour } from './scenes.ts';
 
 type Any = any; // eslint-disable-line
 const LIMIT = 1024 * 1024;
+/** 실행기는 호출 하나를 10초에 끊는다. 바쁜 컴퓨터에서도 그 절반 안에 끝나야 한다. */
+const SLOW = DEFAULT_LIMITS.timeoutMs / 2;
 const html = (s: StateSnapshot, view?: object) => runner.call(storyboard, 'renderOutput', [s, { format: 'html', revision: 'h12', ...(view ? { view } : {}) } as never]) as Any;
 const h = await harbour(0, 12);
 /** 모양 파일의 글(파일 id 마다). 화면은 readFile 로 읽는다. */
@@ -171,14 +173,15 @@ test('HTML: 옛 모양은 논리가 7MB 까지 모두 담고, 넘으면 점이 �
   const r = html(beasts(12, old));
   const ms = performance.now() - a;
   t.diagnostic(`모양 14개의 장면: ${r.fileName}, ${Buffer.byteLength(r.content)} 바이트, ${ms.toFixed(0)} ms`);
-  assert.ok(ms < 2000);
+  assert.ok(ms < SLOW, `${ms.toFixed(0)} ms`);
   assert.ok(Buffer.byteLength(r.content) > LIMIT, '1MB 를 넘어도 그대로 담는다');
   assert.equal(r.fileName, 'storyboard-h12.html');
   assert.deepEqual([Object.keys(dataOf(r.content).meshes).length, /class="note"/.test(r.content)], [14, false]);
   // 괴수 이백은 점만 11MB 쯤이다(검사를 거친 작업은 모양 50개, 점 500만 자까지라 이런 장면은 없다). 한도를 넘지 않게 상자로 바꾼다
   const b = performance.now();
   const most = html(beasts(200, old));
-  assert.ok(performance.now() - b < 2000);
+  const ms2 = performance.now() - b;
+  assert.ok(ms2 < SLOW, `${ms2.toFixed(0)} ms`);
   t.diagnostic(`모양 202개의 장면: ${most.fileName}, ${(performance.now() - b).toFixed(0)} ms, ${Buffer.byteLength(most.content)} 바이트, JSON ${JSON.stringify(most).length} 자`);
   assert.equal(most.ok, true, most.summary);
   assert.ok(Buffer.byteLength(most.content) <= AI_PAGE && JSON.stringify(most).length < 8 * 1024 * 1024);
