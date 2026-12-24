@@ -467,7 +467,7 @@ test('보기 상태의 한도를 넘는 초안은 먼저 쓴 것부터 뺀다', 
 test('글의 그림: 글 아래에 img 로만 보이고, 누르면 크게 열리며, Escape 로 닫으면 누른 곳으로 돌아온다', async (t) => {
   const svg = '<svg viewBox="0 0 800 400"><text x="9">"가입" &amp; #1</text></svg>';
   const s = await setup(t, { build: async (w) => {
-    await write(w, 'ai', await w.latest(), [step('topic.add', { title: 'Form' }, '$t'), step('topic.say', { topic: '$t', text: 'Two ideas', pictures: [{ title: 'A <b>', svg }, { title: 'Long', svg: '<svg viewBox="0 0 100 9000"><rect/></svg>' }] })], { do: 'ask' });
+    await write(w, 'ai', await w.latest(), [step('topic.add', { title: 'Form' }, '$t'), step('topic.say', { topic: '$t', text: 'Two ideas', pictures: [{ title: 'A <b>', svg }, { title: 'Long', svg: '<svg viewBox="0 0 200 10000"><rect/></svg>' }] })], { do: 'ask' });
   } });
   await s.press('Original texts (1)');
   const imgs = findAll(s.stage, (e) => e.tag === 'img');

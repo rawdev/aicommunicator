@@ -1389,7 +1389,13 @@ export class ConceptScreens {
    */
   async recordPictures(ctx: RequestContext, instance: RecordId, records: readonly RecordId[], o: { max: number; side: number; waitMs: number }): Promise<{ items: ContentItem[]; drawn: number; left: string[] }> {
     const made = await this.contentParts(ctx, { instance, view: { records } });
-    const label = (p: { label?: string }) => (p.label !== undefined && made.relay.marks.size ? relayName(oneLine(p.label)) : p.label);
+    /** 이름은 한 줄로 200자까지. 플러그인이 긴 이름을 주어도 차례의 답이 길어지지 않게 한다. */
+    const label = (p: { label?: string }) => {
+      if (p.label === undefined) return undefined;
+      const all = Array.from(oneLine(p.label));
+      const name = all.length > 200 ? `${all.slice(0, 200).join('')}...` : all.join('');
+      return made.relay.marks.size ? relayName(name) : name;
+    };
     const pictures = made.parts.filter((p) => p.type === 'svg');
     const drawn = pictures.slice(0, o.max);
     const items = (await Promise.all(drawn.map((p, i) => this.svgPart(ctx, p.svg, made.assets, o.side, i + 1, label(p), o.waitMs)))).flat();
@@ -1397,7 +1403,7 @@ export class ConceptScreens {
     return {
       items: [...(relayLines.length ? [{ type: 'text' as const, text: relayLines.join('\n') }] : []), ...items],
       drawn: drawn.length,
-      left: pictures.slice(o.max).map((p, i) => oneLine(label(p) ?? `Picture ${o.max + i + 1}`)),
+      left: pictures.slice(o.max).map((p, i) => label(p) ?? `Picture ${o.max + i + 1}`),
     };
   }
 
