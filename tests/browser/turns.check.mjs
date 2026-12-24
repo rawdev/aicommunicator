@@ -148,6 +148,10 @@ async function watch(doc, n) {
   stop.response = await fetch(`${core.url}/api/documents/${doc}/events?chat=${uuid(n)}`, { headers: { authorization: `Bearer ${core.keys.ai}` }, signal: stop.signal });
   return stop;
 }
+/** 고르는 칸에서 값을 고른다. */
+const choose = (selector, value) => hostEval(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); e.focus(); e.value = ${JSON.stringify(value)}; if (e.value !== ${JSON.stringify(value)}) throw new Error('고를 것이 없다'); e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+const valueOf = (selector) => hostEval(`document.querySelector(${JSON.stringify(selector)})?.value`);
+const enabled = (name) => waitFor(() => hostEval(`document.querySelector('[data-turn="${name}"]')?.disabled === false`), `${name} 을 누를 수 있음`);
 let seq = 0;
 const base = async (doc) => (await http(`/api/documents/${doc}/instances`)).latest;
 const say = async (who, doc, turn, steps = [{ op: 'log.add', input: { title: '글', decided: '생각을 적었습니다' } }]) => {
@@ -613,17 +617,16 @@ try {
     await waitFor(async () => (await text('#turnDialog')) === '', '닫힘');
   });
 
-  await step('앞 토론의 대화를 다시 쓴다: 여는 창은 버튼으로 채우고, AI 의 요청에는 미리 들어 있으며 1초 뒤에 [시작] 이 켜진다', async () => {
+  await step('앞 토론의 대화를 다시 쓴다: 여는 창은 구성을 불러와 채우고, AI 의 요청에는 미리 들어 있으며 1초 뒤에 [시작] 이 켜진다', async () => {
     const work = await hostEval('documentId');
     // [새 토론] 은 누를 때마다 펴고 접는다. 앞 단계에서 편 칸이 그대로 있으므로 다시 누르지 않는다
     await press(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '토론 준비하기')`);
-    await waitFor(() => hostEval(`Boolean(document.querySelector('[data-turn="fill"]'))`), '채우는 버튼');
-    const picked = () => hostEval(`document.querySelectorAll('[data-turn-pick]:checked').length`);
-    assert.equal(await picked(), 0, '미리 고르지 않는다');
+    await waitFor(() => hostEval(`Boolean(document.querySelector('[data-turn="setup"]'))`), '불러오는 칸');
+    assert.equal(await hostEval(`document.querySelectorAll('[data-turn-pick]:checked').length`), 0, '미리 고르지 않는다');
     await shot('17-앞-토론으로-채우기-앞');
-    await click('[data-turn="fill"]');
-    assert.equal(await picked(), 3);
-    assert.ok(await hostEval(`[...document.querySelectorAll('[data-turn-role]')].some((e) => e.value === '반대 의견')`));
+    await choose('[data-turn="setup"]', 'last');
+    assert.deepEqual(await hostEval(`[document.querySelectorAll('[data-set-chat]').length, [...document.querySelectorAll('[data-set-chat]')].every((e) => e.value)]`), [3, true]);
+    assert.ok(await valueOf('[data-set-chat="반대 의견"]'));
     await shot('17-앞-토론으로-채움');
     await size(NARROW);
     await sleep(200);
@@ -795,9 +798,9 @@ try {
     await waitFor(() => text('[data-turn="talk-first"]'), '처음 말씀');
     assert.equal(await hostEval(`document.querySelector('[data-turn="talk-after"]').value`), 'talk11');
     assert.equal(await hostEval(`document.querySelector('[data-turn="talk-more"]').value`), '찾은 장소에 무엇을 붙일까');
-    await waitFor(() => hostEval(`Boolean(document.querySelector('[data-turn="fill"]'))`), '채우는 버튼');
+    await waitFor(() => hostEval(`Boolean(document.querySelector('[data-turn="setup"]'))`), '불러오는 칸');
     await shot('26-시작하는-창-이어서');
-    await click('[data-turn="fill"]');
+    await choose('[data-turn="setup"]', 'last');
     await click('[data-turn="talk-more"]');
     await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: 2, commands: ['selectAll'] });
     await send('Input.insertText', { text: long('붙일 글을 써 줘.').slice(0, 1900) });
@@ -817,9 +820,9 @@ try {
     for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: 6, y: 300, button: 'left', clickCount: 1 });
     await waitFor(async () => (await text('#turnDialog')) === '', '창 밖을 눌러 닫힘');
     await hostEval(`openDiscussionFor({ topic: '찾은 장소에 무엇을 붙일까' })`);
-    await waitFor(() => hostEval(`Boolean(document.querySelector('[data-turn="fill"]')) && Boolean(document.querySelector('[data-turn="talk-after"]'))`), '다시 열림');
+    await waitFor(() => hostEval(`Boolean(document.querySelector('[data-turn="setup"]')) && Boolean(document.querySelector('[data-turn="talk-after"]'))`), '다시 열림');
     assert.equal(await hostEval(`document.querySelector('[data-turn="talk-more"]').value`), typed);
-    await click('[data-turn="fill"]');
+    await choose('[data-turn="setup"]', 'last');
     await hostEval(`(() => { const s = document.querySelector('[data-turn="talk-after"]'); s.value = 'new'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     assert.match(await text('[data-turn="talk-lost"]'), /전해지지 않습니다/);
     await scrollTo('[data-turn="open-topic"]');
@@ -857,6 +860,264 @@ try {
     await hostEval(`(() => { const s = document.querySelector('[data-turn="talk-after"]'); s.value = 'new'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     assert.match(await text('#turnDialog'), /Topic to discuss.*What the AIs are told.*What you want from this discussion/);
     await shot('30-영어-시작하는-창-새로');
+    await click('[data-turn="open-close"]');
+  });
+
+  // ---- 맡은 일과 저장한 팀(discussion-teams.md) ----
+  const JOB = {
+    '사실과 숫자 확인': '글에 나온 숫자와 이름과 날짜를 하나씩 찾아 맞는지 봅니다. 확인하지 못한 것은 확인하지 못했다고 적습니다.\n'.padEnd(398, '비슷한 곳과 견주고, 근거가 있는 곳을 함께 적습니다. ') + '끝',
+    '반대 의견': '빠진 것과 잘못될 수 있는 것을 찾습니다. 모두 같은 말을 하면 다른 쪽에서 봅니다.',
+    '처음 보는 사람의 눈으로 읽는 역할': '이 일을 처음 듣는 사람도 이해할 수 있는지 봅니다. 어려운 말이 나오면 쉬운 말을 함께 적습니다. '.repeat(6).trim(),
+    '비용': '돈과 시간이 얼마나 드는지 봅니다.',
+  };
+  const NAMES = Object.keys(JOB);
+  const RULES = '한 번에 열 줄 안쪽으로 쓴다. 근거를 함께 적는다.';
+  const clear = () => send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: 2, commands: ['selectAll'] });
+  const fill = async (selector, words) => { await click(selector); await clear(); await send('Input.insertText', { text: words }); };
+  const job = (id) => `[data-turn-job="${id}"]`;
+  const act = (id, on) => `[data-job-act="${id} ${on}"]`;
+  const show = async (doc, title) => {
+    await hostEval(`openDocument(${JSON.stringify(doc)})`);
+    await waitFor(() => hostEval(`document.getElementById('workTitle')?.textContent === ${JSON.stringify(title)} && !document.getElementById('view').hidden`), '작업이 열림', 20000);
+  };
+  const looks = async (name, at) => {
+    for (const [n, s, mode] of [['', WIDE, 'light'], ['-좁은-창', NARROW, 'light'], ['-어두운-좁은-창', NARROW, 'dark'], ['-어두운-화면', WIDE, 'dark']]) {
+      await size(s);
+      await scheme(mode);
+      await sleep(200);
+      assert.equal(await fits(), true, `${name}${n} 가 옆으로 넘치지 않는다`);
+      if (at) await scrollTo(at);
+      await shot(`${name}${n}`);
+    }
+    await size(WIDE);
+    await scheme('light');
+  };
+
+  await step('고른 대화 넷에 맡은 일을 적어 팀으로 저장한다. 조합하는 동안 다시 그리지 않고, 창 밖을 눌러도 적은 것을 잃지 않으며, 저장하면 창도 저장한 팀으로 바뀌고 고른 대화는 그대로다', async () => {
+    await http('/api/settings/language', { language: 'ko' });
+    await send('Page.navigate', { url: 'about:blank' });
+    await send('Page.navigate', { url: `${core.url}/#key=${core.keys.human}` });
+    await waitFor(() => hostEval(`document.getElementById('workTitle')?.textContent.length > 0`), '화면');
+    await show(talks, '홍보할 곳');
+    await hostEval(`openDiscussionFor({ topic: '게시판에 붙일 글을 다듬는다' })`);
+    const open = await waitFor(() => hostEval(`(() => { const r = [...document.querySelectorAll('[data-turn-pick]')].filter((e) => !e.disabled && e.closest('li').innerText.includes('이 작업을 쓰는 대화')); return r.length >= 5 && document.querySelector('[data-turn="setup"]') ? r.map((e) => e.dataset.turnPick) : null; })()`), '대화의 목록');
+    for (const ref of open.slice(0, 5)) await click(`[data-turn-pick="${ref}"]`);
+    const refs = await hostEval(`[...document.querySelectorAll('[data-turn-role]')].map((e) => e.dataset.turnRole)`);
+    assert.equal(refs.length, 4);
+    for (const [i, ref] of refs.entries()) await fill(`[data-turn-role="${ref}"]`, NAMES[i]);
+    await scrollTo('.turn-setup');
+    await shot('31-맡은-일이-없는-목록');
+    for (const [i, ref] of refs.entries()) {
+      if (i === 3) break;
+      await click(act('edit', `chat:${ref}`));
+      assert.equal(await hostEval('document.activeElement.dataset.turnJob'), `chat:${ref}`, '누르면 적는 칸에 초점이 있다');
+      await send('Input.insertText', { text: JOB[NAMES[i]] });
+    }
+    // 한글을 조합하는 사이에 알림과 목록이 와도 칸을 새로 만들지 않고, 끝나면 글과 초점이 남는다
+    const last = `chat:${refs[3]}`;
+    await click(act('edit', last));
+    await send('Input.imeSetComposition', { text: '돈', selectionStart: 1, selectionEnd: 1 });
+    await hostEval(`document.querySelector(${JSON.stringify(job(last))}).mark = 1; refreshTurns().then(() => { turnChats.list = turnChats.list.map((c) => ({ ...c, lastAt: new Date().toISOString() })); renderTurns(); })`);
+    await sleep(400);
+    assert.deepEqual(await hostEval(`[document.querySelector(${JSON.stringify(job(last))}).mark, turnOpen.composing]`), [1, true]);
+    await send('Input.insertText', { text: JOB['비용'] });
+    await waitFor(() => hostEval(`!turnOpen.composing && !document.querySelector(${JSON.stringify(job(last))}).mark`), '조합이 끝나 다시 그림');
+    assert.deepEqual(await hostEval('[document.activeElement.dataset.turnJob, document.activeElement.value]'), [last, JOB['비용']]);
+    assert.equal(await valueOf(job(`chat:${refs[0]}`)), JOB[NAMES[0]], '400자가 모두 남는다');
+    for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: 6, y: 300, button: 'left', clickCount: 1 });
+    assert.notEqual(await text('#turnDialog'), '', '적은 일이 있으면 창 밖을 눌러도 닫히지 않는다');
+    await looks('32-맡은-일을-적은-목록', '.turn-setup');
+    await click('[data-turn="team-save"]');
+    assert.equal(await text('#turnTitle'), '팀으로 저장');
+    await click('[data-turn="team-ok"]');
+    assert.equal(await text('[data-turn="error"]'), '팀 이름을 적으세요.');
+    // 팀 이름도 조합하며 친다
+    await click('[data-team-field="name"]');
+    await send('Input.imeSetComposition', { text: '홍', selectionStart: 1, selectionEnd: 1 });
+    await send('Input.insertText', { text: '홍보 토론 팀' });
+    await waitFor(async () => (await text('[data-turn="team-name"]')) === '새 팀으로 저장합니다.', '이름의 줄');
+    assert.equal(await valueOf('[data-team-field="name"]'), '홍보 토론 팀');
+    await fill('[data-team-field="note-0"]', 'Claude Fable');
+    await fill('[data-team-field="rules"]', RULES);
+    await choose('[data-turn="team-rounds"]', '3');
+    await looks('33-팀으로-저장', '[data-team-field="name"]');
+    await scrollTo('[data-team-role="2"]');
+    await shot('33-팀으로-저장-아래');
+    // Esc 를 눌러도 적은 것이 남고, 저장하는 칸에서 고친 일이 토론에도 간다
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    assert.equal(await text('#turnTitle'), 'AI 토론 시작하기');
+    await click('[data-turn="team-save"]');
+    assert.deepEqual([await valueOf('[data-team-field="name"]'), await valueOf('[data-team-field="rules"]'), await valueOf('[data-turn="team-rounds"]')], ['홍보 토론 팀', RULES, '3']);
+    JOB['비용'] = '돈과 시간이 얼마나 드는지 숫자로 봅니다.';
+    await fill('[data-team-field="job-3"]', JOB['비용']);
+    await click('[data-turn="team-ok"]');
+    await waitFor(async () => (await text('[data-turn="setup-said"]')) === '팀을 저장했습니다: 홍보 토론 팀', '저장');
+    assert.deepEqual(await hostEval(`[...document.querySelectorAll('[data-set-row]')].map((e) => [e.dataset.setRow, e.querySelector('select').value])`), [['', open[0]], ...NAMES.map((n, i) => [n, refs[i]])], '고른 대화가 그대로다');
+    assert.deepEqual([await valueOf('[data-turn="setup"]'), await valueOf('[data-turn="open-rounds"]'), await text('[data-turn="once"]')], ['team:홍보 토론 팀', '3', '']);
+    assert.match(await text('[data-set-row="비용"]'), /숫자로 봅니다/);
+    await looks('33-저장한-뒤의-창', '.turn-setup');
+    const saved = (await http('/api/talk-teams')).teams;
+    assert.deepEqual(saved, [{ name: '홍보 토론 팀', rounds: 3, rules: RULES, roles: NAMES.map((name, i) => ({ name, job: JOB[name], ...(i === 0 ? { note: 'Claude Fable' } : {}) })) }]);
+    await enabled('open-start');
+    await click('[data-turn="open-start"]');
+    await waitFor(async () => (await text('#turnDialog')) === '', '시작');
+    assert.deepEqual((await turns(talks)).members.map((m) => [m.name, m.job]), NAMES.map((n) => [n, { text: JOB[n], by: 'person' }]));
+    await click('[data-turn="stop"]');
+    await waitFor(async () => /멈췄습니다/.test(await text('#turnBand')), '멈춤');
+  });
+
+  let other = null;
+  await step('다른 작업에서 팀을 불러온다: 대화가 채워지고, 빈 역할이 시작을 막고, 이번에만 고친 일이 코어에 가고, 팀은 그대로다', async () => {
+    const made = await control('create_document', { title: '새 가게 홍보', plugin: 'aic.chat-summary' });
+    other = (await http(`/api/starts/${encodeURIComponent(made.start)}/choose`, { title: made.title })).start.document;
+    for (const n of [1, 2, 8, 9]) await watch(other, n);
+    await show(other, '새 가게 홍보');
+    await hostEval(`openDiscussionFor({ topic: '새 가게를 어떻게 알릴까' })`);
+    await waitFor(() => hostEval(`document.querySelectorAll('[data-turn="setup"] option').length === 2`), '팀의 목록');
+    await choose('[data-turn="setup"]', 'team:홍보 토론 팀');
+    await waitFor(() => hostEval(`document.querySelectorAll('[data-set-row]').length === 5`), '불러옴');
+    assert.equal(await text('[data-turn="setup-said"]'), '불러온 것: 역할 4개, 답하는 횟수 3회, 늘 지킬 규칙');
+    assert.equal(await text('[data-turn="open-why"]'), '진행할 대화를 고르세요.');
+    assert.equal(await hostEval(`document.querySelector('[data-turn="open-start"]').disabled`), true);
+    assert.equal(await valueOf('[data-turn="open-rounds"]'), '3');
+    assert.match(await text(`[data-set-row="${NAMES[0]}"]`), /권장: Claude Fable.*더 보기.*다른 작업의 대화: .*이 작업의 파일은 읽지 못할 수 있습니다/);
+    await looks('34-불러온-팀', '.turn-setup');
+    // 진행을 고르는데 이미 역할을 맡은 대화면 그 역할이 빈다
+    const lead = await hostEval(`[...document.querySelectorAll('[data-set-chat=""] option')].find((e) => e.value === document.querySelector('[data-set-chat="비용"]').value).value`);
+    await choose('[data-set-chat=""]', lead);
+    assert.equal(await text('[data-turn="open-why"]'), '대화를 고르지 않은 역할이 있습니다: 비용. 대화를 고르거나 [이번에는 빼기] 를 누르세요.');
+    await scrollTo('[data-set-row="비용"]');
+    await shot('35-빈-역할');
+    await click('[data-set-drop="비용"]');
+    assert.equal(await text('[data-turn="open-why"]'), '');
+    assert.equal(await hostEval('document.activeElement.dataset.setDrop'), NAMES[2], '초점이 다음 역할에 있다');
+    await click('[data-turn="team-save"]');
+    assert.match(await text('[data-turn="team-name"]'), /이 팀에서 없어지는 역할: 비용$/);
+    await looks('35-없어지는-역할', '[data-team-field="name"]');
+    await click('[data-turn="team-back"]');
+    // 이름을 바꾸는 칸. 여기서는 처음 이름으로 되돌린다
+    await click('[data-set-rename="반대 의견"]');
+    await fill('[data-set-name="반대 의견"]', NAMES[0]);
+    assert.equal(await text('[data-turn="open-why"]'), '역할 이름은 서로 달라야 합니다.');
+    await looks('35-이름-바꾸기', '[data-set-row="반대 의견"]');
+    await fill('[data-set-name="반대 의견"]', '반대 의견');
+    assert.equal(await text('[data-turn="open-why"]'), '');
+    await click(`[data-talk-more="job-role:${NAMES[0]}"]`);
+    assert.equal(await hostEval(`(() => { const e = document.querySelector('[data-job="role:${NAMES[0]}"] .talk-text'); return e.textContent.length >= 398 && e.scrollHeight <= e.clientHeight + 1; })()`), true, '맡은 일을 모두 볼 수 있다');
+    await click(act('edit', 'role:반대 의견'));
+    await fill(job('role:반대 의견'), '이번에는 값이 너무 비싸지 않은지만 봅니다.');
+    await click(act('edit', 'rules'));
+    await fill(job('rules'), '이번에는 짧게 쓴다.');
+    // 목록을 다시 읽어도 고친 글과 초점이 남는다
+    await sleep(2300);
+    assert.deepEqual(await hostEval('[document.activeElement.dataset.turnJob, document.activeElement.value]'), ['rules', '이번에는 짧게 쓴다.']);
+    await looks('36-이번에만-고침', '[data-set-row="반대 의견"]');
+    await scrollTo('[data-job="rules"]');
+    await shot('36-규칙');
+    await enabled('open-start');
+    await click('[data-turn="open-start"]');
+    await waitFor(async () => (await text('#turnDialog')) === '', '시작');
+    const v = await turns(other);
+    assert.deepEqual([v.team, v.rounds, v.rules, v.members.map((m) => m.name), v.members[1].job], ['홍보 토론 팀', 3, { text: '이번에는 짧게 쓴다.', by: 'person' }, NAMES.slice(0, 3), { text: '이번에는 값이 너무 비싸지 않은지만 봅니다.', by: 'person' }]);
+    assert.equal((await http('/api/talk-teams')).teams[0].roles[1].job, JOB['반대 의견'], '팀은 그대로다');
+    await click('[data-turn="stop"]');
+    await waitFor(async () => /멈췄습니다/.test(await text('#turnBand')), '멈춤');
+  });
+
+  await step('끝난 뒤 [처음 말씀 보기] 에서 맡은 일을 보고 팀으로 저장하고, 앞 토론과 같게 불러온다', async () => {
+    await click('[data-turn="talk"]');
+    await waitFor(() => text('#talkDialog [data-turn="team-save"]'), '저장 버튼');
+    assert.match(await text('#talkDialog'), /역할과 맡은 일 저장한 팀: 홍보 토론 팀.*반대 의견\(.*\) 이번에는 값이 너무.*늘 지킬 규칙 이번에는 짧게 쓴다/);
+    await looks('37-처음-말씀의-맡은-일', '[data-turn="talk-jobs"]');
+    await click('#talkDialog [data-turn="team-save"]');
+    assert.equal(await valueOf('[data-team-field="note-0"]'), 'Claude Fable');
+    // Esc 는 연 곳으로 돌아간다
+    const esc = () => send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await esc();
+    await waitFor(() => text('#talkDialog'), '돌아옴');
+    assert.equal(await text('#turnDialog'), '');
+    await waitFor(() => text('#talkDialog [data-turn="team-save"]'), '저장 버튼');
+    await click('#talkDialog [data-turn="team-save"]');
+    await fill('[data-team-field="name"]', '짧은 팀');
+    await click('[data-turn="team-ok"]');
+    await waitFor(async () => (await text('#turnDialog')) === '', '저장');
+    assert.deepEqual((await http('/api/talk-teams')).teams.map((x) => [x.name, x.roles.length]), [['짧은 팀', 3], ['홍보 토론 팀', 4]]);
+    await hostEval(`openDiscussionFor({ topic: '이어서 더 찾자' })`);
+    await waitFor(() => hostEval(`document.querySelectorAll('[data-turn="setup"] option').length === 4`), '목록');
+    await choose('[data-turn="setup"]', 'last');
+    assert.match(await text('[data-set-row="반대 의견"]'), /이번에는 값이 너무/);
+    await enabled('open-start');
+    // 팀을 지운다. 한 번 묻는다
+    await choose('[data-turn="setup"]', 'team:짧은 팀');
+    await waitFor(() => hostEval(`turnOpen.set.team === '짧은 팀'`), '불러옴');
+    await click('[data-turn="team-save"]');
+    await click('[data-turn="team-remove"]');
+    await waitFor(() => text('#dialog'), '묻는 창');
+    await shot('38-팀-지우기');
+    await click('#dialogOk');
+    await waitFor(async () => (await text('[data-turn="setup-said"]')) === '팀을 지웠습니다: 짧은 팀', '지움');
+    assert.equal((await http('/api/talk-teams')).teams.length, 1);
+    await click('[data-turn="open-close"]');
+  });
+
+  await step('AI 의 요청: AI 가 쓴 일은 모두 보이고 표시가 있으며 고칠 수 있다. 팀으로 요청하면 규칙과 팀 이름이 나온다', async () => {
+    await show(talks, '홍보할 곳');
+    const names = NAMES.slice(0, 3);
+    await say(control, talks, { do: 'ask', topic: '글의 제목을 정한다', after: (await lastTalk())[0].id, words: ['제목을 정해 줘'], members: names, jobs: [{ name: names[0], job: '제목에 나온 숫자가 맞는지 봅니다. '.repeat(9).trim() }, { name: names[1], job: '제목이 지나친지 봅니다.' }] }, speech('제목'));
+    await waitFor(() => text(act('last', `role:${names[2]}`)), '앞 토론의 일 쓰기');
+    assert.match(await text(`[data-turn-row="${names[0]}"]`), /AI 가 쓴 것 ?고치기/);
+    assert.equal(await text(`[data-turn-row="${names[0]}"] [data-talk-more]`), '', 'AI 가 쓴 일은 접지 않는다');
+    await looks('39-요청의-맡은-일', `[data-turn-row="${names[0]}"]`);
+    await click(act('last', `role:${names[2]}`));
+    assert.equal(await valueOf(job(`role:${names[2]}`)), JOB[names[2]]);
+    await click(act('edit', `role:${names[1]}`));
+    await fill(job(`role:${names[1]}`), '제목이 짧은지 봅니다.');
+    await click('[data-turn="later"]');
+    await click('[data-turn="open"]');
+    assert.equal(await valueOf(job(`role:${names[1]}`)), '제목이 짧은지 봅니다.', '닫았다 열어도 남는다');
+    await enabled('start');
+    await click('[data-turn="start"]');
+    await waitFor(async () => (await text('#turnDialog')) === '', '시작');
+    assert.deepEqual((await turns(talks)).members.map((m) => [m.job.by, m.job.text.slice(0, 11)]), [['ai', '제목에 나온 숫자가 '], ['person', '제목이 짧은지 봅니다'], ['person', JOB[names[2]].slice(0, 11)]]);
+    await click('[data-turn="stop"]');
+    await waitFor(async () => (await turns(talks)).state === 'ended', '멈춤');
+    const team = { do: 'ask', team: '홍보 토론 팀', topic: '둘째 글', after: 'new', words: ['둘째 글도 써 줘'], members: NAMES };
+    await say(crew[0], talks, team, speech('둘째 글'));
+    await waitFor(() => text('[data-turn="team"]'), '팀 이름');
+    assert.match(await text('[data-job="rules"]'), /늘 지킬 규칙 한 번에 열 줄/);
+    await waitFor(async () => /권장: Claude Fable/.test(await text(`[data-turn-row="${NAMES[0]}"]`)), '권장');
+    await looks('40-팀으로-요청', '[data-turn="team"]');
+    await click('[data-turn="decline"]');
+    await waitFor(async () => (await text('#turnDialog')) === '', '닫힘');
+  });
+
+  await step('읽지 못하는 팀의 파일은 그렇다고 알리고 저장하는 버튼이 없다. 영어 화면', async () => {
+    const file = path.join(tmp, 'data', 'teams.json');
+    const kept = fs.readFileSync(file, 'utf8');
+    fs.writeFileSync(file, '{ 고치다 만 글');
+    await hostEval(`openDiscussionFor({ topic: 'x' })`);
+    await waitFor(() => text('[data-turn="team-unreadable"]'), '읽지 못함');
+    await choose('[data-turn="setup"]', 'last');
+    assert.equal(await text('[data-turn="team-save"]'), '');
+    await scrollTo('.turn-setup');
+    await shot('41-읽지-못하는-팀');
+    await click('[data-turn="open-close"]');
+    assert.equal(fs.readFileSync(file, 'utf8'), '{ 고치다 만 글');
+    fs.writeFileSync(file, kept);
+    await http('/api/settings/language', { language: 'en' });
+    await send('Page.navigate', { url: 'about:blank' });
+    await send('Page.navigate', { url: `${core.url}/#key=${core.keys.human}` });
+    await waitFor(() => hostEval(`document.getElementById('workTitle')?.textContent.length > 0`), '화면');
+    await show(other, '새 가게 홍보');
+    await hostEval(`openDiscussionFor({ topic: 'How to tell people about the new shop' })`);
+    await waitFor(() => hostEval(`document.querySelectorAll('[data-turn="setup"] option').length === 3`), '목록');
+    await choose('[data-turn="setup"]', 'team:홍보 토론 팀');
+    await waitFor(() => hostEval(`document.querySelectorAll('[data-set-row]').length === 5`), '불러옴');
+    await click(act('edit', 'role:비용'));
+    await looks('42-영어-불러온-팀', '.turn-setup');
+    await click('[data-turn="team-save"]');
+    await looks('43-영어-팀으로-저장', '[data-team-field="name"]');
+    await click('[data-turn="team-back"]');
     await click('[data-turn="open-close"]');
   });
 

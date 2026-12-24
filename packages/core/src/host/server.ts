@@ -14,7 +14,6 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type {
   AiActivityView,
-  ChatPart,
   ChatWatchView,
   ArchiveMoveRequest,
   ConceptPickInput,
@@ -32,13 +31,15 @@ import type {
   SwitchAction,
   SwitchProposalView,
   TurnChatView,
+  TurnFill,
+  TurnPart,
   WaitingQuestions,
   WaitingSelection,
 } from '@aic/protocol';
 import { Activity } from '../activity/activity.ts';
 import { BridgeWatches, type NoticeKind } from '../activity/bridges.ts';
 import { ChatTitles } from '../activity/chat-titles.ts';
-import { receiverApp, Receivers, type AutoReceiver } from '../activity/receivers.ts';
+import { receiverApp, Receivers, sameName, type AutoReceiver } from '../activity/receivers.ts';
 import { Tips } from '../activity/tips.ts';
 import { Archives } from '../archive/archive.ts';
 import { WorkTrash } from '../trash/trash.ts';
@@ -97,6 +98,8 @@ import { isQuestionOp } from '../questions/operations.ts';
 import { screenAnswerLog } from '../questions/questions.ts';
 import { talkChoice, writeTalk } from '../talks/talks.ts';
 import { talkRows, talkViews } from '../talks/view.ts';
+import { turnSetup } from '../turns/setup.ts';
+import { Teams } from '../turns/teams.ts';
 import { personRounds, Turns, type PickedChat } from '../turns/turns.ts';
 import { Undos } from '../undo/undo.ts';
 import { WorkStarts, type StartMine, type StartView } from '../workstart/workstart.ts';
@@ -260,6 +263,8 @@ export function startCoreServer(opts: {
   questions?: QuestionDeliveries;
   /** 사람이 보낸 것을 받을 대화(chat-receiver.md). turns 와 같다. */
   receivers?: Receivers;
+  /** 사람이 저장한 토론 팀(teams.json). 빼면 메모리에만 둔다. */
+  teams?: Teams;
   /** AI 앱이 둔 대화창의 제목(chat-receiver.md 6절). 빼면 제목을 모른다. */
   chatTitles?: ChatTitles;
   hostUiDir?: string;
@@ -373,6 +378,7 @@ export function startCoreServer(opts: {
   const turns = opts.turns ?? new Turns({ log });
   const questions = opts.questions ?? new QuestionDeliveries({ log });
   const receivers = opts.receivers ?? new Receivers({ log });
+  const teams = opts.teams ?? new Teams();
   const chatTitles = opts.chatTitles ?? new ChatTitles();
   // 저장소를 목록에서 빼거나 그 데이터베이스가 바뀌면 그 저장소의 외부 연결 로그인을 모든 연결에서 지운다(032 46.3절 3번, 5번). 그 저장소의 중개기
   // 허락도 지운다. 같은 이름으로 다시 더한 저장소가 옛 허락을 이어받지 않게 하기 위해서다
@@ -1033,6 +1039,12 @@ export function startCoreServer(opts: {
     const chat = receivers.withRole(documentId, role);
     return chat !== null && openChats().has(chat) ? { chat, app: receiverApp(chat) } : null;
   };
+  turns.elsewhere = (documentId, role) => {
+    const open = openChats();
+    return receivers.withRoleElsewhere(documentId, role).filter((chat) => open.has(chat)).map((chat) => ({ chat, app: receiverApp(chat), here: open.get(chat)!.work === documentId }));
+  };
+  turns.lastParts = (documentId) => receivers.lastTalk(documentId);
+  turns.teams = () => teams.list();
   questions.chosen = (documentId) => receivers.chosen(documentId);
   questions.before = (documentId) => {
     const leader = turns.leaderOf(documentId);
@@ -1122,6 +1134,8 @@ export function startCoreServer(opts: {
     for (const id of bridges.living()) if (!open.has(`claude:${id}`)) add(`claude:${id}`, null, 0);
     return open;
   };
+  /** 앞 토론의 몫에서 대화의 번호를 뺀 것. */
+  const partView = ({ chat: _chat, ...part }: TurnPart & { chat: string }): TurnPart => part;
   /** 토론에 넣을 수 있는 열린 대화의 목록. 나중에 쓴 것이 앞이다. */
   const turnChats = async (documentId: string): Promise<Array<{ chat: string; view: TurnChatView }>> => {
     const uses = receivers.uses();
@@ -1145,7 +1159,7 @@ export function startCoreServer(opts: {
         const part = before.find((p) => p.chat === chat);
         const view: TurnChatView = {
           title: chatTitles.of(chat),
-          last: part ? { leads: part.leads, role: part.role } : null,
+          last: part ? partView(part) : null,
           ref: receivers.refOf(documentId, storage, chat),
           app: receiverApp(chat),
           name: label?.name ?? null,
@@ -1160,6 +1174,14 @@ export function startCoreServer(opts: {
         return { chat, view };
       })
       .sort((a, b) => (b.view.lastAt ?? '').localeCompare(a.view.lastAt ?? ''));
+  };
+  /** 저장한 팀의 역할마다 미리 넣을 대화. 요청의 창을 채우는 규칙과 같다. 진행은 이 작업의 앞 토론을 이끈 대화가 지금 고를 수 있을 때만 준다. */
+  const teamFill = (documentId: string, name: string, chats: Array<{ chat: string; view: TurnChatView }>): TurnFill => {
+    const team = teams.list().find((t) => sameName(t.name, name));
+    if (!team) throw new AicError('TARGET_NOT_FOUND', 'There is no saved team with this name any more', 'team_gone');
+    const lead = chats.find((c) => c.view.last?.leads && c.view.state === 'ready') ?? null;
+    const refOf = (chat: string | undefined) => chats.find((c) => c.chat === chat)?.view.ref ?? null;
+    return { team, lead: lead?.view.ref ?? null, roles: turns.proposed(documentId, team.roles.map((r) => r.name), lead?.chat ?? null, true).map(({ role, to, pick }) => ({ role, ref: refOf(to?.chat), ...(to && pick === 'elsewhere' ? { elsewhere: true as const } : {}) })) };
   };
   /** 화면이 고른 대화. 목록에 없으면(닫혔으면) 거절한다. */
   const pickedChat = (chats: Array<{ chat: string; view: TurnChatView }>, ref: unknown): PickedChat => {
@@ -2462,6 +2484,18 @@ export function startCoreServer(opts: {
       const r = await launch.handle(req.method ?? 'GET', url.pathname.slice('/api/launch'.length), () => body(req));
       return r ? json(res, r.status, r.body) : json(res, 404, { error: 'not found' });
     }
+    // 사람이 저장한 토론 팀(protocol 의 TalkTeamsRead). 이 컴퓨터의 사람의 글이라 이 컴퓨터의 사람만 읽고 바꾼다
+    if (url.pathname === '/api/talk-teams') {
+      if (await isAi(participant)) throw new AicError('PERMISSION_DENIED', 'Only the person reads and changes the saved discussion teams, on the AIC screen', 'person_only');
+      if (!localCaller(req, participant)) return localOnly(res);
+      if (req.method === 'POST') {
+        const b = (await body(req)) as { action?: unknown; team?: unknown; name?: unknown } | null;
+        if (b?.action === 'save') teams.save(b.team);
+        else if (b?.action === 'remove' && typeof b.name === 'string') teams.remove(b.name);
+        else throw new AicError('INVALID_INPUT', 'The request is { action: "save", team } or { action: "remove", name }');
+      } else if (req.method !== 'GET') return json(res, 405, { error: 'GET or POST' });
+      return json(res, 200, { ok: true, ...teams.view() });
+    }
     if (url.pathname === '/api/settings/language') {
       if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
       if (await isAi(participant)) return json(res, 403, { error: 'The person chooses the screen language on the screen' });
@@ -3123,7 +3157,7 @@ export function startCoreServer(opts: {
         // 여러 AI 대화의 번갈아 쓰기(turn-taking.md 6절, 9절). GET 은 { turns } 이고 토론이 없으면 null 이다.
         // POST { action: start | decline | stop | drop | assign, id, rounds?, member?, chat?, seen? }. id 와 seen 은 GET 이 준 것이다. 모두 바뀐 뒤의 turns 를
         // 답한다. POST { action: open, instance, topic, lead, members: [{ ref, name }], rounds? } 는 사람이 고른 대화들로 바로 시작한다. lead, ref, chat 은
-        // turn-chats 가 준 ref 다. start 와 open 의 talk 는 사람이 창에서 정한 맥락이다(protocol 의 TalkChoice).
+        // turn-chats 가 준 ref 다. start 와 open 의 talk 는 사람이 창에서 정한 맥락이고(protocol 의 TalkChoice), setup 은 창에 보인 맡은 일과 규칙이다(TurnSetup).
         // GET ?talks=1 은 끝난 토론의 기록까지 준다(TalksRead). 이 컴퓨터의 사람만이다
         // 사람만 읽고 누른다. AI 의 요청은 apply_operation 의 turn 이고, AI 가 스스로 시작하지 못하게 한다. 원격 사람은 줄인 모양(limited: true)을
         // 읽고 멈추기만 한다
@@ -3136,11 +3170,16 @@ export function startCoreServer(opts: {
         }
         if (req.method === 'GET') return view();
         if (req.method !== 'POST') return json(res, 405, { error: 'GET or POST' });
-        const b = (await body(req)) as { action?: unknown; talk?: unknown; id?: unknown; rounds?: unknown; member?: unknown; seen?: unknown; chat?: unknown; instance?: unknown; topic?: unknown; lead?: unknown; members?: unknown };
+        const b = (await body(req)) as { action?: unknown; talk?: unknown; setup?: unknown; id?: unknown; rounds?: unknown; member?: unknown; seen?: unknown; chat?: unknown; instance?: unknown; topic?: unknown; lead?: unknown; members?: unknown };
         if (ctx.local === false && b.action !== 'stop') return localOnly(res);
         const goodRounds = () => {
           const rounds = personRounds(b.rounds);
           return rounds === undefined ? {} : { rounds };
+        };
+        /** 이 토론이 쓰는 팀을 목록의 맨 앞으로 옮긴다. */
+        const usedTeam = () => {
+          const { team } = turns.view(ctx.documentId) ?? {};
+          if (team !== undefined) teams.used(team);
         };
         if (b.action === 'open') {
           const { instance, topic, lead, members } = b;
@@ -3150,12 +3189,14 @@ export function startCoreServer(opts: {
           if (typeof lead !== 'string' || !Array.isArray(members) || !members.every(isMember)) throw new AicError('INVALID_INPUT', 'lead is a ref and members is a list of { ref, name }');
           const rounds = goodRounds();
           const choice = talkChoice(b.talk);
+          const setup = turnSetup(b.setup);
           const chats = await turnChats(ctx.documentId);
           await turns.open(ctx.documentId, {
             topic,
             instance,
             ...rounds,
             ...(choice ? { choice } : {}),
+            ...(setup ? { setup } : {}),
             lead: pickedChat(chats, lead),
             members: members.map((m) => ({ ...pickedChat(chats, m.ref), name: m.name })),
             work: () =>
@@ -3179,6 +3220,7 @@ export function startCoreServer(opts: {
           });
           // AI 들에게 쓰라고 한 것이므로 이 사람이 쥐고 있던 커서를 돌려준다. 두면 여는 글부터 막힌다
           engine.cursors.giveBack(ctx.documentId, ctx.participant);
+          usedTeam();
           return view();
         }
         if (typeof b.id !== 'string' || !b.id) throw new AicError('INVALID_INPUT', 'id is the discussion id the screen shows');
@@ -3186,8 +3228,10 @@ export function startCoreServer(opts: {
           const rounds = goodRounds();
           if (typeof b.seen !== 'string') throw new AicError('INVALID_INPUT', 'seen is what GET turns gave');
           const choice = talkChoice(b.talk);
+          const setup = turnSetup(b.setup);
           const now = await engine.storage.transaction(ctx.documentId, async (tx) => ({ latest: (await tx.latestRevision())!, talks: choice ? await talkViews(tx) : [] }), { readOnly: true });
-          turns.start(ctx.documentId, { id: b.id, seen: b.seen, ...now, ...rounds, ...(choice ? { choice } : {}) });
+          turns.start(ctx.documentId, { id: b.id, seen: b.seen, ...now, ...rounds, ...(choice ? { choice } : {}), ...(setup ? { setup } : {}) });
+          usedTeam();
         } else if (b.action === 'decline') turns.decline(ctx.documentId, b.id);
         else if (b.action === 'stop') turns.stop(ctx.documentId, b.id);
         else if (b.action === 'drop') {
@@ -3207,8 +3251,9 @@ export function startCoreServer(opts: {
         if (req.method !== 'GET') return json(res, 405, { error: 'GET' });
         const chats = await turnChats(ctx.documentId);
         // 앞 토론의 대화 가운데 닫힌 것. 화면이 채우지 못한 역할을 말하는 데 쓴다
-        const closed: ChatPart[] = receivers.lastTalk(ctx.documentId).filter((p) => !chats.some((c) => c.chat === p.chat)).map(({ leads, role }) => ({ leads, role }));
-        return json(res, 200, { ok: true, chats: chats.map((c) => c.view), closed });
+        const closed = receivers.lastTalk(ctx.documentId).filter((p) => !chats.some((c) => c.chat === p.chat)).map(partView);
+        const team = url.searchParams.get('team');
+        return json(res, 200, { ok: true, chats: chats.map((c) => c.view), closed, ...(team === null ? {} : { fill: teamFill(ctx.documentId, team, chats) }) });
       }
       case 'receiver': {
         // 사람이 화면에서 보낸 것을 받을 대화(chat-receiver.md 5절). GET 은 ReceiverView, POST { chat } 은 목록의 열쇠를 고르거나 null 로 자동에 맡기고 같은 모양을

@@ -514,7 +514,7 @@ export interface TalksRead {
 /**
  * 토론을 시작하며 창에서 정한 것. POST turns 의 talk 칸이다. 번호는 모두 0 부터다.
  *
- * { action: 'start', id, seen, rounds?, talk? }: talk 를 빼면 AI 가 요청한 그대로 시작한다.
+ * { action: 'start', id, seen, rounds?, talk?, setup? }: talk 를 빼면 AI 가 요청한 그대로 시작한다. setup 은 TurnSetup 이다.
  * - after: 'new' 이거나 GET turns?talks=1 의 id 다. AI 가 요청한 것과 달라도 된다.
  * - removed: [지우기] 한 말의 번호. AI 가 요청한 말의 차례로, turns.talk.after 가 null 이면 [first, ...words] 의 번호이고 아니면 words 의 번호다. 고른 after 와는
  *   상관없다. 'new' 면 남은 첫 말이 처음 말씀이 되므로 하나는 있어야 한다(more 도 된다).
@@ -522,7 +522,7 @@ export interface TalksRead {
  * - cover: turns.talk.leavesOut 에서 [빼지 않기] 한 것의 번호.
  * - coverAside: 고른 기록의 resultOf 가 가리키는 기록의 result.aside 에서 [빼지 않기] 한 것의 번호.
  *
- * { action: 'open', instance, topic, lead, members, rounds?, talk? }: talk 는 after, more, coverAside 만 쓴다. more 가 창의 [처음 말씀] 이나 [이번에 하실 말씀] 이다.
+ * { action: 'open', instance, topic, lead, members, rounds?, talk?, setup? }: talk 는 after, more, coverAside 만 쓴다. more 가 창의 [처음 말씀] 이나 [이번에 하실 말씀] 이다.
  * talk 를 빼면 topic 이 처음 말씀인 새 토론이다.
  */
 export interface TalkChoice {
@@ -531,6 +531,64 @@ export interface TalkChoice {
   more?: string;
   cover?: number[];
   coverAside?: number[];
+}
+
+/**
+ * 토론에서 역할이 맡은 일이나 모두가 지킬 규칙. by 가 person 이면 이 컴퓨터의 사람이 AIC 의 창에 쓰거나 고치거나 저장한 글이고, ai 면 진행 대화가 요청하며 쓴 것을
+ * 사람이 시작 전에 고치지 않은 것이다. 줄바꿈이 있을 수 있다.
+ */
+export interface RoleText {
+  text: string;
+  by: 'person' | 'ai';
+}
+
+/** 저장한 팀의 역할 하나. name 은 20자(따옴표 없이 한 줄), job 은 400자, note 는 사람만 보는 한 줄로 60자다. job 은 비울 수 없다. */
+export interface TeamRole {
+  name: string;
+  job: string;
+  note?: string;
+}
+
+/** 저장한 토론 팀. name(40자, 한 줄)이 열쇠이고 대소문자와 빈칸의 수가 다른 것은 같은 이름이다. rounds 는 1부터 10까지나 100, rules 는 600자, roles 는 1~4 다. */
+export interface TalkTeam {
+  name: string;
+  rounds: number;
+  rules?: string;
+  roles: TeamRole[];
+}
+
+/**
+ * GET /api/talk-teams 의 답은 { ok: true, ...TalkTeamsRead } 다. 이 컴퓨터의 사람만 읽고 바꾼다(AI 는 person_only, 원격은 local_only 로 거절한다).
+ * - teams: 마지막에 쓰거나 저장한 것이 앞이다. 30개까지다.
+ * - readable: 파일이 있는데 읽지 못하면 false 다. 그때 teams 는 비어 있고 저장과 지우기는 거절된다. 화면은 그렇다고 말한다.
+ * - damaged: 읽지 못해 보이지 않는 팀의 수. 파일에는 그대로 남아 있다.
+ *
+ * POST /api/talk-teams 는 바뀐 뒤의 같은 모양을 답한다.
+ * - { action: 'save', team: TalkTeam }: 같은 이름의 팀이 있으면 바꾸고 없으면 더한다.
+ * - { action: 'remove', name }: 지운다. 없으면 team_gone 이다.
+ *
+ * 거절은 { ok: false, error, reason, summary } 다. reason: team_unreadable, team_not_saved(파일에 쓰지 못함), team_full(31번째), team_gone, team_job_empty, team_role_app(역할 이름이 앱 이름뿐),
+ * team_role_same(역할 이름이 겹침), team_invalid(길이, 보이지 않는 글자, 그 밖의 모양). 모두 아무것도 바꾸지 않았다.
+ */
+export interface TalkTeamsRead {
+  teams: TalkTeam[];
+  readable: boolean;
+  damaged: number;
+}
+
+/**
+ * POST turns 의 start 와 open 의 setup 칸. 창에 보인 맡은 일과 규칙 모두다. 코어는 이것을 그대로 적고 팀을 다시 읽지 않는다. 누가 썼는지(by)는 코어가
+ * 적어 둔 것(TurnMemberView.job, 앞 토론의 TurnPart.job)과 글이 같으면 그 by 를 지키고, 아니면 person 이다. 사람이 고치지 않은 AI 의 글이면 창이 by: 'ai' 를 함께 보내고, 그러면
+ * 늘 AI 의 것이다.
+ * - jobs: 역할마다 맡은 일. name 은 역할 이름이고 job 은 400자까지다. 들지 않았거나 빈 글인 역할은 맡은 일이 없다. 없거나 뺀 역할이 있으면 turn_job_role 로 거절한다.
+ * - rules: 공통 규칙. 600자까지다. 빼거나 비우면 없다.
+ * - team: 불러온 저장한 팀의 이름. 이름표일 뿐이다. open 에서 이것이 있으면 일과 규칙은 모두 person 이다. 앞 토론의 것을 불러왔으면 넣지 않는다.
+ * setup 을 빼면 start 는 AI 가 요청한 그대로이고 open 은 맡은 일이 없는 토론이다.
+ */
+export interface TurnSetup {
+  jobs: Array<{ name: string; job: string; by?: 'ai' }>;
+  rules?: string;
+  team?: string;
 }
 
 /** GET /api/documents/:id/questions 의 답. questions 는 물은 차례다. */
@@ -585,7 +643,7 @@ export interface TurnPost {
  * 않게 하려는 것이다.
  */
 export type TurnRequest =
-  | { do: 'ask'; topic: string; members: string[]; to?: string[]; rounds?: number; after?: string; words?: string[]; leavesOut?: Array<{ what: string; why: string }> }
+  | { do: 'ask'; topic: string; /** team 을 준 첫 요청에만 없을 수 있다. */ members?: string[]; to?: string[]; rounds?: number; after?: string; words?: string[]; leavesOut?: Array<{ what: string; why: string }>; team?: string; jobs?: Array<{ name: string; job: string }> }
   | { do: 'join'; as: string }
   | { do: 'give'; to: string[] }
   | { do: 'answer'; agree?: boolean }
@@ -627,6 +685,10 @@ export interface TurnsView {
   startable: boolean;
   /** 이 토론에 전하는 것. 시작 전에는 AI 가 요청한 것이고 시작한 뒤에는 사람이 정한 것이다. 맥락을 전하기 전의 코어가 시작한 토론이면 null 이다. */
   talk: TurnTalkView | null;
+  /** 모두가 지킬 규칙. 없으면 이 칸이 없다. */
+  rules?: RoleText;
+  /** 불러온 저장한 팀의 이름. 이름표일 뿐이고 그 팀이 지금도 있는지는 모른다. 없으면 이 칸이 없다. */
+  team?: string;
   /** 화면에 보인 참가자의 표. [시작] 이 그대로 돌려주고, 그사이 바뀌었으면 거절한다. */
   seen: string;
 }
@@ -665,12 +727,38 @@ export interface TurnMemberView extends TurnPartyView {
   dropped: 'person' | 'quiet' | null;
   /** 이 참가자의 대화창에 붙여 넣을 한 줄. 시작 전의 남은 참가자에게만 있고 사람에게만 준다. */
   pasteLine: string | null;
+  /** 맡은 일. 없으면 이 칸이 없다. */
+  job?: RoleText;
+  /**
+   * 저장한 팀으로 요청한 토론에만 있다. elsewhere 는 미리 넣은 대화(joinedBy 가 before)가 다른 작업에서 이 역할을 맡았던 것이라는 표시다. 이 작업을 쓰지 않는 대화면
+   * (TurnChatView 의 here) 이 작업의 파일을 읽지 못할 수 있다. leads 는 이 역할을 맡았던 대화가 토론을 요청해 진행을 맡아 비어 있다는 표시다.
+   */
+  pick?: 'elsewhere' | 'leads';
 }
 
 /** 토론에서 대화 하나의 몫. role 은 참가자의 이름이고 진행 대화면 null 이다. */
 export interface ChatPart {
   leads: boolean;
   role: string | null;
+}
+
+/** 앞 토론에서의 몫과 그때 맡은 일. rules 는 진행 대화의 몫에만 있다. 이 컴퓨터의 사람의 화면에만 준다. */
+export interface TurnPart extends ChatPart {
+  job?: RoleText;
+  rules?: RoleText;
+}
+
+/**
+ * GET /api/documents/:id/turn-chats 의 답은 { ok, chats: TurnChatView[], closed: TurnPart[] } 다. closed 는 앞 토론의 대화 가운데 닫힌 것의 몫이다.
+ * ?team=<저장한 팀의 이름> 을 붙이면 fill 을 더한다. 그 팀의 역할마다 미리 넣을 대화다. 없는 팀이면 team_gone 으로 거절한다.
+ */
+export interface TurnFill {
+  /** 지금의 그 팀. 화면이 앞서 읽은 목록과 다를 수 있어 함께 준다. */
+  team: TalkTeam;
+  /** 진행을 맡길 대화의 ref. 이 작업의 앞 토론을 이끈, 지금 고를 수 있는 대화다. 없으면 null 이고 사람이 고른다. */
+  lead: string | null;
+  /** 팀의 역할 차례다. ref 는 맡길 대화이고 없으면 null 이다. elsewhere 는 다른 작업에서 이 역할을 맡았던 대화다(TurnMemberView 의 pick 과 같다). 지금 이 작업을 쓰는지는 TurnChatView 의 here 다. */
+  roles: Array<{ role: string; ref: string | null; elsewhere?: true }>;
 }
 
 /**
@@ -680,8 +768,8 @@ export interface ChatPart {
 export interface TurnChatView {
   /** 사람이 앱에서 보는 대화창의 제목. 모르면 null 이다. 이 컴퓨터의 사람의 화면에만 주고 AI, 파일, 기록에는 넣지 않는다. */
   title: string | null;
-  /** 이 작업에서 마지막으로 시작한 토론에서의 몫. 그 토론에 들지 않았으면 null 이다. */
-  last: ChatPart | null;
+  /** 이 작업에서 마지막으로 시작한 토론에서의 몫과 맡은 일. 그 토론에 들지 않았으면 null 이다. */
+  last: TurnPart | null;
   /** 고를 때 보내는 값. 작업마다 다르고, 대화의 번호를 되짚을 수 없으며, 코어를 다시 켜도 같다. */
   ref: string;
   app: string;
@@ -768,7 +856,7 @@ export interface ReceiverChat {
   note?: string;
   /** 사람이 앱에서 보는 대화창의 제목. TurnChatView 의 title 과 같다. */
   title: string | null;
-  /** 이 작업에서 마지막으로 시작한 토론에서의 몫. TurnChatView 의 last 와 같다. */
+  /** 이 작업에서 마지막으로 시작한 토론에서의 몫. TurnChatView 의 last 에서 맡은 일과 규칙을 뺀 것이다. */
   last: ChatPart | null;
   /** 이 작업의 도구를 마지막으로 부른 때(ISO). 모르면 null 이다. */
   lastAt: string | null;

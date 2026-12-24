@@ -32,6 +32,8 @@ These documents describe how each feature works today. If you are new, start wit
   the Chat Summary plugin.
 - [What a discussion is told](design/discussion-context.md): how AIC passes the person's first words and the last
   conclusion on to the next discussion.
+- [Jobs and saved teams](design/discussion-teams.md): how each role of a discussion gets a job, and how a setup is
+  saved as a team and used again.
 - [The receiving chat](design/chat-receiver.md): which AI chat gets what the person sends from the screen, and how an AI
   registers itself in a work.
 - [Waking other AI apps](design/waking-other-apps.md): research and a to-do list for whoever wants to add Grok Build or

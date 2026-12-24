@@ -4080,6 +4080,16 @@ function refusalText(res) {
     turn_not_started: () => t('아직 시작하지 않은 토론입니다'),
     turn_ended: () => t('이미 끝난 토론입니다'),
     turn_last_member: () => t('마지막 하나는 뺄 수 없습니다. 하지 않으려면 [안 하기] 를 누르세요'),
+    turn_job_role: () => t('그사이 역할이 바뀌어 시작하지 않았습니다. 창을 닫았다가 다시 여세요'),
+    // 저장한 토론 팀(turns/teams.ts)
+    team_unreadable: () => t('저장한 팀의 파일(teams.json)을 읽을 수 없어 아무것도 바꾸지 않았습니다'),
+    team_not_saved: () => t('AIC 가 팀을 파일에 적지 못해 아무것도 바꾸지 않았습니다. 디스크의 남은 공간을 확인하세요'),
+    team_full: () => t('팀은 30개까지 저장합니다. 토론을 시작하는 창에서 쓰지 않는 팀을 불러오고 [팀으로 저장] 을 누르면 [팀 지우기] 가 있습니다. 여기에 적은 것은 돌아가도 남아 있습니다'),
+    team_gone: () => t('이 이름의 팀이 이미 없습니다. 창을 닫았다가 다시 여세요'),
+    team_job_empty: () => t('맡은 일이 빈 역할이 있어 저장하지 않았습니다. 맡은 일을 적으세요'),
+    team_role_app: () => t('앱의 이름만으로는 무슨 역할인지 알 수 없습니다. 하는 일을 알 수 있는 이름으로 바꾸세요'),
+    team_role_same: () => t('역할 이름은 서로 달라야 합니다.'),
+    team_invalid: () => t('팀을 저장하지 못했습니다. 이름에 따옴표나 화면에 보이지 않는 글자가 있는지, 글이 너무 길지 않은지 보세요'),
     relay_busy: () => t('다른 중개기 확인 창이 열려 있습니다. 답한 뒤 다시 부릅니다'),
     ...STORAGE_REFUSALS(d),
     ...TRANSFER_REFUSALS(d),
@@ -9379,6 +9389,10 @@ const TURN_MEMBERS_MAX = 4;
 const TURN_NAME_MAX = 20;
 const TURN_TOPIC_MAX = 200;
 const TURN_WORD_MAX = 2000; // 말 하나의 길이(talks/view.ts 의 TALK_WORD_MAX)
+const TURN_JOB_MAX = 400; // 맡은 일 하나의 길이. 아래 둘과 함께 turns/roles.ts 와 같다
+const TEAM_RULES_MAX = 600;
+const TEAM_NAME_MAX = 40;
+const TEAM_NOTE_MAX = 60; // turns/teams.ts 와 같다
 const TURN_TALKS_SHOWN = 10; // 이어 갈 수 있는 앞 토론 가운데 보이는 수
 const TURN_CHATS_MS = 2000; // 창이 열려 있는 동안 대화의 목록을 다시 읽는 간격
 const TURN_START_MS = 1000; // 확인 창이 나타난 뒤 [시작] 을 누를 수 있기까지. 모두 준비된 채로 나타날 수 있어, 창 밑의 것을 누르려던 손이 시작을 누르지 않게 한다
@@ -9394,11 +9408,14 @@ let turnChats = turnChatsFor(null); // 토론에 넣을 수 있는, 지금 열�
 const turnKept = new Map(); // 시작하지 않고 닫은 창에 사람이 적은 말. 열쇠는 작업과 화면과 플러그인이 준 주제다
 let turnTalks = turnTalksFor(null); // 이 작업의 끝난 토론(GET /turns?talks=1). 이어 갈 토론을 고르고 앞의 말을 보인다
 let turnFresh = null; // 확인 창이 막 나타났으면 그때의 시계. [시작] 을 누를 수 있으면 null 이다
+let turnTeams = { list: [], readable: null, damaged: 0 }; // 이 컴퓨터에 저장한 토론 팀(GET /api/talk-teams). 창이 열릴 때 읽고, readable 은 읽기 전이면 null 이다
+let turnSave = null; // 팀으로 저장하는 칸에서 적는 중인 것. 그 칸이 열려 있을 때만 있고, 시작하는 창보다 먼저 보인다
 let turnSelectAt = 0; // 선택 칸을 펼친 때. 고르거나 벗어나면 0 이다
 
 function turnUiFor(id) {
-  // stopped 는 이 탭에서 [멈추기] 를 눌렀는가다
-  return { id, rounds: null, open: new Set(), copied: null, error: '', busy: false, stopped: false, composing: false, topic: '', talk: turnTalkUi('') };
+  // stopped 는 이 탭에서 [멈추기] 를 눌렀는가다. typed 는 고치는 중인 맡은 일과 규칙이고 열쇠는 turnParts 의 key 다.
+  // drafts 는 팀으로 저장하는 칸에 적고 저장하지 않은 것이다
+  return { id, typed: new Map(), drafts: new Map(), rounds: null, open: new Set(), copied: null, error: '', busy: false, stopped: false, composing: false, topic: '', talk: turnTalkUi('') };
 }
 
 function turnTalksFor(doc) {
@@ -9449,6 +9466,7 @@ function forgetTurns() {
   turnRun = null;
   turnsNow = null;
   turnPress.on = false;
+  turnSave = null;
   if (turnOpen) hideDiscussion();
   renderTurns();
 }
@@ -9506,7 +9524,10 @@ function renderTurns() {
     // 열려 있던 창의 요청이 다른 것으로 바뀌어도 새로 나타난 것이다
     if (!turnDialog.hidden) {
       holdTurnStart();
-      if (!turnOpen && v?.state === 'waiting') readTurnTalks();
+      if (!turnOpen && v?.state === 'waiting') {
+        readTurnTalks();
+        readTurnTeams();
+      }
     }
   }
   if (turnUi.errorAt && turnUi.errorAt !== turnStateKey(v)) {
@@ -9529,6 +9550,8 @@ function renderTurns() {
   // 커서 줄의 글은 토론이 도는지에 따라 다르다
   renderCursorNote();
   renderTalkDialog();
+  if (turnSave && homeEl.hidden) return renderTeamSave();
+  turnSave = null;
   if (turnOpen) return renderDiscussion();
   const waiting = v?.state === 'waiting' && !v.limited && homeEl.hidden;
   if (!waiting) turnDialog.hidden = true;
@@ -9641,6 +9664,7 @@ function openTurnDialog() {
   holdTurnStart();
   readTurnChats();
   readTurnTalks();
+  readTurnTeams();
   renderTurnDialog();
   document.getElementById('turnTitle').focus();
 }
@@ -9653,11 +9677,17 @@ function holdTurnStart() {
     turnFresh = null;
     const start = turnBody.querySelector('[data-turn="start"]');
     if (start) start.disabled = !turnStartable();
+    const open = turnBody.querySelector('[data-turn="open-start"]');
+    if (open) open.disabled = !turnOpen || !turnOpenable(turnOpen);
   }, TURN_START_MS);
 }
 
-/** 창만 닫는다. 요청은 띠에 남는다. */
+/** 창만 닫는다. 요청은 띠에 남는다. 팀을 저장하는 칸이면 앞의 것으로 돌아간다. */
 function closeTurnDialog() {
+  if (turnSave) {
+    if (!turnSave.busy) leaveTeamSave();
+    return;
+  }
   if (turnOpen) {
     // 보낸 시작은 되돌릴 수 없으므로 답이 올 때까지 닫지 않는다
     if (turnOpen.busy) return;
@@ -9709,7 +9739,9 @@ async function readTurnChats(kept = null) {
   }
 }
 
-const turnTyping = () => (turnOpen ?? turnUi).composing || Date.now() - turnSelectAt < TURN_SELECT_MS;
+/** 지금 글을 치는 칸이 있는 곳. */
+const turnForm = () => turnSave ?? turnOpen ?? turnUi;
+const turnTyping = () => turnForm().composing || Date.now() - turnSelectAt < TURN_SELECT_MS;
 /** 미룬 그리기가 있으면 한 번 그린다. */
 function drawTurnChats() {
   if (!turnChats.wanted || turnTyping()) return;
@@ -9734,6 +9766,14 @@ function turnChatFacts(c) {
   ].filter(Boolean).join(', ');
 }
 
+/** 고르는 칸의 대화 하나. held 는 그 대화가 이미 맡은 몫이다. */
+function chatOption(c, mine, held) {
+  const why = mine ? '' : { busy: t('다른 토론에 참가하는 중'), stuck: t('깨울 수 없음') }[c.state] ?? '';
+  return h('option', { value: c.ref, selected: mine, disabled: why !== '' }, [receiverName(c), mine ? null : held, ...chatMarks(c), c.here ? null : c.work, why].filter(Boolean).join(', '));
+}
+/** 다른 작업에서 역할을 맡았던 대화를 넣은 줄에 적는 글. 그 대화가 지금 이 작업을 쓰면 적지 않는다. */
+const chatElsewhere = (c) => (c && !c.here ? h('p', { class: 'help', 'data-turn': 'elsewhere' }, t('다른 작업의 대화: {title}. 이 작업의 파일은 읽지 못할 수 있습니다.', { title: c.title ?? receiverName(c) })) : null);
+
 /** 역할 하나에 열려 있는 대화를 넣는 칸. 이미 다른 몫이 있는 대화는 싣지 않되 AIC 가 미리 넣었을 뿐이면 옮길 수 있게 싣는다. 넣을 수 없는 대화는 까닭과 함께 흐리게 둔다. */
 function turnAssign(m) {
   const list = turnChats.list ?? [];
@@ -9741,10 +9781,7 @@ function turnAssign(m) {
   const filled = (c) => turnsNow.members.some((x) => x.joinedBy === 'before' && x.name === c.discussion.role);
   const others = list.filter((c) => c !== mine && (!c.discussion || filled(c)));
   const first = turnChats.list === null ? t('열려 있는 대화를 찾는 중입니다') : mine || others.length ? t('열려 있는 대화에서 고르기') : t('고를 수 있는 열린 대화가 없습니다');
-  const option = (c) => {
-    const why = c === mine ? '' : { busy: t('다른 토론에 참가하는 중'), stuck: t('깨울 수 없음') }[c.state] ?? '';
-    return h('option', { value: c.ref, selected: c === mine, disabled: why !== '' }, [receiverName(c), c !== mine && c.discussion ? t('토론에서 맡은 역할: {name}', { name: c.discussion.role }) : null, ...chatMarks(c), c.here ? null : c.work, why].filter(Boolean).join(', '));
-  };
+  const option = (c) => chatOption(c, c === mine, c.discussion ? t('토론에서 맡은 역할: {name}', { name: c.discussion.role }) : null);
   return h(
     'select',
     {
@@ -9760,20 +9797,29 @@ function turnAssign(m) {
   );
 }
 
+const roleNote = (note, after = '') => (note ? h('span', { class: 'meta' }, `${after} ${t('권장: {note}', { note })}`) : null);
+const modelHelp = () => h('p', { class: 'meta' }, t('AIC 는 대화의 모델을 알거나 바꾸지 못합니다. 권장하는 대화인지는 직접 확인하세요.'));
+/** 요청한 팀에 적어 둔 권장. AI 에게 주지 않는 글이라 토론에는 없고 저장한 팀에서 찾는다. */
+const askedNote = (name) => teamNamed(turnsNow.team)?.roles.find((r) => turnSame(r.name, name))?.note;
+
 /** 이름 하나의 줄. 이름, 상태, 할 일과 버튼이다. 진행하는 대화는 이미 들어와 있으므로 상태만 있다. */
 function turnRow(p, removable) {
   const member = p.pasteLine !== undefined;
   const state = member && !p.joined ? 'missing' : p.wakeable ? 'ready' : 'stuck';
   const text = { missing: t('아직 들어오지 않음'), stuck: member ? t('들어왔지만 깨울 수 없음') : t('깨울 수 없음'), ready: t('준비됨') }[state];
-  const how = p.joined ? { self: t('AI 가 스스로 들어옴'), before: t('앞 토론과 같은 대화') }[p.joinedBy] : null;
+  const how = p.joined && p.pick !== 'elsewhere' ? { self: t('AI 가 스스로 들어옴'), before: t('앞 토론과 같은 대화') }[p.joinedBy] : null;
   return h(
     'li',
     { class: 'turn-row', 'data-turn-row': p.name, 'data-state': state },
     // 사람이 줄을 붙여 넣지 않았는데 들어온 대화면 그렇게 적는다(chat-receiver.md 3절). 다른 대화창에 주려면 그 창에 줄을 붙여 넣는다
-    h('span', { class: 'who' }, turnName(p), member ? (how ? h('span', { class: 'meta', 'data-turn': p.joinedBy }, ` ${how}`) : null) : h('span', { class: 'meta' }, ` ${t('진행하는 대화')}`)),
+    h('span', { class: 'who' }, turnName(p), member ? (how ? h('span', { class: 'meta', 'data-turn': p.joinedBy }, ` ${how}`) : null) : h('span', { class: 'meta' }, ` ${t('진행하는 대화')}`), member ? roleNote(askedNote(p.name), how ? ',' : '') : null),
     h('span', { class: 'state' }, text),
     member && removable ? button(t('빼기'), () => turnAction('drop', { member: p.name }), 'btn', { 'aria-label': t('빼기: {name}', { name: p.name }), disabled: turnUi.busy, 'data-turn-drop': p.name, 'data-home-field': `turn-drop-${p.name}` }) : null,
+    // 맥락을 전하기 전의 코어가 받은 요청에는 맡은 일도 전하지 못한다
+    member && turnsNow.talk ? jobPart(turnParts().roles.find((r) => r.name === p.name), { last: lastParts().find((x) => x.role === p.name)?.job }) : null,
     member ? turnAssign(p) : null,
+    member && p.joined && p.pick === 'elsewhere' ? chatElsewhere((turnChats.list ?? []).find((c) => c.discussion?.role === p.name)) : null,
+    member && !p.joined && p.pick === 'leads' ? h('p', { class: 'help' }, t('이 역할을 맡았던 대화가 토론을 요청해서 진행을 맡습니다. 이 역할은 다른 대화에 맡기세요.')) : null,
     state === 'stuck' ? h('p', { class: 'help' }, turnWakeHelp(p.note)) : null,
     member
       ? h(
@@ -9811,17 +9857,21 @@ function renderTurnDialog() {
     h('p', { class: 'turn-topic' }, h('span', { class: 'meta' }, t('주제(AI 가 쓴 글)')), h('span', { 'data-turn': 'topic' }, v.topic)),
     ...askedTalkPart(),
     h('h3', null, t('1. 역할마다 맡길 대화를 고르세요.')),
+    v.team ? h('p', { class: 'meta', 'data-turn': 'team' }, t('저장한 팀: {name}', { name: v.team })) : null,
     h('ul', { class: 'turn-rows' }, all.map((m) => turnRow(m, all.length > 1)), turnRow(v.control, false)),
+    all.some((m) => askedNote(m.name)) ? modelHelp() : null,
+    v.rules ? jobPart(turnParts().rules, { rules: true }) : null,
     h('p', { id: 'turnCopied', class: 'turn-copied', role: 'status' }, turnUi.copied?.text),
     h('h3', null, t('2. 모두 준비되면 [시작] 을 누르세요.')),
     rounds,
+    v.rounds === TURN_ROUNDS_MAX && teamNamed(v.team)?.rounds > v.rounds ? h('p', { class: 'meta', 'data-turn': 'team-rounds-cut' }, t('저장한 팀의 횟수는 100회입니다. AI 는 10회까지만 요청할 수 있으니, 100회로 하려면 위에서 고르세요.')) : null,
     turnFoot(
       warn,
       turnUi.error,
       why ? h('p', { id: 'turnWhy', class: 'turn-why', 'data-turn': 'why' }, why) : null,
       button(t('안 하기'), () => turnAction('decline'), 'btn', { disabled: turnUi.busy, 'data-turn': 'decline', 'data-home-field': 'turn-decline' }),
       button(t('닫기'), closeTurnDialog, 'btn', { 'data-turn': 'later', 'data-home-field': 'turn-later' }),
-      button(t('시작'), () => turnAction('start', { seen: v.seen, rounds: turnUi.rounds ?? v.rounds, ...turnTalkChoice() }), 'btn primary', { disabled: !turnStartable(), 'aria-describedby': why ? 'turnWhy' : null, 'data-turn': 'start', 'data-home-field': 'turn-start' }),
+      button(t('시작'), () => turnAction('start', { seen: v.seen, rounds: turnUi.rounds ?? v.rounds, ...turnTalkChoice(), ...turnSetupChoice() }), 'btn primary', { disabled: !turnStartable(), 'aria-describedby': why ? 'turnWhy' : null, 'data-turn': 'start', 'data-home-field': 'turn-start' }),
     ),
   );
 }
@@ -9862,6 +9912,8 @@ async function turnAction(action, extra = {}) {
     turnRun = null;
     turnsNow = turnsOf(out);
     if (action === 'stop') ui.stopped = true;
+    // 보낸 것은 토론에 적혀 돌아온다
+    if (action === 'start') ui.typed.clear();
     // 고른 대화가 칸에 바로 보이게 한다
     if (action === 'assign') readTurnChats(turnChats.list);
   }
@@ -10107,13 +10159,15 @@ function openTalkPart() {
 /** 그린 뒤에 칸의 높이와 [더 보기] 를 맞춘다. 높이를 재는 동안 창이 잠시 짧아지므로 보던 곳을 되돌린다. */
 function drawTurnBody(...kids) {
   const box = turnBody.parentElement;
-  const field = () => turnBody.querySelector('[data-turn="talk-more"]');
-  const [top, inField] = [box.scrollTop, field()?.scrollTop];
+  const fields = () => [...turnBody.querySelectorAll('textarea')];
+  const top = box.scrollTop;
+  const inField = new Map(fields().filter((el) => el.scrollTop).map((el) => [el.dataset.homeField, el.scrollTop]));
+  document.getElementById('turnTitle').textContent = turnSave ? t('팀으로 저장') : t('AI 토론 시작하기');
   keepFocus(turnBody, () => turnBody.replaceChildren(...kids.flat().filter((x) => x !== null)));
   growTurnFields();
   fitTalkTexts();
   box.scrollTop = top;
-  if (inField) field().scrollTop = inField;
+  for (const el of fields()) if (inField.has(el.dataset.homeField)) el.scrollTop = inField.get(el.dataset.homeField);
 }
 
 // [처음 말씀 보기]. 기다리거나 돌거나 끝난 토론에 전한 것을 읽기만 한다.
@@ -10123,6 +10177,7 @@ function openTalkDialog() {
   if (!turnsNow?.talk) return;
   talkSeen = { id: turnsNow.id, folds: new Set(), key: null };
   talkDialog.hidden = false;
+  readTurnTeams();
   // 다른 탭에서 끝난 토론이 있을 수 있어 늘 다시 읽는다
   readTurnTalks(turnTalks.doc === documentId ? turnTalks.list : null);
   renderTalkDialog();
@@ -10142,7 +10197,7 @@ function renderTalkDialog() {
     talkDialog.hidden = true;
     return;
   }
-  const key = JSON.stringify([v.state, v.talk, turnTalks.list?.length]);
+  const key = JSON.stringify([v.state, v.talk, v.members, v.rules, turnTeams.readable, turnTalks.list?.length]);
   if (key === talkSeen.key) return;
   talkSeen.key = key;
   const { folds } = talkSeen;
@@ -10164,6 +10219,7 @@ function renderTalkDialog() {
     ...asides(t('꼭 다루게 한 것'), leavesOut.filter((x) => x.cover)),
     ...asides(v.state === 'waiting' ? t('AI 가 이번에 빼자고 한 것') : t('이번에 뺀 것'), leavesOut.filter((x) => !x.cover)),
     ...asides(t('AI 들이 미뤄 둔 것'), result?.aside ?? []),
+    ...talkJobs(v),
     ...talkBefore(folds, list, row),
   ].filter((x) => x !== null)));
 }
@@ -10172,6 +10228,401 @@ document.getElementById('talkClose').addEventListener('click', closeTalkDialog);
 document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape' && !talkDialog.hidden) closeTalkDialog();
 });
+
+// ---- 맡은 일과 저장한 팀 ----
+// 역할마다 맡은 일과 모두가 지킬 규칙을 [시작] 앞에 보이고 고치게 한다(discussion-teams.md). 시작하는 창은 저장한 팀이나 앞 토론의 구성을 불러와 채운다. 맡은 일은 AI 가
+// 쓴 글일 수 있어 글자로만 넣는다. 고치는 중인 글은 typed 에 있고, 거기 있으면 칸이 펴져 있다.
+
+async function readTurnTeams() {
+  const out = await api('/api/talk-teams', { waitNote: false }).catch(() => null);
+  if (out?.teams) keepTeams(out);
+}
+function keepTeams(out) {
+  turnTeams = { list: out.teams, readable: out.readable, damaged: out.damaged };
+  renderTurns();
+}
+/** 이름이 같은 팀. 코어의 sameName(receivers.ts)처럼 대소문자와 빈칸의 수를 가리지 않는다. */
+const teamKey = (name) => turnWordText(name).normalize('NFKC').replace(/\s+/g, ' ').trim().toLocaleLowerCase();
+const teamNamed = (name) => turnTeams.list.find((x) => teamKey(x.name) === teamKey(name ?? ''));
+
+/** 창에 보인 역할과 규칙. key 는 typed 의 열쇠, base 는 불러왔거나 AI 가 요청한 글, text 는 지금 보낼 글이다. 끝난 토론이면 그 토론의 것이다. */
+function turnParts() {
+  const o = turnOpen ?? turnUi;
+  const part = (name, key, base, note) => ({ name, key, base: base ?? null, note, text: turnWordText(o.typed.get(key) ?? base?.text ?? '') });
+  const parts = (team, rules, roles) => ({ team: team ?? null, rules: part('', 'rules', rules), roles });
+  if (!turnOpen) return parts(turnsNow.team, turnsNow.rules, turnsNow.members.filter((m) => m.dropped !== 'person').map((m) => part(m.name, `role:${m.name}`, m.job)));
+  if (o.set) return parts(o.set.team, o.set.rules, o.set.roles.map((r) => part(r.name.trim(), `role:${r.key}`, r.job, r.note)));
+  return parts(null, null, [...turnRoles(o)].map(([ref, name]) => part(name.trim(), `chat:${ref}`, null)));
+}
+
+/** [시작] 에 함께 보내는 일과 규칙(protocol 의 TurnSetup). 창에 하나도 없었으면 보내지 않는다. 고치지 않은 AI 의 글에는 그렇다고 적는다. */
+function turnSetupChoice() {
+  const { team, rules, roles } = turnParts();
+  if (!team && ![rules, ...roles].some((x) => x.base || x.text)) return {};
+  return { setup: { jobs: roles.map(({ name, text, base }) => ({ name, job: text, ...(base?.by === 'ai' && text === turnWordText(base.text) ? { by: 'ai' } : {}) })), rules: rules.text, ...(team ? { team } : {}) } };
+}
+
+/** 맡은 일이나 규칙 하나. AI 가 쓴 것은 접지 않고 모두 보인다. last 는 앞 토론에서 이 역할이 맡은 일이다. */
+function jobPart({ key, name, base }, { rules = false, last = null } = {}) {
+  const o = turnOpen ?? turnUi;
+  const { team } = turnParts();
+  const put = (text) => {
+    if (text === null) o.typed.delete(key);
+    else o.typed.set(key, text);
+    o.error = '';
+    renderTurns();
+    turnBody.querySelector(`[data-home-field="${CSS.escape(`turn-${text === null ? 'job-edit' : 'job'}-${key}`)}"]`)?.focus();
+  };
+  const label = rules ? t('늘 지킬 규칙') : t('{name} 역할이 맡은 일', { name });
+  const act = (text, to, id) => button(text, () => put(to), 'talk-more-btn', { disabled: o.busy, 'aria-label': `${text}: ${label}`, 'data-job-act': `${id} ${key}`, 'data-home-field': `turn-job-${id}-${key}` });
+  const head = rules ? h('h4', null, label) : null;
+  if (o.typed.has(key)) {
+    return h(
+      'div',
+      { class: 'turn-job', 'data-job': key },
+      head,
+      h('textarea', { rows: 2, maxlength: rules ? TEAM_RULES_MAX : TURN_JOB_MAX, value: o.typed.get(key), disabled: o.busy, placeholder: rules ? '' : t('예: 처음 보는 사람도 이해할 수 있는지 봅니다.'), 'aria-label': label, 'data-turn-job': key, 'data-home-field': `turn-job-${key}`, on: typedOn((v) => { o.typed.set(key, v); }, false) }),
+      rules ? null : h('p', { class: 'help' }, t('토론에서는 읽고 글을 쓰기만 합니다. 파일 고치기, 보내기, 중간에 묻기는 맡길 수 없습니다.')),
+      team ? h('p', { class: 'help', 'data-turn': 'once' }, t('이번 토론에만 쓰입니다. 팀은 그대로입니다.')) : null,
+      act(t('되돌리기'), null, 'undo'),
+    );
+  }
+  if (!base) {
+    return h(
+      'div',
+      { class: 'turn-job', 'data-job': key },
+      head,
+      h('span', { class: 'meta' }, t('맡은 일이 없습니다. 진행하는 AI 가 토론하면서 정합니다.'), ' '),
+      act(t('적기'), '', 'edit'),
+      last ? act(t('앞 토론의 맡은 일 쓰기'), last.text, 'last') : null,
+    );
+  }
+  const folds = o.talk.folds;
+  return h(
+    'div',
+    { class: 'turn-job', 'data-job': key },
+    head,
+    base.by === 'ai' ? [h('p', { class: 'talk-text open' }, base.text), h('span', { class: 'meta by' }, t('AI 가 쓴 것'))] : talkText(folds, `job-${key}`, base.text),
+    act(t('고치기'), base.text, 'edit'),
+  );
+}
+
+/** 앞 토론의 몫. 지금 고를 수 있는 대화면 ref 가 있다. */
+const lastParts = () => [...(turnChats.list ?? []).filter((c) => c.last).map((c) => ({ ...c.last, ref: c.state === 'ready' ? c.ref : null })), ...turnChats.closed.map((p) => ({ ...p, ref: null }))];
+
+/** 구성을 불러오는 칸과 [팀으로 저장]. 불러올 것이 없으면 고르는 칸이 없다. 플러그인이 여는 창이라 미리 불러오지 않는다. 두 번 누르기의 두 번째가 [시작] 에 떨어질 수 있다. */
+function turnSetPick(o) {
+  const now = o.loading ?? o.set?.pick ?? '';
+  const roles = (list) => list.map((r) => r.name ?? r.role).join(', ');
+  const last = lastParts().filter((p) => !p.leads);
+  const items = [
+    ...(last.length ? [['last', t('앞 토론과 같게 ({roles})', { roles: roles(last) })]] : []),
+    ...turnTeams.list.map((x) => [`team:${x.name}`, t('{team} ({roles})', { team: x.name, roles: roles(x.roles) })]),
+  ];
+  if (now && !items.some(([v]) => v === now)) items.push([now, now === 'last' ? t('앞 토론과 같게 ({roles})', { roles: roles(o.set.roles) }) : now.slice(5)]);
+  const pick = items.length
+    ? h('label', null, t('구성 불러오기'), h(
+        'select',
+        { disabled: o.busy, 'data-turn': 'setup', 'data-home-field': 'turn-setup', on: { change: (ev) => loadTurnSet(ev.target.value) } },
+        h('option', { value: '', selected: now === '' }, t('고르지 않음')),
+        items.map(([value, text]) => h('option', { value, selected: value === now }, text)),
+      ))
+    : null;
+  const save = turnTeams.readable && !o.loading && turnParts().roles.length ? button(t('팀으로 저장'), () => openTeamSave(false), 'btn', { disabled: o.busy, 'data-turn': 'team-save', 'data-home-field': 'turn-team-save' }) : null;
+  return [
+    pick || save ? h('div', { class: 'turn-setup' }, pick, save) : null,
+    turnTeams.readable !== false ? null : h('p', { class: 'warn-text', 'data-turn': 'team-unreadable' }, t('저장한 팀을 읽을 수 없습니다. AIC 데이터 폴더의 teams.json 을 고치거나 다른 곳으로 옮기면 다시 쓸 수 있습니다.')),
+    turnTeams.damaged ? h('p', { class: 'meta', 'data-turn': 'team-damaged' }, t('읽을 수 없어 목록에 없는 팀이 {count}개 있습니다. 파일(teams.json)에는 그대로 있습니다.', { count: turnTeams.damaged })) : null,
+    h('p', { class: 'meta', role: 'status', 'data-turn': 'setup-said' }, o.said),
+  ];
+}
+
+/** 저장한 팀으로 만든 구성. picks 는 역할마다의 대화다. key 는 이름을 바꿔도 그대로인 역할의 열쇠다. */
+function teamSet(team, lead, picks) {
+  const saved = (text) => ({ text, by: 'person' });
+  return { pick: `team:${team.name}`, team: team.name, lead, rules: team.rules ? saved(team.rules) : null, missing: [], roles: team.roles.map((r, i) => ({ key: r.name, name: r.name, job: saved(r.job), note: r.note, ref: picks[i].ref, elsewhere: picks[i].elsewhere })) };
+}
+/** 구성을 창에 넣는다. 불러온 것에 고치던 글은 버리고, 목록에서 고른 것과 그때의 횟수는 [고르지 않음] 에 남긴다. */
+function putTurnSet(o, set, rounds) {
+  o.plainRounds = set ? o.plainRounds ?? o.rounds : null;
+  o.rounds = rounds ?? o.plainRounds ?? o.rounds;
+  o.set = set;
+  for (const key of [...o.typed.keys()]) if (!key.startsWith('chat:')) o.typed.delete(key);
+}
+
+/** 고른 구성으로 대화, 역할, 맡은 일, 규칙, 횟수를 채운다. 고르지 않음이면 앞서 하던 대로 목록에서 고른다. */
+async function loadTurnSet(pick) {
+  const o = turnOpen;
+  o.error = '';
+  o.said = '';
+  o.loading = pick || null;
+  let set = null;
+  let rounds = o.plainRounds;
+  if (pick === 'last') {
+    const parts = lastParts();
+    const lead = parts.find((p) => p.leads);
+    const missing = parts.filter((p) => p.ref === null).map((p) => (p.leads ? t('진행하던 대화') : p.role));
+    set = { pick, team: null, lead: lead?.ref ?? null, rules: lead?.rules ?? null, missing, roles: parts.filter((p) => !p.leads).map((p) => ({ key: p.role, name: p.role, job: p.job ?? null, ref: p.ref })) };
+    // 이 작업의 끝난 토론이 거절한 요청이면 앞 토론의 횟수를 알지 못한다
+    rounds = turnsNow?.state === 'ended' && turnsNow.reason !== 'declined' ? turnsNow.rounds : null;
+  } else if (pick) {
+    renderTurns();
+    const name = pick.slice(5);
+    const out = await api(`/api/documents/${encodeURIComponent(o.doc)}/turn-chats?team=${encodeURIComponent(name)}`, { waitNote: false }).catch((err) => ({ summary: err.message }));
+    if (turnOpen !== o || o.loading !== pick) return;
+    if (!out?.fill) {
+      o.loading = null;
+      o.error = refusalText(out ?? {}) ?? '';
+      return renderTurns();
+    }
+    turnChats.list = out.chats;
+    turnChats.closed = out.closed;
+    // 창이 열린 뒤에 다른 탭에서 팀을 바꿨을 수 있다. 채울 대화와 함께 온 팀을 쓴다
+    const { team, lead, roles } = out.fill;
+    turnTeams.list = turnTeams.list.map((x) => (teamKey(x.name) === teamKey(name) ? team : x));
+    set = teamSet(team, lead, roles.map(({ ref, elsewhere }) => ({ ref, elsewhere: elsewhere ? ref : null })));
+    rounds = team.rounds;
+  }
+  o.loading = null;
+  putTurnSet(o, set, rounds);
+  if (set) o.said = t('불러온 것: {list}', { list: [t('역할 {count}개', { count: set.roles.length }), t('답하는 횟수 {rounds}회', { rounds: o.rounds }), set.rules ? tIn('setup', '늘 지킬 규칙') : null].filter(Boolean).join(', ') });
+  holdTurnStart();
+  renderTurns();
+}
+
+const turnChatOf = (ref) => (turnChats.list ?? []).find((c) => c.ref === ref);
+
+/** 불러온 구성의 줄. 진행하는 대화 하나와 역할마다 하나이고, 요청의 창과 같은 모양이다. */
+function turnSetRows(o) {
+  const { set } = o;
+  const parts = turnParts();
+  return [
+    set.missing.length ? h('p', { class: 'meta', 'data-turn': 'fill-missing' }, t('닫혔거나 지금 고를 수 없는 앞 토론의 대화: {names}', { names: set.missing.join(', ') })) : null,
+    h('ul', { class: 'turn-rows' }, turnSetRow(o, null, null), set.roles.map((r, i) => turnSetRow(o, r, parts.roles[i]))),
+    set.roles.some((r) => r.note) ? modelHelp() : null,
+    set.rules ? jobPart(parts.rules, { rules: true }) : null,
+  ];
+}
+
+/** 역할 하나의 줄. role 이 null 이면 진행하는 대화의 줄이다. 다른 줄의 대화를 고르면 그 줄이 빈다. */
+function turnSetRow(o, role, part) {
+  const { set } = o;
+  const ref = role ? role.ref : set.lead;
+  const chat = turnChatOf(ref);
+  const name = role ? role.name : tIn('setup', '진행하는 대화');
+  const held = (c) => (c.ref === set.lead ? t('진행하는 대화') : set.roles.filter((r) => r.ref === c.ref).map((r) => t('토론에서 맡은 역할: {name}', { name: r.name }))[0]);
+  const choose = (to) => {
+    if (set.lead === to) set.lead = null;
+    for (const r of set.roles) if (r.ref === to) r.ref = null;
+    if (role) role.ref = to;
+    else set.lead = to;
+    o.error = '';
+    renderTurns();
+  };
+  const focusOn = (field) => turnBody.querySelector(`[data-home-field="${CSS.escape(field)}"]`)?.focus();
+  const drop = () => {
+    const at = set.roles.indexOf(role);
+    set.roles = set.roles.filter((r) => r !== role);
+    o.typed.delete(part.key);
+    o.error = '';
+    renderTurns();
+    // 누른 버튼이 없어지므로 초점을 다음 역할로 옮긴다
+    const next = set.roles[Math.min(at, set.roles.length - 1)].key;
+    focusOn(set.roles.length > 1 ? `turn-set-drop-${next}` : `turn-set-chat-${next}`);
+  };
+  const rename = () => { role.renaming = true; renderTurns(); focusOn(`turn-set-name-${role.key}`); };
+  const list = turnChats.list ?? [];
+  const why = { busy: t('다른 토론에 참가하고 있어 고를 수 없습니다.'), stuck: turnWakeHelp(chat?.note) }[chat?.state];
+  return h(
+    'li',
+    { class: 'turn-row', 'data-set-row': role ? role.key : '', 'data-state': !chat ? 'missing' : why ? 'stuck' : 'ready' },
+    h(
+      'span',
+      { class: 'who' },
+      role?.renaming
+        ? h('input', { type: 'text', autocomplete: 'off', maxlength: TURN_NAME_MAX, value: name, disabled: o.busy, 'aria-label': t('역할 이름'), 'data-set-name': role.key, 'data-home-field': `turn-set-name-${role.key}`, on: typedOn((v) => { role.name = v; }, true) })
+        : [name, ' ', role ? button(t('이름 바꾸기'), rename, 'talk-more-btn', { disabled: o.busy, 'aria-label': `${t('이름 바꾸기')}: ${name}`, 'data-set-rename': role.key, 'data-home-field': `turn-set-rename-${role.key}` }) : null],
+      roleNote(role?.note),
+    ),
+    role && set.roles.length > 1 ? button(t('이번에는 빼기'), drop, 'btn', { disabled: o.busy, 'aria-label': `${t('이번에는 빼기')}: ${name}`, 'data-set-drop': role.key, 'data-home-field': `turn-set-drop-${role.key}` }) : null,
+    part ? jobPart(part) : null,
+    h(
+      'select',
+      { class: 'pick', disabled: o.busy || !list.length, 'aria-label': role ? t('{name} 역할을 맡을 대화', { name }) : t('진행하는 대화'), 'data-set-chat': role?.key ?? '', 'data-home-field': `turn-set-chat-${role?.key ?? ''}`, on: { change: (ev) => { if (ev.target.value) choose(ev.target.value); } } },
+      h('option', { value: '', selected: !chat, disabled: Boolean(chat) }, list.length ? t('열려 있는 대화에서 고르기') : t('고를 수 있는 열린 대화가 없습니다')),
+      list.map((c) => chatOption(c, c === chat, held(c))),
+    ),
+    chat && role?.elsewhere === ref ? chatElsewhere(chat) : null,
+    why ? h('p', { class: 'help' }, why) : null,
+  );
+}
+
+/** 불러온 구성으로 아직 시작할 수 없는 까닭. */
+function turnSetWhy(o) {
+  const { set } = o;
+  const lead = turnChatOf(set.lead);
+  if (!lead) return t('진행할 대화를 고르세요.');
+  const blank = set.roles.find((r) => !r.name.trim());
+  if (blank) return t('역할 이름을 적으세요: {name}', { name: blank.key });
+  const empty = set.roles.filter((r) => !turnChatOf(r.ref)).map((r) => r.name).join(', ');
+  if (empty) return set.roles.length > 1 ? t('대화를 고르지 않은 역할이 있습니다: {names}. 대화를 고르거나 [이번에는 빼기] 를 누르세요.', { names: empty }) : t('대화를 고르지 않은 역할이 있습니다: {names}. 대화를 고르세요.', { names: empty });
+  const lost = [lead, ...set.roles.map((r) => turnChatOf(r.ref))].filter((c) => c.state !== 'ready').map((c) => receiverName(c)).join(', ');
+  if (lost) return t('지금 참가할 수 없는 대화가 있습니다. 기다리거나 다른 대화를 고르세요: {names}', { names: lost });
+  const names = set.roles.map((r) => r.name.trim());
+  if (names.some((n) => turnSame(n, lead.app))) return t('진행하는 대화의 이름은 역할 이름으로 쓸 수 없습니다: {name}. 그 역할의 [이름 바꾸기] 를 누르세요.', { name: lead.app });
+  return turnNamesWhy(names);
+}
+
+/** [처음 말씀 보기] 의 역할과 맡은 일. 토론에 적힌 그대로다. 끝난 뒤에는 이것을 팀으로 저장할 수 있다. */
+function talkJobs(v) {
+  const all = v.members.filter((m) => m.dropped !== 'person');
+  const jobs = all.some((m) => m.job);
+  if (!jobs && !v.rules) return [];
+  const by = (x) => (x.by === 'ai' ? h('span', { class: 'meta' }, t('AI 가 쓴 것')) : null);
+  return [
+    h('h3', null, t('역할과 맡은 일')),
+    v.team ? h('p', { class: 'meta' }, t('저장한 팀: {name}', { name: v.team })) : null,
+    h('ul', { class: 'talk-rows', 'data-turn': 'talk-jobs' }, all.map((m) => h('li', null, h('div', null, h('strong', null, turnName(m)), m.job ? [h('p', { class: 'talk-text open' }, m.job.text), by(m.job)] : h('p', { class: 'meta' }, t('맡은 일이 없었습니다.')))))),
+    ...(v.rules ? [h('h4', null, t('늘 지킬 규칙')), h('p', { class: 'talk-text open' }, v.rules.text), by(v.rules)] : []),
+    v.state === 'ended' && jobs && turnTeams.readable ? button(t('팀으로 저장'), () => openTeamSave(true), 'btn', { 'data-turn': 'team-save', 'data-home-field': 'talk-team-save' }) : null,
+  ];
+}
+
+/** 저장하는 칸에 사람이 적는 것. */
+const teamWords = (s) => ({ name: s.name, rounds: s.rounds, rules: s.rules, roles: s.roles.map(({ was, name, job, note }) => ({ was, name, job, note })) });
+/** 저장하지 않고 돌아갔던 칸에 적은 것을 다시 넣는다. 사람이 그 칸에서 고친 것만 넣고 나머지는 지금 창의 것이다. */
+function keepTeamDraft(s, kept) {
+  const put = (to, typed, was, keys) => { for (const k of keys) if (typed[k] !== was[k]) to[k] = typed[k]; };
+  put(s, kept, kept.from, ['name', 'rounds', 'rules']);
+  for (const r of s.roles) {
+    const at = kept.from.roles.findIndex((x) => x.was === r.was);
+    if (at >= 0) put(r, kept.roles[at], kept.from.roles[at], ['name', 'job', 'note']);
+  }
+}
+
+/** 팀으로 저장하는 칸을 연다. 시작하는 창의 것은 그대로 두고 그 위에 보인다. ended 면 끝난 토론의 구성이다. */
+function openTeamSave(ended) {
+  const { team, rules, roles } = turnParts();
+  const o = turnOpen ?? turnUi;
+  // 저장한 뒤 시작하는 창에 그대로 넣을 대화. was 는 연 때의 역할이고, 무엇이 팀에서 빠지는지 알 때도 쓴다
+  const chats = o.set ? o.set.roles.map(({ key, ref, elsewhere }) => ({ was: key, ref, elsewhere })) : turnOpen ? [...turnRoles(o)].map(([ref, name]) => ({ was: name, ref })) : roles.map((r) => ({ was: r.name }));
+  const saved = teamNamed(team);
+  const note = (name) => saved?.roles.find((r) => turnSame(r.name, name))?.note;
+  turnSave = { ended, team, lead: o.set ? o.set.lead : o.lead, drafts: o.drafts, key: o.set?.pick ?? '', name: team ?? '', rounds: ended ? turnsNow.rounds : turnOpen.rounds, rules: rules.text, roles: roles.map((r, i) => ({ ...chats[i], name: r.name, job: r.text, note: r.note ?? note(r.name) ?? '' })), error: '', busy: false, composing: false };
+  turnSave.from = teamWords(turnSave);
+  const kept = o.drafts.get(turnSave.key);
+  if (kept) keepTeamDraft(turnSave, kept);
+  if (ended) {
+    talkSeen = null;
+    talkDialog.hidden = true;
+    turnDialog.hidden = false;
+  }
+  renderTeamSave();
+  turnBody.parentElement.scrollTop = 0;
+  document.getElementById('turnTitle').focus();
+}
+
+/** 저장하는 칸을 닫고 연 곳으로 돌아간다. 시작하는 창에서 고른 것은 그대로 있다. said 는 한 일이고, 없으면 적던 것을 남긴다. */
+function leaveTeamSave(said = '') {
+  const { ended, drafts, key } = turnSave;
+  if (!said && JSON.stringify(teamWords(turnSave)) !== JSON.stringify(turnSave.from)) drafts.set(key, turnSave);
+  else drafts.delete(key);
+  turnSave = null;
+  if (ended) turnDialog.hidden = true;
+  else holdTurnStart();
+  if (turnOpen && said) turnOpen.said = said;
+  else if (said) setStatus(said);
+  renderTurns();
+  if (!turnDialog.hidden) document.getElementById('turnTitle').focus();
+  else if (ended && !said && turnsNow?.talk) openTalkDialog();
+  else turnBandEl.focus();
+}
+
+/** 저장하면 어떤 팀이 되는지. 있는 팀을 바꾸면 없어지는 역할을 적는다. */
+function teamSaveText(s) {
+  if (!teamKey(s.name)) return '';
+  const now = teamNamed(s.name);
+  if (!now) return t('새 팀으로 저장합니다.');
+  // 불러온 그 팀이면 이름만 바꾼 역할은 없어지는 것이 아니다
+  const stay = s.roles.flatMap((r) => (now === teamNamed(s.team) ? [r.name, r.was] : [r.name]));
+  const gone = now.roles.filter((r) => !stay.some((x) => turnSame(x.trim(), r.name))).map((r) => r.name).join(', ');
+  return [t('이 이름의 팀이 있습니다. 저장하면 이 팀을 아래의 내용으로 바꿉니다.'), gone ? t('이 팀에서 없어지는 역할: {names}', { names: gone }) : ''].filter(Boolean).join(' ');
+}
+
+function renderTeamSave() {
+  const s = turnSave;
+  if (s.composing) return;
+  const field = (id, label, value, max, keep, long = false, placeholder = '') =>
+    h('label', { class: 'talk-field' }, label, h(long ? 'textarea' : 'input', { ...(long ? { rows: 2, 'data-turn-job': id } : { type: 'text', autocomplete: 'off' }), maxlength: max, value, placeholder, disabled: s.busy, 'data-team-field': id, 'data-home-field': `team-${id}`, on: typedOn(keep, id === 'name' || id.startsWith('role-')) }));
+  const [rounds, warn] = turnRoundsPick('team-rounds', s.rounds, (n) => { s.rounds = n; });
+  drawTurnBody(
+    field('name', t('팀 이름'), s.name, TEAM_NAME_MAX, (v) => { s.name = v; }, false, t('예: 홍보 토론 팀')),
+    h('p', { class: 'meta', role: 'status', 'data-turn': 'team-name' }, teamSaveText(s)),
+    h('p', { class: 'turn-note' }, t('다른 주제에서도 쓸 수 있는 말인지 보세요.')),
+    h('ul', { class: 'turn-rows' }, s.roles.map((r, i) => h(
+      'li',
+      { class: 'turn-row team-role', 'data-team-role': String(i) },
+      field(`role-${i}`, t('역할 이름'), r.name, TURN_NAME_MAX, (v) => { r.name = v; }),
+      field(`note-${i}`, t('권장하는 앱이나 모델(적지 않아도 됩니다)'), r.note, TEAM_NOTE_MAX, (v) => { r.note = v; }, false, t('예: Claude Fable')),
+      field(`job-${i}`, t('맡은 일'), r.job, TURN_JOB_MAX, (v) => { r.job = v; }, true, t('예: 처음 보는 사람도 이해할 수 있는지 봅니다.')),
+    ))),
+    field('rules', t('늘 지킬 규칙(적지 않아도 됩니다)'), s.rules, TEAM_RULES_MAX, (v) => { s.rules = v; }, true),
+    rounds,
+    h(
+      'div',
+      { class: 'turn-foot' },
+      warn,
+      h('p', { class: 'warn-text', role: 'alert', 'data-turn': 'error' }, s.error),
+      h(
+        'div',
+        { class: 'actions' },
+        teamNamed(s.team) ? button(t('팀 지우기'), removeTeam, 'btn', { disabled: s.busy, 'data-turn': 'team-remove', 'data-home-field': 'team-remove' }) : null,
+        button(t('돌아가기'), () => leaveTeamSave(), 'btn', { disabled: s.busy, 'data-turn': 'team-back', 'data-home-field': 'team-back' }),
+        button(t('저장'), saveTeam, 'btn primary', { disabled: s.busy, 'data-turn': 'team-ok', 'data-home-field': 'team-ok' }),
+      ),
+    ),
+  );
+}
+
+/** 팀의 파일을 바꾼다. 거절되면 까닭을 칸에 보인다. 저장했으면 시작하는 창도 그 팀으로 채운다. 그러지 않으면 저장한 것과 다른 글로 시작하게 된다. */
+async function teamAction(body, said) {
+  const s = turnSave;
+  s.busy = true;
+  s.error = '';
+  renderTurns();
+  const out = await api('/api/talk-teams', { method: 'POST', body: JSON.stringify(body) }).catch((err) => ({ ok: false, summary: err.message }));
+  s.busy = false;
+  if (out.ok !== false) keepTeams(out);
+  else s.error = refusalText(out);
+  if (turnSave !== s) return;
+  if (s.error) return renderTurns();
+  const team = body.action === 'save' && turnOpen ? teamNamed(s.name) : null;
+  if (team) putTurnSet(turnOpen, teamSet(team, s.lead, s.roles), team.rounds);
+  leaveTeamSave(said);
+}
+
+function saveTeam() {
+  const s = turnSave;
+  const roles = s.roles.map((r) => ({ name: turnWordText(r.name), job: turnWordText(r.job), note: turnWordText(r.note) }));
+  const name = turnWordText(s.name);
+  const empty = roles.filter((r) => !r.job).map((r) => r.name).join(', ');
+  s.error = !name ? t('팀 이름을 적으세요.') : roles.some((r) => !r.name) ? t('이름이 빈 역할이 있습니다. 역할 이름을 적으세요.') : empty ? t('맡은 일이 빈 역할이 있습니다: {names}. 맡은 일을 적으세요.', { names: empty }) : '';
+  if (s.error) return renderTurns();
+  return teamAction({ action: 'save', team: { name, rounds: s.rounds, rules: turnWordText(s.rules), roles } }, t('팀을 저장했습니다: {name}', { name }));
+}
+
+async function removeTeam() {
+  const s = turnSave;
+  const { name } = teamNamed(s.team);
+  const yes = await confirmDialog(t('이 팀을 지울까요? 되돌릴 수 없습니다: {name}', { name }), []);
+  if (turnSave !== s) return;
+  if (!yes) {
+    turnBody.querySelector('[data-turn="team-remove"]')?.focus();
+    return;
+  }
+  await teamAction({ action: 'remove', name }, t('팀을 지웠습니다: {name}', { name }));
+  if (turnOpen?.set?.team === name && !teamNamed(name)) turnOpen.set.team = null;
+}
 
 // ---- 사람이 대화를 골라 시작하기 ----
 
@@ -10194,11 +10645,12 @@ function openDiscussionFor(params) {
   const topic = typeof params?.topic === 'string' ? turnTopicText(params.topic) : '';
   // picks 는 고른 차례대로 ref -> { chat, name, auto } 이다. name 은 사람이 적은 역할 이름이고 적기 전에는 null 이다. auto 는 그동안 보인 이름이다
   const keep = JSON.stringify([documentId, shownInstance, topic]);
-  turnOpen = { doc: documentId, instance: shownInstance, topic, keep, rounds: TURN_ROUNDS_DEFAULT, picks: new Map(), lead: null, order: [], apps: null, news: {}, error: '', busy: false, composing: false, talk: turnTalkUi(turnKept.get(keep) ?? null) };
+  turnOpen = { doc: documentId, instance: shownInstance, topic, keep, rounds: TURN_ROUNDS_DEFAULT, picks: new Map(), lead: null, order: [], apps: null, news: {}, set: null, loading: null, plainRounds: null, said: '', typed: new Map(), drafts: new Map(), error: '', busy: false, composing: false, talk: turnTalkUi(turnKept.get(keep) ?? null) };
   turnDialog.hidden = false;
   readTurnChats();
   readTurnTalks();
   readTurnApps(turnOpen);
+  readTurnTeams();
   renderDiscussion();
   document.getElementById('turnTitle').focus();
   return { ok: true, opened: true };
@@ -10209,6 +10661,8 @@ function hideDiscussion() {
   if (turnOpen?.talk.more?.trim()) turnKept.set(turnOpen.keep, turnOpen.talk.more);
   else if (turnOpen) turnKept.delete(turnOpen.keep);
   turnOpen = null;
+  // 팀을 저장하는 중이면 그 칸은 남긴다
+  if (turnSave) return;
   turnDialog.hidden = true;
   turnBody.replaceChildren();
 }
@@ -10246,11 +10700,19 @@ function turnRoles(o) {
 /** 고른 대화의 지금 상태. 목록에서 없어졌으면 닫힌 것이다. */
 const turnPickState = (ref) => (turnChats.list ? turnChats.list.find((c) => c.ref === ref)?.state ?? 'gone' : 'ready');
 
+/** 빈칸이 아닌 역할 이름들을 쓸 수 없는 까닭. */
+function turnNamesWhy(names) {
+  if (!names.every(turnNameOk)) return t('역할 이름은 따옴표 없이 {count}자까지 적으세요.', { count: TURN_NAME_MAX });
+  return names.some((n, i) => names.findIndex((x) => turnSame(x, n)) !== i) ? t('역할 이름은 서로 달라야 합니다.') : '';
+}
+
 /** 아직 시작할 수 없는 까닭. 시작할 수 있으면 빈 글이다. */
 function turnOpenWhy(o) {
   if (!turnTopicText(o.topic)) return t('토론할 주제를 적으세요.');
   const said = turnTalkWhy();
   if (said) return said;
+  if (o.loading) return t('구성을 불러오는 중입니다.');
+  if (o.set) return turnSetWhy(o);
   if (!o.picks.size) return t('참가할 대화를 고르세요.');
   const inState = (ok) => [...o.picks].filter(([ref]) => ok(turnPickState(ref))).map(([, p]) => receiverName(p.chat)).join(', ');
   const gone = inState((s) => s === 'gone');
@@ -10263,12 +10725,14 @@ function turnOpenWhy(o) {
   if (names.length > TURN_MEMBERS_MAX) return t('진행하는 대화 말고 {count}개까지 참가할 수 있습니다.', { count: TURN_MEMBERS_MAX });
   const unnamed = roles.find(([, name]) => !name);
   if (unnamed) return t('역할 이름을 적으세요: {name}', { name: receiverName(o.picks.get(unnamed[0]).chat) });
-  if (!names.every(turnNameOk)) return t('역할 이름은 따옴표 없이 {count}자까지 적으세요.', { count: TURN_NAME_MAX });
-  if (names.some((n, i) => names.findIndex((x) => turnSame(x, n)) !== i)) return t('역할 이름은 서로 달라야 합니다.');
+  const bad = turnNamesWhy(names);
+  if (bad) return bad;
   const { app } = o.picks.get(o.lead).chat;
   if (names.some((n) => turnSame(n, app))) return t('진행하는 대화의 이름은 역할 이름으로 쓸 수 없습니다: {name}', { name: app });
   return '';
 }
+
+const turnOpenable = (o) => !turnOpenWhy(o) && !o.busy && !turnFresh;
 
 /** 대화를 고르거나 푼다. 처음 고른 대화가 진행하고, 진행하던 대화를 풀면 남은 것 가운데 먼저 고른 대화가 진행한다. */
 function pickTurnChat(chat, on) {
@@ -10278,28 +10742,6 @@ function pickTurnChat(chat, on) {
   else o.picks.delete(chat.ref);
   if (!o.picks.has(o.lead)) o.lead = [...o.picks.keys()][0] ?? null;
   renderTurns();
-}
-
-/** 앞 토론과 같은 대화, 진행, 역할 이름을 고른다. 앞서 고른 것은 비운다. 그 뒤에도 모두 바꿀 수 있다. */
-function fillFromLast() {
-  const o = turnOpen;
-  const ready = (turnChats.list ?? []).filter((c) => c.last && c.state === 'ready');
-  if (!ready.length) return;
-  o.error = '';
-  o.picks = new Map(ready.map((c) => [c.ref, { chat: c, name: c.last.role, auto: null }]));
-  o.lead = (ready.find((c) => c.last.leads) ?? ready[0]).ref;
-  renderTurns();
-}
-
-/** 앞 토론의 대화로 채우는 버튼과, 채울 수 없는 대화. 플러그인이 여는 창이라 미리 고르지 않는다. 고르면 두 번 누르기의 두 번째가 [시작] 에 떨어질 수 있다. */
-function turnFill(o) {
-  const last = (turnChats.list ?? []).filter((c) => c.last);
-  const missing = [...last.filter((c) => c.state !== 'ready').map((c) => c.last), ...turnChats.closed];
-  if (missing.length === last.length + turnChats.closed.length) return [];
-  return [
-    h('div', { class: 'turn-fill' }, button(t('앞 토론과 같은 대화로 채우기'), fillFromLast, 'btn', { disabled: o.busy, 'data-turn': 'fill', 'data-home-field': 'turn-fill' })),
-    ...(missing.length ? [h('p', { class: 'meta', 'data-turn': 'fill-missing' }, t('닫혔거나 지금 고를 수 없는 앞 토론의 대화: {names}', { names: missing.map((p) => (p.leads ? t('진행하던 대화') : p.role)).join(', ') }))] : []),
-  ];
 }
 
 /** 고르는 목록의 대화 하나. 고른 뒤에만 진행과 역할 이름을 정한다. */
@@ -10332,6 +10774,7 @@ function turnChatRow(c, roles) {
           }),
         )
       : null,
+    pick && o.lead !== c.ref ? jobPart(turnParts().roles.find((r) => r.key === `chat:${c.ref}`)) : null,
     why ? h('p', { class: 'help' }, why) : null,
   );
 }
@@ -10341,26 +10784,27 @@ function turnChatRow(c, roles) {
  * 끝난다. 바로 그리면 누르던 칸이 없어져 초점을 잃으므로, 초점이 옮겨 간 뒤에 그린다.
  */
 function typedOn(keep, all) {
-  const o = turnOpen ?? turnUi;
+  const o = turnForm();
   const typed = (ev) => { keep(ev.target.value); o.error = ''; };
   return {
     input: (ev) => { typed(ev); if (all && !o.composing) renderTurns(); else showTurnWhy(); },
     compositionstart: () => { o.composing = true; },
-    compositionend: (ev) => { o.composing = false; typed(ev); showTurnWhy(); setTimeout(() => { if ((turnOpen ?? turnUi) === o) renderTurns(); }, 0); },
+    compositionend: (ev) => { o.composing = false; typed(ev); showTurnWhy(); setTimeout(() => { if (turnForm() === o) renderTurns(); }, 0); },
   };
 }
 
 /** 거절된 까닭, 시작할 수 없는 까닭, [시작] 과 글을 치는 칸의 높이만 고친다. */
 function showTurnWhy() {
-  turnBody.querySelector('[data-turn="error"]').textContent = (turnOpen ?? turnUi).error;
+  turnBody.querySelector('[data-turn="error"]').textContent = turnForm().error;
   growTurnFields();
+  if (turnSave) return;
   if (!turnOpen) {
     turnBody.querySelector('[data-turn="start"]').disabled = !turnStartable();
     return;
   }
   const why = turnOpenWhy(turnOpen);
   document.getElementById('turnWhy').textContent = why;
-  turnBody.querySelector('[data-turn="open-start"]').disabled = Boolean(why) || turnOpen.busy;
+  turnBody.querySelector('[data-turn="open-start"]').disabled = !turnOpenable(turnOpen);
 }
 
 /** 글이 길면 칸을 늘려 모두 보인다. 플러그인이 채운 글의 끝을 보지 못한 채 시작하지 않게 한다. 말씀의 칸은 늘어나는 끝이 있다(index.html). */
@@ -10369,6 +10813,7 @@ function growTurnFields() {
     const el = turnBody.querySelector(`[data-turn="${name}"]`);
     if (el) growQuestion(el);
   }
+  for (const el of turnBody.querySelectorAll('[data-turn-job]')) growQuestion(el);
 }
 /** 주제를 고친다. 사람이 말씀의 칸을 고치기 전에는 그 칸도 주제와 같다. */
 function typeTurnTopic(v) {
@@ -10387,16 +10832,16 @@ function renderDiscussion() {
   for (const [ref, p] of o.picks) p.chat = now.get(ref);
   for (const ref of now.keys()) if (!o.order.includes(ref)) o.order.push(ref);
   const roles = turnRoles(o);
-  const rows = o.order.filter((ref) => now.has(ref)).map((ref) => turnChatRow(now.get(ref), roles));
+  const listed = o.set ? turnSetRows(o) : now.size ? [h('ul', { class: 'turn-rows' }, o.order.filter((ref) => now.has(ref)).map((ref) => turnChatRow(now.get(ref), roles)))] : [];
   const why = turnOpenWhy(o);
-  const empty = turnChats.failed ? t('열려 있는 대화를 읽지 못했습니다. 다시 읽는 중입니다.') : turnChats.list === null ? t('열려 있는 대화를 찾는 중입니다') : !rows.length ? t('AIC 를 쓰는 열린 대화가 없습니다. 아래에서 새 대화를 열거나, Claude Code 나 Codex 대화창에 "AIC 를 시작해 줘" 라고 말하세요.') : '';
+  const empty = turnChats.failed ? t('열려 있는 대화를 읽지 못했습니다. 다시 읽는 중입니다.') : turnChats.list === null ? t('열려 있는 대화를 찾는 중입니다') : !now.size ? t('AIC 를 쓰는 열린 대화가 없습니다. 아래에서 새 대화를 열거나, Claude Code 나 Codex 대화창에 "AIC 를 시작해 줘" 라고 말하세요.') : '';
   const [rounds, warn] = turnRoundsPick('open-rounds', o.rounds, (n) => { o.rounds = n; });
   drawTurnBody(
     h('label', { class: 'turn-topic' }, h('span', { class: 'meta' }, t('토론할 주제')), h('textarea', { rows: 1, maxlength: TURN_TOPIC_MAX, value: o.topic, disabled: o.busy, 'data-turn': 'open-topic', 'data-home-field': 'turn-open-topic', on: { ...typedOn(typeTurnTopic, false), keydown: (ev) => { if (ev.key === 'Enter' && !ev.isComposing) ev.preventDefault(); } } })),
     ...openTalkPart(),
-    h('h3', null, t('1. 참가할 대화를 고르고, 그중 하나를 진행으로 정하세요.')),
-    ...turnFill(o),
-    ...(rows.length ? [h('ul', { class: 'turn-rows' }, rows)] : []),
+    h('h3', null, o.set ? t('1. 역할마다 맡길 대화를 고르세요.') : t('1. 참가할 대화를 고르고, 그중 하나를 진행으로 정하세요.')),
+    ...turnSetPick(o),
+    ...listed,
     ...(empty ? [h('p', { class: 'meta', role: 'status', 'data-turn': 'open-empty' }, empty)] : []),
     ...turnNewChats(o),
     h('h3', null, t('2. 다 골랐으면 [시작] 을 누르세요.')),
@@ -10407,7 +10852,7 @@ function renderDiscussion() {
       o.error,
       h('p', { id: 'turnWhy', class: 'turn-why', 'data-turn': 'open-why' }, why),
       button(t('닫기'), closeTurnDialog, 'btn', { disabled: o.busy, 'data-turn': 'open-close', 'data-home-field': 'turn-open-close' }),
-      button(t('시작'), startDiscussion, 'btn primary', { disabled: Boolean(why) || o.busy, 'aria-describedby': 'turnWhy', 'data-turn': 'open-start', 'data-home-field': 'turn-open-start' }),
+      button(t('시작'), startDiscussion, 'btn primary', { disabled: !turnOpenable(o), 'aria-describedby': 'turnWhy', 'data-turn': 'open-start', 'data-home-field': 'turn-open-start' }),
     ),
   );
 }
@@ -10415,12 +10860,12 @@ function renderDiscussion() {
 /** 고른 대화들로 시작한다. 거절되면 고른 것을 그대로 두고 까닭을 보인다. */
 async function startDiscussion() {
   const o = turnOpen;
-  if (!o || o.busy || turnOpenWhy(o)) return;
-  const members = [...turnRoles(o)].map(([ref, name]) => ({ ref, name: name.trim() }));
+  if (!o || !turnOpenable(o)) return;
+  const members = o.set ? o.set.roles.map(({ ref, name }) => ({ ref, name: name.trim() })) : [...turnRoles(o)].map(([ref, name]) => ({ ref, name: name.trim() }));
   o.busy = true;
   o.error = '';
   renderTurns();
-  const body = { action: 'open', instance: o.instance, topic: turnTopicText(o.topic), lead: o.lead, members, rounds: o.rounds, ...turnTalkChoice() };
+  const body = { action: 'open', instance: o.instance, topic: turnTopicText(o.topic), lead: o.set ? o.set.lead : o.lead, members, rounds: o.rounds, ...turnTalkChoice(), ...turnSetupChoice() };
   const out = await api(`/api/documents/${encodeURIComponent(o.doc)}/turns`, { method: 'POST', body: JSON.stringify(body) }).catch((err) => ({ ok: false, summary: err.message }));
   o.busy = false;
   if (o.doc !== documentId) return;
@@ -10522,7 +10967,8 @@ for (const type of ['change', 'focusout']) {
     setTimeout(drawTurnChats, 0);
   });
 }
-closeOnBackdrop(turnDialog, closeTurnDialog);
+// 창 밖을 잘못 눌러 적던 팀이나 맡은 일을 잃지 않게 한다. 요청의 창은 닫아도 적은 것이 남는다
+closeOnBackdrop(turnDialog, () => { if (!turnSave && !turnOpen?.typed.size && !turnOpen?.drafts.size) closeTurnDialog(); });
 /** 누르기가 끝났다. 미룬 그리기가 있으면 한 번 그린다. click 뒤에는 한 박자 쉬고 부른다. 체크와 라디오의 change 는 click 이 끝난 뒤에 온다. */
 function turnReleased() {
   turnPress.on = false;
@@ -10550,7 +10996,7 @@ for (const ev of ['pointerup', 'pointercancel', 'keyup', 'blur']) {
   });
 }
 document.addEventListener('keydown', (ev) => {
-  if (ev.key === 'Escape' && !turnDialog.hidden) closeTurnDialog();
+  if (ev.key === 'Escape' && !turnDialog.hidden && dialog.hidden) closeTurnDialog();
 });
 // ---- 번갈아 쓰기 끝 ----
 

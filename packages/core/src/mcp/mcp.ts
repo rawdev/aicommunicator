@@ -181,6 +181,8 @@ const INBOX_WAIT_MS = 2000;
 
 /** read_changes 의 답 하나에 싣는 토론의 글의 글자 수(turn-taking.md 5절 5번). */
 const TURN_TEXTS_MAX = 24_000;
+/** 전할 말과 맡은 일이 길어도 토론의 글에 남기는 글자 수. */
+export const TURN_TEXTS_MIN = 8_000;
 /** 차례인 대화의 read_changes 와 read_concept 가 한 줄씩 적는, 같은 참여자의 변경의 수. 참가자 넷인 토론의 네 회다. */
 const TURN_CHANGES_MAX = 20;
 
@@ -1440,7 +1442,7 @@ export function buildMcpServer(
       const listed = listedOf(c.documentId);
       const reader = { mine: questions.pendingFor(c.documentId, chat, true), others: questions.othersFor(c.documentId, chat) };
       // 새 글의 그림은 글을 읽는 동안 함께 그린다(turn-pictures.ts). 이 차례에 이미 주었으면 빈 목록이다
-      const texts = reads.readTurn(c, held.posts, Math.max(0, TURN_TEXTS_MAX - context.length), { brief: true, listed, questions: reader }).catch(() => null);
+      const texts = reads.readTurn(c, held.posts, Math.max(TURN_TEXTS_MIN, TURN_TEXTS_MAX - context.length), { brief: true, listed, questions: reader }).catch(() => null);
       const [read, pictures] = await Promise.all([texts, turnPictures.read(c, key!, held.posts)]);
       if (keyOf(turns.heldBy(c.documentId, chat)) !== key) continue;
       if (!read) return { text: `${context}${TURN_READ.failed}`, given: false };
@@ -1548,6 +1550,8 @@ export function buildMcpServer(
             after: z.string().optional(),
             words: z.array(z.string()).optional(),
             leaves_out: z.array(z.object({ what: z.string(), why: z.string() })).optional(),
+            team: z.string().optional(),
+            jobs: z.array(z.object({ name: z.string(), job: z.string() })).optional(),
             result: z.object({ answer: z.string(), aside: z.array(z.object({ what: z.string(), why: z.string() })).optional() }).optional(),
           })
           .optional()

@@ -1191,3 +1191,107 @@ test('토론의 맥락: 사람이 바로 여는 토론은 고른 기록과 직�
     assert.equal(said.ok, true, JSON.stringify(said));
   }
 });
+
+test('저장한 팀: 이 컴퓨터의 사람만 저장하고, AI 가 이름으로 요청하고, 창에 보인 일이 대화마다 전해진다. 일과 규칙은 이 컴퓨터의 파일 세 개에만 있다', { timeout: 120_000 }, async (t) => {
+  const s = await stage(t);
+  const api = (body?: unknown, key?: string) => s.http('/api/talk-teams', body, key);
+  const MARK = '표시글';
+  const long = (n: number) => `${MARK} ${'가'.repeat(n)}`.slice(0, n);
+  const roles = ['조사', '반대', '그림', '독자'].map((name) => ({ name, job: `${name} ${long(390)}`, note: `${MARK} 메모` }));
+  const team = { name: `${MARK} 팀`, rounds: 3, rules: long(600), roles };
+  assert.deepEqual(await api(), { status: 200, ok: true, teams: [], readable: true, damaged: 0 });
+  assert.deepEqual(await api({ action: 'save', team }), { status: 200, ok: true, teams: [team], readable: true, damaged: 0 });
+  await api({ action: 'save', team: { ...team, name: '둘째' } });
+  assert.equal((await api({ action: 'save', team: { ...team, roles: [{ name: 'Codex', job: '본다' }] } })).reason, 'team_role_app');
+  for (const body of [null, {}, { action: 'remove' }, { action: 'x' }]) assert.equal((await api(body)).error, 'INVALID_INPUT', JSON.stringify(body));
+  const remote = async (kind: string) => (await s.http('/api/participants', { kind, name: `Far ${kind}` })).key as string;
+  for (const [key, reason] of [[s.core.keys.ai, 'person_only'], [await remote('ai'), 'person_only'], [await remote('human'), 'local_only']] as const) {
+    for (const body of [undefined, { action: 'save', team }, { action: 'remove', name: team.name }]) {
+      const r = await api(body, key);
+      assert.deepEqual([r.ok, r.reason], [false, reason]);
+      assert.ok(!JSON.stringify(r).includes(MARK));
+    }
+  }
+  // 플러그인의 화면에는 키가 없고 출처도 다르다
+  for (const headers of [{} as Record<string, string>, { authorization: `Bearer ${s.core.keys.human}`, origin: 'null' }]) {
+    const r = await fetch(`${s.core.url}/api/talk-teams`, { headers });
+    assert.ok([401, 403].includes(r.status) && !(await r.text()).includes(MARK), String(r.status));
+  }
+
+  const control = await s.claude(1);
+  const doc = await s.work(control);
+  await s.watch(doc, `?chat=${CONTROL}`);
+  const bare = await send(s, control, doc, { do: 'ask', topic: TOPIC, team: MARK });
+  assert.equal(bare.reason, 'turn_team_roles', JSON.stringify(bare));
+  assert.equal((await send(s, control, doc, { do: 'ask', topic: TOPIC, team: MARK, members: ['조사'], jobs: [{ name: '조사', job: '본다' }] })).reason, 'turn_team_or_jobs');
+  assert.equal(await s.turns(doc), null);
+  const asked = await send(s, control, doc, { do: 'ask', topic: TOPIC, team: MARK, members: roles.map((r) => r.name), after: 'new', words: ['말'.repeat(1500)] });
+  assert.equal(asked.turn?.state, 'waiting', JSON.stringify(asked));
+  const v = await s.turns(doc);
+  assert.deepEqual([v.team, v.rules, v.members.map((m: any) => m.job)], [team.name, { text: team.rules, by: 'person' }, roles.map((r) => ({ text: r.job, by: 'person' }))]);
+  const members: Ai[] = [];
+  for (const [i, m] of v.members.entries()) {
+    members.push(await s.claude(i + 2));
+    await send(s, members[i], doc, { do: 'join', as: asOf(m.pasteLine) }, { steps: [] });
+    await s.watch(doc, `?chat=${uuid(i + 2)}`);
+  }
+  await eventually('시작할 수 있다', async () => (await s.turns(doc)).startable);
+  const setup = { jobs: roles.map(({ name, job }) => ({ name, job })), rules: team.rules, team: team.name };
+  assert.equal((await s.act(doc, 'start', { setup: { ...setup, jobs: [{ name: '없음', job: 'x' }] } })).reason, 'turn_job_role');
+  for (const bad of [null, 3, {}, { jobs: [{ name: '조사' }] }, { jobs: [], rules: 3 }]) assert.equal((await s.act(doc, 'start', { setup: bad })).error, 'INVALID_INPUT', JSON.stringify(bad));
+  assert.equal((await s.turns(doc)).state, 'waiting');
+  setup.jobs[1].job = '고친 일';
+  // 시작한 뒤에 팀을 지워도 토론은 자기 것을 지닌다
+  const started = await s.act(doc, 'start', { setup });
+  assert.equal(started.turns?.state, 'running', JSON.stringify(started));
+  assert.deepEqual((await api()).teams.map((x: any) => x.name), [team.name, '둘째'], '쓴 팀이 앞이다');
+  await api({ action: 'remove', name: team.name });
+
+  const room: number[] = [];
+  const real = Reads.prototype.readTurn;
+  t.after(() => { Reads.prototype.readTurn = real; });
+  Reads.prototype.readTurn = function (this: Reads, ...args: Parameters<typeof real>) { room.push(args[2]); return real.apply(this, args); } as typeof real;
+  const read = async (who: Ai) => (await who.call('read_changes', { document: doc })).text as string;
+  const first = await read(members[0]);
+  assert.ok(first.includes(`Your job in this discussion (typed or saved by your user in AIC): ${roles[0].job}`) && first.includes('the job of the member "반대": "고친 일"') && !first.includes(roles[2].job), first);
+  assert.ok(first.includes(TEXT));
+  assert.match(await read(members[1]), /Your job in this discussion \([^)]*\): 고친 일/);
+  const waiting = JSON.stringify([await s.waiting(doc, `?chat=${uuid(2)}`), await send(s, members[0], doc, { do: 'answer' })]);
+  for (const who of members.slice(1)) assert.equal((await send(s, who, doc, { do: 'answer' })).ok, true);
+  const lead = await read(control);
+  assert.ok(lead.includes(`The job of the member "그림" (typed or saved by your user in AIC): ${roles[2].job}`) && lead.includes('Do not rewrite a job'));
+  assert.ok(room.length >= 3 && room.every((x) => x >= 8000), String(room));
+  await send(s, control, doc, { do: 'give', to: ['조사'] });
+  const later = await read(members[0]);
+  assert.ok(later.includes(roles[0].job) && !later.includes('the job of the member "반대"'));
+
+  // 한 번 토론한 다음에는 앞의 일이 고르는 창에 나오고, 다른 작업에서는 그 대화를 권한다
+  await s.act(doc, 'stop');
+  const chats = await s.http(`/api/documents/${doc}/turn-chats`);
+  assert.deepEqual(chats.chats.find((c: any) => c.last?.role === '반대').last, { leads: false, role: '반대', job: { text: '고친 일', by: 'person' } });
+  assert.deepEqual(chats.chats.find((c: any) => c.last?.leads).last.rules, { text: team.rules, by: 'person' });
+  const second = await s.work(control, '다른 작업');
+  // 깨울 수 있는 대화만 권한다
+  for (const n of [2, 3, 4, 5]) await s.watch(second, `?chat=${uuid(n)}`);
+  const fill = (await s.http(`/api/documents/${second}/turn-chats?team=${encodeURIComponent('둘째')}`)).fill;
+  assert.deepEqual([fill.lead, fill.team], [null, { ...team, name: '둘째' }]);
+  assert.deepEqual(fill.roles.map((r: any) => [r.role, typeof r.ref, r.elsewhere]), roles.map((r) => [r.name, 'string', true]));
+  assert.equal((await s.http(`/api/documents/${second}/turn-chats?team=x`)).reason, 'team_gone');
+  assert.ok((await s.http(`/api/documents/${doc}/turn-chats?team=${encodeURIComponent('둘째')}`)).fill.lead);
+
+  // 기록, 내보내기, history, 받는 대화, 깨우는 글과 DB 에는 없다
+  await eventually('기록', async () => (await s.http(`/api/documents/${doc}/turns?talks=1`)).talks.length === 1);
+  const paths = ['history', 'concept', 'receiver', 'memos', 'turns?talks=1'];
+  const seen = await Promise.all(paths.map((p) => s.http(`/api/documents/${doc}/${p}`)));
+  delete seen.at(-1).turns;
+  // 이 연결이 남으면 코어를 닫을 때 1분을 기다린다
+  const exported = Buffer.from(await (await fetch(`${s.core.url}/api/documents/${doc}/export`, { headers: { authorization: `Bearer ${s.core.keys.human}`, connection: 'close' } })).arrayBuffer());
+  assert.ok(exported.includes(TOPIC), '내보낸 파일의 글을 찾을 수 있다');
+  assert.ok(!exported.includes(MARK) && !exported.includes('고친 일'));
+  for (const [i, x] of [waiting, ...seen.map((r) => JSON.stringify(r))].entries()) assert.ok(!x.includes(MARK) && !x.includes('고친 일'), i ? paths[i - 1] : 'waiting');
+  await s.down();
+  const holds = (word: string) => (fs.readdirSync(s.data, { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && fs.readFileSync(path.join(f.parentPath, f.name)).includes(word)).map((f) => f.name));
+  assert.deepEqual(holds(MARK).sort(), ['receivers.json', 'teams.json', 'turns.json']);
+  assert.ok(holds(TOPIC).some((f) => !f.endsWith('.json')), 'DB 의 글을 찾을 수 있다');
+  await s.boot();
+});

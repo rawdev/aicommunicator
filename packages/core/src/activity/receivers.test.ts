@@ -265,3 +265,35 @@ test('receivers.json: 몫이 없는 옛 파일을 읽고, 틀린 몫은 그것�
     assert.deepEqual([r.withRole(DOC, 'fable'), r.named(DOC, A), r.chosen(DOC), r.lastTalk(DOC).map((p) => p.chat)], [null, true, A, [B]], JSON.stringify(part));
   }
 });
+
+test('맡은 일과 공통 규칙은 몫과 함께 적고, 틀린 것은 그것만 버린다. 받는 대화의 목록에는 싣지 않는다', (t) => {
+  const file = folder(t);
+  const s = stage(new FileReceiverStore(file));
+  const job = { text: '사실인지 본다', by: 'ai' as const };
+  const rules = { text: '근거를 적는다', by: 'person' as const };
+  const parts = [{ chat: A, leads: true, role: null, rules }, { chat: B, leads: false, role: '조사', job }];
+  s.r.started({ ...talk(1, {}), parts });
+  assert.deepEqual(s.r.lastTalk(DOC), parts);
+  assert.ok(!/사실인지|근거를/.test(JSON.stringify(s.view())));
+  const good = fs.readFileSync(file, 'utf8');
+  const again = () => stage(new FileReceiverStore(file)).r;
+  assert.deepEqual(again().lastTalk(DOC), parts);
+  for (const x of [null, 3, {}, { text: ' ', by: 'ai' }, { text: '본다', by: 'x' }, { text: '가\u200b', by: 'ai' }, { text: '가'.repeat(601), by: 'person' }]) {
+    const raw = JSON.parse(good);
+    for (const c of raw.works[0].chats) c.part[c.part.leads ? 'rules' : 'job'] = x;
+    fs.writeFileSync(file, JSON.stringify(raw));
+    assert.deepEqual(again().lastTalk(DOC), [{ chat: A, leads: true, role: null }, { chat: B, leads: false, role: '조사' }], JSON.stringify(x));
+  }
+  // 다음 토론에 일이 없으면 남지 않는다
+  s.r.started(talk(2, { [A]: null, [B]: '조사' }));
+  assert.deepEqual(s.r.lastTalk(DOC)[1], { chat: B, leads: false, role: '조사' });
+});
+
+test('다른 작업에서 그 역할을 맡은 대화는 나중에 맡은 것이 앞이다. 이 작업의 것은 들지 않는다', () => {
+  const s = stage();
+  s.r.started({ ...talk(1, { [A]: '조사' }), document: 'doc-2' });
+  s.r.started({ ...talk(3, { [X]: '조사' }), document: 'doc-3' });
+  s.r.started({ ...talk(4, { [A]: null }), document: 'doc-4' });
+  s.r.started(talk(5, { [B]: '조사' }));
+  assert.deepEqual([s.r.withRoleElsewhere(DOC, ' 조사 '), s.r.withRoleElsewhere('doc-3', '조사'), s.r.withRoleElsewhere(DOC, '없음')], [[X, A], [B, A], []]);
+});

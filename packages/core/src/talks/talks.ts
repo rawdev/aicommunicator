@@ -11,7 +11,7 @@ const refuse = (reason: string, text: string) => new AicError('INVALID_STATE', t
 const invalid = (text: string, reason?: string) => new AicError('INVALID_INPUT', text, reason);
 
 /** 글 하나의 검사. 사람의 말로 여러 AI 에게 가므로 화면에 보이지 않는 글자를 받지 않는다. 탭은 빈칸으로 둔다. */
-function plain(raw: unknown, max: number, what: string): string {
+export function plain(raw: unknown, max: number, what: string): string {
   if (typeof raw !== 'string') throw invalid(`${what} is text`);
   const text = raw.replace(/\r\n?/g, '\n').replaceAll('\t', ' ').trim();
   if (!text) throw invalid(`${what} is empty. This request changed nothing`);
@@ -31,10 +31,19 @@ function drafted(after: TalkView | null, all: TalkWord[], leavesOut: TalkAside[]
   return { after: null, first: all[0], words: all.slice(1), leavesOut };
 }
 
+/** 가져온 기록은 AI 가 고르지 못한다. 사람이 창에서만 고른다. */
+const ownTalks = (talks: readonly TalkView[]) => talks.filter((t) => !t.imported);
+
+/** ask 에 빠진 맥락의 칸. 팀의 거절이 모자란 것을 한 번에 적는 데 쓴다. */
+export function talkGaps(turn: Extract<TurnRequest, { do: 'ask' }>, talks: readonly TalkView[]): string[] {
+  const own = ownTalks(talks);
+  const known = turn.after === 'new' || own.some((t) => t.id === turn.after) || (turn.after === undefined && !own.length);
+  return [...(known ? [] : [TURN_REFUSALS.gapAfter(talkLines(own.slice(-3).reverse()))]), ...(turn.words?.length ? [] : [TURN_REFUSALS.gapWords])];
+}
+
 /** ask 의 칸으로 만든 초안. 글을 저장하기 전에 부르고, 모자라면 온전한 모양을 적어 거절한다. */
 export function askedTalk(turn: Extract<TurnRequest, { do: 'ask' }>, talks: readonly TalkView[]): TurnTalkView {
-  // 가져온 기록은 AI 가 고르지 못한다. 사람이 창에서만 고른다
-  const own = talks.filter((t) => !t.imported);
+  const own = ownTalks(talks);
   const after = own.find((t) => t.id === turn.after) ?? null;
   if (!after && turn.after !== 'new' && (turn.after !== undefined || own.length > 0)) throw refuse('turn_needs_after', TURN_REFUSALS.needsAfter(talkLines(own.slice(-3).reverse())));
   if (!turn.words?.length) throw refuse('turn_needs_words', TURN_REFUSALS.needsWords);

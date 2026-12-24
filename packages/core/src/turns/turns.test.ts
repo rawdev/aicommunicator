@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { OperationFail, OperationOk, TalkView, TurnAnswer, TurnRequest } from '@aic/protocol';
+import type { OperationFail, OperationOk, TalkTeam, TalkView, TurnAnswer, TurnRequest } from '@aic/protocol';
+import type { StartedTalk } from '../activity/receivers.ts';
 import { AicError } from '../engine/engine.ts';
 import type { ShowClock } from '../show/show.ts';
 import type { EndedTalk } from '../talks/talks.ts';
@@ -1317,4 +1318,207 @@ test('기록: 적기 전에 꺼진 코어는 다시 켤 때 적고, 적었으면
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// ---- 맡은 일, 공통 규칙, 저장한 팀 ----
+
+const TEAM: TalkTeam = { name: '홍보 토론 팀', rounds: 3, rules: '근거를 적는다', roles: [{ name: '조사', job: '사실인지 본다', note: '사람만 보는 메모' }, { name: '반대', job: '약한 곳을 찾는다' }] };
+const ASK = { do: 'ask' as const, topic: '주제', words: ['처음 말씀'], after: 'new' };
+const jobsOf = (s: ReturnType<typeof stage>) => { const v = s.turns.view(DOC)!; return { jobs: v.members.map((m) => m.job ?? null), rules: v.rules ?? null, team: v.team ?? null }; };
+
+test('팀 없이 요청하고 시작하면 전과 같다: 화면, 파일, AI 의 글 어디에도 새 칸이 없다', async () => {
+  const store = new MemoryTurnStore();
+  const s = await running(['검토'], {}, { store });
+  const words = /"(job|jobs|rules|team|pick|roles)"/;
+  assert.ok(!words.test(JSON.stringify([s.turns.view(DOC), store.read(), s.turns.talkFor(DOC, 'codex:검토'), s.turns.startedTalks()])));
+  assert.ok(!/ job|team/.test(TURN_NOTES.asked('w', ['가'], ['나'], true)));
+});
+
+test('ask 의 jobs: 참가자마다 200자까지 AI 가 쓴 것으로 적는다. 틀리면 저장 전에 거절한다', async () => {
+  const s = stage();
+  const ask = (more: object) => s.send(CONTROL, { ...ASK, members: ['조사', '반대'], ...more } as TurnRequest);
+  await refused(ask({ jobs: [{ name: '없는 이', job: '본다' }] }), 'turn_name');
+  await refused(ask({ jobs: [{ name: '조사', job: '본다' }], team: '홍보' }), 'turn_team_or_jobs', 'INVALID_INPUT');
+  for (const jobs of [[{ name: '조사', job: '' }], [{ name: '조사', job: '가'.repeat(201) }], [{ name: '조사', job: '가\u200b' }], [{ name: '조사', job: '가' }, { name: ' 조사 ', job: '나' }]]) await refused(ask({ jobs }), 'INVALID_INPUT', 'INVALID_INPUT');
+  assert.deepEqual([s.world.saves.length, s.turns.view(DOC)], [0, null]);
+  const { note } = turnOf(await ask({ jobs: [{ name: '조사', job: '사실인지 본다' }] }));
+  assert.match(note, /The jobs of "조사" are the ones you wrote\. AIC gives each member its job.*change it for this discussion\./);
+  assert.ok(!note.includes('사실인지'));
+  assert.deepEqual(jobsOf(s), { jobs: [{ text: '사실인지 본다', by: 'ai' }, null], rules: null, team: null });
+});
+
+test('ask 의 team: 역할 이름을 주기 전에는 그 팀과 모자란 것을 모두 적어 거절하고, 주면 파일의 일과 규칙과 횟수를 쓴다', async () => {
+  const s = stage({ talks: [talkOf('talk1')] });
+  s.turns.teams = () => [TEAM, { ...TEAM, name: 'Review A' }, { ...TEAM, name: 'Review B', rounds: 100 }];
+  const ask = (more: object) => s.send(CONTROL, { do: 'ask', topic: '주제', ...more } as TurnRequest);
+  const bare = (await refused(ask({ team: '홍보 토론' }), 'turn_team_roles')).message;
+  for (const x of ['saved nothing', '"사실인지 본다"', '"약한 곳을 찾는다"', '"근거를 적는다"', 'The team has 3 rounds.', 'send only these two: {"team":"홍보 토론 팀","members":["조사","반대"]}', 'do not send jobs or rules', 'There is no saved team "홍보 토론". The only one with a name like it is "홍보 토론 팀"', 'What is missing: (1) members', '(2) after: ', 'talk1, ', '(3) words: ', 'do: "ask", topic', 'team? }', 'never permission']) assert.ok(bare.includes(x), `${x}\n${bare}`);
+  assert.ok(!bare.includes('사람만 보는 메모') && !bare.includes('"rounds"'), '다음 요청에 옮기면 거절될 칸은 옮길 것에 없다');
+  assert.ok(!(await refused(ask({ team: ' 홍보  토론 팀' }), 'turn_team_roles')).message.includes('There is no saved team'));
+  for (const members of [['조사'], ['조사', '검토'], ['조사', '조사'], ['조사', '반대', '검토'], []]) await refused(ask({ ...ASK, team: '홍보', members }), 'turn_team_roles');
+  assert.ok(!/\(\d\) (after|words): /.test((await refused(ask({ ...ASK, team: '홍보', members: ['검토'] }), 'turn_team_roles')).message));
+  for (const team of ['없는 팀', 'review', '']) {
+    const { message } = await refused(ask({ team, members: ['조사', '반대'] }), 'turn_team_unknown');
+    for (const x of ['{"team":"홍보 토론 팀","roles":["조사","반대"]}', '"Review A"', '(1) team', '(2) after', '(3) words']) assert.ok(message.includes(x), `${x}\n${message}`);
+    assert.ok(!message.includes('사실인지'));
+  }
+  await refused(ask({ team: '홍보', members: ['조사', '반대'], after: 'new' }), 'turn_needs_words');
+  s.turns.teams = () => [{ ...TEAM, roles: [{ name: 'RawDev', job: '본다' }] }];
+  assert.match((await refused(ask({ team: '홍보' }), 'turn_team_clash')).message, /pick the team in the discussion window of AIC/);
+  s.turns.teams = () => { throw new AicError('INVALID_STATE', 'unreadable', 'team_unreadable'); };
+  await refused(ask({ ...ASK, team: '홍보', members: ['조사', '반대'] }), 'team_unreadable');
+  s.turns.teams = () => [];
+  assert.match((await refused(ask({ ...ASK, team: '홍보', members: ['조사', '반대'] }), 'turn_team_unknown')).message, /no saved team\. Tell them/);
+  assert.deepEqual([s.world.saves.length, s.turns.view(DOC)], [0, null]);
+
+  s.turns.teams = () => [{ ...TEAM, rounds: 100 }];
+  const CUT = 'Your user saved 100 rounds for this team, but a request of an AI has at most 10. Tell them that they can pick 100 in the window.';
+  assert.ok((await refused(ask({ team: '홍보' }), 'turn_team_roles')).message.includes(CUT));
+  const { note, rounds } = turnOf(await ask({ ...ASK, team: '홍보', members: [' 반대', '조사'], to: ['반대'] }));
+  assert.equal(rounds, 10, '100회는 사람만 고른다');
+  assert.match(note, /The jobs of "조사", "반대" and the common rules came from the team "홍보 토론 팀" that your user saved\./);
+  assert.ok(note.includes(CUT));
+  assert.deepEqual(jobsOf(s), { jobs: [{ text: '사실인지 본다', by: 'person' }, { text: '약한 곳을 찾는다', by: 'person' }], rules: { text: '근거를 적는다', by: 'person' }, team: '홍보 토론 팀' });
+  s.turns.decline(DOC, s.turns.view(DOC)!.id);
+  const two = turnOf(await ask({ ...ASK, team: '홍보', members: ['조사', '반대'], rounds: 2 }));
+  assert.deepEqual([two.rounds, two.note.includes('100')], [2, false]);
+});
+
+test('[시작]: 창에 보인 일과 규칙 그대로 적는다. 고치지 않은 것만 쓴 이를 지키고, 없거나 뺀 역할은 거절하며, 팀을 다시 읽지 않는다', async () => {
+  const s = stage();
+  const talks: StartedTalk[] = [];
+  s.turns.onStart = (t) => talks.push(t);
+  s.turns.lastParts = () => [{ leads: true, role: null, rules: { text: '앞의 규칙', by: 'ai' } }, { leads: false, role: '셋째', job: { text: '앞의 일', by: 'ai' } }];
+  turnOf(await s.send(CONTROL, { ...ASK, members: ['하나', '둘째', '셋째', '넷째'], jobs: [{ name: '하나', job: '그대로' }, { name: '둘째', job: '고칠 일' }, { name: '넷째', job: '뺄 일' }] }));
+  for (const name of ['하나', '둘째', '셋째']) turnOf(await s.join(`codex:${name}`, name));
+  s.turns.drop(DOC, s.turns.view(DOC)!.id, '넷째');
+  const go = (setup: unknown) => s.start({ setup } as never);
+  const jobs = [{ name: '하나', job: '그대로' }, { name: '둘째', job: ' 고친 일\r\n둘째 줄 ' }, { name: '셋째', job: '앞의 일' }];
+  s.turns.teams = () => { throw new Error('읽지 않는다'); };
+  await thrown(() => go({ jobs: [{ name: '넷째', job: '뺄 일' }] }), 'turn_job_role');
+  await thrown(() => go({ jobs: [{ name: '없음', job: 'x' }] }), 'turn_job_role');
+  for (const bad of [{ jobs: [...jobs, jobs[0]] }, { jobs: [{ name: '하나', job: '가'.repeat(401) }] }, { jobs: [{ name: '하나', job: '가\u202e' }] }, { jobs, rules: '가'.repeat(601) }, { jobs, team: '가'.repeat(41) }]) await refused((async () => go(bad))(), 'INVALID_INPUT', 'INVALID_INPUT');
+  assert.equal(s.turns.view(DOC)!.state, 'waiting');
+  assert.deepEqual(jobsOf(s).jobs[1], { text: '고칠 일', by: 'ai' });
+  go({ jobs, rules: '새 규칙', team: '이름표' });
+  const want = [{ text: '그대로', by: 'ai' }, { text: '고친 일\n둘째 줄', by: 'person' }, { text: '앞의 일', by: 'ai' }];
+  assert.deepEqual(jobsOf(s), { jobs: [...want, null], rules: { text: '새 규칙', by: 'person' }, team: '이름표' });
+  assert.deepEqual(talks[0].parts.map((p) => p.job ?? p.rules), [{ text: '새 규칙', by: 'person' }, ...want]);
+  const { roles } = s.turns.talkFor(DOC, 'codex:하나')!;
+  assert.deepEqual([roles!.leads, roles!.mine, roles!.others.map((o) => o.name)], [false, want[0], ['둘째', '셋째']], '뺀 역할은 싣지 않는다');
+});
+
+test('[시작]: setup 이 없으면 요청한 그대로이고, 들지 않은 일과 규칙은 없어진다. 끝난 기록, log, 깨우는 글, 줄인 모양에는 없다', async () => {
+  const SECRET = /사실인지|약한 곳|근거를|홍보 토론/;
+  for (const setup of [undefined, { jobs: [{ name: '조사', job: '사실인지 본다' }, { name: '반대', job: ' ' }] }]) {
+    const s = stage();
+    const w = writer(s);
+    s.turns.teams = () => [TEAM];
+    turnOf(await s.send(CONTROL, { ...ASK, team: TEAM.name, members: ['조사', '반대'] }));
+    for (const name of ['조사', '반대']) turnOf(await s.join(`codex:${name}`, name));
+    s.start({ setup } as never);
+    assert.deepEqual(jobsOf(s), setup ? { jobs: [{ text: '사실인지 본다', by: 'person' }, null], rules: null, team: null } : { jobs: TEAM.roles.map((r) => ({ text: r.job, by: 'person' })), rules: { text: TEAM.rules, by: 'person' }, team: TEAM.name });
+    const wake = turnWakeText(DOC, s.turns.waitingFor(DOC, 'codex:조사')!);
+    const line = JSON.stringify([s.turns.stateFor(DOC, 'codex:조사'), s.turns.stateFor(DOC, 'codex:밖')]);
+    s.turns.stop(DOC, s.turns.view(DOC)!.id);
+    await settled();
+    assert.equal(w.talks.length, 1);
+    assert.ok(!SECRET.test([wake, line, JSON.stringify(w.talks), JSON.stringify(s.turns.limitedView(DOC)), ...s.logs].join('\n')));
+    assert.deepEqual(Object.keys(s.turns.limitedView(DOC)!).sort(), ['id', 'reason', 'round', 'rounds', 'screen', 'state', 'waiting']);
+    if (!setup) assert.equal(s.turns.view(DOC)!.rules!.text, TEAM.rules, '끝난 뒤에도 사람의 화면에는 있다');
+  }
+});
+
+test('사람이 화면에서 시작: 보인 일과 규칙을 적는다. 앞 토론의 AI 의 글을 그대로 두면 AI 의 것이고, 저장한 팀이면 사람의 것이다', async () => {
+  const setup = { jobs: [{ name: '검토', job: '앞의 일' }, { name: '설계', job: '새 일' }], rules: '규칙' };
+  const open = async (more: object) => {
+    const s = stage();
+    s.turns.lastParts = () => [{ leads: false, role: '검토', job: { text: '앞의 일', by: 'ai' } }];
+    const run = s.turns.open(DOC, { topic: '주제', instance: 'p1', lead: { chat: CONTROL, app: 'Claude Code' }, members: ['검토', '설계'].map((name) => ({ chat: `codex:${name}`, app: 'Codex', name })), work: async () => ({ latest: 'h1', storage: 'Default', createdAt: 'x', people: [], talks: [] }), setup: { ...setup, ...more } });
+    return { s, run };
+  };
+  // 창을 연 뒤에 다른 토론이 시작해 앞의 것과 견줄 수 없거나 역할의 이름을 바꿔도, 고치지 않은 AI 의 글은 AI 의 것이다
+  const marked = await open({ jobs: [{ name: '검토', job: 'AI 의 일', by: 'ai' }, { name: '설계', job: '앞의 일' }] });
+  await marked.run;
+  assert.deepEqual(jobsOf(marked.s).jobs, [{ text: 'AI 의 일', by: 'ai' }, { text: '앞의 일', by: 'person' }]);
+  for (const [more, by, team] of [[{}, 'ai', null], [{ team: '홍보' }, 'person', '홍보']] as const) {
+    const { s, run } = await open(more);
+    await run;
+    assert.deepEqual(jobsOf(s), { jobs: [{ text: '앞의 일', by }, { text: '새 일', by: 'person' }], rules: { text: '규칙', by: 'person' }, team });
+    const lead = s.turns.talkFor(DOC, CONTROL)!;
+    assert.deepEqual([lead.full, lead.roles!.leads, lead.roles!.mine, lead.roles!.others.length], [true, true, undefined, 2]);
+    assert.ok(!/앞의 일|새 일|홍보/.test(turnWakeText(DOC, s.turns.waitingFor(DOC, CONTROL)!)));
+  }
+  const { s, run } = await open({ jobs: [{ name: '없음', job: 'x' }] });
+  await refused(run, 'turn_job_role');
+  assert.equal(s.turns.view(DOC), null);
+});
+
+test('맥락을 전하기 전의 코어가 받은 요청은 맡은 일을 전하지 못하므로 setup 을 받지 않는다', async () => {
+  const store = new MemoryTurnStore();
+  const first = stage({ store });
+  turnOf(await first.send(CONTROL, { ...ASK, members: ['조사'] }));
+  turnOf(await first.join('codex:조사', '조사'));
+  const old = store.read();
+  delete old[0].talk;
+  store.write(old);
+  const s = stage({ store });
+  await refused((async () => s.start({ setup: { jobs: [{ name: '조사', job: '본다' }] } } as never))(), 'INVALID_INPUT', 'INVALID_INPUT');
+  assert.deepEqual([s.turns.view(DOC)!.state, jobsOf(s).jobs], ['waiting', [null]]);
+  s.start({});
+  assert.equal(s.turns.view(DOC)!.state, 'running');
+});
+
+test('팀의 역할에 미리 넣는 대화: 이 작업의 것이 먼저, 없으면 다른 작업의 새것이다. 요청한 대화와 이미 넣은 대화는 넣지 않는다', async () => {
+  const s = stage();
+  const roles = ['가', '나', '다', '라'];
+  s.turns.teams = () => [{ name: '팀', rounds: 3, roles: roles.map((name) => ({ name, job: '본다' })) }];
+  s.turns.unpickable = (_d, chat) => (chat === 'codex:stuck' ? 'x' : null);
+  remember(s, { 나: 'codex:b' });
+  const elsewhere: Record<string, string[]> = { 가: ['codex:b', 'codex:stuck', 'codex:a'], 나: ['codex:z'], 다: ['codex:a'], 라: [CONTROL, 'codex:a'] };
+  s.turns.elsewhere = (_d, role) => elsewhere[role].map((chat) => ({ chat, app: 'Codex' }));
+  const { note } = turnOf(await s.send(CONTROL, { ...ASK, team: '팀', members: roles }));
+  const picks = () => s.turns.view(DOC)!.members.map((m) => [s.turns.holderOf(DOC, m.name), m.joinedBy, m.pick]);
+  assert.deepEqual(picks(), [['codex:a', 'before', 'elsewhere'], ['codex:b', 'before', undefined], [null, null, undefined], [null, null, 'leads']]);
+  assert.match(note, /chats that had the same role before in these roles: "가", "나".*The chats in "가" had the role in another work, and may not be able to read the files/);
+  // 이미 이 작업을 쓰는 대화면 파일을 읽지 못한다고 하지 않는다
+  s.turns.decline(DOC, s.turns.view(DOC)!.id);
+  const others = s.turns.elsewhere;
+  s.turns.elsewhere = (d, role) => others(d, role).map((c) => ({ ...c, here: true }));
+  const here = turnOf(await s.send(CONTROL, { ...ASK, team: '팀', members: roles })).note;
+  assert.ok(here.includes('chats that had the same role before') && !here.includes('another work'), here);
+  assert.equal(picks()[0][2], 'elsewhere');
+  // 사람이 고르면 까닭이 없어진다
+  const assign = (member: string, chat: string) => s.turns.assign(DOC, { id: s.turns.view(DOC)!.id, member, seen: s.turns.view(DOC)!.seen, to: { chat, app: 'Codex' } });
+  assign('라', 'codex:a');
+  assert.deepEqual(picks()[0], [null, null, undefined]);
+  assert.deepEqual(picks()[3], ['codex:a', 'line', undefined]);
+  // 팀 없이 요청하면 다른 작업의 대화를 넣지 않는다
+  s.turns.decline(DOC, s.turns.view(DOC)!.id);
+  turnOf(await s.send(CONTROL, { ...ASK, members: roles }));
+  assert.deepEqual(picks().map((p) => p[0]), [null, 'codex:b', null, null]);
+});
+
+test('turns.json: 틀린 일, 규칙, 팀 이름, 넣은 까닭은 그것만 버린다. 토론은 남는다', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-turns-jobs-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'turns.json');
+  const s = stage({ store: new FileTurnStore(file) });
+  s.turns.teams = () => [TEAM];
+  turnOf(await s.send(CONTROL, { ...ASK, team: '홍보', members: ['조사', '반대'] }));
+  const good = fs.readFileSync(file, 'utf8');
+  const read = () => jobsOf({ turns: stage({ store: new FileTurnStore(file) }).turns } as never);
+  assert.deepEqual(read(), jobsOf(s));
+  for (const x of [null, 3, {}, [], { text: '', by: 'ai' }, { text: '본다', by: 'import' }, { text: '가\u200b', by: 'ai' }, { text: '가'.repeat(601), by: 'person' }]) {
+    const raw = JSON.parse(good);
+    Object.assign(raw.exchanges[0], { rules: x, team: x });
+    Object.assign(raw.exchanges[0].members[0], { job: x, pick: x });
+    fs.writeFileSync(file, JSON.stringify(raw));
+    assert.deepEqual(read(), { jobs: [null, { text: '약한 곳을 찾는다', by: 'person' }], rules: null, team: null }, JSON.stringify(x));
+  }
+  // 읽지 못한 까닭에 파일의 글이 섞이지 않는다
+  fs.writeFileSync(file, '{"job": 비밀 일}');
+  const logs: string[] = [];
+  new FileTurnStore(file, (l) => logs.push(l)).read();
+  assert.ok(logs.length === 1 && !logs[0].includes('비밀'), logs[0]);
 });

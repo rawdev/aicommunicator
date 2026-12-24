@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import type { ChatPart, TalkRow, TurnChatView, TurnTalkView, TurnMemberView, TurnPartyView, TurnsView } from '@aic/protocol';
+import type { TalkRow, TalkTeam, TurnChatView, TurnFill, TurnPart, TurnTalkView, TurnMemberView, TurnPartyView, TurnsView } from '@aic/protocol';
 import { hostLang } from './host-lang.ts';
 
 const HOST = fs.readFileSync(new URL('../../packages/host-ui/src/host.js', import.meta.url), 'utf8');
@@ -107,7 +107,7 @@ function host(o: { fresh?: boolean; language?: 'ko' | 'en'; stored?: Map<string,
   const intervals = new Set<() => void>();
   const timeouts = new Set<() => void>();
   const win = new FakeNode('window');
-  const s = { turns: null as TurnsView | null, now: NOW, reads: 0, asked: [] as string[], askedOf: [] as unknown[], opened: [] as unknown[], viewed: [] as string[], clipboard: true, reply: null as Record<string, unknown> | null, read: null as (() => Promise<unknown>) | null, chats: [] as TurnChatView[], closed: [] as ChatPart[], talks: [] as TalkRow[] | null, unrecorded: false, apps: null as Record<string, unknown> | null, local: true, held: false, modal: false, launched: [] as unknown[] };
+  const s = { turns: null as TurnsView | null, now: NOW, reads: 0, asked: [] as string[], askedOf: [] as unknown[], opened: [] as unknown[], viewed: [] as string[], clipboard: true, reply: null as Record<string, unknown> | null, read: null as (() => Promise<unknown>) | null, chats: [] as TurnChatView[], closed: [] as TurnPart[], teams: { teams: [] as TalkTeam[], readable: true, damaged: 0 }, fill: null as TurnFill | null, saved: [] as unknown[], talks: [] as TalkRow[] | null, unrecorded: false, apps: null as Record<string, unknown> | null, local: true, held: false, modal: false, launched: [] as unknown[] };
   FakeNode.focused = null;
   const env = vm.createContext({
     ...lang,
@@ -146,6 +146,12 @@ function host(o: { fresh?: boolean; language?: 'ko' | 'en'; stored?: Map<string,
     button: (label: string, onClick: () => void, cls = 'btn', extra: Record<string, unknown> = {}) => new FakeNode('button', { class: cls, on: { click: onClick }, ...extra }, [label]),
     api: async (p: string, init: { method?: string; body?: string } = {}) => {
       if (p.endsWith('/turn-chats')) return { ok: true, chats: s.chats, closed: s.closed };
+      if (p.includes('/turn-chats?team=')) return s.fill ? { ok: true, chats: s.chats, closed: s.closed, fill: s.fill } : { ok: false, reason: 'team_gone', summary: 'gone' };
+      if (p === '/api/talk-teams') {
+        if (init.method !== 'POST') return { ok: true, ...s.teams };
+        s.saved.push(JSON.parse(init.body!));
+        return s.reply ?? { ok: true, ...s.teams };
+      }
       if (p.startsWith('/api/launch')) {
         if (init.method !== 'POST') return s.apps ? { ok: true, apps: s.apps } : { ok: false, reason: 'launch_unavailable' };
         s.launched.push([p, JSON.parse(init.body!)]);
@@ -798,39 +804,330 @@ test('확인 창이 나타난 뒤 1초 동안은 [시작] 을 누를 수 없다.
   assert.equal(a.at('start')!.disabled, true);
 });
 
-test('시작하는 창은 앞 토론의 대화를 미리 고르지 않고, 버튼을 누르면 준비된 대화와 진행과 역할 이름을 채운다', async () => {
+const lastPart = (role: string | null, o: Partial<TurnPart> = {}): TurnPart => ({ leads: role === null, role, ...o });
+const loadSet = async (a: ReturnType<typeof host>, value: string) => {
+  a.at('setup')!.props.on.change({ target: { value } });
+  await turnsAround();
+};
+const setRow = (a: ReturnType<typeof host>, name: string) => a.body.find('data-set-row', name)!;
+const setChat = (a: ReturnType<typeof host>, name: string) => a.body.find('data-set-chat', name)!;
+const chosen = (n: FakeNode) => n.all((x) => x.tag === 'option' && x.props.selected === true).map((x) => x.props.value);
+const jobAct = (a: ReturnType<typeof host>, id: string, key: string) => a.body.find('data-job-act', `${id} ${key}`);
+const typeJob = (a: ReturnType<typeof host>, key: string, value: string) => a.body.find('data-turn-job', key)!.props.on.input({ target: { value } });
+
+test('시작하는 창은 앞 토론의 구성을 미리 고르지 않고, 고르면 대화와 진행과 역할과 맡은 일과 규칙과 횟수를 한 번에 채운다. 1초 뒤에 시작할 수 있고, 고르지 않음이면 앞의 목록으로 돌아간다', async () => {
   const a = host();
-  await a.show(null);
-  const last = (role: string | null) => ({ leads: role === null, role });
-  a.s.chats = [chat('c1', { last: last('sol') }), chat('c2', { app: 'Claude Code', last: last(null) }), chat('c3', { state: 'busy', last: last('astra') }), chat('c4', { name: '다른 대화' }), chat('c5', { app: 'Claude Code', number: 2, last: last('검색 및 내용 확인') })];
-  a.s.closed = [{ leads: false, role: 'fable' }];
+  await a.show(running({ state: 'ended', reason: 'agreed', rounds: 3 }));
+  a.s.chats = [
+    chat('c1', { last: lastPart('sol', { job: { text: '숫자를 본다', by: 'person' } }) }),
+    chat('c2', { app: 'Claude Code', last: lastPart(null, { rules: { text: '짧게 쓴다', by: 'person' } }) }),
+    chat('c3', { state: 'busy', last: lastPart('astra') }),
+    chat('c4', { name: '다른 대화' }),
+  ];
+  a.s.closed = [lastPart('fable', { job: { text: '쉬운 말인지 본다', by: 'ai' } })];
   a.run("openDiscussionFor({ topic: '주제' })");
   await turnsAround();
-  const picked = () => a.body.all((n) => n.props['data-turn-pick'] !== undefined && n.props.checked).map((n) => n.props['data-turn-pick']);
-  assert.deepEqual(picked(), []);
-  assert.equal(a.at('fill-missing')!.text, '닫혔거나 지금 고를 수 없는 앞 토론의 대화: astra, fable');
-  a.run("turnChats.closed = [{ leads: true, role: null }]; renderTurns()");
-  assert.match(a.at('fill-missing')!.text, /: astra, 진행하던 대화$/);
+  assert.deepEqual(chosen(a.at('setup')!), ['']);
+  assert.equal(a.at('setup')!.text, '고르지 않음 앞 토론과 같게 (sol, astra, fable)');
+  assert.equal(a.at('open-start')!.disabled, true);
   a.body.find('data-turn-pick', 'c4')!.props.on.change({ target: { checked: true } });
-  await a.press(a.at('fill'));
-  assert.deepEqual(picked(), ['c1', 'c2', 'c5']);
-  assert.equal(a.body.find('data-turn-lead', 'c2')!.props.checked, true);
-  assert.deepEqual(['c1', 'c5'].map((r) => a.body.find('data-turn-role', r)!.value), ['sol', '검색 및 내용 확인']);
+  await loadSet(a, 'last');
+  assert.deepEqual([a.at('fill-missing')!.text, a.at('setup-said')!.text], ['닫혔거나 지금 고를 수 없는 앞 토론의 대화: astra, fable', '불러온 것: 역할 3개, 답하는 횟수 3회, 늘 지킬 규칙']);
+  assert.deepEqual(['', 'sol', 'astra', 'fable'].map((n) => chosen(setChat(a, n))[0]), ['c2', 'c1', '', '']);
+  assert.equal(a.body.find('data-turn-pick', 'c4'), undefined, '한 가지 줄만 있다');
+  assert.match(setRow(a, 'fable').text, /쉬운 말인지 본다 +AI 가 쓴 것/);
+  assert.equal(setRow(a, 'fable').all((n) => n.props['data-talk-more'] !== undefined).length, 0, 'AI 가 쓴 일은 접지 않는다');
+  assert.equal(a.at('open-why')!.text, '대화를 고르지 않은 역할이 있습니다: astra, fable. 대화를 고르거나 [이번에는 빼기] 를 누르세요.');
+  setChat(a, 'fable').props.on.change({ target: { value: 'c4' } });
+  await a.press(a.body.find('data-set-drop', 'astra'));
+  assert.equal(a.at('open-why')!.text, '');
+  assert.equal(a.at('open-start')!.disabled, true, '불러온 뒤 1초');
+  a.run('turnFresh()');
   assert.equal(a.at('open-start')!.disabled, false);
-  // 채운 뒤에도 바꿀 수 있다
-  a.body.find('data-turn-pick', 'c2')!.props.on.change({ target: { checked: false } });
-  assert.deepEqual([picked(), a.body.find('data-turn-lead', 'c1')!.props.checked], [['c1', 'c5'], true]);
-  // 열린 것이 하나도 없으면 버튼이 없다
-  a.run("turnChats.list = turnChats.list.filter((c) => c.ref === 'c4'); renderTurns()");
-  assert.deepEqual([a.at('fill'), a.at('fill-missing')], [undefined, undefined]);
-  const en = host({ language: 'en' });
-  await en.show(null);
-  en.s.chats = [chat('c1', { last: last('sol'), title: 'Table design' }), chat('c2', { last: last(null) })];
-  en.s.closed = a.s.closed;
-  en.run("openDiscussionFor({ topic: 'x' })");
+  // 다른 줄의 대화를 고르면 그 줄이 비고 까닭에 나온다
+  setChat(a, 'sol').props.on.change({ target: { value: 'c4' } });
+  assert.match(a.at('open-why')!.text, /역할이 있습니다: fable\./);
+  setChat(a, 'sol').props.on.change({ target: { value: 'c1' } });
+  setChat(a, 'fable').props.on.change({ target: { value: 'c4' } });
+  await a.press(jobAct(a, 'edit', 'role:sol'));
+  assert.equal(a.at('once'), undefined, '저장한 팀이 아니다');
+  typeJob(a, 'role:sol', '숫자와 날짜를 본다\u200b');
+  a.run('renderTurns()');
+  assert.equal(a.body.find('data-turn-job', 'role:sol')!.value, '숫자와 날짜를 본다\u200b');
+  a.s.turns = running({ openedBy: 'person', round: 0 });
+  await a.press(a.at('open-start'));
+  const { lead, members, rounds, setup } = a.posts.at(-1)!;
+  assert.deepEqual({ lead, members, rounds, setup }, {
+    lead: 'c2', members: [{ ref: 'c1', name: 'sol' }, { ref: 'c4', name: 'fable' }], rounds: 3,
+    setup: { jobs: [{ name: 'sol', job: '숫자와 날짜를 본다' }, { name: 'fable', job: '쉬운 말인지 본다', by: 'ai' }], rules: '짧게 쓴다' },
+  });
+
+  const b = host();
+  await b.show(null);
+  b.s.chats = a.s.chats;
+  b.run("openDiscussionFor({ topic: '주제' })");
   await turnsAround();
-  assert.match(en.body.text, /Role in the last discussion: sol, Chat title: Table design/);
-  assert.deepEqual(en.warnings, []);
+  for (const c of ['c1', 'c4']) b.body.find('data-turn-pick', c)!.props.on.change({ target: { checked: true } });
+  b.at('open-rounds')!.props.on.change({ target: { value: '2' } });
+  await b.press(jobAct(b, 'edit', 'chat:c4'));
+  typeJob(b, 'chat:c4', '반대로 본다');
+  await loadSet(b, 'last');
+  await loadSet(b, '');
+  assert.deepEqual([b.at('open-why')!.text, b.body.find('data-turn-job', 'chat:c4')!.value, chosen(b.at('open-rounds')!)], ['', '반대로 본다', ['2']]);
+  b.run('turnFresh()');
+  await b.press(b.at('open-start'));
+  assert.deepEqual(b.posts.at(-1)!.setup, { jobs: [{ name: '다른 대화', job: '반대로 본다' }], rules: '' });
+  // 불러올 것이 없으면 고르는 칸이 없다
+  const c = host({ language: 'en' });
+  await c.show(null);
+  c.s.chats = [chat('c1', { last: lastPart('sol'), title: 'Table design' }), chat('c2', { last: lastPart(null) })];
+  c.run("openDiscussionFor({ topic: 'x' })");
+  await turnsAround();
+  assert.match(c.body.text, /Role in the last discussion: sol, Chat title: Table design/);
+  c.run("turnChats.list = turnChats.list.map((x) => ({ ...x, last: null })); renderTurns()");
+  assert.deepEqual([c.at('setup'), c.at('team-save')], [undefined, undefined]);
+  assert.deepEqual(c.warnings, []);
+});
+
+const TEAM: TalkTeam = { name: '홍보 토론 팀', rounds: 100, rules: '근거를 적는다', roles: [{ name: '조사', job: '사실을 찾는다', note: 'Claude Fable' }, { name: '반대', job: '빠진 것을 찾는다' }] };
+
+test('저장한 팀: 불러오면 다른 작업의 대화까지 채우고 그렇다고 알린다. 고친 일은 이번에만 쓰이고, 팀으로 저장하면 창도 저장한 것으로 바뀌며 고른 대화는 그대로다', async () => {
+  const a = host();
+  await a.show(null);
+  a.s.teams.teams = [TEAM];
+  a.s.chats = [chat('c1', { app: 'Claude Code' }), chat('c2', { title: '지난 홍보' }), chat('c3', { name: '셋' })];
+  a.run("openDiscussionFor({ topic: '주제' })");
+  await turnsAround();
+  await loadSet(a, 'team:홍보 토론 팀');
+  assert.match(a.at('error')!.text, /이 이름의 팀이 이미 없습니다/);
+  assert.ok(a.body.find('data-turn-pick', 'c1'), '불러오지 못하면 앞의 것이 남는다');
+  // 창을 연 뒤에 다른 탭에서 바꾼 팀이면 지금의 것을 쓴다
+  a.s.fill = { team: { ...TEAM, rounds: 2, roles: [{ name: '하나', job: '새 일' }] }, lead: null, roles: [{ role: '하나', ref: null }] };
+  await loadSet(a, 'team:홍보 토론 팀');
+  assert.match(setRow(a, '하나').text, /새 일/);
+  assert.match(a.at('setup')!.text, /홍보 토론 팀 \(하나\)/);
+  a.s.fill = { team: TEAM, lead: null, roles: [{ role: '조사', ref: 'c2', elsewhere: true }, { role: '반대', ref: null }] };
+  await loadSet(a, 'team:홍보 토론 팀');
+  assert.equal(a.at('open-why')!.text, '진행할 대화를 고르세요.');
+  setChat(a, '').props.on.change({ target: { value: 'c1' } });
+  setChat(a, '반대').props.on.change({ target: { value: 'c3' } });
+  assert.match(setRow(a, '조사').text, /권장: Claude Fable.*다른 작업의 대화: 지난 홍보\. 이 작업의 파일은 읽지 못할 수 있습니다/);
+  assert.match(a.body.text, /AIC 는 대화의 모델을 알거나 바꾸지 못합니다/);
+  assert.match(a.at('open-rounds-warn')!.text, /^100회는/);
+  await a.press(jobAct(a, 'edit', 'role:반대'));
+  assert.match(a.at('once')!.text, /이번 토론에만 쓰입니다\. 팀은 그대로입니다/);
+  typeJob(a, 'role:반대', '');
+  await a.press(jobAct(a, 'edit', 'rules'));
+  typeJob(a, 'rules', '근거와 날짜를 적는다');
+  // 조합하는 사이에는 다시 그리지 않는다
+  const field = a.body.find('data-turn-job', 'rules')!;
+  field.props.on.compositionstart();
+  a.run('renderTurns()');
+  assert.equal(a.body.find('data-turn-job', 'rules'), field);
+  field.props.on.compositionend({ target: { value: '근거와 날짜를 적는다' } });
+  a.run('turnFresh()');
+
+  await a.press(a.at('team-save'));
+  const save = (id: string) => a.body.find('data-team-field', id)!;
+  assert.equal(a.elements.get('turnTitle')!.text, '팀으로 저장');
+  assert.deepEqual(['name', 'role-0', 'note-0', 'job-0', 'job-1', 'rules'].map((id) => save(id).value), ['홍보 토론 팀', '조사', 'Claude Fable', '사실을 찾는다', '', '근거와 날짜를 적는다']);
+  assert.match(a.at('team-name')!.text, /저장하면 이 팀을 아래의 내용으로 바꿉니다\.$/);
+  save('name').props.on.input({ target: { value: '새 팀' } });
+  assert.equal(a.at('team-name')!.text, '새 팀으로 저장합니다.');
+  await a.press(a.at('team-ok'));
+  assert.deepEqual([a.at('error')!.text, a.s.saved], ['맡은 일이 빈 역할이 있습니다: 반대. 맡은 일을 적으세요.', []]);
+  save('job-1').props.on.input({ target: { value: '빠진 것을 찾는다' } });
+  a.s.reply = { ok: false, reason: 'team_full', summary: 'full' };
+  await a.press(a.at('team-ok'));
+  assert.match(a.at('error')!.text, /팀은 30개까지/);
+  a.s.reply = null;
+  // 지우러 돌아갔다 와도 적은 것이 남는다
+  await a.press(a.at('team-back'));
+  assert.equal(a.body.find('data-turn-job', 'role:반대')!.value, '');
+  await a.press(a.at('team-save'));
+  assert.deepEqual(['name', 'job-1', 'rules'].map((id) => save(id).value), ['새 팀', '빠진 것을 찾는다', '근거와 날짜를 적는다']);
+  a.s.teams = { ...a.s.teams, teams: [{ ...TEAM, name: '새 팀', rules: '근거와 날짜를 적는다' }, TEAM] };
+  await a.press(a.at('team-ok'));
+  assert.deepEqual(a.s.saved.at(-1), { action: 'save', team: { name: '새 팀', rounds: 100, rules: '근거와 날짜를 적는다', roles: [{ name: '조사', job: '사실을 찾는다', note: 'Claude Fable' }, { name: '반대', job: '빠진 것을 찾는다', note: '' }] } });
+  assert.equal(a.elements.get('turnTitle')!.text, 'AI 토론 시작하기');
+  assert.equal(a.at('setup-said')!.text, '팀을 저장했습니다: 새 팀');
+  assert.deepEqual([chosen(a.at('setup')!), a.body.find('data-turn-job', 'role:반대'), a.at('once'), ...['', '조사', '반대'].map((n) => chosen(setChat(a, n))[0])], [['team:새 팀'], undefined, undefined, 'c1', 'c2', 'c3']);
+  assert.match(a.body.find('data-job', 'rules')!.text, /근거와 날짜를 적는다/);
+  a.run('turnFresh()');
+  a.s.turns = running({ openedBy: 'person', round: 0 });
+  await a.press(a.at('open-start'));
+  assert.deepEqual([a.posts.at(-1)!.setup, a.posts.at(-1)!.rounds], [{ jobs: [{ name: '조사', job: '사실을 찾는다' }, { name: '반대', job: '빠진 것을 찾는다' }], rules: '근거와 날짜를 적는다', team: '새 팀' }, 100]);
+});
+
+test('목록에서 고른 대화를 저장하는 칸에서 역할과 일을 적어 저장하면 그 팀으로 시작한다. 고르지 않음이면 고른 목록으로 돌아간다', async () => {
+  const a = host();
+  await a.show(null);
+  a.s.chats = [chat('c1', { app: 'Claude Code' }), chat('c2'), chat('c3', { name: '셋' })];
+  a.run("openDiscussionFor({ topic: '주제' })");
+  await turnsAround();
+  for (const c of ['c1', 'c2', 'c3']) a.body.find('data-turn-pick', c)!.props.on.change({ target: { checked: true } });
+  await a.press(a.at('team-save'));
+  const put = (id: string, value: string) => a.body.find('data-team-field', id)!.props.on.input({ target: { value } });
+  for (const [id, value] of [['name', TEAM.name], ['role-0', '조사'], ['role-1', '반대'], ['job-0', '사실을 찾는다'], ['job-1', '빠진 것을 찾는다'], ['rules', '근거를 적는다']]) put(id, value);
+  a.s.teams.teams = [{ ...TEAM, rounds: 5 }];
+  await a.press(a.at('team-ok'));
+  a.run('turnFresh()');
+  a.s.turns = running({ openedBy: 'person', round: 0 });
+  assert.equal(a.at('open-why')!.text, '');
+  await loadSet(a, '');
+  assert.ok(a.body.find('data-turn-pick', 'c3')!.props.checked);
+  a.s.fill = { team: { ...TEAM, rounds: 5 }, lead: 'c1', roles: [{ role: '조사', ref: 'c2' }, { role: '반대', ref: 'c3' }] };
+  await loadSet(a, `team:${TEAM.name}`);
+  a.run('turnFresh()');
+  await a.press(a.at('open-start'));
+  const { lead, members, setup } = a.posts.at(-1)!;
+  assert.deepEqual({ lead, members, setup }, { lead: 'c1', members: [{ ref: 'c2', name: '조사' }, { ref: 'c3', name: '반대' }], setup: { jobs: TEAM.roles.map(({ name, job }) => ({ name, job })), rules: TEAM.rules, team: TEAM.name } });
+});
+
+test('불러온 역할의 이름을 바꾼다. 일과 대화는 그대로이고, 고치지 않은 AI 의 글은 AI 의 것으로 보낸다. 빼면 초점이 다음 역할로 가고, 저장하면 없어지는 역할을 알린다', async () => {
+  const a = host();
+  await a.show(null);
+  const team = { ...TEAM, roles: [...TEAM.roles, { name: '독자', job: '쉬운지 본다' }] };
+  a.s.teams.teams = [team];
+  a.s.chats = [chat('c1', { last: lastPart('Codex', { job: { text: '숫자를 본다', by: 'ai' } }) }), chat('c2', { last: lastPart(null) }), chat('c3', { here: true, name: '셋' }), chat('c4', { name: '넷' })];
+  a.run("openDiscussionFor({ topic: '주제' })");
+  await turnsAround();
+  await loadSet(a, 'last');
+  a.run('turnFresh()');
+  assert.equal(a.at('open-why')!.text, '진행하는 대화의 이름은 역할 이름으로 쓸 수 없습니다: Codex. 그 역할의 [이름 바꾸기] 를 누르세요.');
+  await a.press(a.body.find('data-set-rename', 'Codex'));
+  const name = () => a.body.find('data-set-name', 'Codex')!;
+  assert.equal(FakeNode.focused, name());
+  name().props.on.input({ target: { value: ' ' } });
+  assert.match(a.at('open-why')!.text, /역할 이름을 적으세요: Codex/);
+  name().props.on.input({ target: { value: '숫자 ' } });
+  assert.equal(a.at('open-start')!.disabled, false);
+  assert.deepEqual(JSON.parse(a.run('JSON.stringify(turnSetupChoice().setup)')), { jobs: [{ name: '숫자', job: '숫자를 본다', by: 'ai' }], rules: '' });
+
+  a.s.fill = { team, lead: 'c2', roles: [{ role: '조사', ref: 'c3', elsewhere: true }, { role: '반대', ref: 'c1' }, { role: '독자', ref: 'c4' }] };
+  await loadSet(a, `team:${TEAM.name}`);
+  assert.doesNotMatch(setRow(a, '조사').text, /다른 작업의 대화/, '이미 이 작업을 쓰는 대화다');
+  await a.press(a.body.find('data-set-drop', '반대'));
+  assert.equal(FakeNode.focused, a.body.find('data-set-drop', '독자'));
+  await a.press(a.body.find('data-set-rename', '조사'));
+  a.body.find('data-set-name', '조사')!.props.on.input({ target: { value: '사실' } });
+  assert.match(setRow(a, '조사').text, /사실을 찾는다/);
+  await a.press(a.at('team-save'));
+  assert.match(a.at('team-name')!.text, /아래의 내용으로 바꿉니다\. 이 팀에서 없어지는 역할: 반대$/);
+  a.run('confirmDialog = async () => false');
+  await a.press(a.at('team-remove'));
+  assert.equal(FakeNode.focused, a.at('team-remove'));
+  await a.press(a.at('team-back'));
+  await a.press(a.body.find('data-set-drop', '독자'));
+  assert.equal(FakeNode.focused, a.body.find('data-set-chat', '조사'));
+  a.run('turnFresh()');
+  a.s.turns = running({ openedBy: 'person', round: 0 });
+  await a.press(a.at('open-start'));
+  assert.deepEqual([a.posts.at(-1)!.members, a.posts.at(-1)!.setup], [[{ ref: 'c3', name: '사실' }], { jobs: [{ name: '사실', job: '사실을 찾는다' }], rules: TEAM.rules, team: TEAM.name }]);
+});
+
+test('저장한 팀을 읽을 수 없으면 그렇다고 하고 저장하는 버튼이 없다. 팀은 물어본 뒤에 지우고, 지운 팀의 이름은 토론에 붙지 않는다', async () => {
+  const a = host();
+  await a.show(null);
+  a.s.teams = { teams: [], readable: false, damaged: 0 };
+  a.s.chats = [chat('c1', { app: 'Claude Code' }), chat('c2'), chat('c3', { name: '셋' })];
+  a.run("openDiscussionFor({ topic: '주제' })");
+  await turnsAround();
+  for (const c of ['c1', 'c2']) a.body.find('data-turn-pick', c)!.props.on.change({ target: { checked: true } });
+  assert.match(a.at('team-unreadable')!.text, /teams\.json 을 고치거나/);
+  assert.equal(a.at('team-save'), undefined);
+  await a.press(a.at('open-close'));
+  a.s.teams = { teams: [TEAM], readable: true, damaged: 2 };
+  a.s.fill = { team: TEAM, lead: 'c1', roles: [{ role: '조사', ref: 'c2' }, { role: '반대', ref: 'c3' }] };
+  a.run("openDiscussionFor({ topic: '주제' })");
+  await turnsAround();
+  assert.match(a.at('team-damaged')!.text, /팀이 2개 있습니다/);
+  await loadSet(a, 'team:홍보 토론 팀');
+  await a.press(a.at('team-save'));
+  a.run('confirmDialog = async () => false');
+  await a.press(a.at('team-remove'));
+  assert.deepEqual(a.s.saved, []);
+  a.run('confirmDialog = async () => true');
+  a.s.teams = { teams: [], readable: true, damaged: 2 };
+  await a.press(a.at('team-remove'));
+  await turnsAround();
+  assert.deepEqual(a.s.saved, [{ action: 'remove', name: '홍보 토론 팀' }]);
+  assert.equal(a.at('setup-said')!.text, '팀을 지웠습니다: 홍보 토론 팀');
+  a.run('turnFresh()');
+  await a.press(a.at('open-start'));
+  assert.equal('team' in (a.posts.at(-1)!.setup as object), false);
+  assert.equal((a.posts.at(-1)!.setup as { rules: string }).rules, '근거를 적는다');
+});
+
+test('요청의 창: AI 가 쓴 일은 그렇다고 적고 고칠 수 있다. 맡은 일이 없는 역할에는 앞 토론의 일을 쓸 수 있고, 모두 [시작] 과 함께 간다', async () => {
+  const a = host();
+  a.s.chats = [chat('c1', { discussion: { leads: false, role: '검토' } }), chat('c2', { last: lastPart('설계', { job: { text: '모양을 본다', by: 'ai' } }) })];
+  const members = [ready('검토', 'Codex', { job: { text: '틀린 것을 찾는다', by: 'ai' } }), ready('설계'), ready('조사')];
+  await a.show(view({ members, startable: true, talk: asked() }));
+  await turnsAround();
+  assert.match(a.row('검토')!.text, /틀린 것을 찾는다 +AI 가 쓴 것 +고치기/);
+  assert.match(a.row('조사')!.text, /맡은 일이 없습니다\. 진행하는 AI 가 토론하면서 정합니다\. +적기/);
+  assert.equal(jobAct(a, 'last', 'role:조사'), undefined);
+  await a.press(jobAct(a, 'last', 'role:설계'));
+  assert.equal(a.body.find('data-turn-job', 'role:설계')!.value, '모양을 본다');
+  await a.press(jobAct(a, 'edit', 'role:검토'));
+  assert.equal(FakeNode.focused, a.body.find('data-turn-job', 'role:검토'));
+  typeJob(a, 'role:검토', '틀린 숫자를 찾는다');
+  await a.show(view({ members, startable: true, seen: 'seen-2', talk: asked() }));
+  assert.equal(a.at('team-save'), undefined, '요청의 창에는 저장이 없다');
+  await a.press(jobAct(a, 'edit', 'role:조사'));
+  await a.press(jobAct(a, 'undo', 'role:조사'));
+  await a.press(a.at('start'));
+  assert.deepEqual(a.posts.at(-1)!.setup, { jobs: [{ name: '검토', job: '틀린 숫자를 찾는다' }, { name: '설계', job: '모양을 본다' }, { name: '조사', job: '' }], rules: '' });
+  // 팀으로 요청한 토론
+  const b = host();
+  b.s.chats = [chat('c1', { title: '지난 홍보', discussion: { leads: false, role: '조사' } })];
+  const job = { text: '사실을 찾는다', by: 'person' as const };
+  b.s.teams.teams = [TEAM];
+  await b.show(view({ rounds: 10, talk: asked(), team: '홍보 토론 팀', rules: { text: '근거를 적는다', by: 'person' }, members: [ready('조사', 'Codex', { joinedBy: 'before', job, pick: 'elsewhere' }), member('반대', { job, pick: 'leads' })] }));
+  await turnsAround();
+  assert.equal(b.at('team')!.text, '저장한 팀: 홍보 토론 팀');
+  assert.match(b.row('조사')!.text, /다른 작업의 대화: 지난 홍보\./);
+  assert.doesNotMatch(b.row('조사')!.text, /앞 토론과 같은 대화|AI 가 쓴 것/);
+  assert.match(b.row('조사')!.text, /권장: Claude Fable/);
+  assert.match(b.body.text, /AIC 는 대화의 모델을 알거나 바꾸지 못합니다/);
+  assert.match(b.at('team-rounds-cut')!.text, /100회/);
+  assert.match(b.row('반대')!.text, /토론을 요청해서 진행을 맡습니다\. 이 역할은 다른 대화에 맡기세요/);
+  assert.match(b.body.find('data-job', 'rules')!.text, /늘 지킬 규칙 +근거를 적는다/);
+  await b.press(jobAct(b, 'edit', 'rules'));
+  assert.match(b.at('once')!.text, /이번 토론에만/);
+});
+
+test('[처음 말씀 보기] 에 역할과 맡은 일과 규칙이 있고, 끝난 뒤 맡은 일이 있을 때만 팀으로 저장한다. 영어 화면에 한국어가 없다', async () => {
+  const a = host({ language: 'en' });
+  a.s.teams.teams = [{ name: 'Crew', rounds: 2, roles: [{ name: 'Review', job: 'Old', note: 'Fable' }] }];
+  const talk = asked({ first: { text: 'First', by: 'ai' }, words: [], leavesOut: [] });
+  const members = [ready('Review', 'Codex', { job: { text: 'Find mistakes', by: 'ai' } }), ready('Design', 'Codex', { dropped: 'quiet' })];
+  await a.show(running({ talk, members, rules: { text: 'Short texts', by: 'person' }, team: 'Crew', topic: 'x' }));
+  await a.press(a.bandButton('talk'));
+  await turnsAround();
+  const body = a.elements.get('talkBody')!;
+  assert.match(body.text, /Roles and jobs.*Saved team: Crew.*Review \(Codex\) +Find mistakes +written by an AI.*Design \(Codex\) +It had no job.*Rules for everyone +Short texts/);
+  assert.equal(body.find('data-turn', 'team-save'), undefined, '도는 동안에는 없다');
+  await a.show(running({ state: 'ended', reason: 'agreed', talk, members, rules: { text: 'Short texts', by: 'person' }, team: 'Crew', topic: 'x', rounds: 7 }));
+  await a.press(body.find('data-turn', 'team-save'));
+  assert.deepEqual([a.dialog.hidden, a.elements.get('talkDialog')!.hidden], [false, true]);
+  assert.equal(a.body.find('data-team-field', 'note-0')!.value, 'Fable', '저장해 둔 권장을 지우지 않는다');
+  assert.doesNotMatch(a.body.text, /[가-힣]/);
+  await a.press(a.at('team-back'));
+  assert.deepEqual([a.dialog.hidden, a.elements.get('talkDialog')!.hidden], [true, false], '연 곳으로 돌아간다');
+  await turnsAround();
+  await a.press(body.find('data-turn', 'team-save'));
+  a.body.find('data-team-field', 'job-1')!.props.on.input({ target: { value: 'Look at the shape' } });
+  await a.press(a.at('team-ok'));
+  await turnsAround();
+  assert.deepEqual(a.s.saved, [{ action: 'save', team: { name: 'Crew', rounds: 7, rules: 'Short texts', roles: [{ name: 'Review', job: 'Find mistakes', note: 'Fable' }, { name: 'Design', job: 'Look at the shape', note: '' }] } }]);
+  assert.deepEqual([a.dialog.hidden, a.statuses.at(-1)![0]], [true, 'Saved the team: Crew']);
+  await a.show(running({ id: 'turn-2', state: 'ended', reason: 'agreed', talk, topic: 'x' }));
+  await a.press(a.bandButton('talk'));
+  assert.equal(body.find('data-turn', 'team-save'), undefined, '맡은 일이 없던 토론에는 없다');
+  for (const reason of ['turn_job_role', 'team_unreadable', 'team_not_saved', 'team_full', 'team_gone', 'team_job_empty', 'team_role_app', 'team_role_same', 'team_invalid']) assert.doesNotMatch(a.run(`refusalText({ reason: '${reason}' })`), /[가-힣]/);
+  assert.deepEqual(a.warnings, []);
 });
 
 test('역할의 기본 이름은 목록에 있는 다른 대화를 부르는 이름과 같지 않고, 한 번 보인 뒤에는 목록이 바뀌어도 그대로다', async () => {

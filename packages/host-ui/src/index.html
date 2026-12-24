@@ -657,7 +657,7 @@
   .turn-rows { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
   .turn-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; }
   .turn-row .who { flex: 1 1 140px; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
-  .turn-row .who .meta { font-weight: 400; }
+  .turn-row .who .meta, .turn-row .who .talk-more-btn { font-weight: 400; }
   .turn-row .state { color: var(--muted); font-size: 13px; }
   .turn-row[data-state="ready"] .state { color: var(--accent); font-weight: 600; }
   .turn-row[data-state="stuck"] .state { color: var(--warn); font-weight: 600; }
@@ -670,7 +670,20 @@
   #turnDialog label.turn-topic { display: block; }
   #turnDialog input[type="text"] { box-sizing: border-box; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; }
   #turnDialog .turn-topic textarea { color: var(--text); min-height: 0; margin-top: 2px; padding: 5px 8px; border-color: var(--line); border-radius: 6px; box-sizing: border-box; resize: none; overflow: hidden; }
-  .turn-fill { margin-bottom: 8px; }
+  /* 구성 불러오기와 맡은 일(discussion-teams.md). 고치는 칸은 말씀의 칸과 같은 모양이다 */
+  .turn-setup { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 8px; margin-bottom: 8px; }
+  .turn-setup label { flex: 1 1 240px; min-width: 0; color: var(--text); font-size: 13px; }
+  #turnDialog .turn-row .who input[type="text"] { width: 100%; max-width: 260px; }
+  .turn-setup select { display: block; width: 100%; max-width: 100%; margin-top: 2px; }
+  .turn-job { flex: 1 1 100%; min-width: 0; font-size: 13px; }
+  .turn-job .talk-text { overflow-wrap: anywhere; }
+  .turn-job .by { margin-right: 8px; }
+  #turnDialog .turn-job textarea { min-height: 0; max-height: 220px; padding: 5px 8px; border-color: var(--line); border-radius: 6px; box-sizing: border-box; resize: none; overflow: auto; font-size: 13px; }
+  #turnDialog .turn-job .help { margin: 4px 0; }
+  .team-role .talk-field { flex: 1 1 200px; min-width: 0; }
+  .team-role .talk-field:has(textarea) { flex-basis: 100%; }
+  #turnDialog .team-role .talk-field { margin: 2px 0; }
+  #turnDialog .talk-field input { display: block; width: 100%; margin-top: 4px; font-weight: 400; }
   .turn-chat label { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--text); }
   .turn-chat label.who { cursor: pointer; }
   .turn-chat .lead, .turn-chat .role { font-size: 13px; }

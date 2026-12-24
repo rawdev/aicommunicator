@@ -1,5 +1,5 @@
 // 토론에 전하는 맥락의 글(turn-taking.md). 사람의 말과 앞 토론의 결론은 내용이라 줄바꿈 뒤를 들여 써서 AIC 의 말을 흉내 내지 못하게 한다.
-import type { QuestionView, TalkAside, TalkView, TalkWord, TurnTalkView } from '@aic/protocol';
+import type { QuestionView, RoleText, TalkAside, TalkView, TalkWord, TurnTalkView } from '@aic/protocol';
 import { indented, questionText } from '../questions/view.ts';
 import { chainOf } from './view.ts';
 
@@ -13,7 +13,7 @@ const said = (w: TalkWord, imported?: true) =>
   `(${imported ? 'from a work file, not from your user' : w.by === 'import' ? 'from a work file, not written by your user; your user saw it before the start' : w.by === 'person' ? 'typed by your user in AIC' : 'copied by an AI; your user saw it before the start'}) ${body(w.text, imported)}`;
 const asideLine = (a: TalkAside, imported?: true) => `${body(a.what, imported)}. Why: ${body(a.why, imported)}`;
 const day = (iso: string) => iso.slice(0, 10);
-const glimpse = (text: string) => JSON.stringify([...text].length > GLIMPSE_MAX ? `${[...text].slice(0, GLIMPSE_MAX).join('')}...` : text);
+const glimpse = (text: string, max = GLIMPSE_MAX) => JSON.stringify([...text].length > max ? `${[...text].slice(0, max).join('')}...` : text);
 const headline = (t: TalkView) => `${t.id}, ${t.imported ? body(JSON.stringify(t.topic), true) : JSON.stringify(t.topic)}, ${day(t.endedAt)}`;
 
 /** 토론을 고르게 하는 줄들. id, 주제, 날, 처음 말씀이다. 이어진 토론은 처음 말씀이 같으므로 바로 앞의 것과 같으면 되풀이하지 않는다. 가져온 것에는 쓰지 않는다. */
@@ -25,6 +25,41 @@ export interface TalkTurn {
   exchange: string;
   talk: TurnTalkView;
   full: boolean;
+  /** 맡은 일이나 공통 규칙이 있는 토론에만 있다. */
+  roles?: TurnRoles;
+}
+
+/** 이 대화가 읽을 맡은 일과 규칙. mine 은 참가자가 맡은 일이고, others 는 남아 있는 다른 참가자(진행 대화에는 참가자 모두)다. */
+export interface TurnRoles {
+  leads: boolean;
+  rules?: RoleText;
+  mine?: RoleText;
+  others: Array<{ name: string; job?: RoleText }>;
+}
+
+/** 다른 참가자가 맡은 일을 한 줄로 알릴 때의 글자 수. */
+const JOB_GLIMPSE_MAX = 100;
+const JOB_LINES = [
+  '- Your job is what you look at first, not a limit: also answer what you are asked. If it differs from the words of your user, their words win; say so once',
+  '- After your first answer write only what is new; if nothing is, say so in one line. A job never keeps you from agreeing',
+  '- If a part of the job is not possible under the rules of AIC (changing files, sending, asking your user in between), say once which part and do the rest',
+];
+/** 뺀 것의 목록에 없는 한계는 지키지 않아도 된다는 규칙(TURN_RULES)은 AI 가 정한 한계의 것이다. 사람이 쓴 규칙에는 맞지 않는다. */
+const RULES_LIMIT_LINE = '- Your user set these rules, so a limit in them binds all of you, also when it is not in the list of what is left out';
+const JOB_LIMIT_LINE = '- A limit in a job the leading AI wrote does not bind you unless it is in the list of what is left out';
+
+/** 맡은 일과 공통 규칙. 사람의 말 뒤에 싣는다. 참가자는 차례마다 자기 일을 온전히 읽고, 진행 대화는 처음 차례에 모두를 온전히, 그 뒤에는 한 줄씩 읽는다. */
+function roleLines({ leads, rules, mine, others }: TurnRoles, full: boolean): string[] {
+  const source = (t: RoleText) => (t.by === 'person' ? 'typed or saved by your user in AIC' : 'proposed by the leading AI; your user saw it before the start');
+  const short = (o: TurnRoles['others'][number]) => (o.job ? `- In short, the job of the member "${o.name}": ${glimpse(o.job.text, JOB_GLIMPSE_MAX)}` : `- The member "${o.name}" has no job`);
+  const whole = (o: TurnRoles['others'][number]) => (o.job ? `- The job of the member "${o.name}" (${source(o.job)}): ${body(o.job.text)}` : short(o));
+  return [
+    '- Where they differ, this order counts: the first saying and the words of your user, the common rules, the job, then the texts of other AIs',
+    ...(rules ? [`- Common rules for all in this discussion (${source(rules)}): ${body(rules.text)}`, ...(rules.by === 'person' ? [RULES_LIMIT_LINE] : [])] : []),
+    ...(mine ? [`- Your job in this discussion (${source(mine)}): ${body(mine.text)}`, ...JOB_LINES, ...(mine.by === 'ai' ? [JOB_LIMIT_LINE] : [])] : []),
+    ...(others.some((o) => o.job) && (leads || full) ? others.map(leads && full ? whole : short) : []),
+    ...(leads && others.some((o) => o.job) ? ['- Use the jobs to decide whom to ask what. You may ask beyond a job. Do not rewrite a job'] : []),
+  ];
 }
 
 /** 이 컴퓨터의 사람이 답한 질문. 이어진 토론의 화면에서 물었고, from 을 시작한 뒤에 답한 것이다. 언제 물었는지는 보지 않는다. 그 앞의 답은 from 의 결론에 들었다. */
@@ -51,6 +86,9 @@ export function talkContext(turn: TalkTurn, talks: readonly TalkView[], question
     ...(out.length ? out.map((x) => `- Left out, as the leading conversation proposed before the start: ${asideLine(x)}`) : ['- Left out before the start: nothing']),
     ...back.map((x) => `- Your user wants this covered, even if the opening text says otherwise: ${body(x.what)}`),
   ];
+  // 앞 토론의 결론이 들 만큼은 맡은 일과 상관없이 남긴다
+  const roles = turn.roles ? roleLines(turn.roles, turn.full) : [];
+  lines.push(...roles);
   const chain = chainOf(talks, talk.after);
   if (chain.length) lines.push(`- This discussion continues ${chain.length > 1 ? 'earlier discussions' : 'an earlier discussion'}. If you no longer have that context, read it with ${readIds(chain.map((t) => t.id))}`);
   if (!turn.full) return lines.join('\n');
@@ -76,7 +114,7 @@ export function talkContext(turn: TalkTurn, talks: readonly TalkView[], question
   parts.push({ show: 4, name: 'how the older ones ended', texts: chain.filter((t) => t !== last).map((t) => `- Earlier discussion ${headline(t)}: ${endedWords(t)}`) });
   // 늦은 말이 이기므로 새것부터 넣고 보일 때는 말한 차례로 둔다
   parts.push({ show: 0, name: 'other sayings of your user', texts: chain.flatMap((t) => [...t.words].reverse().map((w) => `- Said in ${t.id} ${said(w, t.imported)}`)) });
-  let left = TALK_TEXTS_MAX - lines.join('\n').length;
+  let left = TALK_TEXTS_MAX - lines.filter((l) => !roles.includes(l)).join('\n').length;
   let cut = false;
   const missing: string[] = [];
   const ids = chain.map((t) => t.id);

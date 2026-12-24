@@ -2,7 +2,8 @@
 // 가져온 쪽이나 같은 서버 DB 를 쓰는 다른 컴퓨터가 사람의 허락을 들여오지 못한다. 규칙은 turns.ts 에 있고 여기는 모양과 파일만 안다.
 import fs from 'node:fs';
 import path from 'node:path';
-import type { RevisionId, TurnAnswer, TurnEndReason, TurnPost, TurnRequest, TurnTalkView } from '@aic/protocol';
+import type { RevisionId, RoleText, TurnAnswer, TurnEndReason, TurnPost, TurnRequest, TurnTalkView } from '@aic/protocol';
+import { JOB_MAX, keepGood, readError, savedName, savedText, TEAM_RULES_MAX } from './roles.ts';
 
 /** 대화 하나가 쥔 차례. 답하거나 토론이 끝나거나 빠질 때까지 남는다. 때는 모두 ms 다. */
 export interface HeldTurn {
@@ -47,6 +48,10 @@ export interface TurnMember extends TurnParty {
   joinedBy?: 'line' | 'self' | null;
   /** 앞 토론에서 이 역할을 맡은 대화를 AIC 가 넣었다. joinedBy 는 line 이다. 옛 코어는 모르는 값이 든 파일을 읽지 못하므로 칸을 따로 둔다. */
   before?: true;
+  /** 팀으로 요청한 토론에서 대화를 미리 넣은 까닭이나 넣지 못한 까닭(protocol 의 TurnMemberView). */
+  pick?: 'elsewhere' | 'leads';
+  /** 맡은 일. 시작하기 전에는 요청한 것이고 시작한 뒤에는 사람이 창에서 본 것이다. */
+  job?: RoleText;
 }
 
 /** 받아들인 요청 하나. saved 는 엔진에 글을 저장한 요청인가다. */
@@ -89,6 +94,9 @@ export interface Exchange {
   openedBy?: 'person';
   /** 나중에 생겨 옛 파일에는 없다. 없으면 맥락을 전하지도 요구하지도 기록하지도 않는다. */
   talk?: ExchangeTalk;
+  /** 모두가 지킬 규칙과 불러온 팀의 이름. 맡은 일과 함께 이 토론이 따로 지닌 것이라 팀을 고쳐도 바뀌지 않는다. 틀렸으면 그것만 버린다. */
+  rules?: RoleText;
+  team?: string;
   control: TurnParty;
   members: TurnMember[];
   /** 대화마다 받아들인 마지막 몇 개. 다시 온 요청에 같은 답을 준다. */
@@ -129,10 +137,14 @@ export class FileTurnStore implements TurnStore {
       const raw = JSON.parse(fs.readFileSync(this.file, 'utf8')) as { format?: unknown; exchanges?: unknown };
       if (raw.format !== TURNS_FORMAT || !Array.isArray(raw.exchanges)) throw new Error('unknown format');
       const all = raw.exchanges.filter(isExchange);
+      for (const e of all) {
+        keepGood(e, { rules: (v) => savedText(v, TEAM_RULES_MAX), team: savedName });
+        for (const m of e.members) keepGood(m, { job: (v) => savedText(v, JOB_MAX), pick: (v) => (v === 'elsewhere' || v === 'leads' ? v : undefined) });
+      }
       if (all.length < raw.exchanges.length) this.log(`turns.json: ignored ${raw.exchanges.length - all.length} damaged discussion(s)`);
       return all;
     } catch (e) {
-      this.log(`turns.json could not be read, so no AI discussion is allowed to continue: ${(e as Error).message}`);
+      this.log(`turns.json could not be read, so no AI discussion is allowed to continue: ${readError(e)}`);
       return [];
     }
   }

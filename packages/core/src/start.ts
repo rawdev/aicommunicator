@@ -29,6 +29,7 @@ import { FileReceiverStore, Receivers } from './activity/receivers.ts';
 import { QuestionDeliveries } from './questions/delivery.ts';
 import { FileQuestionStore } from './questions/store.ts';
 import { FileTurnStore } from './turns/store.ts';
+import { Teams } from './turns/teams.ts';
 import { Turns } from './turns/turns.ts';
 import { compareVersions, protocolAccepts, PROTOCOL_VERSION, satisfies } from '../../manifest/src/index.ts';
 import { AIC_UPDATE_HINT, aicNeeded, aicNeedText } from './aic-version.ts';
@@ -573,6 +574,8 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
     });
     // 여러 AI 대화의 번갈아 쓰기(turn-taking.md 8절). 사람이 시작을 허락한 것이라 데이터 폴더의 파일에만 두고 DB 와 내보내기에는 넣지 않는다
     const turns = new Turns({ store: new FileTurnStore(path.join(opts.data, 'turns.json'), log), log });
+    // 사람이 저장한 토론 팀. 맡은 일은 이 컴퓨터의 사람의 글이라 같은 폴더에만 둔다
+    const teams = new Teams(path.join(opts.data, 'teams.json'), log);
     // 질문과 답을 전할 대화(questions.md 4절 6번). 대화의 번호가 작업을 따라가지 않게 turns.json 처럼 데이터 폴더에만 둔다
     const questions = new QuestionDeliveries({ store: new FileQuestionStore(path.join(opts.data, 'questions.json'), log), log });
     // 사람이 보낸 것을 받을 대화(chat-receiver.md 4절). questions.json 과 같은 까닭으로 데이터 폴더에만 둔다
@@ -626,6 +629,7 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
       turns,
       questions,
       receivers,
+      teams,
       ...(opts.titleFolders ? { chatTitles: new ChatTitles(opts.titleFolders) } : {}),
       hostUiDir: opts.hostUiDir,
       watchCommand: opts.watchCommand,

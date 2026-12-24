@@ -4,8 +4,9 @@
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { ChatPart, ReceiverChat, ReceiverView } from '@aic/protocol';
+import type { ChatPart, ReceiverChat, ReceiverView, TurnPart } from '@aic/protocol';
 import { AicError } from '../engine/engine.ts';
+import { JOB_MAX, keepGood, readError, savedText, TEAM_RULES_MAX } from '../turns/roles.ts';
 
 export const RECEIVER_NAME_MAX = 30;
 /** 작업마다 두는 대화의 수와 작업의 수. 닫힌 대화가 끝없이 쌓이지 않게 오래된 것부터 버린다. 사람이 고른 것은 남긴다. */
@@ -24,8 +25,8 @@ export interface ReceiverRow {
   /** 같은 앱의 대화를 가르는 번호. 처음 본 차례이고 바뀌지 않는다. */
   number: number;
   lastAt: number | null;
-  /** 이 작업에서 마지막으로 든 토론에서의 몫과 그 토론을 시작한 때. 나중에 생겨 옛 파일에는 없다. */
-  part?: ChatPart & { at: number };
+  /** 이 작업에서 마지막으로 든 토론에서의 몫과 그 토론을 시작한 때. 나중에 생겨 옛 파일에는 없다. 맡은 일은 역할에, 공통 규칙은 진행 대화의 몫에 적는다. */
+  part?: TurnPart & { at: number };
 }
 
 /** 시작한 토론 하나의 대화와 몫(turns.ts 가 준다). */
@@ -34,7 +35,7 @@ export interface StartedTalk {
   storage: string;
   documentCreatedAt: string;
   at: number;
-  parts: Array<ChatPart & { chat: string }>;
+  parts: Array<TurnPart & { chat: string }>;
 }
 
 export interface ReceiverWork {
@@ -82,11 +83,14 @@ export class FileReceiverStore implements ReceiverStore {
       if (raw.format !== FORMAT || !Array.isArray(raw.works)) throw new Error('unknown format');
       const all = raw.works.filter(isWork);
       // 앞 토론의 몫만 틀렸으면 그것만 버린다. 이름과 고른 것까지 잃지 않게 한다
-      for (const c of all.flatMap((w) => w.chats)) if (c.part !== undefined && !isPart(c.part)) delete c.part;
+      for (const c of all.flatMap((w) => w.chats)) {
+        if (c.part !== undefined && !isPart(c.part)) delete c.part;
+        if (c.part) keepGood(c.part, { job: (v) => savedText(v, JOB_MAX), rules: (v) => savedText(v, TEAM_RULES_MAX) });
+      }
       if (all.length < raw.works.length) this.log(`receivers.json: ignored ${raw.works.length - all.length} damaged row(s)`);
       return all;
     } catch (e) {
-      this.log(`receivers.json could not be read, so AIC chooses the receiving chats by itself: ${(e as Error).message}`);
+      this.log(`receivers.json could not be read, so AIC chooses the receiving chats by itself: ${readError(e)}`);
       return [];
     }
   }
@@ -126,6 +130,7 @@ export const receiverApp = (chat: string): 'Claude Code' | 'Codex' => (chat.star
 /** 눈에 보이는 글자만 남긴 이름. 풀어 쓴 한글과 합친 한글, 보이지 않는 글자, 빈칸의 수, 대소문자가 다른 것을 같은 이름으로 본다. */
 const seen = (name: string) => name.normalize('NFKC').replace(/[\p{Default_Ignorable_Code_Point}\u2800]/gu, '').replace(/\s+/g, ' ').trim().toLocaleLowerCase();
 const same = (a: string, b: string) => seen(a) === seen(b);
+export { seen as seenName, same as sameName, onlyApp as onlyAppName };
 /** 앱의 이름에 번호만 붙인 이름. 어느 대화인지 알려 주지 못한다. */
 const onlyApp = (name: string) => /^(?:claude|claude code|codex|chatgpt)(?: ?\d+)?$/.test(seen(name));
 const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
@@ -207,11 +212,17 @@ export class Receivers {
     return this.works.get(documentId)?.chats.find((c) => c.part?.role != null && same(c.part.role, role))?.chat ?? null;
   }
 
+  /** 다른 작업의 토론에서 그 역할을 맡은 대화. 나중에 맡은 것이 앞이다. 저장한 팀의 역할에 미리 넣는다. */
+  withRoleElsewhere(documentId: string, role: string): string[] {
+    const rows = [...this.works.values()].filter((w) => w.document !== documentId).flatMap((w) => w.chats.filter((c) => c.part?.role != null && same(c.part.role, role)));
+    return [...new Set(rows.sort((a, b) => b.part!.at - a.part!.at).map((c) => c.chat))];
+  }
+
   /** 이 작업에서 마지막으로 시작한 토론의 대화와 몫. 역할을 다른 대화가 이어받은 옛 토론의 것은 넣지 않는다. */
-  lastTalk(documentId: string): Array<ChatPart & { chat: string }> {
+  lastTalk(documentId: string): Array<TurnPart & { chat: string }> {
     const rows = (this.works.get(documentId)?.chats ?? []).flatMap((c) => (c.part ? [{ chat: c.chat, ...c.part }] : []));
     const at = Math.max(...rows.map((r) => r.at));
-    return rows.filter((r) => r.at === at).map(({ chat, leads, role }) => ({ chat, leads, role }));
+    return rows.filter((r) => r.at === at).map(({ at: _, ...part }) => part);
   }
 
   private row(documentId: string, chat: string): ReceiverRow | undefined {
@@ -375,7 +386,7 @@ export class Receivers {
     w.documentCreatedAt = talk.documentCreatedAt;
     for (const p of talk.parts) {
       for (const c of w.chats) if (c.part?.role != null && p.role !== null && same(c.part.role, p.role)) delete c.part;
-      this.add(w, p.chat).part = { leads: p.leads, role: p.role, at: talk.at };
+      this.add(w, p.chat).part = { leads: p.leads, role: p.role, at: talk.at, ...(p.job ? { job: p.job } : {}), ...(p.rules ? { rules: p.rules } : {}) };
     }
     this.save();
   }
