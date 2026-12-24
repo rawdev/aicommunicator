@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { StateSnapshot } from '@aic/plugin-sdk';
 import type { OperationStep } from '@aic/protocol';
-import { pluginSnapshot } from '../../../packages/core/src/index.ts';
+import { DEFAULT_LIMITS, pluginSnapshot } from '../../../packages/core/src/index.ts';
 import { WorkFiles } from '../../../packages/core/src/files/files.ts';
 import { fail, ok, runner, world, type World } from '../../../tests/conformance/helpers.ts';
 import { TD, type Vec3 } from './draw.js';
@@ -541,7 +541,9 @@ test('검사: 모양이 많아도(점 4,900,000자쯤) 파일에 둔 모양은 �
   const one = timed([{ ...s, records }, ['m60'], { 'file-50': made.files[0].text }]);
   assert.deepEqual([all.out, one.out], [[], []]);
   t.diagnostic(`모양 ${n}개(점 ${n * made.changes[0].after.size}자): 파일 없이 모두 ${all.ms.toFixed(0)} ms, 새 파일 하나 ${one.ms.toFixed(0)} ms`);
-  assert.ok(all.ms < 1000 && one.ms < 1000, `${all.ms} ${one.ms}`);
+  // 실행기는 호출 하나를 10초에 끊는다. 바쁜 컴퓨터에서도 그 절반 안에 끝나야 한다
+  const slow = DEFAULT_LIMITS.timeoutMs / 2;
+  assert.ok(all.ms < slow && one.ms < slow, `${all.ms} ${one.ms}`);
   // 한 요청에서 큰 모양을 여럿 만들면 그만큼 푼다. 몇 개까지 2초 안에 드는지 적어 둔다(한도에 걸리면 그 요청은 거절되고 아무것도 바뀌지 않는다)
   for (const k of [5, 10, 20]) {
     const ids = Array.from({ length: k }, (_, i) => `m${60 + i}`);

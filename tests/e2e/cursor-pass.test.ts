@@ -17,8 +17,10 @@ const packages = fileURLToPath(new URL('../../packages', import.meta.url));
 const HOST = fs.readFileSync(new URL('../../packages/host-ui/src/host.js', import.meta.url), 'utf8');
 const uuid = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
 
-async function stage(t: TestContext) {
+/** toAi 가 false 면 사람이 설정을 꺼 둔 AIC 다. null 이면 고른 적이 없다(기본). */
+async function stage(t: TestContext, toAi: false | null = false) {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-cursor-pass-'));
+  if (toAi === false) new CursorSetting({ data }).set(false);
   const clients: Client[] = [];
   const logs: string[] = [];
   let core: Awaited<ReturnType<typeof startCore>>;
@@ -100,11 +102,27 @@ function quietAfter(t: TestContext, ms: number) {
   t.after(() => { delete process.env.AIC_CURSOR_QUIET_MS; });
 }
 
+test('기본은 켜짐이다(rawdev 2026-12-25). 고른 적이 없으면 사람이 쥔 커서가 AI 의 쓰기로 바로 넘어가고, 끄면 다시 켜도 꺼져 있다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t, null);
+  const ai = await s.claude(1);
+  const doc = await s.work(ai);
+  assert.equal((await s.http('/api/settings')).cursorToAi, true);
+  assert.equal(fs.existsSync(path.join(s.data, 'settings.json')), false);
+  await s.press(doc, 'edit');
+  assert.equal((await s.write(ai, doc, { done: true })).ok, true);
+  await s.set(false);
+  await s.down();
+  await s.boot();
+  assert.equal((await s.http('/api/settings')).cursorToAi, false);
+  await s.press(doc, 'edit');
+  assert.equal((await s.write(await s.claude(1), doc)).reason, 'cursor_with_person');
+});
+
 test('꺼져 있으면 전과 같이 거절하고 요청을 접수한다. 켜져 있으면 같은 쓰기가 한 번에 저장되고 커서가 그 대화로 넘어가며, 안내가 그 답에 한 번 실린다', { timeout: 60_000 }, async (t) => {
   const s = await stage(t);
   const ai = await s.claude(1);
   const doc = await s.work(ai);
-  assert.equal((await s.http('/api/settings')).cursorToAi, false, '기본은 꺼짐이다');
+  assert.equal((await s.http('/api/settings')).cursorToAi, false);
   await s.press(doc, 'edit');
   const before = await s.latest(doc);
   assert.equal((await s.write(ai, doc)).reason, 'cursor_with_person');
@@ -216,7 +234,7 @@ test('토론이 도는 동안: 사람이 [고치기] 로 쥐고 있어도 차례
   await s.press(doc, 'edit');
   const answer = await s.write(b, doc, { turn: { do: 'answer' } });
   assert.equal(answer.ok, true, JSON.stringify(answer));
-  assert.match(JSON.stringify(answer), /the cursor passed to you.*as the person set it to/);
+  assert.match(JSON.stringify(answer), /the cursor passed to you.*because the setting .*Pass the cursor when an AI asks.* is on/);
   assert.equal((await turns()).members[0].cursor, false);
 });
 
@@ -344,7 +362,7 @@ test('이 컴퓨터의 사람만 바꾼다. AI 는 person_only, 원격 사람은
   assert.deepEqual([remote.status, remote.reason], [403, 'local_only']);
   for (const bad of ['true', 1, null, undefined]) assert.equal((await s.set(bad)).status, 400);
   assert.equal((await s.http('/api/settings')).cursorToAi, false);
-  assert.equal(fs.existsSync(file), false, '거절한 요청은 아무것도 쓰지 않는다');
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { cursorToAi: false }, '거절한 요청은 아무것도 쓰지 않는다');
 
   const stop = new AbortController();
   t.after(() => stop.abort());
@@ -355,7 +373,7 @@ test('이 컴퓨터의 사람만 바꾼다. AI 는 person_only, 원격 사람은
   while (!seen.includes('data: cursor')) seen += Buffer.from((await reader.read()).value!).toString();
   assert.match(seen, /event: settings\ndata: cursor\n/);
   stop.abort();
-  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { language: 'en', cursorToAi: true });
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { cursorToAi: true, language: 'en' });
   // 원격 화면도 읽는다. 커서를 쥐고 있다는 줄이 사실과 맞아야 한다
   assert.equal((await s.http('/api/settings', undefined, mina)).cursorToAi, true);
 
@@ -366,28 +384,28 @@ test('이 컴퓨터의 사람만 바꾼다. AI 는 person_only, 원격 사람은
   assert.equal((await s.write(await s.claude(1), doc)).ok, true);
 });
 
-test('settings.json 이 깨졌거나 값의 모양이 틀리면 꺼짐이다. 데이터 폴더가 없으면 메모리에만 둔다', () => {
+test('고른 적이 없거나 settings.json 이 깨졌거나 값의 모양이 틀리면 켜짐이고, false 만 꺼짐이다. 데이터 폴더가 없으면 메모리에만 둔다', () => {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-cursor-setting-'));
   try {
     const setting = new CursorSetting({ data });
-    assert.equal(setting.toAi, false);
-    for (const text of ['{ 깨진', '[]', 'null', '{"cursorToAi":"true"}', '{"cursorToAi":1}', '{"cursorToAi":{}}']) {
+    assert.equal(setting.toAi, true);
+    for (const text of ['{ 깨진', '[]', 'null', '{"cursorToAi":"false"}', '{"cursorToAi":0}', '{"cursorToAi":{}}']) {
       fs.writeFileSync(path.join(data, 'settings.json'), text);
-      assert.equal(setting.toAi, false, text);
+      assert.equal(setting.toAi, true, text);
     }
     fs.writeFileSync(path.join(data, 'settings.json'), '{"other":1,"language":"ko"}');
-    setting.set(true);
-    assert.equal(new CursorSetting({ data }).toAi, true);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(data, 'settings.json'), 'utf8')), { other: 1, language: 'ko', cursorToAi: true });
+    setting.set(false);
+    assert.equal(new CursorSetting({ data }).toAi, false);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(data, 'settings.json'), 'utf8')), { other: 1, language: 'ko', cursorToAi: false });
     assert.deepEqual(fs.readdirSync(data), ['settings.json']);
   } finally {
     fs.rmSync(data, { recursive: true, force: true });
   }
   const memory = new CursorSetting();
-  assert.equal(memory.toAi, false);
-  memory.set(true);
   assert.equal(memory.toAi, true);
-  assert.equal(new CursorSetting().toAi, false);
+  memory.set(false);
+  assert.equal(memory.toAi, false);
+  assert.equal(new CursorSetting().toAi, true);
 });
 
 test('화면: settings 알림을 받으면 커서 설정만 바뀐 때는 다시 열지 않고 고쳐 그린다. 언어가 바뀐 때만 다시 연다', async () => {

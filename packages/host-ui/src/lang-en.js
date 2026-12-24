@@ -1965,7 +1965,11 @@ globalThis.AIC_LANG_EN = {
   'AI 가 요청하면 커서 넘기기 켜기': 'Turn on "Pass the cursor when an AI asks"',
   'AI 가 고치고 있습니다. 쓰던 글은 이 화면에 남아 있습니다.': 'An AI is editing. The text you were writing is still on this screen.',
   '쓰던 글은 이 화면에 남아 있습니다.': 'The text you were writing is still on this screen.',
-  '켜면 내가 [완료] 를 누르지 않아도, AI 가 고치려고 할 때 커서가 바로 AI 로 넘어갑니다.': 'When on, the cursor passes to an AI as soon as it tries to edit, even if you have not pressed [Done].',
+  '켜면 내가 [완료] 를 누르지 않아도, AI 가 고치려고 할 때 커서가 바로 AI 로 넘어갑니다. 처음에는 켜져 있습니다. 끄면 내가 [완료] 나 [허락] 을 누를 때까지 AI 가 기다립니다.':
+    'When on, the cursor passes to an AI as soon as it tries to edit, even if you have not pressed [Done]. It is on at first. When off, the AI waits until you press [Done] or [Allow].',
+  '바로 넘어가지 않게 하려면 설정의 "커서" 에서 끄세요.': 'To stop this, turn it off under "Cursor" in Settings.',
+  '내가 고치는 중에도 AI 가 고치려고 하면 커서가 바로 AI 로 넘어갑니다. 원하지 않으면 설정의 "커서" 에서 끌 수 있습니다.':
+    'The cursor passes to an AI as soon as it tries to edit, even while you edit. If you do not want this, turn it off under "Cursor" in Settings.',
   '지금 이 작업의 커서를 쥐고 있습니다. AI 가 고치려고 하면 커서가 바로 AI 로 넘어갑니다. 다 고쳤으면 [{done}] 를 누르세요.':
     'You hold the cursor of this work. It passes to an AI as soon as the AI tries to edit. Press [{done}] when you finish.',
   // 질문함(questions.md 7절)

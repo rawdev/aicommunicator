@@ -41,6 +41,8 @@ async function makeCore(o: { presenceMs?: number; codexWatch?: (thread: string, 
   engine.cursorOn = true;
   const logs: string[] = [];
   const server = await startCoreServer({ engine, auth, plugins, port: 0, log: (l) => logs.push(l), ...(o.codexWatch ? { session: { codexWatch: o.codexWatch } } : {}) });
+  // 사람의 커서에 막히는 것을 보는 시험이라, 처음부터 켜져 있는 커서 넘기기를 끈다(cursor.md 6절 8번)
+  engine.cursorToAi = () => false;
   const clients: Client[] = [];
   const api = async (p: string, body?: unknown, key = human) =>
     (await fetch(`${server.url}${p}`, {

@@ -1408,6 +1408,8 @@ test('소스로 켠 aic watch --timeout 1 은 run.json 의 주소로 붙어 한 
  * 접수된 요청의 id 를 돌려준다. 허락은 시험이 따로 누른다.
  */
 async function cursorAsked(started: Started, ai: Client, doc: string, requestId: string): Promise<string> {
+  // 처음부터 켜져 있는 커서 넘기기를 끈다(cursor.md 6절 8번)
+  assert.equal((await human(started, '/api/settings/cursor', { toAi: false })).ok, true);
   const edit = await human(started, `/api/documents/${doc}/cursor`, { action: 'edit' });
   assert.equal(edit.ok, true, JSON.stringify(edit));
   const base = (await human(started, `/api/documents/${doc}/instances`)).latest;

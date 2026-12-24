@@ -569,7 +569,7 @@ test('GET/POST /api/settings: 어느 키든 읽고, 사람 키만 바꾸며(AI �
   const data = tmp();
   let c = await core({ data, language: 'ko' });
   try {
-    assert.deepEqual((await c.req('/api/settings')).json, { ok: true, language: 'ko', chosen: false, languages: ['ko', 'en'], cursorToAi: false });
+    assert.deepEqual((await c.req('/api/settings')).json, { ok: true, language: 'ko', chosen: false, languages: ['ko', 'en'], cursorToAi: true });
     assert.equal((await c.req('/api/settings', c.aiKey)).json.language, 'ko', 'AI 키도 읽는다');
     assert.equal((await c.req('/api/settings/language', c.aiKey, { language: 'en' })).status, 403);
     assert.equal((await c.req('/api/settings/language', c.humanKey, { language: 'fr' })).status, 400);
@@ -594,7 +594,7 @@ test('GET/POST /api/settings: 어느 키든 읽고, 사람 키만 바꾸며(AI �
     ctl.abort();
     await reading;
     assert.match(seen, /event: settings\ndata: en/);
-    assert.deepEqual((await c.req('/api/settings')).json, { ok: true, language: 'en', chosen: true, languages: ['ko', 'en'], cursorToAi: false });
+    assert.deepEqual((await c.req('/api/settings')).json, { ok: true, language: 'en', chosen: true, languages: ['ko', 'en'], cursorToAi: true });
     assert.equal(readLanguage(data), 'en');
     await c.close();
     c = await core({ data, language: 'ko' });
