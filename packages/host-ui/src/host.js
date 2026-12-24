@@ -8,7 +8,7 @@ const DOC_NAME = 'aic-document';
 // language 로 같은 값을 받고, 따를지는 플러그인이 정한다. 시험은 이 칸(끝 표시까지)을 vm 에 넣어 t() 를 쓴다.
 let lang = 'ko';
 // 사람이 쥔 커서를 AI 가 쓰려 할 때 바로 넘기는가(cursor.md 6절 8번). 언어와 함께 GET /api/settings 로 읽는다
-let cursorToAi = false;
+let cursorToAi = true;
 const LANG_EN = typeof globalThis.AIC_LANG_EN === 'object' && globalThis.AIC_LANG_EN !== null ? globalThis.AIC_LANG_EN : {};
 const langMissing = new Set(); // 사전에 없어 한국어로 보인 글. 한 번만 알린다
 // 고르는 칸에는 언어마다 그 언어로 쓴 이름을 보인다
