@@ -136,6 +136,8 @@ try {
     const res = await fetch(`${U}${p}`, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${keys.human}`, 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
     return res.json();
   };
+  // 처음부터 켜져 있는 커서 넘기기를 끈 AIC 에서 요청 띠를 본다(cursor.md 6절 8번)
+  await api('/api/settings/cursor', { toAi: false });
   let mcpSession = null;
   let mcpId = 0;
   /** AI 키로 MCP 도구를 부른다. 처음 부를 때 세션을 연다. */

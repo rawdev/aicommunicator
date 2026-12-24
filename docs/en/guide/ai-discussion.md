@@ -102,9 +102,11 @@ An answer only answers the question. It is not a permission to change files or r
 
 ## 6. Passing the cursor to an AI right away
 
-While you edit on the screen you hold the cursor, so an AI waits until you press [Done] or [Allow] on its cursor request. While a discussion runs it is different. If an AI that has the turn is waiting and you edit nothing for 2 minutes, the cursor passes by itself and the discussion continues. While you type or press in the screen, the AI keeps waiting. Only reading or thinking does not count as editing. After it passed, a line at the top says why, what you were writing is still on the screen, and you can press [Edit] to go on.
+While you edit on the screen you hold the cursor. Still, when an AI tries to edit, the cursor passes to that AI right away. You do not have to press [Done], and the text you were writing stays on the plugin screen. This is on from the start, so that the AI does not have to wait.
 
-So that the AI does not wait at all, also outside a discussion, open Settings in the top bar and turn on "Pass the cursor when an AI asks" under "Cursor". It is off at first. When on, the cursor passes to an AI as soon as it tries to edit, even if you have not pressed [Done]. The text you were writing stays on the plugin screen. Only the person on the computer that runs AIC can change this setting, and it applies to all works.
+If you do not want this, open Settings in the top bar and turn off "Pass the cursor when an AI asks" under "Cursor". Only the person on the computer that runs AIC can change this setting, and it applies to all works.
+
+When it is off, an AI waits until you press [Done] or [Allow] on its cursor request. While a discussion runs it is different. If an AI that has the turn is waiting and you edit nothing for 2 minutes, the cursor passes by itself and the discussion continues. While you type or press in the screen, the AI keeps waiting. Only reading or thinking does not count as editing. After it passed, a line at the top says why, what you were writing is still on the screen, and you can press [Edit] to go on.
 
 ## 7. Seeing and saving the result
 
@@ -153,7 +155,7 @@ This was checked only on Windows. Whether a chat window inside the Claude deskto
 | You pasted into the wrong chat | Before the start, paste it again into the right chat. The chat you pasted into last takes the role |
 | The band says "The chat of Review has been quiet for 6 minutes. At 30 minutes AIC goes on without it, so you do not have to do anything" | Nothing to do. AIC woke it once more at 5 minutes. If the app stopped to ask for a permission, answering in that chat gets it going sooner |
 | A yellow band says "At 30 minutes the discussion ends" | The leading chat or the only member left is quiet. To go on, look at that chat and answer if it asks for a permission |
-| The band says "The text of Review waits for the cursor" | If you leave it, it goes on by itself after 2 minutes without an edit. If you are done, press [Done] at the top and it goes on at once. If it happens often, turn on the setting in section 6 |
+| The band says "The text of Review waits for the cursor" | If you leave it, it goes on by itself after 2 minutes without an edit. If you are done, press [Done] at the top and it goes on at once. You see this when the setting in section 6 is off. If it happens often, turn it on again |
 | A member's Claude Code chat was closed | A chat opened again counts as a different chat, so after the start pasting the same text does not let it in. That member is taken out after 30 quiet minutes with the turn, and the rest go on; the band says "Taken out after 30 quiet minutes: ...". If no member is left, it ends with "It ended because no one answered for 30 minutes." To end sooner, press [Stop] or tell the leading chat "Wrap it up" |
 | A member's Codex chat was closed | Open the same Codex chat again and it goes on as that member (closing and reopening during a discussion has not been tested) |
 | The leading Claude Code chat was closed | The chat opened again cannot go on, and "Wrap it up" does not work either. Press [Stop] and ask for the discussion again |

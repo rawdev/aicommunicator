@@ -13,6 +13,7 @@ import { runCodexWatch } from '../../packages/cli/src/watch-codex.ts';
 import { runWatch, type WatchResult } from '../../packages/cli/src/watch.ts';
 import { newAiConnection, type AiConnection } from '../../packages/core/src/host/start-guide.ts';
 import { startCore, type RunningCore } from '../../packages/core/src/start.ts';
+import { CursorSetting } from '../../packages/core/src/settings/cursor.ts';
 import { choose } from './start-helper.ts';
 
 process.env.AIC_NO_BROWSER = '1';
@@ -29,6 +30,8 @@ type Ai = (tool: string, args: Record<string, unknown>, meta?: Record<string, un
 /** 시험의 코어 하나. 데이터 폴더를 지니고 다시 켤 수 있다. 여는 것은 모두 시험이 끝날 때 닫는다. */
 async function stage(t: TestContext) {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-questions-'));
+  // 사람의 커서에 막히는 것을 보는 시험이라, 처음부터 켜져 있는 커서 넘기기를 끈다(cursor.md 6절 8번)
+  new CursorSetting({ data }).set(false);
   const watched: string[] = [];
   const logs: string[] = [];
   let connection: AiConnection;

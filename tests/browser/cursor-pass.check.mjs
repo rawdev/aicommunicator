@@ -173,7 +173,9 @@ try {
   const holder = async () => (await http(`/api/documents/${doc}/instances`)).cursor.holder;
   await open(core.keys.human);
 
-  await step('전체 설정의 언어 아래에 줄이 있고 꺼져 있다. 켜면 저장되고 초점이 남는다', async () => {
+  assert.equal((await http('/api/settings')).cursorToAi, true, '처음에는 켜져 있다');
+  await http('/api/settings/cursor', { toAi: false });
+  await step('전체 설정의 언어 아래에 줄이 있고, 꺼 두면 꺼져 있다. 켜면 저장되고 초점이 남는다', async () => {
     await click('#cursorBtn');
     await waitFor(async () => /저절로 AI 에게 넘어가지 않습니다/.test(await text('#cursorNote')), '꺼진 때의 글');
     await shot('01-꺼짐-안내');
@@ -197,7 +199,7 @@ try {
   });
 
   await step('커서를 쥔 줄이 사실에 맞는 글로 바뀌고, 다른 창에서 끄고 켜도 화면이 다시 열리지 않는다', async () => {
-    assert.equal(await text('#cursorNote'), '지금 이 작업의 커서를 쥐고 있습니다. AI 가 고치려고 하면 커서가 바로 AI 로 넘어갑니다. 다 고쳤으면 [완료] 를 누르세요.');
+    assert.equal(await text('#cursorNote'), '지금 이 작업의 커서를 쥐고 있습니다. AI 가 고치려고 하면 커서가 바로 AI 로 넘어갑니다. 다 고쳤으면 [완료] 를 누르세요. 바로 넘어가지 않게 하려면 설정의 "커서" 에서 끄세요.');
     await shot('04-켜짐-안내');
     await http('/api/settings/cursor', { toAi: false });
     await waitFor(async () => /저절로 AI 에게 넘어가지 않습니다/.test(await text('#cursorNote')), '꺼짐');

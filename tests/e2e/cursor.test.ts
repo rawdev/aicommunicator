@@ -32,6 +32,8 @@ before(async () => {
   const engine = new Engine(storage, runner, plugins);
   engine.cursorOn = true;
   server = await startCoreServer({ engine, auth, plugins, port: 0 });
+  // 사람의 커서에 막히는 것을 보는 시험이라, 처음부터 켜져 있는 커서 넘기기를 끈다(cursor.md 6절 8번)
+  engine.cursorToAi = () => false;
 });
 
 after(async () => {

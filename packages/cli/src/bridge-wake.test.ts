@@ -17,6 +17,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { newAiConnection } from '../../core/src/host/start-guide.ts';
+import { CursorSetting } from '../../core/src/settings/cursor.ts';
 import { startCore, type RunningCore } from '../../core/src/start.ts';
 import { TrashMarks } from '../../core/src/trash/marks.ts';
 import { choose } from '../../../tests/e2e/start-helper.ts';
@@ -83,6 +84,8 @@ const caller = (client: Client): Chat['call'] => async (tool, args, meta) => {
 
 async function stage(t: TestContext) {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-bridge-wake-'));
+  // 처음부터 켜져 있는 커서 넘기기를 끈다(cursor.md 6절 8번)
+  new CursorSetting({ data }).set(false);
   const logs: string[] = [];
   const codexStarted: string[] = [];
   /** 코어가 켠 Codex watcher 의 상태. */

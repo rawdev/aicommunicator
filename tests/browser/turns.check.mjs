@@ -37,6 +37,9 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-turns-check-'));
 const shots = process.env.AIC_SHOTS ?? path.join(tmp, 'shots');
 fs.mkdirSync(shots, { recursive: true });
 const connection = newAiConnection();
+// 처음부터 켜져 있는 커서 넘기기를 끈 AIC 에서 본다(cursor.md 6절 8번)
+fs.mkdirSync(path.join(tmp, 'data'), { recursive: true });
+fs.writeFileSync(path.join(tmp, 'data', 'settings.json'), '{"cursorToAi":false}');
 const core = await startCore({
   port: 0,
   data: path.join(tmp, 'data'),

@@ -525,7 +525,7 @@ test('커서 줄과 고치는 기미: 도는 토론에서는 2분 규칙을 적�
     const s = { now: NOW };
     const frame = {};
     const env = vm.createContext({
-      ...lang, frame, cursorNoteEl: note, documentId: 'doc-1', homeEl: { hidden: true }, cursorOff: () => false, iHoldCursor: () => env.mine, mine: true, cursorToAi: false, turnsNow: null, instancesState: null, CURSOR_RETURNED_MS: 600_000,
+      ...lang, frame, cursorNoteEl: note, documentId: 'doc-1', homeEl: { hidden: true }, cursorOff: () => false, iHoldCursor: () => env.mine, localScreen: () => env.local, local: true, mine: true, cursorToAi: false, turnsNow: null, instancesState: null, CURSOR_RETURNED_MS: 600_000,
       Date: class extends Date { static now() { return s.now; } },
       document: { activeElement: frame }, navigator: { userActivation: { isActive: true } }, setInterval: () => 0,
       api: async (_p: string, init: { body: string }) => void sent.push(JSON.parse(init.body).action),
@@ -544,6 +544,13 @@ test('커서 줄과 고치는 기미: 도는 토론에서는 2분 규칙을 적�
     env.navigator.userActivation.isActive = true;
     env.document.activeElement = {};
     assert.equal(look(60_000), 2, '플러그인 화면 밖에서 누른 것은 고친 것이 아니다');
+    // 커서를 바로 넘기는 설정이 켜져 있으면 그렇다고 적고, 이 컴퓨터의 화면에는 끄는 곳도 적는다(rawdev 2026-12-25)
+    env.cursorToAi = true;
+    const off = language === 'ko' ? /설정의 "커서" 에서 끄세요\.$/ : /turn it off under "Cursor" in Settings\.$/;
+    assert.match(draw()!, off);
+    env.local = false;
+    assert.doesNotMatch(draw()!, off, '원격 화면에는 그 설정이 없다');
+    env.cursorToAi = false;
     env.mine = false;
     env.instancesState = { cursor: { holder: null, returned: new Date(s.now).toISOString() } };
     assert.match(draw()!, returned);

@@ -16,6 +16,7 @@ import { Reads } from '../../packages/core/src/reads/reads.ts';
 import { PluginRunner } from '../../packages/core/src/runner/runner.ts';
 import { startCore, type RunningCore } from '../../packages/core/src/start.ts';
 import { turnWakeText } from '../../packages/core/src/turns/text.ts';
+import { CursorSetting } from '../../packages/core/src/settings/cursor.ts';
 import { choose } from './start-helper.ts';
 
 process.env.AIC_NO_BROWSER = '1';
@@ -34,6 +35,8 @@ interface Ai {
 /** 시험의 코어 하나. 데이터 폴더를 지니고 다시 켤 수 있다. 여는 것은 모두 시험이 끝날 때 닫는다. */
 async function stage(t: TestContext) {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-turns-'));
+  // 사람의 커서에 막히는 것을 보는 시험이라, 처음부터 켜져 있는 커서 넘기기를 끈다(cursor.md 6절 8번)
+  new CursorSetting({ data }).set(false);
   const opened: string[] = [];
   const watched: string[] = [];
   let connection: AiConnection;
