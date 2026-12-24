@@ -51,7 +51,7 @@ In a request with `turn`, `topic.say` comes before the other operations, except 
 
 A topic takes up to 600 texts, which is the longest discussion (100 rounds with four members, 501 texts) and 99 opinions, and a screen up to 2,500,000 characters. A request with turn `finish` has room beyond both, so a full topic can still be closed.
 
-Questions to the person are not kept here. The AI leaves them with `core.question.add` of the AIC core. In `open` and in the closing text it writes only the unanswered questions of this screen. The plugin does not see the questions, so this is a rule in its guide, and nothing removes what an older summary already has.
+Questions to the person are not kept here. The AI leaves them with `core.question.add` of the AIC core. In a discussion only the AI that leads does this, once, just before it ends, also for what the members left for the person in their texts. In `open` and in the closing text it writes only the unanswered questions of this screen. The plugin does not see the questions, so this is a rule in its guide, and nothing removes what an older summary already has.
 
 ## What an AI reads
 
