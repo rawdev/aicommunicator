@@ -1,3 +1,4 @@
+import {korean} from './lang.js'
 // All tips are local UI. Never send a selection or invoke an editor command from help.
 const tips={
  editorHelp:'현재 화면의 사용 순서와 AI에게 보낼 예시를 봅니다.',
@@ -53,11 +54,72 @@ const tips={
  branch:'가져올 모델 전체 또는 하위 부품을 고릅니다.',uvSlot:'수정할 재질을 고릅니다.',uvChannel:'색상이나 거칠기 등 확인할 텍스처 채널을 고릅니다.',
  closeLibrary:'에셋 목록을 닫습니다.',closeUv:'표면 선택 창을 닫습니다.'
 }
+// The same keys in English. test/test-language.mjs checks that none is missing.
+const tipsEn={
+ editorHelp:'Shows the steps for this view and an example request for the AI.',
+ clear:'Clears the current selection and marks. Saved objects stay as they are.',
+ share:'Sends the selection and your request to the AI. Enter sends, Shift + Enter starts a new line.',
+ openMap:'Shows the scene as a map where you mark points, paths and areas and ask the AI for changes.',
+ openModel:'Turn the selected model and put numbered pins on the surfaces to change.',
+ openAnimation:'Play a motion and mark the frames and parts to fix. It needs a GLB with animation.',
+ browse:'Finds objects by name or record ID. Double-click an item to fit it in the view.',
+ openLibrary:'Register models and images, or bring in new versions.',
+ uv:'Select one object, then choose the part of its material or texture to change.',
+ compare:'Switches between the previous and the current scene from the same camera. The previous scene is read only.',
+ collision:'Draws the collision shapes of objects that have physics data. Blue is static, orange is dynamic and purple is kinematic. A selected pine also shows its collision reference. The scene does not change.',
+ fit:'Fits the selected objects in the view, or the whole scene when nothing is selected. Shortcut F',
+ top:'Looks at the selection or the whole scene from above.',
+ grid:'Shows or hides the 1 m grid on the ground.',
+ lod:'Changes the model detail with distance, or keeps one level. 0 is the most detailed.',
+ files:'Open a GLB, or save the scene as Preview GLB, Placement JSON or Scene package ZIP.',
+ load:'Places a GLB model directly in the scene. Import it in Assets to keep versions of the original.',
+ glb:'Saves a preview GLB of the scene objects at the current detail. Use Scene package ZIP to keep the maps and original animations.',
+ json:'Saves placements and map coordinates as JSON. Model files are separate.',
+ zip:'Packs scene.json for your game code with the GLB and texture originals in use. Paths and terrain are included, review areas are not.',
+ mapExit:'Goes back to the scene and keeps the selected object. Map marks that you have not sent are cleared.',
+ plan2d:'The map from above. Drag to move, and zoom with the wheel or + and −.',
+ plan3d:'Shows the same things in 3D. Drag to rotate and use the wheel to move closer or away.',
+ pick:'Choose an object on the map or a name in the list on the left. Clicking an empty place marks its position.',
+ point:'Mark one place, then type “Plant a pine tree here” above.',
+ path:'Click the start and the end in order, and each turn between them. Then ask “Make a 2 m wide dirt path”.',
+ area:'Click three or more places along the edge. The last point joins the first. Then ask “Raise this into terrain 1 m high”.',
+ mapUndo:'Removes the last point. To clear them all, press × at the top.',
+ mapLayers:'Shows or hides terrain, paths, areas and scene objects. The list also helps you find saved items.',
+ mapPlus:'Zooms in on the middle of the map. The mouse wheel zooms in on the place you point at.',
+ mapMinus:'Zooms out to show more of the map.',
+ mapFit:'Fits the whole visible map in the view. Press F to see only the selection.',
+ backScene:'Closes this view and goes back to the scene.',
+ modelSource:'Choose one placement or the model source. Check what your request will apply to.',
+ animateMode:'Switches between the model view and the animation view.',
+ reviewImport:'Brings in a GLB file through Assets and registers it as a model to review.',
+ modelFit:'Fits the model in the view. Shortcut F',
+ frontView:'Looks at the model from the front.',sideView:'Looks at the model from the side.',overView:'Looks at the model from above.',
+ bones:'Draws the skeleton over the model so you can check the joints and how they move.',
+ modelLod:'Chooses the detail level to review. A smaller number is more detailed.',
+ resetPins:'Removes all pins. The model stays as it is.',
+ clips:'Chooses the animation to review.',prevFrame:'Goes back one frame. Left arrow key',
+ nextFrame:'Goes forward one frame. Right arrow key',playMotion:'Plays or pauses the selected range. Space bar',
+ motionSpeed:'Changes the playback speed for review. The timing of the original motion stays.',
+ loopMotion:'Repeats the selected range.',scrub:'Go to a frame, then click the model surface to mark what to change.',
+ rangeIn:'Starts the review range at the current frame.',rangeOut:'Ends the review range at the current frame.',
+ rangeAll:'Clears the start and end to show the full motion.',
+ importAsset:'Brings in a GLB model, an image or an asset ZIP.',reimport:'Registers a new version of the selected asset. Existing placements do not change by themselves.',
+ inspectAsset:'Opens the selected source in Model Editor.',assetZip:'Saves the asset library with all earlier versions.',
+ commitAsset:'Registers the checked file as an asset.',cancelAsset:'Cancels and goes back to the library.',
+ branch:'Chooses the whole model or one of its parts to import.',uvSlot:'Chooses the material to change.',uvChannel:'Chooses the texture channel to look at, such as color or roughness.',
+ closeLibrary:'Closes the asset list.',closeUv:'Closes the surface panel.'
+}
 const guides={
  scene:['장면 에디터','객체를 누르거나 빈 바닥에서 위치를 고르세요.','위 대화창에 원하는 수정을 적고 AI에게 보내세요.','예시  “이 나무만 길에서 2m 더 멀리 옮겨줘.”'],
  map:['맵 에디터','지점은 한 곳, 경로는 두 곳 이상, 영역은 테두리를 따라 세 곳 이상 찍으세요.','위 대화창에 원하는 결과를 적고 AI에게 보내세요. 점을 찍는 동안에는 맵이 바뀌지 않아요.','예시  “이 경로에 폭 2m의 흙길을 만들어줘.”'],
  model:['모델 에디터','대상을 고르고 드래그로 돌려 보세요. 고칠 표면을 누르면 번호가 붙습니다.','번호와 수정 범위를 위 대화창에 함께 적으세요.','예시  “1번 꼬리 끝의 흰 털을 더 풍성하게 해줘.”'],
  animation:['애니메이션 에디터','시간 막대로 프레임을 고르고 시작과 끝을 지정하세요.','움직이는 모델을 누르면 재생이 멈추고 해당 자세에 번호가 붙습니다.','예시  “이 구간에서 1번 앞발이 지면에 닿도록 해줘.”']
+}
+const guidesEn={
+ scene:['Scene view','Click an object, or a place on the empty ground.','Type the change in the top bar and send it to the AI.','Example: “Move only this tree 2 m farther from the path.”'],
+ map:['Map Editor','Click one place for a point, two or more for a path, and three or more along the edge for an area.','Type what you want in the top bar and send it to the AI. Marking points does not change the map.','Example: “Make a 2 m wide dirt path along this line.”'],
+ model:['Model Editor','Choose a target and drag to turn it. Click a surface to put a numbered pin on it.','In the top bar, write the pin number and what to change.','Example: “Make the white fur at the tip of the tail, pin 1, fuller.”'],
+ animation:['Animation Editor','Pick a frame on the time bar and set the start and the end.','Click the moving model to pause it and put a numbered pin on that pose.','Example: “In this range, make the front paw at pin 1 touch the ground.”']
 }
 // What a person can ask for on each screen. Only what works is listed; limits live in the aiGuide.
 const can={
@@ -72,18 +134,30 @@ const can={
   '충돌 모양: 상자, 공, 캡슐, 모델 모양 중에서 정하고 크기를 맞춥니다. [충돌 모양] 버튼으로 확인합니다.'
  ]
 }
+const canEn={
+ scene:[
+  'Placement: place, move, turn, resize, duplicate or remove models.',
+  'Look: change the color of basic shapes and the material and texture of models, or switch to a newly imported model version.',
+  'Names: give an object a name, a key or a design note that your game code can find.',
+  'Fixed physics: make ground, walls or trees stay still and block other objects.',
+  'Moving physics: let an object fall, collide, be pushed and roll. You can set its weight.',
+  'Surface physics: make an object bounce like a ball, or make it more or less slippery.',
+  'Controlled physics: let game code move a character or a moving platform that pushes other objects.',
+  'Collision shape: choose a box, a sphere, a capsule or the shape of the model, and set the size. Check it with [Collision shapes].'
+ ]
+}
 export function installTips(screen){
  const $=id=>document.getElementById(id)
  const tip=$('editorTip'),help=$('editorHelp'),guide=$('editorGuide')
  let owner=null,timer,held=null,block=null,pinned=false
  const control=node=>node.closest?.('button,select,summary,#loopMotion,#scrub,#layerList label')
  function description(el){
-  if(el.closest('#layerList'))return '이 레이어를 표시하거나 숨깁니다. 저장된 데이터는 바뀌지 않습니다.'
-  if(el.closest('#mapIndex'))return el.dataset.id+' · 지도에서 이 항목을 선택하고 확대합니다.'+(el.dataset.note?' '+el.dataset.note.slice(0,95):'')
-  if(el.closest('#parts'))return '선택한 부위만 따로 보고 수정할 지점을 표시합니다.'
-  if(el.closest('#pinList'))return el.dataset.tip||'이 지점만 지웁니다. 뒤 번호가 바뀝니다.'
-  if(el.id==='share'&&screen()==='map'&&el.disabled)return $('said').disabled?'이 화면을 편집할 수 있을 때 요청을 보낼 수 있습니다.':$('mapGuide').textContent
-  return tips[el.dataset.mode||el.id||(el.tagName==='SUMMARY'?'files':'')]
+  if(el.closest('#layerList'))return korean?'이 레이어를 표시하거나 숨깁니다. 저장된 데이터는 바뀌지 않습니다.':'Shows or hides this layer. Saved data does not change.'
+  if(el.closest('#mapIndex'))return el.dataset.id+(korean?' · 지도에서 이 항목을 선택하고 확대합니다.':' · Selects this item on the map and zooms in.')+(el.dataset.note?' '+el.dataset.note.slice(0,95):'')
+  if(el.closest('#parts'))return korean?'선택한 부위만 따로 보고 수정할 지점을 표시합니다.':'Shows only this part so you can put pins on it.'
+  if(el.closest('#pinList'))return el.dataset.tip||(korean?'이 지점만 지웁니다. 뒤 번호가 바뀝니다.':'Removes only this pin. The pins after it get new numbers.')
+  if(el.id==='share'&&screen()==='map'&&el.disabled)return $('said').disabled?(korean?'이 화면을 편집할 수 있을 때 요청을 보낼 수 있습니다.':'You can send a request when this screen can be edited.'):$('mapGuide').textContent
+  return (korean?tips:tipsEn)[el.dataset.mode||el.id||(el.tagName==='SUMMARY'?'files':'')]
  }
  function hide(){
   clearTimeout(timer)
@@ -110,10 +184,10 @@ export function installTips(screen){
  help.onclick=()=>{
   hide()
   if(!guide.hidden){closeGuide();return}
-  const [title,first,next,sample]=guides[screen()]
-  $('guideTitle').textContent=title+' 사용법'
+  const [title,first,next,sample]=(korean?guides:guidesEn)[screen()]
+  $('guideTitle').textContent=korean?title+' 사용법':'How to use '+title
   $('guideFirst').textContent=first;$('guideNext').textContent=next;$('guideSample').textContent=sample
-  const list=can[screen()]||[]
+  const list=(korean?can:canEn)[screen()]||[]
   $('guideCan').hidden=!list.length
   $('guideCanList').replaceChildren(...list.map(text=>{const li=document.createElement('li');li.textContent=text;return li}))
   help.setAttribute('aria-expanded','true');guide.hidden=false

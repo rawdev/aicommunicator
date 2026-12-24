@@ -1,3 +1,4 @@
+import {t} from './lang.js'
 import {clone as cloneRig} from 'three/addons/utils/SkeletonUtils.js'
 import {shapeObject} from './detail.js'
 import {paintObject} from './library.js'
@@ -11,11 +12,11 @@ export function transform(o){
 }
 export async function parse(bytes){
  const view=new DataView(bytes)
- if(bytes.byteLength<28||view.getUint32(0,true)!==0x46546c67||view.getUint32(4,true)!==2||view.getUint32(8,true)!==bytes.byteLength)throw Error('GLB 2.0 파일을 선택하세요.')
+ if(bytes.byteLength<28||view.getUint32(0,true)!==0x46546c67||view.getUint32(4,true)!==2||view.getUint32(8,true)!==bytes.byteLength)throw Error(t('GLB 2.0 파일을 선택하세요.'))
  const json=JSON.parse(new TextDecoder().decode(new Uint8Array(bytes,20,view.getUint32(12,true))))
  if(json.nodes?.some(n=>n.weights)||json.meshes?.some(m=>m.primitives.some(p=>p.targets)))throw Error('Morph targets are not supported.')
- if(json.scenes?.length!==1||json.extensionsUsed?.some(x=>/draco|meshopt|basisu|gpu_instancing/.test(x)))throw Error('단일 장면의 비압축 GLB만 지원합니다.')
- if(json.buffers?.some(b=>b.uri!=null)||json.images?.some(i=>i.uri!=null||!['image/jpeg','image/png','image/webp'].includes(i.mimeType)))throw Error('모델과 PNG, JPEG 또는 WebP를 포함한 GLB로 저장하세요.')
+ if(json.scenes?.length!==1||json.extensionsUsed?.some(x=>/draco|meshopt|basisu|gpu_instancing/.test(x)))throw Error(t('단일 장면의 비압축 GLB만 지원합니다.'))
+ if(json.buffers?.some(b=>b.uri!=null)||json.images?.some(i=>i.uri!=null||!['image/jpeg','image/png','image/webp'].includes(i.mimeType)))throw Error(t('모델과 PNG, JPEG 또는 WebP를 포함한 GLB로 저장하세요.'))
  // AIC forbids fetch and blob URLs. Decode embedded image buffers directly.
  const loader=new GLTFLoader()
  let textureError=false
@@ -31,7 +32,7 @@ export async function parse(bytes){
  const {scene,animations}=await loader.parseAsync(bytes,'')
  if(animations.length||json.skins?.length){
   if(scene.children.length!==1){
-   if(animations.length)throw Error('애니메이션은 하나의 루트 아래에 묶어서 내보내세요.')
+   if(animations.length)throw Error(t('애니메이션은 하나의 루트 아래에 묶어서 내보내세요.'))
    const grouped=new T.Group()
    grouped.name='RiggedScene';grouped.add(...scene.children.slice());scene.add(grouped)
   }
@@ -41,7 +42,7 @@ export async function parse(bytes){
   root.animations=animations
   root.rigInfo={bones:count,fps:Number.isFinite(root.userData.aicFps)?T.MathUtils.clamp(root.userData.aicFps,1,240):30}
  }
- if(textureError||!scene.children.length)throw Error('비어 있거나 텍스처를 읽을 수 없는 장면입니다.')
+ if(textureError||!scene.children.length)throw Error(t('비어 있거나 텍스처를 읽을 수 없는 장면입니다.'))
  scene.glbGenerator=typeof json.asset?.generator==='string'?json.asset.generator.trim():''
  return scene
 }
@@ -51,7 +52,7 @@ export function objectFor(item,assets,cache=new Map(),spec){
  if(item.kind==='glb'){
   const nodes=(item.parts||[item]).map(p=>{
    const node=(p.nodePath||[]).reduce((root,i)=>root?.children[i],assets.get(p.file)?.children[p.index])
-   if(!node)throw Error('원본 노드를 찾지 못했습니다. '+item.id)
+   if(!node)throw Error(t('원본 노드를 찾지 못했습니다. ')+item.id)
    if(node.rigInfo){
     const copy=cloneRig(node)
     copy.rigInfo={...node.rigInfo};copy.animations=node.animations

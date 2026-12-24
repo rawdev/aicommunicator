@@ -1,4 +1,4 @@
-# three.js game editor 0.10.0
+# three.js game editor
 
 An AIC plugin for laying out game scenes from models and animations made in Blender. Import GLB models and skeletal animations, place them in scenes and maps, review them, and ask the AI to arrange the scene.
 

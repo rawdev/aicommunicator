@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node build.mjs && node test/test-engine.mjs && node test/test-logic.mjs && node test/test-package.mjs && node test/test-library.mjs && node test/test-map-data.mjs",
+    "test": "node build.mjs && node test/test-engine.mjs && node test/test-logic.mjs && node test/test-package.mjs && node test/test-library.mjs && node test/test-map-data.mjs && node test/test-language.mjs",
     "test:browser": "node test/test.cjs"
   },
   "dependencies": {

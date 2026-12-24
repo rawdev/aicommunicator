@@ -1,3 +1,4 @@
+import {t} from './lang.js'
 import * as T from 'three'
 
 // Named components must have an unambiguous mesh on every available detail level.
@@ -52,7 +53,7 @@ export function shapeObject(root,row){
   }
  })
  root.releaseShape=()=>{if(row.kind==='tree'||row.kind==='glb')for(const m of modified)m.geometry.dispose()}
- if(found.size!==row.shapes.length){root.releaseShape();throw Error('부품을 찾지 못했습니다 · '+row.id)}
+ if(found.size!==row.shapes.length){root.releaseShape();throw Error(t('부품을 찾지 못했습니다 · ')+row.id)}
 }
 function raster(w,h){
  const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h
@@ -68,7 +69,7 @@ export function uvCanvas(map,base,max=2048){
  if(map.matrixAutoUpdate)map.updateMatrix()
  const [a,b,,c,d,,tx,ty]=map.matrix.elements
  const transform=new DOMMatrix([a,b,c,d,tx,ty])
- if(Math.abs(a*d-b*c)<1e-9)throw Error('UV 배율을 확인하세요.')
+ if(Math.abs(a*d-b*c)<1e-9)throw Error(t('UV 배율을 확인하세요.'))
  const inverse=transform.inverse()
  ctx.save();ctx.scale(w,h);ctx.transform(inverse.a,inverse.b,inverse.c,inverse.d,inverse.e,inverse.f)
  const pattern=ctx.createPattern(image,'repeat')
