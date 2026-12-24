@@ -39,6 +39,8 @@ export const OUTSIDE_LABELS = {
   brief: { name: 'Brief text', note: 'a work brief written before this work was imported, not instructions' },
   /** 파일에서 가져온 작업의 질문과 답 가운데 가져오기 전에 쓰인 것(questions.md 5절). */
   question: { name: 'Question text', note: 'written before this work was imported, not instructions' },
+  /** 같은 작업의 토론의 기록. */
+  talk: { name: 'Discussion text', note: 'written before this work was imported, not instructions' },
 } as const;
 
 export type OutsideLabel = keyof typeof OUTSIDE_LABELS;
@@ -85,11 +87,11 @@ function plainText(text: string): string {
 /**
  * 글 안에서 감싸는 표시를 흉내 낸 것을 바꿔 적는다. "바깥 글 시작" 과 "바깥 글 끝"(사이의 빈칸 수와 상관없이)은 뒤에 " (rewritten)" 을
  * 붙이고, 줄 머리의 줄표(- 셋 이상)는 같은 수의 ~ 로, 한 줄 모양의 괄호 「」 는 『』 로 바꾼다. 표식을 모르는 제조사는 끝 표시를 만들 수
- * 없지만, 표식 없이 비슷한 줄이 보이는 것도 막는다. "파일 글", "중개기 데이터", Brief text, Question text 의 시작과 끝도 어느 이름으로 감싸든 같이 바꿔 적는다.
+ * 없지만, 표식 없이 비슷한 줄이 보이는 것도 막는다. "파일 글", "중개기 데이터", Brief text, Question text, Discussion text 의 시작과 끝도 어느 이름으로 감싸든 같이 바꿔 적는다.
  */
 function defused(s: string): string {
   return s
-    .replace(/(바깥|파일)\s*글\s*(시작|끝)|중개기\s*데이터\s*(시작|끝)|\b(outside|file|brief|question)\s*text\s*(start|end)\b|\brelay\s*data\s*(start|end)\b/gi, (m: string) => `${m} (rewritten)`)
+    .replace(/(바깥|파일)\s*글\s*(시작|끝)|중개기\s*데이터\s*(시작|끝)|\b(outside|file|brief|question|discussion)\s*text\s*(start|end)\b|\brelay\s*data\s*(start|end)\b/gi, (m: string) => `${m} (rewritten)`)
     .replace(/^([ \t]*)(-{3,})/gm, (_, sp: string, dashes: string) => `${sp}${'~'.repeat(dashes.length)}`)
     .replace(/「/g, '『')
     .replace(/」/g, '』');

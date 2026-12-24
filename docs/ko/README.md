@@ -26,6 +26,7 @@
 - [호스트 화면](design/host-screen.md): 화면의 구성, 기다림 상자, 언어, 팁.
 - [AI 도구](design/ai-tools.md): AI 가 쓰는 MCP 도구, 작업 시작, 깨우기.
 - [번갈아 쓰기](design/turn-taking.md): 사람이 시작한 토론에서 여러 AI 대화가 차례로 쓰는 방법과 대화 요약 플러그인.
+- [토론에 전하는 말](design/discussion-context.md): 사람의 처음 말과 앞 토론의 결론을 AIC 가 다음 토론에 전하는 방법.
 - [받는 대화](design/chat-receiver.md): 사람이 화면에서 보낸 것을 어느 AI 대화가 받는지와, AI 가 스스로 작업에 등록하는 방법.
 - [다른 AI 앱 깨우기](design/waking-other-apps.md): Grok Build 와 Antigravity 를 붙이려는 사람을 위한 조사 결과와 할 일(아직 만들지 않음).
 - [질문함](design/questions.md): AI 와 사람이 질문과 답을 남기는 곳.

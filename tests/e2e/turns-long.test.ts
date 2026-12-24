@@ -74,7 +74,7 @@ test('100회 토론: 참가자 넷이 끝까지 답하고 합의로 끝난다. �
     const last = round > ROUNDS;
     const id = topic || '$t';
     const steps = [...(topic ? [] : [{ op: 'topic.add', as: '$t', input: { title: '앱을 만들 것인가' } }]), { op: 'topic.say', input: { topic: id, text: words('진행', round) } }, summary(id, round)];
-    const led = await turn(lead, steps, last ? { do: 'finish' } : { do: 'give', to: NAMES });
+    const led = await turn(lead, steps, last ? { do: 'finish', result: { answer: '결론' } } : { do: 'give', to: NAMES });
     topic ||= led.out.ids.$t;
     texts += 1;
     // 깨어난 Codex 처럼 새 연결로 붙은 대화가 read_concept 부터 읽는다

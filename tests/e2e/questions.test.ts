@@ -269,7 +269,7 @@ test('토론: 참가자의 질문은 차례를 넘기지 않고, 섞으면 거�
   const doc = await s.work(control);
   let wc = await reachable(s, doc, 1);
   const text = [{ op: 'log.add', input: { title: '글', decided: '의견' } }];
-  assert.equal((await s.steps(control, doc, text, { turn: { do: 'ask', topic: '주제', members: ['검토'], rounds: 2 } })).ok, true);
+  assert.equal((await s.steps(control, doc, text, { turn: { do: 'ask', topic: '주제', words: ['처음 말씀'], members: ['검토'], rounds: 2 } })).ok, true);
   const turns = async () => (await s.http(`/api/documents/${doc}/turns`)).turns;
   const act = async (action: string) => { const v = await turns(); return s.http(`/api/documents/${doc}/turns`, { action, id: v.id, seen: v.seen }); };
   const as = /as:"([^"]+)"/.exec((await turns()).members[0].pasteLine)![1];
@@ -318,7 +318,7 @@ test('질문의 답은 보낸 기준을 다음 기준으로 돌려준다: 물은
   const text = [{ op: 'log.add', input: { title: '글', decided: '의견' } }];
   const send = (base: string, list: unknown[], more: Record<string, unknown> = {}) => control('apply_operation', { document: doc, request_id: id(), base_revision: base, steps: list, ...more });
   const question = [{ op: 'core.question.add', input: { text: '물을 것', assumed: '가정' } }];
-  assert.equal((await send(await s.latest(doc), text, { turn: { do: 'ask', topic: '주제', members: ['검토'], rounds: 2 } })).ok, true);
+  assert.equal((await send(await s.latest(doc), text, { turn: { do: 'ask', topic: '주제', words: ['처음 말씀'], members: ['검토'], rounds: 2 } })).ok, true);
   const turns = async () => (await s.http(`/api/documents/${doc}/turns`)).turns;
   const as = /as:"([^"]+)"/.exec((await turns()).members[0].pasteLine)![1];
   assert.equal((await s.steps(member, doc, [], { turn: { do: 'join', as } })).ok, true);
@@ -337,13 +337,13 @@ test('질문의 답은 보낸 기준을 다음 기준으로 돌려준다: 물은
     assert.ok(Number(asked.question_revision.slice(1)) > Number(base.slice(1)));
     next = asked.revision;
   }
-  assert.equal((await send(next, text, { turn: { do: 'finish' } })).reason, 'person_wrote_after_base');
+  assert.equal((await send(next, text, { turn: { do: 'finish', result: { answer: '결론' } } })).reason, 'person_wrote_after_base');
   // 다시 읽은 기준은 질문의 revision 뒤다. 또 물어도 그 기준으로 끝난다
   await control('read_changes', { document: doc });
   const read = await s.latest(doc);
   next = (await send(read, question)).revision;
   assert.equal(next, read);
-  const closed = await send(next, text, { turn: { do: 'finish' } });
+  const closed = await send(next, text, { turn: { do: 'finish', result: { answer: '결론' } } });
   assert.equal(closed.ok, true, JSON.stringify(closed));
   // 질문이 아닌 요청은 전처럼 새 revision 이 다음 기준이다
   const other = await send(await s.latest(doc), text);
@@ -358,7 +358,7 @@ test('다른 작업의 토론에 든 대화의 답은 그 토론이 끝나면 wa
   await reachable(s, talk, 1);
   const q = await s.ask(control, doc);
   const text = [{ op: 'log.add', input: { title: '글', decided: '의견' } }];
-  assert.equal((await s.steps(control, talk, text, { turn: { do: 'ask', topic: '주제', members: ['검토'], rounds: 2 } })).ok, true);
+  assert.equal((await s.steps(control, talk, text, { turn: { do: 'ask', topic: '주제', words: ['처음 말씀'], members: ['검토'], rounds: 2 } })).ok, true);
   const turns = async () => (await s.http(`/api/documents/${talk}/turns`)).turns;
   const act = async (action: string) => { const v = await turns(); return s.http(`/api/documents/${talk}/turns`, { action, id: v.id, seen: v.seen }); };
   const as = /as:"([^"]+)"/.exec((await turns()).members[0].pasteLine)![1];
@@ -538,7 +538,7 @@ test('화면마다 가린다: 적지 않으면 그 대화가 마지막에 일한
   assert.equal(await screenOf(person.created[0]), 'p2');
 
   // 둘째 화면의 토론. 기다리는 동안에도, 다른 화면을 읽거나 적어도 토론의 화면이다
-  assert.equal((await s.steps(control, doc, text, { instance: 'p2', turn: { do: 'ask', topic: '주제', members: ['검토'], rounds: 2 } })).ok, true);
+  assert.equal((await s.steps(control, doc, text, { instance: 'p2', turn: { do: 'ask', topic: '주제', words: ['처음 말씀'], members: ['검토'], rounds: 2 } })).ok, true);
   const v = (await s.http(`/api/documents/${doc}/turns`)).turns;
   assert.equal(v.screen, 'p2');
   assert.equal((await s.steps(member, doc, [], { turn: { do: 'join', as: /as:"([^"]+)"/.exec(v.members[0].pasteLine)![1] } })).ok, true);

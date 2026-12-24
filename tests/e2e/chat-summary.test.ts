@@ -72,7 +72,7 @@ test('대화 요약: 묻기에서 합의까지, 토론 중에 쓴 사람의 의�
 
   // 묻기. 주제와 첫 글과 첫 요약이 한 요청이다
   const names = ['Review', 'Numbers'];
-  const asked = good(await send(control, { do: 'ask', topic: 'Mobile app', members: names, rounds: 3 }, [{ op: 'topic.add', as: '$t', input: { title: 'Mobile app' } }, say('$t', 'Opening'), summary('$t', 'Open')]));
+  const asked = good(await send(control, { do: 'ask', topic: 'Mobile app', words: ['처음 말씀'], members: names, rounds: 3 }, [{ op: 'topic.add', as: '$t', input: { title: 'Mobile app' } }, say('$t', 'Opening'), summary('$t', 'Open')]));
   const tp = asked.ids.$t as string;
   const members: Call[] = [];
   for (const [i, m] of ((await turns()).members as any[]).entries()) {
@@ -104,7 +104,7 @@ test('대화 요약: 묻기에서 합의까지, 토론 중에 쓴 사람의 의�
   assert.ok(first.indexOf('There is no budget') < first.indexOf('Three months'), first);
 
   // 모르고 끝내면 한 번 거절되고 차례는 그대로다. 읽었다고 적으면 된다
-  const blind = await send(control, { do: 'finish' }, [say(tp, 'Build it'), summary(tp, 'Build it')]);
+  const blind = await send(control, { do: 'finish', result: { answer: '결론' } }, [say(tp, 'Build it'), summary(tp, 'Build it')]);
   assert.equal(blind.ok, false);
   assert.match(blind.summary, /\(sy3\) "There is no budget"[\s\S]*opinions: \["sy3"\] in topic\.say[\s\S]*still your turn/);
   assert.equal((await turns()).state, 'running');
@@ -117,12 +117,12 @@ test('대화 요약: 묻기에서 합의까지, 토론 중에 쓴 사람의 의�
   const read = await latest();
   const late = /\((sy\d+)\)/.exec((await human('One more wish')).summary)![1];
   const closing = (opinions?: string[]) => [say(tp, 'All agree', opinions), summary(tp, 'Web first, then decide', ['Short form', 'Measure three months'])];
-  const stale = await control('apply_operation', { document: doc, request_id: 'late-1', base_revision: read, steps: closing(), turn: { do: 'finish' } });
+  const stale = await control('apply_operation', { document: doc, request_id: 'late-1', base_revision: read, steps: closing(), turn: { do: 'finish', result: { answer: '결론' } } });
   assert.deepEqual([stale.ok, stale.reason], [false, 'person_wrote_after_base'], JSON.stringify(stale));
   assert.doesNotMatch(stale.summary, /One more wish/);
   assert.equal((await turns()).state, 'running');
   assert.match((await control('read_concept', { document: doc })).text, /One more wish/);
-  const end = good(await send(control, { do: 'finish' }, closing([late])));
+  const end = good(await send(control, { do: 'finish', result: { answer: '결론' } }, closing([late])));
   assert.equal(end.turn.reason, 'agreed');
   const whole = (await control('read_concept', { document: doc, scope: tp })).text as string;
   assert.match(whole, /in topic \(tp1\) by Review \(AI, Claude Code\)[^\n]*\n {4}The form comes first/);
@@ -163,7 +163,7 @@ async function discussion(s: Awaited<ReturnType<typeof stage>>, names: string[])
   const send = async (who: Call, base: string, turn: unknown, steps: unknown[]) => who('apply_operation', { document: doc, request_id: `d-${(n += 1)}`, base_revision: base, steps, turn });
   const good = (r: any) => (assert.equal(r.ok, true, JSON.stringify(r)), r);
   const say = (topic: string, text: string, opinions?: string[]) => ({ op: 'topic.say', input: { topic, text, ...(opinions ? { opinions } : {}) } });
-  const tp = good(await send(control, await latest(), { do: 'ask', topic: 'Plan', members: names, rounds: 3 }, [{ op: 'topic.add', as: '$t', input: { title: 'Plan' } }, say('$t', `Opening ${'x'.repeat(600)} END-OF-OPENING`)])).ids.$t as string;
+  const tp = good(await send(control, await latest(), { do: 'ask', topic: 'Plan', words: ['처음 말씀'], members: names, rounds: 3 }, [{ op: 'topic.add', as: '$t', input: { title: 'Plan' } }, say('$t', `Opening ${'x'.repeat(600)} END-OF-OPENING`)])).ids.$t as string;
   const turns = async () => (await s.http(`/api/documents/${doc}/turns`)).turns;
   const members: Call[] = [];
   for (const [i, m] of ((await turns()).members as any[]).entries()) {
@@ -218,10 +218,10 @@ test('차례인 대화는 read_changes 한 번으로 화면 전체와 새 글과
   assert.ok((await d.changes(d.control)).includes('New texts in full'), '사람이 쓰면 거절되기 전에도 다시 싣는다');
   assert.match(await d.changes(d.control), /has not changed since this conversation got its texts/);
   const late = /\((sy\d+)\)/.exec((await d.human('One more wish')).summary)![1];
-  assert.equal((await d.send(d.control, base, { do: 'finish' }, [d.say(d.tp, 'Done')])).reason, 'person_wrote_after_base');
+  assert.equal((await d.send(d.control, base, { do: 'finish', result: { answer: '결론' } }, [d.say(d.tp, 'Done')])).reason, 'person_wrote_after_base');
   const again = await d.changes(d.control);
   assert.ok(again.includes('One more wish') && again.includes(late) && again.includes('New texts in full'));
-  const end = d.good(await d.send(d.control, d.baseIn(again), { do: 'finish' }, [d.say(d.tp, 'Done', [small, late])]));
+  const end = d.good(await d.send(d.control, d.baseIn(again), { do: 'finish', result: { answer: '결론' } }, [d.say(d.tp, 'Done', [small, late])]));
   assert.equal(end.turn.reason, 'agreed');
   assert.ok(!(await d.changes(d.control)).includes('base_revision for your text'));
 });

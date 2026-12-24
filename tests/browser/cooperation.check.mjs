@@ -273,7 +273,7 @@ try {
       { op: 'topic.add', as: '$t', input: { title: '올해 모바일 앱을 만들까' } },
       say('$t', '방문 100번 가운데 60번쯤이 휴대폰이고, 대부분 가입 화면에서 나갑니다. 제 첫 생각은 가입과 주문만 되는 작은 앱입니다.'),
       summary('$t', { conclusion: '아직 결론이 없습니다.', open: ['가입 화면에서 나가는 문제에 앱이 맞는 답인지'], views: [{ who: 'Claude Code', view: '작은 앱이면 가입과 주문이 쉬워질 수 있습니다.' }] }),
-    ], { do: 'ask', topic: '올해 모바일 앱을 만들까', members: ['검토', '숫자'], to: ['숫자'], rounds: 3 }));
+    ], { do: 'ask', topic: '올해 모바일 앱을 만들까', after: 'new', words: ['처음 말씀'], members: ['검토', '숫자'], to: ['숫자'], rounds: 3 }));
     topic = asked.ids.$t;
     await waitFor(() => text('#turnDialog'), '확인 창');
     await joinAll();
@@ -286,7 +286,7 @@ try {
     await waitFor(async () => (await turns(doc)).state === 'running', '시작');
     assert.equal((await turns(doc)).rounds, 4);
     await woke(doc, mark, ['숫자 차례']);
-    assert.match(await band(), /^AI 토론 1\/4회 답을 기다리는 AI: 숫자\(Claude Code\) 멈추기$/);
+    assert.match(await band(), /^AI 토론 1\/4회 답을 기다리는 AI: 숫자\(Claude Code\) 처음 말씀 보기 멈추기$/);
     await shot('02-시작한-뒤');
   });
 
@@ -310,7 +310,7 @@ try {
     const asked = good(await askPerson(chats[2], doc, r.base, { text: '가입 화면을 고칠 사람이 이번 달에 있나요?', assumed: '한 명이 두 주 동안 할 수 있는 것으로 쓴다', options: ['있다', '없다'] }));
     assert.equal(asked.revision, r.base, '물어도 기준은 그대로다');
     await waitFor(async () => (await button()) === '1', '[질문] 의 수');
-    await waitFor(async () => /답을 기다리는 AI: 검토\(Claude Code\) 질문 1개 멈추기$/.test(await band()), '띠의 [질문 1개]');
+    await waitFor(async () => /답을 기다리는 AI: 검토\(Claude Code\) 질문 1개 처음 말씀 보기 멈추기$/.test(await band()), '띠의 [질문 1개]');
     assert.deepEqual([(await turns(doc)).state, (await turns(doc)).waiting], ['running', ['검토']]);
     await sleep(500);
     await shot('03-질문의-수');
@@ -379,7 +379,7 @@ try {
     mark = wakes.length;
     r = await read(chats[1], doc);
     assert.ok(r.text.includes('다음 달부터 한 명이 할 수 있다'), '진행 대화도 답을 받는다');
-    const end = good(await apply(chats[1], doc, r.base, [say(topic, '셋이 세 가지에 합의했습니다. 가입 화면은 다음 달부터 고칩니다.'), summary(topic, { conclusion: '올해는 앱을 만들지 않습니다. 가입 화면을 다음 달부터 고치고 세 달 동안 잽니다.', agreed: ['올해는 앱을 만들지 않는다', '가입 화면의 칸을 네 개로 줄인다', '세 달 동안 잰다'], views: [{ who: '검토', view: '가입 화면이 먼저입니다.' }, { who: '숫자', view: '세 달이면 알아볼 수 있습니다.' }] })], { do: 'finish' }));
+    const end = good(await apply(chats[1], doc, r.base, [say(topic, '셋이 세 가지에 합의했습니다. 가입 화면은 다음 달부터 고칩니다.'), summary(topic, { conclusion: '올해는 앱을 만들지 않습니다. 가입 화면을 다음 달부터 고치고 세 달 동안 잽니다.', agreed: ['올해는 앱을 만들지 않는다', '가입 화면의 칸을 네 개로 줄인다', '세 달 동안 잰다'], views: [{ who: '검토', view: '가입 화면이 먼저입니다.' }, { who: '숫자', view: '세 달이면 알아볼 수 있습니다.' }] })], { do: 'finish', result: { answer: '결론' } }));
     assert.equal(end.turn.reason, 'agreed', JSON.stringify(end.turn));
     await waitFor(async () => /모두 합의하고 끝났습니다/.test(await band()), '띠');
     await waitFor(async () => (await screen()).includes('가입 화면을 다음 달부터 고치고'), '요약');
@@ -419,9 +419,9 @@ try {
 
   await step('8. 새 토론을 도는 중에 [멈추기] 를 누르면 늦은 답은 거절되고 더 깨우지 않는다', async () => {
     let mark = wakes.length;
-    const asked = good(await apply(chats[1], doc, (await read(chats[1], doc)).base, [{ op: 'topic.add', as: '$t', input: { title: '알림을 어떻게 보낼까' } }, say('$t', '모바일 웹의 알림으로 충분한지 말해 주세요.'), summary('$t', { conclusion: '아직 결론이 없습니다.' })], { do: 'ask', topic: '알림을 어떻게 보낼까', members: ['검토', '숫자'], rounds: 2 }));
+    const asked = good(await apply(chats[1], doc, (await read(chats[1], doc)).base, [{ op: 'topic.add', as: '$t', input: { title: '알림을 어떻게 보낼까' } }, say('$t', '모바일 웹의 알림으로 충분한지 말해 주세요.'), summary('$t', { conclusion: '아직 결론이 없습니다.' })], { do: 'ask', topic: '알림을 어떻게 보낼까', after: 'new', words: ['처음 말씀'], members: ['검토', '숫자'], rounds: 2 }));
     await waitFor(() => text('#turnDialog'), '확인 창');
-    await joinAll();
+    // 앞 토론의 대화가 같은 역할에 이미 들어 있다
     await start();
     await click('[data-turn="start"]');
     await woke(doc, mark, ['검토 차례', '숫자 차례']);

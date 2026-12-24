@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import type { ChatPart, TurnChatView, TurnMemberView, TurnPartyView, TurnsView } from '@aic/protocol';
+import type { ChatPart, TalkRow, TurnChatView, TurnTalkView, TurnMemberView, TurnPartyView, TurnsView } from '@aic/protocol';
 import { hostLang } from './host-lang.ts';
 
 const HOST = fs.readFileSync(new URL('../../packages/host-ui/src/host.js', import.meta.url), 'utf8');
@@ -71,6 +71,9 @@ class FakeNode {
     const m = /^\[([\w-]+)="(.*)"\]$/.exec(selector)!;
     return this.find(m[1], m[2]);
   }
+  querySelectorAll(): FakeNode[] {
+    return [];
+  }
   click() {
     assert.ok(!this.disabled, '누를 수 없는 버튼이다');
     return this.props.on.click();
@@ -85,14 +88,14 @@ const view = (o: Partial<TurnsView> = {}): TurnsView => ({
   id: 'turn-1', state: 'waiting', topic: '모바일 앱을 만들 것인가', screen: 'p1', openedBy: 'ai', rounds: 5, round: 0, reason: null,
   at: { asked: '2026-12-23T09:50:00Z', started: null, ended: null },
   control: party('Claude Code', { app: 'Claude Code', wakeable: true }),
-  members: [member('검토'), member('설계')], waiting: [], startable: false, seen: 'seen-1', ...o,
+  members: [member('검토'), member('설계')], waiting: [], startable: false, talk: null, seen: 'seen-1', ...o,
 });
 const running = (o: Partial<TurnsView> = {}) => view({ state: 'running', round: 2, members: [ready('검토'), ready('설계', 'Claude Code')], ...o });
 
 /** fresh 를 주면 확인 창이 나타난 뒤 [시작] 을 누를 수 없는 1초가 지나지 않은 채로 둔다. */
 function host(o: { fresh?: boolean; language?: 'ko' | 'en'; stored?: Map<string, string>; local?: Map<string, string> } = {}) {
   const lang = hostLang(o.language ?? 'ko');
-  const elements = new Map(['turnBand', 'turnDialog', 'turnBody', 'turnTitle', 'turnCopied', 'home'].map((id) => [id, new FakeNode('div', { hidden: ['turnBand', 'turnDialog', 'home'].includes(id) })]));
+  const elements = new Map(['turnBand', 'turnDialog', 'turnBody', 'turnTitle', 'turnCopied', 'talkDialog', 'talkBody', 'talkTitle', 'talkClose', 'home'].map((id) => [id, new FakeNode('div', { hidden: ['turnBand', 'turnDialog', 'talkDialog', 'home'].includes(id) })]));
   const [band, dialog, body] = ['turnBand', 'turnDialog', 'turnBody'].map((id) => elements.get(id)!);
   body.parentElement = new FakeNode('div');
   const messages: unknown[] = []; // 플러그인 화면에 보낸 알림
@@ -104,7 +107,7 @@ function host(o: { fresh?: boolean; language?: 'ko' | 'en'; stored?: Map<string,
   const intervals = new Set<() => void>();
   const timeouts = new Set<() => void>();
   const win = new FakeNode('window');
-  const s = { turns: null as TurnsView | null, now: NOW, reads: 0, asked: [] as string[], askedOf: [] as unknown[], opened: [] as unknown[], viewed: [] as string[], clipboard: true, reply: null as Record<string, unknown> | null, read: null as (() => Promise<unknown>) | null, chats: [] as TurnChatView[], closed: [] as ChatPart[], apps: null as Record<string, unknown> | null, local: true, held: false, modal: false, launched: [] as unknown[] };
+  const s = { turns: null as TurnsView | null, now: NOW, reads: 0, asked: [] as string[], askedOf: [] as unknown[], opened: [] as unknown[], viewed: [] as string[], clipboard: true, reply: null as Record<string, unknown> | null, read: null as (() => Promise<unknown>) | null, chats: [] as TurnChatView[], closed: [] as ChatPart[], talks: [] as TalkRow[] | null, unrecorded: false, apps: null as Record<string, unknown> | null, local: true, held: false, modal: false, launched: [] as unknown[] };
   FakeNode.focused = null;
   const env = vm.createContext({
     ...lang,
@@ -148,6 +151,7 @@ function host(o: { fresh?: boolean; language?: 'ko' | 'en'; stored?: Map<string,
         s.launched.push([p, JSON.parse(init.body!)]);
         return p.endsWith('/open') ? { ok: true, opened: true, line: 'line' } : { ok: true, registered: true, output: '', apps: { claude: { installed: true, registered: true, route: 'claude-code' } } };
       }
+      if (p.endsWith('?talks=1')) return s.talks ? { ok: true, turns: s.turns, talks: s.talks, unrecorded: s.unrecorded } : null;
       if (init.method === 'POST') {
         posts.push(JSON.parse(init.body!));
         return s.reply ?? { ok: true, turns: s.turns };
@@ -744,7 +748,7 @@ test('화면에서 시작하기: 플러그인은 창을 열었다는 것만 받�
   a.s.reply = null;
   a.s.turns = running({ openedBy: 'person', round: 0, rounds: 2 });
   await a.press(a.at('open-start'));
-  assert.deepEqual(a.posts.at(-1), { action: 'open', instance: 'p1', topic: '앱을 먼저 만들까', lead: 'c1', members: [{ ref: 'c2', name: '검토' }], rounds: 2 });
+  assert.deepEqual(a.posts.at(-1), { action: 'open', instance: 'p1', topic: '앱을 먼저 만들까', lead: 'c1', members: [{ ref: 'c2', name: '검토' }], rounds: 2, talk: { after: 'new', removed: [], more: '앱을 먼저 만들까', cover: [], coverAside: [] } }, '말씀의 칸을 고치지 않았으면 주제가 처음 말씀이다');
   assert.equal(a.dialog.hidden, true);
   assert.deepEqual(a.messages, [{ event: 'discussion-started' }], '창을 연 화면은 시작했다는 것만 안다');
   assert.equal(a.band.text, 'AI 토론 진행하는 대화가 여는 글을 쓰는 중입니다. 멈추기');
@@ -885,4 +889,249 @@ test('시작하는 창을 열지 않는 때: 토론이 있거나, 다른 창이 
   await a.show(view({ id: 'turn-9' }));
   assert.ok(a.at('start') && !a.at('open-start'));
   assert.match(a.statuses.at(-1)![0], /다른 토론이 생겨/);
+});
+
+// ---- 토론에 전하는 말(discussion-context.md) ----
+const talkRow = (id: string, o: Partial<TalkRow> = {}): TalkRow => ({
+  id, revision: 'r1', exchange: `e-${id}`, topic: `${id} 주제`, screen: 'p1', first: { text: '숨은 홍보 장소를 찾자', by: 'person' }, words: [], leavesOut: [], ended: 'finished',
+  startedAt: '2026-12-23T08:00:00Z', endedAt: '2026-12-23T09:00:00Z', chain: [id], resultOf: null, ...o,
+});
+const asked = (o: Partial<TurnTalkView> = {}): TurnTalkView => ({ after: null, first: { text: '첫 말', by: 'ai' }, words: [{ text: '둘째 말', by: 'ai' }, { text: '셋째 말', by: 'ai' }], leavesOut: [{ what: '장소 목록', why: '이미 적었다' }], ...o });
+const can = { members: [ready('검토')], startable: true };
+const HISTORY = [
+  talkRow('talk3', { after: 'talk2', words: [{ text: '규칙에 매이지 말자', by: 'ai' }], chain: ['talk3', 'talk2'], resultOf: 'talk2' }),
+  talkRow('talk2', { words: [{ text: '분야마다 찾자', by: 'person' }], result: { answer: '게시판 셋이 좋다', aside: [{ what: '유료 광고', why: '돈이 든다' }] }, resultOf: 'talk2' }),
+];
+
+test('요청의 창: 새 토론이라고 했는데 앞 토론이 있으면 전해지지 않는다고 적고, 이어서 하기, 지우기, 빼지 않기, 더 전할 말이 [시작] 과 함께 간다', async () => {
+  const a = host();
+  a.s.talks = HISTORY;
+  await a.show(view({ ...can, talk: asked() }));
+  await turnsAround();
+  const body = () => a.body.text;
+  const at = (id: string) => a.body.find('data-talk', id);
+  assert.equal(a.at('talk-after')!.all((n) => n.props.selected === true)[0].props.value, 'new', 'AI 가 요청한 것이 골라져 있다');
+  assert.match(a.at('talk-lost')!.text, /^앞 토론 "talk3 주제"\(.+\)의 내용은 이번 AI 들에게 전해지지 않습니다\. {2,}이어서 하기$/);
+  assert.match(a.at('talk-first')!.text, /^첫 말/);
+  assert.match(body(), /이 내용은 작업에 함께 저장되어/);
+  // 처음 말을 지우면 다음 말이 처음 말씀이 되고, 되돌릴 수 있다
+  await a.press(at('word-0'));
+  assert.match(a.at('talk-first')!.text, /^둘째 말/);
+  assert.match(a.body.find('data-talk-row', 'word-0')!.text, /첫 말.*전하지 않습니다.*되돌리기/);
+  await a.press(at('word-0'));
+  assert.match(a.at('talk-first')!.text, /^첫 말/);
+  // 이어서 하면 처음 말씀은 앞 토론의 것이고, 옮겨 적은 말은 모두 이번의 말이 된다
+  await a.press(a.at('talk-continue'));
+  assert.equal(a.at('talk-lost'), undefined);
+  assert.equal(FakeNode.focused, a.at('talk-after'), '없어진 버튼의 초점은 고르는 칸으로 간다');
+  assert.match(a.at('talk-after-note')!.text, /AI 들이 처음 말씀과 앞 결론을 받습니다/);
+  assert.match(a.at('talk-first')!.text, /^숨은 홍보 장소를 찾자.*AIC 에 직접 쓴 말/);
+  assert.ok(a.body.find('data-talk-row', 'word-0'));
+  assert.match(a.body.find('data-talk-fold', 'before')!.text, /^앞에서 하신 말씀 2개.*분야마다 찾자.*규칙에 매이지 말자/, '말한 차례다');
+  assert.match(a.body.find('data-talk-fold', 'result')!.text, /게시판 셋이 좋다/);
+  await a.press(at('word-1'));
+  await a.press(at('out-0'));
+  await a.press(at('aside-talk2-0'));
+  assert.match(a.body.find('data-talk-row', 'aside-talk2-0')!.text, /유료 광고\n까닭: 돈이 든다.*앞 토론에서 AI 들이 미뤄 둔 것, 이번에 다루게 합니다/);
+  // 조합하는 사이에는 다시 그리지 않고, 다시 그려도 고른 것과 적은 것이 남는다
+  const field = a.at('talk-more')!;
+  field.props.on.compositionstart();
+  field.props.on.input({ target: { value: '게임 이야기는 하지 말자\u200b' } });
+  await a.show(view({ ...can, seen: 'seen-2', talk: asked() }));
+  assert.equal(a.at('talk-more'), field);
+  field.props.on.compositionend({ target: { value: '게임 이야기는 하지 말자\u200b' } });
+  a.tick();
+  assert.notEqual(a.at('talk-more'), field);
+  assert.equal(a.at('talk-more')!.value, '게임 이야기는 하지 말자\u200b');
+  await a.press(a.at('start'));
+  assert.deepEqual(a.posts.at(-1), { action: 'start', id: 'turn-1', seen: 'seen-2', rounds: 5, talk: { after: 'talk3', removed: [1], more: '게임 이야기는 하지 말자', cover: [0], coverAside: [0] } });
+  // 다른 요청이면 고른 것을 비운다
+  await a.show(view({ ...can, id: 'turn-2', talk: asked() }));
+  assert.equal(a.at('talk-more')!.value, '');
+});
+
+test('말씀을 모두 지우면 더 전할 말이 있어야 시작한다. 앞 토론을 읽기 전과 읽지 못한 동안에도 시작하지 못한다', async () => {
+  const a = host();
+  a.s.talks = null;
+  await a.show(view({ ...can, talk: asked({ words: [] }) }));
+  await turnsAround();
+  assert.deepEqual([a.at('why')!.text, a.at('start')!.disabled], ['앞 토론을 읽지 못했습니다. 다시 읽는 중입니다.', true]);
+  a.s.talks = [];
+  a.tick();
+  await turnsAround();
+  assert.deepEqual([a.at('why'), a.at('start')!.disabled], [undefined, false], '다시 읽는다');
+  assert.equal(a.at('talk-after'), undefined, '앞 토론이 없으면 고르는 칸이 없다');
+  await a.press(a.body.find('data-talk', 'word-0'));
+  assert.equal(a.at('why')!.text, '처음 말씀이 없습니다. "더 전할 말" 에 적으세요.');
+  a.at('talk-more')!.props.on.input({ target: { value: '새로 쓴 말' } });
+  assert.deepEqual([a.at('why'), a.at('start')!.disabled], [undefined, false]);
+  await a.press(a.at('start'));
+  assert.deepEqual(a.posts.at(-1)!.talk, { after: 'new', removed: [0], more: '새로 쓴 말', cover: [], coverAside: [] });
+  // 맥락을 전하기 전의 토론에는 칸이 없고 talk 를 보내지 않는다
+  await a.show(view({ ...can, id: 'turn-2' }));
+  assert.equal(a.at('talk-more'), undefined);
+  await a.press(a.at('start'));
+  assert.equal('talk' in a.posts.at(-1)!, false);
+});
+
+test('가져온 토론은 미리 고르지 않고, 기록 없이 한 토론이 있으면 알린다. 긴 목록은 접는다', async () => {
+  const a = host();
+  a.s.talks = [talkRow('talk1', { imported: true, first: { text: '숨은 홍보 장소를 찾자', by: 'import' } })];
+  a.s.unrecorded = true;
+  const many = Array.from({ length: 7 }, (_, i) => ({ text: `말 ${i}`, by: 'ai' as const }));
+  await a.show(view({ ...can, talk: asked({ words: many }) }));
+  await turnsAround();
+  assert.match(a.at('talk-unrecorded')!.text, /처음 말씀부터 있는지 보세요/);
+  assert.equal(a.at('talk-lost'), undefined);
+  assert.match(a.at('talk-after')!.text, /^가져온 작업의 토론에 이어서: talk1 주제, .+ 처음부터 새로$/);
+  assert.match(a.body.find('data-talk-fold', 'words')!.text, /^그 앞의 말씀 4개.*말 0.*말 3/, '새 말이 펴져 있다');
+  a.run("openTurnDialog()");
+  await turnsAround();
+  a.at('talk-after')!.props.on.change({ target: { value: 'talk1' } });
+  assert.match(a.at('talk-first')!.text, /가져온 작업의 글/);
+});
+
+test('시작하는 창: 보이는 화면의 새 토론이 골라져 있고, 말씀의 칸은 고치기 전까지 주제를 따른다', async () => {
+  const a = host();
+  await a.show(null);
+  a.s.talks = [talkRow('talk4', { screen: 'p2' }), ...HISTORY];
+  a.s.chats = [chat('c1', { app: 'Claude Code' }), chat('c2')];
+  a.run("openDiscussionFor({ topic: '그 장소가 왜 좋은가' })");
+  await turnsAround();
+  assert.equal(a.at('talk-after')!.all((n) => n.props.selected === true)[0].props.value, 'talk3');
+  assert.match(a.at('talk-first')!.text, /^숨은 홍보 장소를 찾자/);
+  const topic = a.at('open-topic')!;
+  topic.props.on.input({ target: { value: '뜻밖의 생각' } });
+  assert.equal(a.at('talk-more')!.value, '뜻밖의 생각');
+  a.at('talk-more')!.props.on.input({ target: { value: '뜻밖의 생각을\n모아 보자' } });
+  a.at('open-topic')!.props.on.input({ target: { value: '생각 모으기' } });
+  a.run('renderTurns()');
+  assert.equal(a.at('talk-more')!.value, '뜻밖의 생각을\n모아 보자');
+  for (const c of ['c1', 'c2']) a.body.find('data-turn-pick', c)!.props.on.change({ target: { checked: true } });
+  await a.press(a.body.find('data-talk', 'aside-talk2-0'));
+  a.at('talk-more')!.props.on.input({ target: { value: '' } });
+  assert.equal(a.at('open-start')!.disabled, false, '이어 가면 이번 말씀은 없어도 된다');
+  a.at('talk-after')!.props.on.change({ target: { value: 'new' } });
+  assert.equal(a.at('open-why')!.text, '이 토론에 바라는 것을 적으세요.');
+  a.at('talk-after')!.props.on.change({ target: { value: 'talk3' } });
+  a.at('talk-more')!.props.on.input({ target: { value: '뜻밖의 생각' } });
+  await a.press(a.at('open-start'));
+  assert.deepEqual([a.posts.at(-1)!.topic, a.posts.at(-1)!.talk], ['생각 모으기', { after: 'talk3', removed: [], more: '뜻밖의 생각', cover: [], coverAside: [0] }]);
+});
+
+test('띠의 [처음 말씀 보기]: 기다릴 때, 돌 때, 끝난 뒤에 있고 읽기만 한다. 끝나면 결론이 나란히 있다. 말이 없는 토론과 원격 사람에게는 없다', async () => {
+  const a = host();
+  a.s.talks = HISTORY;
+  const talk = asked({ after: 'talk3', first: HISTORY[0].first, leavesOut: [{ what: '장소 목록', why: '이미 적었다', cover: true }, { what: '예산', why: '모른다' }] });
+  await a.show(running());
+  assert.equal(a.bandButton('talk'), undefined);
+  await a.show({ ...running(), limited: true } as unknown as TurnsView);
+  assert.equal(a.bandButton('talk'), undefined);
+  await a.show(running({ talk }));
+  await a.press(a.bandButton('talk'));
+  await turnsAround();
+  const [dialog, body] = [a.elements.get('talkDialog')!, a.elements.get('talkBody')!];
+  assert.deepEqual([dialog.hidden, FakeNode.focused], [false, a.elements.get('talkTitle')]);
+  assert.match(body.text, /처음 말씀 +숨은 홍보 장소를 찾자.*이번에 하신 말씀.*둘째 말.*꼭 다루게 한 것.*장소 목록.*이번에 뺀 것.*예산.*앞에서 하신 말씀 2개.*앞 토론의 결론/s);
+  assert.doesNotMatch(body.text, /토론의 결론 +결론을|null|undefined/);
+  assert.equal(body.all((n) => ['button', 'textarea', 'select'].includes(n.tag)).length, 0);
+  await a.show(running({ state: 'ended', reason: 'finished', talk: { ...talk, result: { answer: '도서관 게시판이 좋다', aside: [{ what: '게임', why: '곁가지다' }] } } }));
+  assert.match(body.text, /토론의 결론 +도서관 게시판이 좋다.*AI 들이 미뤄 둔 것.*게임/s);
+  assert.ok(a.bandButton('talk'));
+  await a.show(view({ id: 'turn-9', talk }));
+  assert.equal(dialog.hidden, true, '다른 토론이면 닫는다');
+});
+
+test('영어 화면: 전할 말의 칸에 한국어가 없다', async () => {
+  const a = host({ language: 'en' });
+  const en = (o: Partial<TalkRow>) => talkRow('talk1', { topic: 'Places', first: { text: 'Find places', by: 'person' }, words: [{ text: 'From memory: by field', by: 'ai' }], result: { answer: 'Three boards', aside: [{ what: 'Ads', why: 'Money' }] }, resultOf: 'talk1', ...o });
+  a.s.talks = [en({}), en({ id: 'talk0', imported: true, first: { text: 'Find places', by: 'import' } })];
+  a.s.unrecorded = true;
+  const words = Array.from({ length: 6 }, (_, i) => ({ text: `Word ${i}`, by: 'ai' as const }));
+  const talk = asked({ first: { text: 'First', by: 'ai' }, words, leavesOut: [{ what: 'List', why: 'Done' }] });
+  // 날짜의 글자는 시험이 언제나 한국어로 준다
+  const clean = (n: FakeNode) => assert.doesNotMatch(n.text.replaceAll(/오전|오후/g, ''), /[가-힣]/);
+  await a.show(view({ members: [ready('Review')], startable: true, topic: 'Places', talk }));
+  await turnsAround();
+  clean(a.body);
+  for (const id of ['word-0', 'word-1', 'out-0']) await a.press(a.body.find('data-talk', id));
+  await a.press(a.at('talk-continue'));
+  clean(a.body);
+  await a.show(running({ state: 'ended', reason: 'stopped', topic: 'Places', members: [ready('Review')], talk: { ...talk, after: 'talk1' } }));
+  await a.press(a.bandButton('talk'));
+  await turnsAround();
+  clean(a.elements.get('talkBody')!);
+  clean(a.band);
+  await a.show(null);
+  a.run("openDiscussionFor({ topic: 'x' })");
+  await turnsAround();
+  clean(a.body);
+  a.at('talk-after')!.props.on.change({ target: { value: 'new' } });
+  a.at('talk-more')!.props.on.input({ target: { value: '' } });
+  a.run('renderTurns()');
+  clean(a.body);
+  for (const reason of ['turn_talk_unknown', 'turn_talk_empty', 'turn_talk_not_saved']) assert.doesNotMatch(a.run(`refusalText({ reason: '${reason}' })`), /[가-힣]/);
+  assert.deepEqual(a.warnings, []);
+});
+
+test('이어 가는 토론이라도 이어지지 않은 앞 토론이 있으면 알리고, 그것으로 바꿀 수 있다', async () => {
+  const a = host();
+  a.s.talks = [talkRow('talk4', { first: { text: '뜻밖의 생각', by: 'ai' } }), ...HISTORY];
+  await a.show(view({ ...can, talk: asked({ after: 'talk4', first: { text: '뜻밖의 생각', by: 'ai' } }) }));
+  await turnsAround();
+  assert.match(a.at('talk-after-note')!.text, /처음 말씀을 받습니다/);
+  assert.match(a.at('talk-lost')!.text, /^앞 토론 "talk3 주제"/);
+  await a.press(a.at('talk-continue'));
+  assert.match(a.at('talk-first')!.text, /^숨은 홍보 장소를 찾자/);
+  assert.match(a.at('talk-lost')!.text, /^앞 토론 "talk4 주제"/);
+});
+
+test('말이 많을 때 처음 말씀을 지워도 지운 것과 [되돌리기] 가 그 자리에 있다. 기억나는 대로 적은 말은 그렇다고 적는다', async () => {
+  const a = host();
+  const words = ['둘', '셋', '넷', '다섯'].map((text) => ({ text, by: 'ai' as const }));
+  await a.show(view({ ...can, talk: asked({ first: { text: 'From memory: 가게 이름을 정하자', by: 'ai' }, words }) }));
+  await turnsAround();
+  assert.match(a.at('talk-first')!.text, /^가게 이름을 정하자.*AI 가 기억나는 대로 적은 말이라/);
+  await a.press(a.body.find('data-talk', 'word-0'));
+  const dropped = a.body.all((n) => String(n.props.class).includes('talk-dropped'))[0];
+  assert.match(dropped.text, /가게 이름을 정하자.*전하지 않습니다.*되돌리기/);
+  assert.match(a.at('talk-first')!.text, /^둘/);
+  assert.equal(a.body.find('data-talk-fold', 'words'), undefined, '남은 셋은 펴져 있다');
+  await a.press(a.body.find('data-talk', 'word-0'));
+  assert.match(a.at('talk-first')!.text, /^가게 이름을 정하자/);
+});
+
+test('시작하지 않고 닫힌 창에 적은 말은 같은 주제로 다시 열면 있고, 다른 주제에는 없으며, 시작하면 없어진다', async () => {
+  const a = host();
+  await a.show(null);
+  a.s.talks = [];
+  a.s.chats = [chat('c1', { app: 'Claude Code' }), chat('c2')];
+  const open = async (topic: string) => { a.run(`openDiscussionFor({ topic: '${topic}' })`); await turnsAround(); return a.at('talk-more')!; };
+  (await open('간판')).props.on.input({ target: { value: '긴 글' } });
+  await a.press(a.at('open-close'));
+  assert.equal((await open('이름')).value, '이름');
+  await a.press(a.at('open-close'));
+  assert.equal((await open('간판')).value, '긴 글');
+  // AI 의 요청이 창을 바꿔도 같다
+  await a.show(view({ id: 'turn-9' }));
+  assert.match(a.statuses.at(-1)![0], /같은 주제로 창을 다시 열면/);
+  await a.show(null);
+  assert.equal((await open('간판')).value, '긴 글');
+  for (const c of ['c1', 'c2']) a.body.find('data-turn-pick', c)!.props.on.change({ target: { checked: true } });
+  await a.press(a.at('open-start'));
+  assert.equal((a.posts.at(-1)!.talk as { more: string }).more, '긴 글');
+  await a.show(null);
+  assert.equal((await open('간판')).value, '간판');
+});
+
+test('[처음 말씀 보기] 는 열 때마다 기록을 다시 읽는다', async () => {
+  const a = host();
+  a.s.talks = [];
+  await a.show(view({ ...can, talk: asked() }));
+  await turnsAround();
+  a.s.talks = HISTORY;
+  await a.show(running({ talk: asked({ after: 'talk3' }) }));
+  await a.press(a.bandButton('talk'));
+  await turnsAround();
+  assert.match(a.elements.get('talkBody')!.text, /앞에서 하신 말씀 2개.*앞 토론의 결론/);
 });

@@ -33,6 +33,8 @@ import { mixedQuestions } from '../questions/questions.ts';
 import { QUESTION_NOTE_MAX, QUESTION_NOTES } from '../questions/text.ts';
 import { questionText } from '../questions/view.ts';
 import { LIST_IN_DISCUSSION, START_IN_DISCUSSION, START_NO_SCREEN, TURN_READ } from '../turns/text.ts';
+import { talkContext } from '../talks/text.ts';
+import { talkViews } from '../talks/view.ts';
 import { cursorWait, turnRequest, Turns, TURN_ROUNDS_MAX, type TurnFacts } from '../turns/turns.ts';
 import type { PluginManager } from '../registry/manager.ts';
 import { updateLines, type UpdateResult } from '../registry/updates.ts';
@@ -1418,7 +1420,8 @@ export function buildMcpServer(
 
   /**
    * 이 대화가 차례를 쥐었으면 read_changes 의 답에 함께 싣는 토론의 글(turn-taking.md 5절 5번, rawdev 2026-12-23). 읽는 사이에 차례가 끝났으면 싣지 않고, 다음
-   * 차례가 왔으면 한 번 더 읽는다. 같은 차례에 이미 실었고 화면이 그대로면 한 줄만 준다. 읽지 못해도 read_changes 는 그대로 답한다.
+   * 차례가 왔으면 한 번 더 읽는다. 같은 차례에 이미 실었고 화면이 그대로면 한 줄만 준다. 읽지 못해도 read_changes 는 그대로 답한다. 사람의 말과 앞 토론의 결론은
+   * 그 앞에 언제나 싣는다(talks/text.ts). 토론의 글을 싣지 못하거나 되풀이하지 않을 때도 그렇고, 그 길이만큼 토론의 글을 줄인다.
    */
   const turnTexts = async (c: RequestContext, chat: string): Promise<{ text: string; given: boolean } | null> => {
     const keyOf = (t: WaitingTurn | null) => t && `${t.exchange}:${t.give}`;
@@ -1426,16 +1429,19 @@ export function buildMcpServer(
       const held = turns.heldBy(c.documentId, chat);
       if (!held) return null;
       const key = keyOf(held);
+      const talk = turns.talkFor(c.documentId, chat);
+      const kept = talk && (await reads.readTalks(c).catch(() => ({ talks: [], questions: [] })));
+      const context = talk && kept ? `${talkContext(talk, kept.talks, kept.questions)}\n\n` : '';
       const listed = listedOf(c.documentId);
       const reader = { mine: questions.pendingFor(c.documentId, chat, true), others: questions.othersFor(c.documentId, chat) };
-      const read = await reads.readTurn(c, held.posts, TURN_TEXTS_MAX, { brief: true, listed, questions: reader }).catch(() => null);
+      const read = await reads.readTurn(c, held.posts, Math.max(0, TURN_TEXTS_MAX - context.length), { brief: true, listed, questions: reader }).catch(() => null);
       if (keyOf(turns.heldBy(c.documentId, chat)) !== key) continue;
-      if (!read) return { text: TURN_READ.failed, given: false };
+      if (!read) return { text: `${context}${TURN_READ.failed}`, given: false };
       const before = turnGiven.get(c.documentId);
-      if (before?.key === key && before?.state === read.state) return { text: TURN_READ.same(read.base, read.whole), given: true };
+      if (before?.key === key && before?.state === read.state) return { text: `${context}${TURN_READ.same(read.base, read.whole)}`, given: true };
       turnGiven.set(c.documentId, { key: key!, state: read.state });
       for (const r of read.reads) for (const revision of [...r.myPending.map((p) => p.revision), ...(r.countedPending ?? [])]) listed.add(revision);
-      return { text: read.text, given: true };
+      return { text: `${context}${read.text}`, given: true };
     }
     return turns.heldBy(c.documentId, chat) ? { text: TURN_READ.failed, given: false } : null;
   };
@@ -1529,6 +1535,10 @@ export function buildMcpServer(
             rounds: z.number().int().min(1).max(TURN_ROUNDS_MAX).optional(),
             as: z.string().optional(),
             agree: z.boolean().optional(),
+            after: z.string().optional(),
+            words: z.array(z.string()).optional(),
+            leaves_out: z.array(z.object({ what: z.string(), why: z.string() })).optional(),
+            result: z.object({ answer: z.string(), aside: z.array(z.object({ what: z.string(), why: z.string() })).optional() }).optional(),
           })
           .optional()
           .describe('Discussion between AI conversations (see guide)'),
@@ -1614,6 +1624,7 @@ export function buildMcpServer(
                   storage: starts.places.route(c.documentId).slot.name,
                   createdAt: (await tx.document())!.createdAt,
                   people: (await tx.participants()).filter((p) => p.kind === 'human').map((p) => p.name),
+                  talks: await talkViews(tx),
                 }),
                 { readOnly: true },
               ),

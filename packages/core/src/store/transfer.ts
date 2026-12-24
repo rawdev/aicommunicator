@@ -1107,6 +1107,12 @@ async function importSqlite(into: Storage, file: string, opts: SqliteImportOptio
           Number(r[largeAt]) === 1 && r[removedAt] === null && (locationAt < 0 || r[locationAt] !== 'folder') && !opts.largePresent?.has(r[digestAt] as string) ? r.map((v, i) => (i === removedAt ? now : v)) : r,
         );
       }
+      // revision 의 때는 파일이 적은 값이다. 가져온 때보다 뒤로 적힌 것은 그 때가 지나면 이 컴퓨터에서 쓴 것으로 읽히므로(reads/imported.ts) 가져오기 바로 앞으로 고친다
+      if (name === 'revisions') {
+        const createdAt = col(t.columns, 'created_at');
+        const before = new Date(Date.parse(now) - 1).toISOString();
+        rows = rows.map((r) => (Date.parse(String(r[createdAt])) >= Date.parse(now) ? r.map((v, i) => (i === createdAt ? before : v)) : r));
+      }
       // 결과물의 사본(outputs.copies)은 쓴 컴퓨터의 작업 폴더의 것이라 받지 않는다(work-folder.md 15절 4번). 원본은 결과물의 줄과 blob 으로 함께 온다
       if (name === 'outputs') {
         const copiesAt = t.columns.indexOf('copies');

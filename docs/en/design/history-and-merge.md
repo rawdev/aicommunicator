@@ -32,6 +32,7 @@ In AIC, the content of a work is its history. The current content is the result 
     | `undo`, `redo` | The person undoing and redoing their own change that is already in the shared history | Participant |
     | `withdraw`, `reinstate` | A marker of the person withdrawing, or putting back, their own change that is not yet in the shared history. No records change | Participant |
     | `question` | Adding or deleting a question or an answer in the question box ([question box](questions.md)) | Shared |
+    | `talk` | The record of an ended discussion ([what a discussion is told](discussion-context.md)) | Shared |
 
 5. If a request is sent again with the same request id, the saved response is returned. If different content arrives with the same request id, it is `REQUEST_ID_REUSED`. This check runs before every other check. This is so a retry after the save succeeded but the response was lost does not look like a refusal.
 6. A request is either saved whole or refused whole. Wherever it is refused, the merge, new ids and content are all thrown away, so a refused request never moves the shared state forward.

@@ -414,7 +414,7 @@ try {
   await step('도는 토론: 띠의 [질문 1개] 로 탭을 열고, 답하면 다음 차례에 읽는다고 한다', async () => {
     const review = await chat('claude-code', { 'x-aic-chat': uuid(2) });
     const turn = (who, t, steps = []) => ops(who, doc, steps, { turn: t });
-    await turn(ai, { do: 'ask', topic: '가입 화면을 몇 장으로 나눌지 정한다', members: ['검토'], rounds: 3 });
+    await turn(ai, { do: 'ask', topic: '가입 화면을 몇 장으로 나눌지 정한다', after: 'new', words: ['처음 말씀'], members: ['검토'], rounds: 3 });
     const line = (await http(`/api/documents/${doc}/turns`)).turns.members[0].pasteLine;
     await watch(doc, 2);
     await turn(review, { do: 'join', as: /as:"([^"]+)"/.exec(line)[1] });
@@ -596,7 +596,7 @@ try {
     // 토론은 첫 화면의 것이다. 다른 화면에서도 띠가 화면을 적고 멈출 수 있다
     const review = await chat('claude-code', { 'x-aic-chat': uuid(3) });
     for (const n of [1, 3]) await watch(two, n);
-    const asked = await ops(ai, two, [], { turn: { do: 'ask', topic: '둘째 토론', members: ['검토'], rounds: 2 } });
+    const asked = await ops(ai, two, [], { turn: { do: 'ask', topic: '둘째 토론', after: 'new', words: ['처음 말씀'], members: ['검토'], rounds: 2 } });
     assert.equal(asked.ok, true);
     const line = (await http(`/api/documents/${two}/turns`)).turns.members[0].pasteLine;
     await ops(review, two, [], { turn: { do: 'join', as: /as:"([^"]+)"/.exec(line)[1] } });

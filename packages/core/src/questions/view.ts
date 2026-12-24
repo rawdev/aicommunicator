@@ -2,7 +2,7 @@
 // 코어의 말을 흉내 내지 못하게 줄바꿈 뒤를 들여 쓴다.
 import type { AnswerHow, AnswerView, QuestionBy, QuestionView, QuestionWriter, RecordId } from '@aic/protocol';
 import { HUMAN_ID } from '../auth/auth.ts';
-import { outsideText } from '../link/outside.ts';
+import { outsideText, type OutsideLabel } from '../link/outside.ts';
 import { counted } from '../plural.ts';
 import { writtenBeforeImport } from '../reads/imported.ts';
 import type { DocTx } from '../store/store.ts';
@@ -82,8 +82,8 @@ function usedAnswer(list: readonly AnswerView[]): RecordId | null {
 }
 
 /** 줄바꿈 뒤를 들여 쓴 글. 가져오기 전에 쓴 글은 바깥 글처럼 감싼다. */
-function indented(text: string, imported: boolean | undefined): string {
-  const body = imported ? outsideText(text, 'record', undefined, 'question') : text;
+export function indented(text: string, imported: boolean | undefined, label: OutsideLabel = 'question'): string {
+  const body = imported ? outsideText(text, 'record', undefined, label) : text;
   return body.replace(/\r\n?|[\n\u000b\u000c\u0085\u2028\u2029]/g, '\n    ');
 }
 

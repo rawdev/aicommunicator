@@ -98,7 +98,7 @@ async function click(selector) {
   for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', clickCount: 1 });
 }
 const text = (selector) => hostEval(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); return e && e.getClientRects().length ? e.innerText.replace(/\\s+/g, ' ').trim() : ''; })()`);
-const fits = () => hostEval(`document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('#turnBand *, #turnDialog *')].every((e) => { const r = e.getBoundingClientRect(); return !r.width || r.right <= innerWidth + 1; })`);
+const fits = () => hostEval(`document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('#turnBand *, #turnDialog *, #talkDialog *')].every((e) => { const r = e.getBoundingClientRect(); return !r.width || r.right <= innerWidth + 1; })`);
 async function shot(name) {
   const r = await send('Page.captureScreenshot', { format: 'png' });
   fs.writeFileSync(path.join(shots, `turns-${name}.png`), Buffer.from(r.data, 'base64'));
@@ -198,7 +198,7 @@ try {
 
   await step('AI 가 토론을 요청하면 확인 창이 스스로 열린다. 초점은 제목이고 [시작] 은 눌리지 않으며 주제는 글자로만 보인다', async () => {
     assert.equal(await text('#turnBand'), '');
-    await say(control, doc, { do: 'ask', topic: '<b>모바일 앱</b>을 먼저 만들지, 웹 화면을 다듬을지 정한다', members: ['검토', '보안'], rounds: 3 });
+    await say(control, doc, { do: 'ask', topic: '<b>모바일 앱</b>을 먼저 만들지, 웹 화면을 다듬을지 정한다', after: 'new', words: ['처음 말씀'], members: ['검토', '보안'], rounds: 3 });
     await waitFor(() => text('#turnDialog'), '확인 창');
     assert.equal(await hostEval('document.activeElement.id'), 'turnTitle');
     assert.equal(await hostEval(`document.querySelector('[data-turn="start"]').disabled`), true);
@@ -276,14 +276,14 @@ try {
     await shot('04-준비됨');
     await click('[data-turn="start"]');
     await waitFor(async () => (await text('#turnDialog')) === '', '시작');
-    assert.equal(await text('#turnBand'), 'AI 토론 1/2회 답을 기다리는 AI: 검토(Claude Code), 보안(Codex) 멈추기');
+    assert.equal(await text('#turnBand'), 'AI 토론 1/2회 답을 기다리는 AI: 검토(Claude Code), 보안(Codex) 처음 말씀 보기 멈추기');
     assert.equal((await turns(doc)).rounds, 2);
     await shot('05-도는-띠');
   });
 
   await step('답할 때마다 띠가 바뀌고, 진행 대화의 글과 다음 회가 이어진다', async () => {
     await say(review, doc, { do: 'answer' });
-    await waitFor(async () => /기다리는 AI: 보안\(Codex\) 멈추기/.test(await text('#turnBand')), '하나만 남음');
+    await waitFor(async () => /기다리는 AI: 보안\(Codex\) 처음 말씀 보기 멈추기/.test(await text('#turnBand')), '하나만 남음');
     await say(security, doc, { do: 'answer' });
     await waitFor(async () => /진행하는 대화가 다음 차례를 정하는 중/.test(await text('#turnBand')), '진행 대화의 차례');
     await say(control, doc, { do: 'give', to: ['검토', '보안'] });
@@ -298,9 +298,19 @@ try {
     return null;
   };
   const press = async (find) => {
-    const at = await waitFor(() => inFrame(`(() => { const e = ${find}; if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`), `플러그인 화면의 ${find}`);
-    const f = await hostEval(`(() => { const r = document.getElementById('view').getBoundingClientRect(); return { x: r.left, y: r.top }; })()`);
-    for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: f.x + at.x, y: f.y + at.y, button: 'left', clickCount: 1 });
+    const where = async () => {
+      const at = await inFrame(`(() => { const e = ${find}; if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+      const f = await hostEval(`(() => { const r = document.getElementById('view').getBoundingClientRect(); return { x: r.left, y: r.top }; })()`);
+      return at && { x: f.x + at.x, y: f.y + at.y };
+    };
+    // 띠가 줄거나 플러그인 화면이 다시 그려지는 사이에 누르면 빗나간다. 자리가 멈춘 뒤에 누른다
+    const at = await waitFor(async () => {
+      const before = await where();
+      await sleep(200);
+      const now = await where();
+      return before && now && before.x === now.x && before.y === now.y ? now : null;
+    }, `플러그인 화면의 ${find}`);
+    for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 });
   };
   /** 초점이 있는 곳에 글쇠 하나를 친다. */
   const key = async (k, code) => {
@@ -384,7 +394,7 @@ try {
     reviewWatch.abort();
     await waitFor(async () => /지금 깨울 수 없는 AI: 검토\(Claude Code\)/.test(await text('#turnBand')), 'watch 가 꺼짐');
     await say(security, doc, { do: 'answer', agree: true });
-    await say(control, doc, { do: 'finish' });
+    await say(control, doc, { do: 'finish', result: { answer: '결론' } });
     await waitFor(async () => /모두 합의하고 끝났습니다/.test(await text('#turnBand')), '끝');
     await shot('07-끝');
     await click('[data-turn="close"]');
@@ -395,14 +405,14 @@ try {
 
   await step('영어 화면', async () => {
     await open(core.keys.human, 'en');
-    await say(control, doc, { do: 'ask', topic: 'Mobile app first, or polish the web screen?', members: ['Review', 'Security'] }, []);
+    await say(control, doc, { do: 'ask', topic: 'Mobile app first, or polish the web screen?', after: 'new', words: ['Mobile or web?'], members: ['Review', 'Security'] }, []);
     await waitFor(() => text('#turnDialog'), '확인 창');
     await click('[data-turn-row="Review"] summary');
     await say(review, doc, { do: 'join', as: asOf((await turns(doc)).members[0].pasteLine) }, []);
     await waitFor(() => text('[data-turn-row="Review"] .help'), '들어옴');
     assert.equal(await hostEval(`document.querySelector('[data-turn-row="Review"] details').open`), true, '펼친 글은 다시 그려도 펼쳐 있다');
-    // 역할 이름은 AI 가 쓴 그대로라 뺀다. 이름을 적지 않은 대화는 앞 토론의 역할로 부른다
-    assert.doesNotMatch(((await text('#turnDialog')) + (await text('#turnBand'))).replaceAll('검토', '').replaceAll('보안', ''), /[가-힣]/);
+    // 역할 이름과 앞 토론의 주제는 AI 가 쓴 그대로라 뺀다. 이름을 적지 않은 대화는 앞 토론의 역할로 부른다
+    assert.doesNotMatch(((await text('#turnDialog')) + (await text('#turnBand'))).replaceAll('검토', '').replaceAll('보안', '').replaceAll('<b>모바일 앱</b>을 먼저 만들지, 웹 화면을 다듬을지 정한다', ''), /[가-힣]/);
     await shot('08-영어');
     await scheme('dark');
     await size(NARROW);
@@ -448,7 +458,7 @@ try {
     const far = await chat('claude-code', { 'x-aic-chat': uuid(7) });
     await far('read_changes', { document: doc });
     await watch(doc, 7);
-    await say(far, doc, { do: 'ask', topic: '다른 이야기', members: ['가'] });
+    await say(far, doc, { do: 'ask', topic: '다른 이야기', after: 'new', words: ['처음 말씀'], members: ['가'] });
     await http('/api/settings/language', { language: 'ko' });
     await send('Page.navigate', { url: 'about:blank' });
     await send('Page.navigate', { url: `${core.url}/#key=${core.keys.human}` });
@@ -564,7 +574,7 @@ try {
     await scheme('light');
     await click('[data-turn="open-start"]');
     await waitFor(async () => (await text('#turnDialog')) === '', '시작');
-    assert.equal(await text('#turnBand'), 'AI 토론 진행하는 대화가 여는 글을 쓰는 중입니다. 멈추기');
+    assert.equal(await text('#turnBand'), 'AI 토론 진행하는 대화가 여는 글을 쓰는 중입니다. 처음 말씀 보기 멈추기');
     const v = await turns(work);
     assert.deepEqual([v.state, v.openedBy, v.topic, v.members.length, v.members.some((m) => m.name === '반대 의견' && m.app === 'Codex')], ['running', 'person', '두 번째 가게를 열까', 3 - 1, true], JSON.stringify(v));
     await shot('14-여는-글을-쓰는-띠');
@@ -583,7 +593,7 @@ try {
 
   await step('AI 가 요청한 토론의 역할을 목록에서 골라 넣는다', async () => {
     const work = await hostEval('documentId');
-    await say(control, work, { do: 'ask', topic: '이름을 정하자', members: ['검토'] }, [{ op: 'topic.add', input: { title: '이름' }, as: '$t' }, { op: 'topic.say', input: { topic: '$t', text: '이름을 정합시다.' } }]);
+    await say(control, work, { do: 'ask', topic: '이름을 정하자', after: 'new', words: ['처음 말씀'], members: ['검토'] }, [{ op: 'topic.add', input: { title: '이름' }, as: '$t' }, { op: 'topic.say', input: { topic: '$t', text: '이름을 정합시다.' } }]);
     await waitFor(() => text('#turnDialog'), '확인 창');
     const pick = '[data-turn-assign="검토"]';
     const ref = await waitFor(() => hostEval(`[...document.querySelectorAll('${pick} option')].find((o) => o.value && !o.disabled)?.value`), '고를 대화');
@@ -605,7 +615,7 @@ try {
 
   await step('앞 토론의 대화를 다시 쓴다: 여는 창은 버튼으로 채우고, AI 의 요청에는 미리 들어 있으며 1초 뒤에 [시작] 이 켜진다', async () => {
     const work = await hostEval('documentId');
-    await press(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '새 토론')`);
+    // [새 토론] 은 누를 때마다 펴고 접는다. 앞 단계에서 편 칸이 그대로 있으므로 다시 누르지 않는다
     await press(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '토론 준비하기')`);
     await waitFor(() => hostEval(`Boolean(document.querySelector('[data-turn="fill"]'))`), '채우는 버튼');
     const picked = () => hostEval(`document.querySelectorAll('[data-turn-pick]:checked').length`);
@@ -622,7 +632,7 @@ try {
     await size(WIDE);
     await click('[data-turn="open-close"]');
     await waitFor(async () => (await text('#turnDialog')) === '', '닫힘');
-    const asked = await say(control, work, { do: 'ask', topic: '이름을 다시 정하자', members: ['반대 의견'] }, [{ op: 'topic.add', input: { title: '이름 다시' }, as: '$t' }, { op: 'topic.say', input: { topic: '$t', text: '다시 정합시다.' } }]);
+    const asked = await say(control, work, { do: 'ask', topic: '이름을 다시 정하자', after: 'new', words: ['처음 말씀'], members: ['반대 의견'] }, [{ op: 'topic.add', input: { title: '이름 다시' }, as: '$t' }, { op: 'topic.say', input: { topic: '$t', text: '다시 정합시다.' } }]);
     assert.match(asked.turn.note, /반대 의견/);
     // 창이 나타난 순간부터 [시작] 이 켜질 때까지를 화면 안에서 잰다
     const held = await hostEval(`new Promise((done) => { let at = 0; const t = setInterval(() => { const b = document.querySelector('#turnDialog [data-turn="start"]'); if (!b) return; at ||= performance.now(); if (!b.disabled) { clearInterval(t); done(performance.now() - at); } }, 10); })`);
@@ -632,6 +642,222 @@ try {
     await shot('18-앞-토론과-같은-대화');
     await click('[data-turn="decline"]');
     await waitFor(async () => (await text('#turnDialog')) === '', '닫힘');
+  });
+
+  // ---- 토론에 전하는 말(discussion-context.md) ----
+  const long = (head) => (head + ' 규칙에 매이지 말고 넓게 찾아 줘. 그 장소가 왜 좋은지도 적어 줘.\n').padEnd(1990, '우리 플러그인을 쓸 사람이 모이는 곳이면 작은 곳도 좋다. ');
+  const crew = [review, security];
+  let talks = null; // 이 단계들의 작업
+  const lastTalk = async () => (await http(`/api/documents/${talks}/turns?talks=1`)).talks;
+  const startNow = async (talk) => {
+    const v = await waitFor(async () => { const x = await turns(talks); return x?.startable ? x : null; }, '모두 준비됨');
+    const r = await http(`/api/documents/${talks}/turns`, { action: 'start', id: v.id, seen: v.seen, ...(talk ? { talk } : {}) });
+    assert.equal(r.turns?.state, 'running', JSON.stringify(r));
+  };
+  const speech = (title) => [{ op: 'topic.add', input: { title }, as: '$t' }, { op: 'topic.say', input: { topic: '$t', text: '여는 글입니다.' } }];
+  const finish = async (answer, aside) => {
+    const topic = (await http(`/api/documents/${talks}/turns`)).turns.topic;
+    const at = /tp\d+/g;
+    const read = JSON.stringify(await control('read_concept', { document: talks }));
+    await say(control, talks, { do: 'finish', result: { answer, ...(aside ? { aside } : {}) } }, [{ op: 'topic.say', input: { topic: read.match(at).sort((a, b) => Number(b.slice(2)) - Number(a.slice(2)))[0], text: `${topic}의 결론입니다.` } }]);
+  };
+  const talkRowAt = (id) => `[data-talk="${id}"]`;
+  const box = '#turnDialog .box';
+  const scrollTo = (selector) => hostEval(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: 'start' })`);
+
+  await step('앞 토론 열 개와 참가자 넷과 긴 말이 있는 요청: 새 토론이면 전해지지 않는다고 알리고, 이어서 하기로 바꾸며, 넓은 창과 좁은 창에 들어간다', async () => {
+    const made = await control('create_document', { title: '홍보할 곳', plugin: 'aic.chat-summary' });
+    talks = (await http(`/api/starts/${encodeURIComponent(made.start)}/choose`, { title: made.title })).start.document;
+    for (const n of [8, 9]) crew.push(await chat('claude-code', { 'x-aic-chat': uuid(n) }));
+    for (const c of [control, ...crew]) await c('read_changes', { document: talks });
+    for (const n of [1, 2, 8, 9]) await watch(talks, n);
+    const names = ['검토', '보안', '조사', '반대 의견'];
+    for (let i = 1; i <= 10; i += 1) {
+      await say(control, talks, { do: 'ask', topic: i === 1 ? '플러그인을 알릴 숨은 장소를 분야마다 찾는다' : `${i}번째 이야기: 그 장소 가운데 무엇이 좋은지 가린다`, after: i === 1 ? 'new' : `talk${i - 1}`, words: [long(`말씀 ${i}.`)], members: names }, speech(`토론 ${i}`));
+      if (i === 1) for (const [k, m] of (await turns(talks)).members.entries()) await say(crew[k], talks, { do: 'join', as: asOf(m.pasteLine) }, []);
+      await startNow();
+      if (i < 10) await finish(`분야마다 두 곳씩 골랐다(${i}). `.repeat(20), [{ what: '유료 광고', why: '돈이 드는 일이라 뒤로 미뤘다' }, { what: `해외 모임 ${i}`, why: '시간이 모자랐다' }]);
+      else await http(`/api/documents/${talks}/turns`, { action: 'stop', id: (await turns(talks)).id });
+      await waitFor(async () => (await lastTalk()).length === i, `기록 ${i}`);
+    }
+    await http('/api/settings/language', { language: 'ko' });
+    await hostEval(`openDocument(${JSON.stringify(talks)})`);
+    await waitFor(() => hostEval(`document.getElementById('workTitle')?.textContent === '홍보할 곳' && !document.getElementById('view').hidden`), '작업이 열림', 20000);
+    await say(control, talks, { do: 'ask', topic: '그 장소들을 뜻밖의 방법으로 쓰는 생각을 모은다', after: 'new', words: [long('그 장소들을 뜻밖의 방법으로 쓸 생각을 모아 줘.'), '장소마다 하나씩이면 된다', long('게임처럼 만드는 것도 좋다.'), '짧게 적어 줘', '한국 것도 넣어 줘'], leaves_out: [{ what: '장소를 다시 나열하지 않는다', why: '앞 토론에서 이미 나열했다' }], members: names }, speech('뜻밖의 생각'));
+    await waitFor(() => text('[data-turn="talk-lost"]'), '전해지지 않는다는 줄');
+    assert.match(await text('[data-turn="talk-lost"]'), /^앞 토론 "10번째 이야기.*"\(.*\)의 내용은 이번 AI 들에게 전해지지 않습니다\. 이어서 하기$/);
+    assert.equal(await hostEval(`document.querySelectorAll('[data-turn="talk-after"] option').length`), 11);
+    assert.equal(await fits(), true);
+    await waitFor(() => hostEval(`!document.querySelector('[data-turn="start"]').disabled`), '시작할 수 있음');
+    await shot('20-요청-새-토론');
+    // 긴 말은 세 줄이고 [더 보기] 로 모두 본다. 짧은 말에는 버튼이 없다
+    const lines = () => hostEval(`(() => { const e = document.querySelector('[data-turn="talk-first"] .talk-text'); return e.clientHeight; })()`);
+    const short = await lines();
+    assert.ok(short < 80, `${short}`);
+    await click('[data-talk-more="word-0"]');
+    assert.ok((await lines()) > 400);
+    await hostEval('renderTurns()');
+    assert.ok((await lines()) > 400, '다시 그려도 펼쳐 있다');
+    await click('[data-talk-more="word-0"]');
+    assert.equal(await text('[data-talk-more="word-3"]'), '', '세 줄에 드는 말에는 버튼이 없다');
+    await size(NARROW);
+    await sleep(200);
+    assert.equal(await fits(), true, '좁은 창에서 옆으로 넘치지 않는다');
+    await shot('20-요청-새-토론-좁은-창');
+    await size(WIDE);
+    // 말이 다섯이라도 지운 처음 말씀과 [되돌리기] 가 접히지 않고, 키보드의 초점도 남는다
+    await hostEval(`document.querySelector('${talkRowAt('word-0')}').focus()`);
+    await click(talkRowAt('word-0'));
+    assert.equal(await text(talkRowAt('word-0')), '되돌리기');
+    assert.equal(await hostEval('document.activeElement.dataset.talk'), 'word-0');
+    assert.match(await text('[data-turn="talk-first"]'), /^장소마다 하나씩이면 된다/);
+    await shot('20-요청-처음-말씀을-지운-뒤');
+    await click(talkRowAt('word-0'));
+    await click('[data-turn="talk-continue"]');
+    assert.equal(await hostEval('document.activeElement.dataset.turn'), 'talk-after', '초점이 창 밖으로 나가지 않는다');
+    await waitFor(async () => /^플러그인|^말씀 1\./.test(await text('[data-turn="talk-first"]')), '앞 토론의 처음 말씀');
+    assert.match(await text('[data-turn="talk-after-note"]'), /AI 들이 처음 말씀과 앞 결론을 받습니다/);
+    await shot('21-요청-이어서');
+  });
+
+  await step('지우기, 빼지 않기, 한글로 치는 더 전할 말이 다시 그려도 남고 [시작] 과 함께 코어에 간다', async () => {
+    await click(talkRowAt('word-3'));
+    await click(talkRowAt('out-0'));
+    await click(talkRowAt('aside-talk9-0'));
+    assert.equal(await text(talkRowAt('out-0')), '되돌리기');
+    const field = '[data-turn="talk-more"]';
+    await click(field);
+    await send('Input.insertText', { text: '게임은 곁가지다. ' });
+    await send('Input.imeSetComposition', { text: '처', selectionStart: 1, selectionEnd: 1 });
+    // 조합하는 사이에 알림과 대화 목록이 와도 칸을 새로 만들지 않는다
+    await hostEval(`document.querySelector('${field}').mark = 1; refreshTurns().then(() => { turnChats.list = turnChats.list.map((c) => ({ ...c, lastAt: new Date().toISOString() })); renderTurns(); })`);
+    await sleep(400);
+    assert.deepEqual(await hostEval(`[document.querySelector('${field}').mark, turnUi.composing]`), [1, true]);
+    await send('Input.imeSetComposition', { text: '처음', selectionStart: 2, selectionEnd: 2 });
+    await send('Input.insertText', { text: '처음 말씀을 잊지 마' });
+    await waitFor(() => hostEval(`!turnUi.composing && !document.querySelector('${field}').mark`), '조합이 끝나 다시 그림');
+    assert.deepEqual(await hostEval(`[document.activeElement.dataset.turn, document.activeElement.value]`), ['talk-more', '게임은 곁가지다. 처음 말씀을 잊지 마']);
+    // 띠를 거쳐 창을 닫았다 열어도 남는다
+    await click('[data-turn="later"]');
+    await click('[data-turn="open"]');
+    await waitFor(async () => (await text(talkRowAt('out-0'))) === '되돌리기', '고른 것이 남음');
+    assert.equal(await hostEval(`document.querySelector('${field}').value`), '게임은 곁가지다. 처음 말씀을 잊지 마');
+    await scrollTo('[data-talk-row="word-2"]');
+    await shot('22-요청-고른-뒤');
+    await click('[data-talk-fold="result"] summary');
+    await click('[data-talk-fold="before"] summary');
+    await scrollTo('[data-talk-fold="result"]');
+    await shot('22-요청-앞-결론');
+    await scheme('dark');
+    await size(NARROW);
+    await sleep(200);
+    assert.equal(await fits(), true);
+    await scrollTo('[data-turn="talk-first"]');
+    await shot('22-요청-고른-뒤-어두운-좁은-창');
+    await scrollTo('[data-talk-row="out-0"]');
+    await shot('22-요청-빼자고-한-것-어두운-좁은-창');
+    await size(WIDE);
+    await scheme('light');
+    await waitFor(() => hostEval(`!document.querySelector('[data-turn="start"]').disabled`), '시작할 수 있음');
+    await click('[data-turn="start"]');
+    await waitFor(async () => (await text('#turnDialog')) === '', '시작');
+    const { talk } = await turns(talks);
+    assert.equal(talk.after, 'talk10');
+    assert.match(talk.first.text, /^말씀 1\./);
+    assert.deepEqual(talk.words.map((w) => [w.by, w.text.slice(0, 12)]), [['ai', '그 장소들을 뜻밖의 방'], ['ai', '장소마다 하나씩이면 된'], ['ai', '게임처럼 만드는 것도 '], ['ai', '한국 것도 넣어 줘'], ['person', '게임은 곁가지다. 처음']]);
+    assert.deepEqual(talk.leavesOut.map((x) => [x.what, x.cover]), [['장소를 다시 나열하지 않는다', true], ['유료 광고', true]]);
+  });
+
+  await step('띠의 [처음 말씀 보기]: 도는 동안과 끝난 뒤에 읽고, 끝나면 처음 말씀과 결론이 나란히 있다', async () => {
+    await click('[data-turn="talk"]');
+    await waitFor(() => text('#talkDialog [data-talk-fold="before"]'), '앞의 말');
+    assert.match(await text('#talkDialog'), /처음 말씀 말씀 1\..*이번에 하신 말씀.*꼭 다루게 한 것.*유료 광고/);
+    assert.equal(await hostEval(`document.activeElement.id`), 'talkTitle');
+    await shot('23-처음-말씀-도는-동안');
+    await finish('처음에 물으신 것은 숨은 홍보 장소였습니다. 도서관 게시판, 동네 신문, 대학 동아리방이 좋습니다.\n\n남은 것: 해외 모임은 다음에 봅니다.', [{ what: '게임', why: '처음 말씀에서 벗어난다' }]);
+    await waitFor(async () => /토론의 결론 처음에 물으신 것은.*AI 들이 미뤄 둔 것 게임/.test(await text('#talkDialog')), '결론');
+    const tops = await hostEval(`[...document.querySelectorAll('.talk-pair section')].map((e) => Math.round(e.getBoundingClientRect().top))`);
+    assert.equal(tops[0], tops[1], '나란히 있다');
+    assert.equal(await fits(), true);
+    await shot('24-처음-말씀-끝난-뒤');
+    await size(NARROW);
+    await sleep(200);
+    assert.equal(await fits(), true);
+    await shot('24-처음-말씀-끝난-뒤-좁은-창');
+    await size(WIDE);
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await waitFor(async () => (await text('#talkDialog')) === '', '닫힘');
+    await shot('25-끝난-띠');
+  });
+
+  await step('화면에서 시작하는 창: 이 화면의 새 토론이 골라져 있고, 말씀의 칸이 주제로 채워지며, 고친 것이 코어에 간다', async () => {
+    await hostEval(`openDiscussionFor({ topic: '찾은 장소에 무엇을 붙일까' })`);
+    await waitFor(() => text('[data-turn="talk-first"]'), '처음 말씀');
+    assert.equal(await hostEval(`document.querySelector('[data-turn="talk-after"]').value`), 'talk11');
+    assert.equal(await hostEval(`document.querySelector('[data-turn="talk-more"]').value`), '찾은 장소에 무엇을 붙일까');
+    await waitFor(() => hostEval(`Boolean(document.querySelector('[data-turn="fill"]'))`), '채우는 버튼');
+    await shot('26-시작하는-창-이어서');
+    await click('[data-turn="fill"]');
+    await click('[data-turn="talk-more"]');
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: 2, commands: ['selectAll'] });
+    await send('Input.insertText', { text: long('붙일 글을 써 줘.').slice(0, 1900) });
+    assert.equal(await fits(), true);
+    const height = await hostEval(`document.querySelector('[data-turn="talk-more"]').offsetHeight`);
+    assert.ok(height > 150 && height <= 230, `${height}`);
+    // 긴 글의 가운데를 보며 치는 동안 다시 그려도 보던 곳이 그대로다
+    assert.deepEqual(await hostEval(`(() => { const q = () => document.querySelector('[data-turn="talk-more"]'); q().scrollTop = 120; const b = document.querySelector('${box}'); b.scrollTop = 40; renderTurns(); return [q().scrollTop, b.scrollTop]; })()`), [120, 40]);
+    await size(NARROW);
+    await sleep(200);
+    assert.equal(await fits(), true);
+    await scrollTo('[data-turn="open-topic"]');
+    await shot('27-시작하는-창-긴-말-좁은-창');
+    await size(WIDE);
+    // 창 밖을 눌러 닫아도 적던 글이 남는다
+    const typed = await hostEval(`document.querySelector('[data-turn="talk-more"]').value`);
+    for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: 6, y: 300, button: 'left', clickCount: 1 });
+    await waitFor(async () => (await text('#turnDialog')) === '', '창 밖을 눌러 닫힘');
+    await hostEval(`openDiscussionFor({ topic: '찾은 장소에 무엇을 붙일까' })`);
+    await waitFor(() => hostEval(`Boolean(document.querySelector('[data-turn="fill"]')) && Boolean(document.querySelector('[data-turn="talk-after"]'))`), '다시 열림');
+    assert.equal(await hostEval(`document.querySelector('[data-turn="talk-more"]').value`), typed);
+    await click('[data-turn="fill"]');
+    await hostEval(`(() => { const s = document.querySelector('[data-turn="talk-after"]'); s.value = 'new'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    assert.match(await text('[data-turn="talk-lost"]'), /전해지지 않습니다/);
+    await scrollTo('[data-turn="open-topic"]');
+    await shot('28-시작하는-창-새로');
+    await click('[data-turn="talk-continue"]');
+    await waitFor(() => hostEval(`!document.querySelector('[data-turn="open-start"]').disabled`), '시작할 수 있음');
+    await click('[data-turn="open-start"]');
+    await waitFor(async () => (await text('#turnDialog')) === '', '시작');
+    const v = await turns(talks);
+    assert.deepEqual([v.topic, v.talk.after, v.talk.words.length, v.talk.words[0].by, v.talk.words[0].text.slice(0, 9)], ['찾은 장소에 무엇을 붙일까', 'talk11', 1, 'person', '붙일 글을 써 줘']);
+    await click('[data-turn="stop"]');
+    await waitFor(async () => /멈췄습니다/.test(await text('#turnBand')), '멈춤');
+    await waitFor(async () => (await lastTalk()).length === 12, '기록');
+    // 작업 기록의 한 줄
+    await click('[data-turn="talk"]');
+    await waitFor(async () => /결론을 쓰지 않고 끝났습니다/.test(await text('#talkDialog')), '결론 없음');
+    await click('#talkClose');
+  });
+
+  await step('영어 화면의 전할 말', async () => {
+    await http('/api/settings/language', { language: 'en' });
+    await send('Page.navigate', { url: 'about:blank' });
+    await send('Page.navigate', { url: `${core.url}/#key=${core.keys.human}` });
+    await waitFor(() => hostEval(`document.getElementById('workTitle')?.textContent.length > 0`), '화면');
+    await hostEval(`openDocument(${JSON.stringify(talks)})`);
+    await waitFor(() => hostEval(`document.getElementById('workTitle')?.textContent === '홍보할 곳' && !document.getElementById('view').hidden`), '작업이 열림', 20000);
+    await say(control, talks, { do: 'ask', topic: 'What to write on the boards', after: 'talk12', words: ['From memory: write the text for the boards'], leaves_out: [{ what: 'Paid ads', why: 'They cost money' }], members: ['검토', '보안', '조사', '반대 의견'] }, speech('Boards'));
+    await waitFor(() => hostEval(`Boolean(document.querySelector('[data-turn="talk-after"]')) && !document.querySelector('[data-turn="start"]').disabled`), '확인 창');
+    assert.match(await text('#turnDialog'), /What the AIs are told.*What you said first.*write the text for the boards.*an AI wrote this from memory.*What the AI wants to leave out.*Paid ads.*Keep it in/);
+    await shot('29-영어');
+    await click('[data-turn="decline"]');
+    await waitFor(async () => (await text('#turnDialog')) === '', '닫힘');
+    await hostEval(`openDiscussionFor({ topic: 'What to write on the boards' })`);
+    await waitFor(() => text('[data-turn="talk-after"]'), '시작하는 창');
+    await hostEval(`(() => { const s = document.querySelector('[data-turn="talk-after"]'); s.value = 'new'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    assert.match(await text('#turnDialog'), /Topic to discuss.*What the AIs are told.*What you want from this discussion/);
+    await shot('30-영어-시작하는-창-새로');
+    await click('[data-turn="open-close"]');
   });
 
   await step('화면에 스크립트 오류가 없다', async () => assert.deepEqual(problems, []));

@@ -1640,7 +1640,7 @@ test('토론의 Claude Code 대화 셋: 차례가 온 대화의 aic watch --chat
     assert.equal((await call(control, 'list_documents', {})).start.document, doc);
     watches = [1, 2, 3].map((n) => chatWatch(started, doc, chatId(n)));
     const counts = () => watches.map((w) => w.inbox.length);
-    await takeTurn(started, control, doc, { do: 'ask', topic: '비밀 주제', members: ['검토', '설계'], to: ['검토'] });
+    await takeTurn(started, control, doc, { do: 'ask', topic: '비밀 주제', words: ['처음 말씀'], members: ['검토', '설계'], to: ['검토'] });
     await takeTurn(started, review, doc, { do: 'join', as: await codeOf(started, doc, '검토') }, []);
     await takeTurn(started, design, doc, { do: 'join', as: await codeOf(started, doc, '설계') }, []);
     await waitFor(async () => (await turnsOf(started, doc)).startable, '시작할 수 있음');
@@ -1685,7 +1685,7 @@ test('토론 중 사람의 선택은 진행 대화의 aic watch 만 깨운다. �
     const doc = (await choose(started.core.url, started.core.keys.human, await call(control, 'create_document', { title: '토론의 선택', plugin: 'aic.story' }))).documentId;
     assert.equal((await call(control, 'list_documents', {})).start.document, doc);
     watches = [1, 2, 3].map((n) => chatWatch(started, doc, chatId(n)));
-    await takeTurn(started, control, doc, { do: 'ask', topic: '주제', members: ['검토', '설계'], to: ['검토'] });
+    await takeTurn(started, control, doc, { do: 'ask', topic: '주제', words: ['처음 말씀'], members: ['검토', '설계'], to: ['검토'] });
     await takeTurn(started, review, doc, { do: 'join', as: await codeOf(started, doc, '검토') }, []);
     await takeTurn(started, design, doc, { do: 'join', as: await codeOf(started, doc, '설계') }, []);
     await waitFor(async () => (await turnsOf(started, doc)).startable, '시작할 수 있음');
@@ -1770,7 +1770,7 @@ test('토론의 Codex 참가자: 코어가 켠 실제 watcher 가 쉬는 대화�
     assert.equal((await call(control, 'list_documents', {})).start.document, other);
     const watch = (w = chatWatch(started, doc, chatId(1)));
     await call(codex, 'start_work', { client: 'codex', codex_thread: thread });
-    await takeTurn(started, control, doc, { do: 'ask', topic: '비밀 주제', members: ['검토'] });
+    await takeTurn(started, control, doc, { do: 'ask', topic: '비밀 주제', words: ['처음 말씀'], members: ['검토'] });
     await takeTurn(started, codex, doc, { do: 'join', as: await codeOf(started, doc, '검토') }, []);
     // 그 Codex 대화는 그사이 다른 작업을 보고 있다
     await codex.callTool({ name: 'read_concept', arguments: { document: other } });
@@ -1784,7 +1784,7 @@ test('토론의 Codex 참가자: 코어가 켠 실제 watcher 가 쉬는 대화�
     await takeTurn(started, codex, doc, { do: 'answer', agree: true });
     await waitFor(() => watch.inbox.length === 1, '진행 대화의 차례');
     assert.match(watch.inbox[0], /You lead this discussion\./);
-    await takeTurn(started, control, doc, { do: 'finish' });
+    await takeTurn(started, control, doc, { do: 'finish', result: { answer: '결론' } });
     await sleep(3000);
     assert.deepEqual([queued().length, watch.inbox.length, watch.line], [1, 1, null], '끝난 뒤에는 깨우지 않는다');
   } finally {
@@ -1818,7 +1818,7 @@ test('Codex 에 차례를 넣지 못하는 일이 되풀이되면 watcher 를 �
     const w = chatWatch(started, doc, chatId(1));
     try {
       await call(member, 'start_work', { client: 'codex', codex_thread: thread });
-      await takeTurn(started, control, doc, { do: 'ask', topic: '주제', members: ['검토'] });
+      await takeTurn(started, control, doc, { do: 'ask', topic: '주제', words: ['처음 말씀'], members: ['검토'] });
       await takeTurn(started, member, doc, { do: 'join', as: await codeOf(started, doc, '검토') }, []);
       await waitFor(async () => (await turnsOf(started, doc)).startable, '시작할 수 있음');
 

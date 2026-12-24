@@ -518,7 +518,7 @@ try {
       const r = await who.call('apply_operation', { document: doc, request_id: `turn-${seq}`, base_revision: (await api(`/api/documents/${doc}/instances`)).latest, steps, turn: t });
       assert.equal(r.ok, true, JSON.stringify(r));
     };
-    await turn(review, 1, { do: 'ask', topic: '첫 화면의 순서', members: ['반대 의견', '보안'], rounds: 1 }, [{ op: 'core.memo.add', input: { type: 'memo', text: '사진을 먼저 두는 안' } }]);
+    await turn(review, 1, { do: 'ask', topic: '첫 화면의 순서', after: 'new', words: ['처음 말씀'], members: ['반대 의견', '보안'], rounds: 1 }, [{ op: 'core.memo.add', input: { type: 'memo', text: '사진을 먼저 두는 안' } }]);
     await waitFor(() => text('#turnDialog'), '확인 창');
     await turn(chats.at(-1), 2, { do: 'join', as: '반대 의견' });
     await waitFor(async () => (await text('[data-turn-row="반대 의견"]')).includes('AI 가 스스로 들어옴'), '스스로 들어옴');

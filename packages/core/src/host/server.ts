@@ -95,6 +95,8 @@ import { QuestionDeliveries } from '../questions/delivery.ts';
 import { Launch, type LaunchHooks } from '../launch/launch.ts';
 import { isQuestionOp } from '../questions/operations.ts';
 import { screenAnswerLog } from '../questions/questions.ts';
+import { talkChoice, writeTalk } from '../talks/talks.ts';
+import { talkRows, talkViews } from '../talks/view.ts';
 import { personRounds, Turns, type PickedChat } from '../turns/turns.ts';
 import { Undos } from '../undo/undo.ts';
 import { WorkStarts, type StartMine, type StartView } from '../workstart/workstart.ts';
@@ -1025,6 +1027,8 @@ export function startCoreServer(opts: {
   receivers.holder = (documentId, role) => turns.holderOf(documentId, role);
   receivers.title = (chat) => chatTitles.of(chat);
   turns.onStart = (talk) => receivers.started(talk);
+  turns.writeTalk = (talk) => writeTalk(engine, talk);
+  turns.talkedBefore = (documentId) => receivers.lastTalk(documentId).length > 0;
   turns.before = (documentId, role) => {
     const chat = receivers.withRole(documentId, role);
     return chat !== null && openChats().has(chat) ? { chat, app: receiverApp(chat) } : null;
@@ -3119,14 +3123,20 @@ export function startCoreServer(opts: {
         // 여러 AI 대화의 번갈아 쓰기(turn-taking.md 6절, 9절). GET 은 { turns } 이고 토론이 없으면 null 이다.
         // POST { action: start | decline | stop | drop | assign, id, rounds?, member?, chat?, seen? }. id 와 seen 은 GET 이 준 것이다. 모두 바뀐 뒤의 turns 를
         // 답한다. POST { action: open, instance, topic, lead, members: [{ ref, name }], rounds? } 는 사람이 고른 대화들로 바로 시작한다. lead, ref, chat 은
-        // turn-chats 가 준 ref 다.
+        // turn-chats 가 준 ref 다. start 와 open 의 talk 는 사람이 창에서 정한 맥락이다(protocol 의 TalkChoice).
+        // GET ?talks=1 은 끝난 토론의 기록까지 준다(TalksRead). 이 컴퓨터의 사람만이다
         // 사람만 읽고 누른다. AI 의 요청은 apply_operation 의 turn 이고, AI 가 스스로 시작하지 못하게 한다. 원격 사람은 줄인 모양(limited: true)을
         // 읽고 멈추기만 한다
         if (await isAi(participant)) throw new AicError('PERMISSION_DENIED', 'Only the person reads and starts, declines or stops an AI discussion, on the AIC screen', 'person_only');
         const view = () => json(res, 200, ctx.local === false ? { ok: true, turns: turns.limitedView(ctx.documentId), limited: true } : { ok: true, turns: turns.view(ctx.documentId) });
+        if (req.method === 'GET' && url.searchParams.get('talks') === '1') {
+          if (ctx.local === false) return localOnly(res);
+          const { talks } = await reads.readTalks(ctx);
+          return json(res, 200, { ok: true, turns: turns.view(ctx.documentId), talks: talkRows(talks), unrecorded: !talks.some((t) => !t.imported) && turns.talkedBefore(ctx.documentId) });
+        }
         if (req.method === 'GET') return view();
         if (req.method !== 'POST') return json(res, 405, { error: 'GET or POST' });
-        const b = (await body(req)) as { action?: unknown; id?: unknown; rounds?: unknown; member?: unknown; seen?: unknown; chat?: unknown; instance?: unknown; topic?: unknown; lead?: unknown; members?: unknown };
+        const b = (await body(req)) as { action?: unknown; talk?: unknown; id?: unknown; rounds?: unknown; member?: unknown; seen?: unknown; chat?: unknown; instance?: unknown; topic?: unknown; lead?: unknown; members?: unknown };
         if (ctx.local === false && b.action !== 'stop') return localOnly(res);
         const goodRounds = () => {
           const rounds = personRounds(b.rounds);
@@ -3139,11 +3149,13 @@ export function startCoreServer(opts: {
           const isMember = (m: unknown): m is { ref: string; name: string } => typeof (m as { ref?: unknown } | null)?.ref === 'string' && typeof (m as { name?: unknown }).name === 'string';
           if (typeof lead !== 'string' || !Array.isArray(members) || !members.every(isMember)) throw new AicError('INVALID_INPUT', 'lead is a ref and members is a list of { ref, name }');
           const rounds = goodRounds();
+          const choice = talkChoice(b.talk);
           const chats = await turnChats(ctx.documentId);
           await turns.open(ctx.documentId, {
             topic,
             instance,
             ...rounds,
+            ...(choice ? { choice } : {}),
             lead: pickedChat(chats, lead),
             members: members.map((m) => ({ ...pickedChat(chats, m.ref), name: m.name })),
             work: () =>
@@ -3159,6 +3171,7 @@ export function startCoreServer(opts: {
                     storage: starts.places.route(ctx.documentId).slot.name,
                     createdAt: row.createdAt,
                     people: (await tx.participants()).filter((p) => p.kind === 'human').map((p) => p.name),
+                    talks: await talkViews(tx),
                   };
                 },
                 { readOnly: true },
@@ -3172,8 +3185,9 @@ export function startCoreServer(opts: {
         if (b.action === 'start') {
           const rounds = goodRounds();
           if (typeof b.seen !== 'string') throw new AicError('INVALID_INPUT', 'seen is what GET turns gave');
-          const latest = await engine.storage.transaction(ctx.documentId, (tx) => tx.latestRevision(), { readOnly: true });
-          turns.start(ctx.documentId, { id: b.id, seen: b.seen, latest: latest!, ...rounds });
+          const choice = talkChoice(b.talk);
+          const now = await engine.storage.transaction(ctx.documentId, async (tx) => ({ latest: (await tx.latestRevision())!, talks: choice ? await talkViews(tx) : [] }), { readOnly: true });
+          turns.start(ctx.documentId, { id: b.id, seen: b.seen, ...now, ...rounds, ...(choice ? { choice } : {}) });
         } else if (b.action === 'decline') turns.decline(ctx.documentId, b.id);
         else if (b.action === 'stop') turns.stop(ctx.documentId, b.id);
         else if (b.action === 'drop') {

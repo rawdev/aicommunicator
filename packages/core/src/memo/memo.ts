@@ -7,7 +7,7 @@ import { applyTextEdits, readTextEdits, textEditFailText, TEXT_EDITS_MAX, type O
 import { QUESTION_OPERATION_DESCRIPTIONS } from '../questions/operations.ts';
 import type { StoredRecord } from '../store/store.ts';
 
-export const CORE_TYPES: ReadonlySet<string> = new Set(['memo', 'intent', 'brief', 'link', 'question', 'answer']);
+export const CORE_TYPES: ReadonlySet<string> = new Set(['memo', 'intent', 'brief', 'link', 'question', 'answer', 'talk']);
 /** 코어가 뽑은 참조를 색인에 남길 때의 추출기 버전. */
 export const CORE_EXTRACTOR = 'aic.core@1';
 

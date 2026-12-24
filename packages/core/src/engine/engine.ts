@@ -59,6 +59,7 @@ import { causeOps, CORE_EXTRACTOR, CORE_OPERATION_DESCRIPTIONS, CoreReject, core
 import { CorrectionError, Merge, type MergeResult } from '../merge/merge.ts';
 import { applyQuestions, type QuestionEffect } from '../questions/questions.ts';
 import { isQuestionOp, isQuestionRecord } from '../questions/operations.ts';
+import { isTalkRecord } from '../talks/kinds.ts';
 import { ownerRef, RefIndex } from '../refindex/refindex.ts';
 import { PluginCallError, pluginRequires, runsOnThisOs, type LoadedPlugin, type PluginExample, type PluginRequires, type PluginRunner } from '../runner/runner.ts';
 import { COMMON, StoreBusyError, type ChangeRow, type DocTx, type GenerationRow, type RevisionRow, type Storage, type StoredRecord, type SwitchProposalRow, type WorkFileRow } from '../store/store.ts';
@@ -2077,8 +2078,8 @@ export class Engine {
       };
       const changes: ChangeRow[] = [];
       for (const [id, rec] of target) {
-        // 인스턴스와 화면 그룹 record 는 공통에만 있으므로 되돌리지 않는다(032 43.2절 1번). 질문과 답도 같다(questions.md 8절)
-        if (rec.type === 'instance' || isGroupRecord(rec) || isQuestionRecord(rec) || (only && !only.has(id))) continue;
+        // 인스턴스와 화면 그룹 record 는 공통에만 있으므로 되돌리지 않는다(032 43.2절 1번). 질문과 답, 토론의 기록도 같다(questions.md 8절)
+        if (rec.type === 'instance' || isGroupRecord(rec) || isQuestionRecord(rec) || isTalkRecord(rec) || (only && !only.has(id))) continue;
         const cur = view.get(id);
         if (!cur || !sameContent(cur.content, rec.content)) {
           if (onRemoved(rec.owner)) continue;
@@ -2086,7 +2087,7 @@ export class Engine {
         }
       }
       for (const [id, rec] of view) {
-        if (rec.type === 'instance' || isGroupRecord(rec) || isQuestionRecord(rec) || target.has(id) || (only && !only.has(id))) continue;
+        if (rec.type === 'instance' || isGroupRecord(rec) || isQuestionRecord(rec) || isTalkRecord(rec) || target.has(id) || (only && !only.has(id))) continue;
         if (onRemoved(rec.owner)) continue;
         changes.push({ record: id, type: rec.type, owner: rec.owner, before: rec.content, after: null });
       }

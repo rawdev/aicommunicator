@@ -36,17 +36,17 @@ export type NoticeKind = 'position_moved' | 'position_removed' | 'ref_changed' |
 export type CoreSegment = string | { ref: RecordId; text: string };
 
 /** 코어가 예약한 조작 이름의 앞 글자와 id 앞 글자(029 2.1절, 3.1절). lnk 는 record 묶음을 가리키는 코어 링크다(rawdev 2026-12-11). ask 와 ans 는
- * 질문과 답이다(questions.md 2절).
+ * 질문과 답이다(questions.md 2절). talk 는 끝난 토론의 기록이다(turn-taking.md).
  * 앞 글자 link 는 예제 플러그인(examples/outside-tool)이 이미 자기 record 에 쓰고 있어 예약하지 않는다. */
 export const CORE_OP_PREFIX = 'core.';
-export const CORE_ID_PREFIXES: readonly string[] = ['memo', 'intent', 'brief', 'lnk', 'ask', 'ans'];
+export const CORE_ID_PREFIXES: readonly string[] = ['memo', 'intent', 'brief', 'lnk', 'ask', 'ans', 'talk'];
 export const INTENT_ID = 'intent1';
 /** 작업 개요(draft_work_reading_note.md). AI 가 다음 AI 에게 남기는 작업마다 하나인 평문이다. */
 export const BRIEF_ID = 'brief1';
 
 /** 코어 record 의 id 인가. 앞 글자가 예약돼 있어 플러그인 record 와 겹치지 않는다. */
 export function isCoreId(id: string): boolean {
-  return /^(memo|intent|brief|lnk|ask|ans)\d+$/.test(id);
+  return /^(memo|intent|brief|lnk|ask|ans|talk)\d+$/.test(id);
 }
 
 export interface Notice {
@@ -434,6 +434,105 @@ export interface QuestionView extends QuestionContent {
   answer: RecordId | null;
 }
 
+// ---- 토론의 맥락(turn-taking.md). AI 가 아니라 AIC 가 사람의 말과 앞 토론의 결론을 다음 토론에 전한다 ----
+
+/** 사람의 말 하나. person 은 이 컴퓨터의 AIC 창에 사람이 쓴 것, ai 는 진행 대화가 자기 대화창에서 옮겨 적은 것, import 는 가져온 작업의 기록에 있던 것이다. text 는 2000자까지고 여러 줄일 수 있다. */
+export interface TalkWord {
+  text: string;
+  by: 'person' | 'ai' | 'import';
+}
+
+/** 빼자고 하거나 미뤄 둔 것 하나와 까닭. 하나에 300자다. cover 는 사람이 [빼지 않기] 를 누른 것이다. */
+export interface TalkAside {
+  what: string;
+  why: string;
+  cover?: true;
+}
+
+/** 진행 대화가 끝내며 쓴 답. answer(3000자)는 처음 물은 것에 대한 답이고 aside 는 미뤄 둔 것이다. */
+export interface TalkResult {
+  answer: string;
+  aside?: TalkAside[];
+}
+
+/** 토론 하나에 전하는 것. after 는 이어 가는 앞 토론의 기록이고, 새로 시작하면 null 이다. first 는 처음 말씀, words 는 이번 토론에서 하신 말씀이다(first 는 들지 않는다). */
+export interface TurnTalkView {
+  after: RecordId | null;
+  first: TalkWord;
+  words: TalkWord[];
+  leavesOut: TalkAside[];
+  /** finish 로 끝난 뒤에만 있다. */
+  result?: TalkResult;
+  /** 요청할 때 이 작업에 앞 토론이 있었는데 기록이 없었다. 처음 말씀이 맨 처음 말이 아닐 수 있다. */
+  unrecorded?: true;
+}
+
+/** 코어 record talk 의 내용. 시작한 토론이 끝날 때 코어가 한 번 쓴다. 조작으로는 쓰지 못한다. */
+export interface TalkContent {
+  /** 토론의 id(TurnsView 의 id). */
+  exchange: string;
+  topic: string;
+  screen: RecordId | null;
+  after?: RecordId;
+  first: TalkWord;
+  words: TalkWord[];
+  leavesOut: TalkAside[];
+  ended: TurnEndReason;
+  result?: TalkResult;
+  unrecorded?: true;
+  startedAt: string;
+  endedAt: string;
+}
+
+/** 끝난 토론 하나를 읽는 모양. imported 는 작업을 가져오기 전의 것이고, 그 말은 모두 이 컴퓨터의 사람의 말이 아니다(by 는 import 다). ended 는 모르는 까닭이면 null 이다. */
+export interface TalkView extends Omit<TalkContent, 'ended'> {
+  id: RecordId;
+  revision: RevisionId;
+  imported?: true;
+  ended: TurnEndReason | null;
+}
+
+/**
+ * GET /api/documents/:id/turns?talks=1 의 talks 한 줄. chain 은 이 기록부터 거슬러 이어진 기록들의 id 이고(자기가 처음), resultOf 는 그 가운데 결론이 있는
+ * 가장 새 기록이다. 결론이 하나도 없으면 null 이다. 이 기록에 이어 시작하면 AI 들은 resultOf 의 결론을 받는다.
+ */
+export interface TalkRow extends TalkView {
+  chain: RecordId[];
+  resultOf: RecordId | null;
+}
+
+/**
+ * GET /api/documents/:id/turns?talks=1 의 답. 이 컴퓨터의 사람만 읽는다(원격 사람과 AI 는 403). 창을 열 때 한 번 읽는다. talks 는 새것이 앞이고 모두 준다.
+ * 가져오기 전의 것(imported)도 들며 화면은 그것을 미리 고르지 않는다. unrecorded 는 앞서 토론을 한 적이 있는데 가져오지 않은 기록이 하나도 없는 작업이다.
+ */
+export interface TalksRead {
+  turns: TurnsView | null;
+  talks: TalkRow[];
+  unrecorded: boolean;
+}
+
+/**
+ * 토론을 시작하며 창에서 정한 것. POST turns 의 talk 칸이다. 번호는 모두 0 부터다.
+ *
+ * { action: 'start', id, seen, rounds?, talk? }: talk 를 빼면 AI 가 요청한 그대로 시작한다.
+ * - after: 'new' 이거나 GET turns?talks=1 의 id 다. AI 가 요청한 것과 달라도 된다.
+ * - removed: [지우기] 한 말의 번호. AI 가 요청한 말의 차례로, turns.talk.after 가 null 이면 [first, ...words] 의 번호이고 아니면 words 의 번호다. 고른 after 와는
+ *   상관없다. 'new' 면 남은 첫 말이 처음 말씀이 되므로 하나는 있어야 한다(more 도 된다).
+ * - more: [더 전할 말]. 2000자까지. 사람이 쓴 말로 맨 끝에 붙는다.
+ * - cover: turns.talk.leavesOut 에서 [빼지 않기] 한 것의 번호.
+ * - coverAside: 고른 기록의 resultOf 가 가리키는 기록의 result.aside 에서 [빼지 않기] 한 것의 번호.
+ *
+ * { action: 'open', instance, topic, lead, members, rounds?, talk? }: talk 는 after, more, coverAside 만 쓴다. more 가 창의 [처음 말씀] 이나 [이번에 하실 말씀] 이다.
+ * talk 를 빼면 topic 이 처음 말씀인 새 토론이다.
+ */
+export interface TalkChoice {
+  after: RecordId | 'new';
+  removed?: number[];
+  more?: string;
+  cover?: number[];
+  coverAside?: number[];
+}
+
 /** GET /api/documents/:id/questions 의 답. questions 는 물은 차례다. */
 export interface QuestionsRead {
   base: RevisionId;
@@ -486,11 +585,11 @@ export interface TurnPost {
  * 않게 하려는 것이다.
  */
 export type TurnRequest =
-  | { do: 'ask'; topic: string; members: string[]; to?: string[]; rounds?: number }
+  | { do: 'ask'; topic: string; members: string[]; to?: string[]; rounds?: number; after?: string; words?: string[]; leavesOut?: Array<{ what: string; why: string }> }
   | { do: 'join'; as: string }
   | { do: 'give'; to: string[] }
   | { do: 'answer'; agree?: boolean }
-  | { do: 'finish' };
+  | { do: 'finish'; result?: { answer: string; aside?: Array<{ what: string; why: string }> } };
 
 /** 토론이 끝난 까닭(turn-taking.md 7절). */
 export type TurnEndReason = 'agreed' | 'finished' | 'stopped' | 'no_answer' | 'declined' | 'work_gone';
@@ -526,6 +625,8 @@ export interface TurnsView {
   waiting: string[];
   /** 남은 참가자가 모두 들어왔고 진행 대화까지 모두 깨울 수 있어 [시작] 을 누를 수 있는가. */
   startable: boolean;
+  /** 이 토론에 전하는 것. 시작 전에는 AI 가 요청한 것이고 시작한 뒤에는 사람이 정한 것이다. 맥락을 전하기 전의 코어가 시작한 토론이면 null 이다. */
+  talk: TurnTalkView | null;
   /** 화면에 보인 참가자의 표. [시작] 이 그대로 돌려주고, 그사이 바뀌었으면 거절한다. */
   seen: string;
 }

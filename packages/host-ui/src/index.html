@@ -642,16 +642,16 @@
   @keyframes update-marquee { to { transform: translateX(-100%); } }
   #updateLine .update-marquee-track { display: inline-block; padding-left: 100%; animation: update-marquee var(--update-marquee-duration, 60s) linear var(--update-marquee-delay, 0s) infinite; }
   #updateLine:hover .update-marquee-track, #updateLine:focus-within .update-marquee-track { animation-play-state: paused; }
-  #startDialog, #settingsDialog, #statsDialog, #phoneDialog, #turnDialog { position: fixed; inset: 0; z-index: 58; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .35); }
+  #startDialog, #settingsDialog, #statsDialog, #phoneDialog, #turnDialog, #talkDialog { position: fixed; inset: 0; z-index: 58; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .35); }
   #startDialog { z-index: 62; }
-  #startDialog .box, #settingsDialog .box, #statsDialog .box, #phoneDialog .box, #turnDialog .box { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; width: min(94vw, 640px); max-height: 90vh; overflow: auto; }
-  #startDialog h2, #settingsDialog h2, #statsDialog h2, #phoneDialog h2, #turnDialog h2 { font-size: 15px; margin: 6px 0 6px; }
+  #startDialog .box, #settingsDialog .box, #statsDialog .box, #phoneDialog .box, #turnDialog .box, #talkDialog .box { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; width: min(94vw, 640px); max-height: 90vh; overflow: auto; }
+  #startDialog h2, #settingsDialog h2, #statsDialog h2, #phoneDialog h2, #turnDialog h2, #talkDialog h2 { font-size: 15px; margin: 6px 0 6px; }
   /* 여러 AI 대화의 토론(turn-taking.md 6절). 확인 창은 할 일의 순서대로 놓는다. 띠는 여느 때는 조용한 색이고 사람이 할 일이 있을 때만(.attention)
      다른 띠와 같은 노란색이다 */
-  #turnDialog h2:focus, #turnBand:focus { outline: none; }
-  #turnDialog h3 { font-size: 14px; font-weight: 600; margin: 14px 0 6px; }
-  #turnDialog p { margin: 6px 0; overflow-wrap: anywhere; }
-  #turnDialog .meta { font-size: 12px; color: var(--muted); }
+  #turnDialog h2:focus, #talkDialog h2:focus, #turnBand:focus { outline: none; }
+  #turnDialog h3, #talkDialog h3 { font-size: 14px; font-weight: 600; margin: 14px 0 6px; }
+  #turnDialog p, #talkDialog p { margin: 6px 0; overflow-wrap: anywhere; }
+  #turnDialog .meta, #talkDialog .meta { font-size: 12px; color: var(--muted); }
   #turnDialog .turn-topic { padding: 6px 10px; background: var(--bg); border-radius: 6px; }
   #turnDialog .turn-topic .meta { display: block; }
   .turn-rows { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
@@ -684,7 +684,8 @@
   #turnDialog .turn-note { font-size: 13px; }
   #turnDialog .turn-why { color: var(--warn); }
   #turnDialog .btn:disabled { opacity: .45; cursor: default; }
-  /* 창이 화면보다 길어도 주의할 것과 까닭과 버튼은 늘 보인다 */
+  /* 창이 화면보다 길어도 주의할 것과 까닭과 버튼은 늘 보인다. 초점이 옮겨 간 칸이 그 밑에 가려지지 않게 그만큼 비워 두고 보인다 */
+  #turnDialog .box { scroll-padding-bottom: 190px; }
   #turnDialog .turn-foot { position: sticky; bottom: -12px; margin: 10px 0 -12px; padding: 2px 0 12px; border-top: 1px solid var(--line); background: var(--panel); }
   #turnDialog .actions { justify-content: flex-end; margin-top: 8px; }
   #turnBand { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 4px 16px 4px 13px; border-left: 3px solid var(--accent); border-bottom: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: 13px; }
@@ -693,6 +694,30 @@
   #turnBand.attention { background: var(--band); color: var(--band-text); border-color: var(--band-line); border-left-color: var(--warn); }
   #turnBand.attention .mark { color: inherit; }
   #turnBand.attention .btn:not(.primary) { border-color: var(--band-line); }
+  /* 토론에 전하는 말(discussion-context.md). 긴 말은 처음 몇 줄만 보여 AI 가 빼자고 한 것까지 급히 [시작] 을 누르기 전에 보이게 하고, 넓은 창에서는 처음 말씀과 결론을 나란히 둔다 */
+  #turnDialog h4 { font-size: 13px; font-weight: 600; margin: 12px 0 4px; }
+  .talk-rows { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+  .talk-rows li { display: flex; align-items: flex-start; gap: 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; }
+  .talk-rows li > div { flex: 1 1 auto; min-width: 0; }
+  .talk-rows .btn { flex: none; }
+  .talk-rows .removed .talk-text { text-decoration: line-through; opacity: .6; }
+  .talk-dropped { margin-bottom: 4px; }
+  .talk-rows .kept { border-color: var(--accent); }
+  #turnDialog .talk-text, #talkDialog .talk-text { margin: 0; font-size: 13px; white-space: pre-wrap; }
+  .talk-text:not(.open) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+  .talk-words .talk-text { -webkit-line-clamp: 2; }
+  .talk-more-btn { padding: 2px 0; margin-right: 8px; border: 0; background: none; color: var(--accent); font: inherit; font-size: 12px; cursor: pointer; }
+  #turnDialog .talk-after { width: 100%; max-width: 100%; margin-top: 6px; }
+  #turnDialog .talk-lost { padding: 6px 10px; border-left: 3px solid var(--warn); background: var(--bg); font-size: 13px; }
+  .talk-fold { margin: 6px 0; font-size: 13px; }
+  .talk-fold summary { color: var(--muted); cursor: pointer; }
+  .talk-fold > ul { margin-top: 4px; }
+  #turnDialog .talk-field { display: block; margin: 10px 0 4px; color: var(--text); font-size: 13px; font-weight: 600; }
+  #turnDialog .talk-field textarea { display: block; width: 100%; min-height: 0; max-height: 220px; margin-top: 4px; padding: 5px 8px; border-color: var(--line); border-radius: 6px; box-sizing: border-box; resize: none; overflow: auto; color: var(--text); font-weight: 400; }
+  #talkDialog .box { width: min(94vw, 860px); }
+  .talk-pair { display: flex; flex-wrap: wrap; gap: 0 20px; }
+  .talk-pair section { flex: 1 1 300px; min-width: 0; }
+  #talkDialog .actions { justify-content: flex-end; margin-top: 10px; }
   @media (max-width: 560px) { #turnBand .btn { margin-left: auto; } #turnBand .text { order: 1; flex-basis: 100%; } }
   /* 휴대폰에서 접속하기(install-and-cli.md 12절 8번). 작은 창이다. QR 코드는 어두운 화면에서도 흰 바탕에 검은 모듈로 그린다(카메라가 읽도록) */
   #phoneDialog .box { width: min(94vw, 440px); }
@@ -1024,6 +1049,13 @@
   <div class="box">
     <h2 id="turnTitle" tabindex="-1">AI 토론 시작하기</h2>
     <div id="turnBody"></div>
+  </div>
+</div>
+<div id="talkDialog" role="dialog" aria-modal="true" aria-labelledby="talkTitle" hidden>
+  <div class="box">
+    <h2 id="talkTitle" tabindex="-1">토론에 전한 말씀</h2>
+    <div id="talkBody"></div>
+    <div class="actions"><button type="button" class="btn" id="talkClose">닫기</button></div>
   </div>
 </div>
 <div id="settingsDialog" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" hidden>

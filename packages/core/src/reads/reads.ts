@@ -18,6 +18,7 @@ import {
   type IntentView,
   type MemosRead,
   type QuestionsRead,
+  type QuestionView,
   type MemoView,
   type Notice,
   type PendingChange,
@@ -26,6 +27,7 @@ import {
   type Scope,
   type SwitchCause,
   type SwitchProposalView,
+  type TalkView,
   type TurnPost,
   type WaitingRead,
 } from '@aic/protocol';
@@ -64,6 +66,9 @@ import { counted } from '../plural.ts';
 import { TURN_READ } from '../turns/text.ts';
 import { writtenBeforeImport } from './imported.ts';
 import { questionSection, questionText, questionViews, type QuestionReader } from '../questions/view.ts';
+import { isSideKind } from '../talks/kinds.ts';
+import { talkText } from '../talks/text.ts';
+import { talkViews } from '../talks/view.ts';
 
 export { writtenBeforeImport };
 
@@ -456,12 +461,12 @@ export class Reads {
 
   /**
    * 작업 개요를 쓴 뒤의 사정(draft_work_reading_note.md 5.2절). later 는 그 revision 뒤에 read_changes 가 싣는 revision 이고 changesOf 는 그 변경이다.
-   * 변경 수에는 작업 개요만 바꾼 revision 과 질문함의 질문과 답을 넣지 않는다(합치기는 later 에 없다). 화면은 revision 종류만 보지 않고 인스턴스 record 가 새로 생겼거나
+   * 변경 수에는 작업 개요만 바꾼 revision 과 질문함의 질문과 답, 토론의 기록을 넣지 않는다(합치기는 later 에 없다). 화면은 revision 종류만 보지 않고 인스턴스 record 가 새로 생겼거나
    * 활성이 바뀐 것만 본다. 종류 instance 에는 이름 바꾸기, 화면 그룹, 플러그인 버전 올리기도 들기 때문이다.
    */
   private async briefSince(tx: DocTx, brief: WorkBrief, later: readonly RevisionRow[], changesOf: ReadonlyMap<RevisionId, ChangeRow[]>): Promise<BriefSince> {
     const only = await this.briefOnlyOf(tx, later, changesOf);
-    const changes = later.filter((r) => !only.has(r.id) && r.kind !== 'question').length;
+    const changes = later.filter((r) => !only.has(r.id) && !isSideKind(r.kind)).length;
     const screens: BriefSince['screens'] = { added: [], removed: [], moved: [], restored: [] };
     const put = (list: RecordId[], id: RecordId) => {
       if (!list.includes(id)) list.push(id);
@@ -489,7 +494,7 @@ export class Reads {
   private async briefView(tx: DocTx, state: StateView): Promise<BriefView | null> {
     const brief = await this.workBriefOf(tx, state.get(BRIEF_ID));
     if (!brief) return null;
-    const later = liveRevisions(await tx.allRevisions(revisionSeq(brief.revision))).filter((r) => listedInChanges(r) && r.kind !== 'question');
+    const later = liveRevisions(await tx.allRevisions(revisionSeq(brief.revision))).filter((r) => listedInChanges(r) && !isSideKind(r.kind));
     const only = await this.briefOnlyOf(tx, later);
     return { text: brief.text, lastEditor: brief.lastEditor, revision: brief.revision, at: brief.at, changesSince: later.length - only.size };
   }
@@ -656,6 +661,7 @@ export class Reads {
    * ids 도 query 도 없는 쪽 읽기는 메모마다 글자 수와 글의 처음만 싣는다(memoBriefLine, rawdev 2026-12-09). 어디에 무엇이 있는지 알기에는
    * 그것으로 되고, 글 전체는 AI 가 ids 로 달라고 할 때만 준다.
    * ids 에 질문의 id(ask3)를 주면 그 질문과 답 전체를 싣는다(questions.md 5절). 메모의 id 와 섞어도 되고, 쪽과 query 는 메모에만 쓴다.
+   * 토론의 기록의 id(talk1)도 같다(turn-taking.md).
    */
   readMemoPage(ctx: RequestContext, input: { ids?: string[]; query?: string; offset?: number; limit?: number }): Promise<{ total: number; matched: number; offset: number; shown: number; text: string }> {
     return this.tx(ctx, async (tx) => {
@@ -663,11 +669,17 @@ export class Reads {
       const questions = asked.length ? await questionViews(tx) : [];
       const unknown = asked.filter((x) => !questions.some((v) => v.id === x));
       if (unknown.length) throw new AicError('TARGET_NOT_FOUND', `Questions ${unknown.join(', ')} are not in the question box`);
-      const askedLines = asked.map((x) => questionText(questions.find((v) => v.id === x)!, { all: true }));
-      const q = asked.length ? { ...input, ids: input.ids!.filter((x) => !asked.includes(x)) } : input;
-      if (asked.length && q.ids?.length === 0) {
-        return { total: questions.length, matched: asked.length, offset: 0, shown: asked.length, text: [`Question box: ${counted(questions.length, 'question')}`, ...askedLines].join('\n') };
-      }
+      const talkIds = [...new Set((input.ids ?? []).filter((x) => /^talk\d+$/.test(x)))];
+      const talks = talkIds.length ? await talkViews(tx) : [];
+      const noTalk = talkIds.filter((x) => !talks.some((v) => v.id === x));
+      if (noTalk.length) throw new AicError('TARGET_NOT_FOUND', `Discussion records ${noTalk.join(', ')} are not in this work`);
+      const side = [
+        ...(asked.length ? [`Question box: ${counted(questions.length, 'question')}`, ...asked.map((x) => questionText(questions.find((v) => v.id === x)!, { all: true }))] : []),
+        ...talkIds.map((x) => talkText(talks.find((v) => v.id === x)!)),
+      ];
+      const sideCount = asked.length + talkIds.length;
+      const q = sideCount ? { ...input, ids: input.ids!.filter((x) => !asked.includes(x) && !talkIds.includes(x)) } : input;
+      if (sideCount && q.ids?.length === 0) return { total: questions.length + talks.length, matched: sideCount, offset: 0, shown: sideCount, text: side.join('\n') };
       const view = await this.engine.history.view(tx, ctx.participant);
       const all = this.memos(view);
       let picked = all;
@@ -707,7 +719,7 @@ export class Reads {
         lines.push(found ? memoFoundLine(part, words) : brief ? memoBriefLine(part) : memoLineText(part));
       }
       if (offset + page.length < picked.length) lines.push(`Next page: offset ${offset + page.length}`);
-      if (asked.length) lines.push(`Question box: ${counted(questions.length, 'question')}`, ...askedLines);
+      lines.push(...side);
       return { total: all.length, matched: picked.length, offset, shown: page.length, text: lines.join('\n') };
     });
   }
@@ -1204,6 +1216,11 @@ export class Reads {
     return this.tx(ctx, async (tx) => ({ base: (await tx.latestRevision())!, questions: await questionViews(tx) }), readOnly);
   }
 
+  /** 끝난 토론의 기록과 질문함(turn-taking.md). 다음 토론에 전할 것과 화면의 창이 읽는다. */
+  readTalks(ctx: RequestContext): Promise<{ talks: TalkView[]; questions: QuestionView[] }> {
+    return this.tx(ctx, async (tx) => ({ talks: await talkViews(tx), questions: await questionViews(tx) }), true);
+  }
+
   /**
    * 외부 결과 메모의 그림(032 10.3절). 그 작업의 메모 record 가 지금이나 과거에 실제로 가리킨 digest 만 내준다. blobs 표는 digest 로
    * 모든 작업이 함께 쓰므로, 다른 작업의 그림, 메모가 가리키지 않는 blob(재료 글, 외부 연결의 원문)은 없는 것으로 다룬다. 지운
@@ -1269,7 +1286,7 @@ export class Reads {
       // 앞의 변경은 조작 이름으로 보고 내용을 읽지 않는다(briefOnlyOf)
       const live = liveRevisions(await tx.allRevisions(brief ? 0 : sinceSeq));
       const shown = live.filter((r) => r.seq > sinceSeq && listedInChanges(r));
-      const before = brief ? live.filter((r) => r.seq <= sinceSeq && listedInChanges(r) && r.kind !== 'question') : [];
+      const before = brief ? live.filter((r) => r.seq <= sinceSeq && listedInChanges(r) && !isSideKind(r.kind)) : [];
       const earlier = before.length ? before.length - (await this.briefOnlyOf(tx, before)).size : 0;
       const changesOf = await tx.changesOfRevisions(shown.map((r) => r.id));
       // 옮김을 제안한 참여자의 종류. 옮김의 글이 그것에 따라 다르다
@@ -1472,9 +1489,9 @@ export class Reads {
     }, true);
   }
 
-  /** 질문함의 변경 가운데 이 작업을 가져오기 전의 것. 가져온 파일의 "사람이 화면에서 답했다" 가 이 컴퓨터 사람의 말로 읽히지 않게 그렇다고 적는다. */
+  /** 질문함의 변경과 토론의 기록 가운데 이 작업을 가져오기 전의 것. 가져온 파일의 "사람이 화면에서 답했다" 가 이 컴퓨터 사람의 말로 읽히지 않게 그렇다고 적는다. */
   private async importedQuestions(tx: DocTx, revs: readonly RevisionRow[]): Promise<Set<RevisionId>> {
-    const asked = revs.filter((r) => r.kind === 'question');
+    const asked = revs.filter((r) => isSideKind(r.kind));
     if (asked.length === 0) return new Set();
     const importedAt = (await tx.document())?.importedAt;
     return new Set(asked.filter((r) => writtenBeforeImport(r.createdAt, importedAt)).map((r) => r.id));
@@ -1528,7 +1545,7 @@ export class Reads {
       const revisions: Array<{ revision: RevisionId; who: string; summary: string; before: unknown; after: unknown; withdrawn?: true; outside?: string }> = [];
       // 공통에 바로 넣는 것(보정, 처음, 인스턴스 더하기와 버전 올리기)도 훑는다. 합치기는 원래 변경과 겹치므로 뺀다(032 3.6절).
       const all = await tx.allRevisions();
-      const scanned = all.filter((r) => r.branch !== COMMON || r.kind === 'correction' || r.kind === 'init' || r.kind === 'instance' || r.kind === 'question');
+      const scanned = all.filter((r) => r.branch !== COMMON || r.kind === 'correction' || r.kind === 'init' || r.kind === 'instance' || isSideKind(r.kind));
       // 사람이 공통에 들기 전에 되돌려 거둔 변경은 그 표시를 달아 남긴다(032 42.2절)
       const withdrawn = withdrawnIn(all);
       const changesOf = await tx.changesOfRevisions(scanned.map((r) => r.id));
@@ -2050,10 +2067,10 @@ export const BRIEF_STALE_NOTE = 'It may be out of date. After you have read what
 
 /**
  * read_changes 의 변경 목록에 드는 revision. 참여자의 revision 과, 공통에 바로 든 것 가운데 보정, 옮김, 인스턴스 더하기와 버전 올리기, 작업 폴더에서
- * 바뀐 파일을 받아들인 것, 질문함의 질문과 답이다(032 3.5절, 033 4.3절, work-folder.md 5절 3번, questions.md 5절). 합치기와 처음 만들기는 들지 않는다.
+ * 바뀐 파일을 받아들인 것, 질문함의 질문과 답, 토론의 기록이다(032 3.5절, 033 4.3절, work-folder.md 5절 3번, questions.md 5절). 합치기와 처음 만들기는 들지 않는다.
  */
 function listedInChanges(r: Pick<RevisionRow, 'branch' | 'kind'>): boolean {
-  return r.branch !== COMMON || r.kind === 'correction' || r.kind === 'switch' || r.kind === 'instance' || r.kind === 'file' || r.kind === 'question';
+  return r.branch !== COMMON || r.kind === 'correction' || r.kind === 'switch' || r.kind === 'instance' || r.kind === 'file' || isSideKind(r.kind);
 }
 
 /** record 를 바꾸는 revision 종류 가운데 작업 개요만 바꿀 수 있는 것. 인스턴스, 옮김, 파일, 합치기, 처음 만들기는 작업 개요만 바꾸지 않는다. */

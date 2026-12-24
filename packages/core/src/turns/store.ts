@@ -2,7 +2,7 @@
 // 가져온 쪽이나 같은 서버 DB 를 쓰는 다른 컴퓨터가 사람의 허락을 들여오지 못한다. 규칙은 turns.ts 에 있고 여기는 모양과 파일만 안다.
 import fs from 'node:fs';
 import path from 'node:path';
-import type { RevisionId, TurnAnswer, TurnEndReason, TurnPost, TurnRequest } from '@aic/protocol';
+import type { RevisionId, TurnAnswer, TurnEndReason, TurnPost, TurnRequest, TurnTalkView } from '@aic/protocol';
 
 /** 대화 하나가 쥔 차례. 답하거나 토론이 끝나거나 빠질 때까지 남는다. 때는 모두 ms 다. */
 export interface HeldTurn {
@@ -58,6 +58,9 @@ export interface TurnRecord {
   answer: TurnAnswer;
 }
 
+/** 토론이 AI 들에게 전하는 맥락. saved 는 끝난 뒤 작업에 record 로 적었는가다. */
+export type ExchangeTalk = TurnTalkView & { saved?: true };
+
 export interface Exchange {
   id: string;
   storage: string;
@@ -84,6 +87,8 @@ export interface Exchange {
   answers: TurnPost[];
   /** 사람이 AIC 의 화면에서 바로 시작한 토론이다(turn-taking.md 6절). 나중에 생겨 옛 파일에는 없다. 없으면 진행 대화가 요청한 것이다. */
   openedBy?: 'person';
+  /** 나중에 생겨 옛 파일에는 없다. 없으면 맥락을 전하지도 요구하지도 기록하지도 않는다. */
+  talk?: ExchangeTalk;
   control: TurnParty;
   members: TurnMember[];
   /** 대화마다 받아들인 마지막 몇 개. 다시 온 요청에 같은 답을 준다. */
@@ -158,6 +163,10 @@ const isFlag = (v: unknown) => typeof v === 'boolean';
 const isTurn = shaped({ revision: isText, at: isNumber, since: isNumber, wake: isNumber, wokeAt: isNumber, seen: isNumber, quietWoken: isFlag, cursor: oneOf('person', 'ai', null), told: isFlag });
 const PARTY = { name: isText, chat: orNull(isText), app: orNull(isText), turn: orNull(isTurn), tellEnd: isFlag };
 const isPost = shaped({ instance: isText, records: listOf(isText) });
+const maybe = (check: (v: unknown) => boolean) => (v: unknown) => v === undefined || check(v);
+const isWord = shaped({ text: isText, by: oneOf('person', 'ai', 'import') });
+const isAside = shaped({ what: isText, why: isText, cover: oneOf(true, undefined) });
+const isTalk = shaped({ after: orNull(isText), first: isWord, words: listOf(isWord), leavesOut: listOf(isAside), result: maybe(shaped({ answer: isText, aside: maybe(listOf(isAside)) })), unrecorded: oneOf(true, undefined), saved: oneOf(true, undefined) });
 const isExchangeRow = shaped({
   id: isText,
   storage: isText,
@@ -178,6 +187,7 @@ const isExchangeRow = shaped({
   post: orNull(isPost),
   answers: listOf(isPost),
   openedBy: oneOf('person', undefined),
+  talk: maybe(isTalk),
   control: shaped(PARTY),
   members: listOf(shaped({ ...PARTY, code: isText, answers: isNumber, agree: orNull(isFlag), answeredGive: isNumber, dropped: oneOf('person', 'quiet', null), joinedBy: oneOf('line', 'self', null, undefined), before: oneOf(true, undefined) })),
   requests: listOf(shaped({ chat: isText, id: isText, do: oneOf('ask', 'join', 'give', 'answer', 'finish'), saved: isFlag, answer: isRow })),

@@ -309,7 +309,7 @@ test('토론의 차례: 참가자의 ask, join 의 답에 watch 명령이 없고
   const { inbox, chat, doc } = await chatWithWork(s, t);
   const memberInbox = await fakeInbox(t);
   const member = await s.bridge({ inbox: memberInbox });
-  const asked = await s.write(chat, doc, { turn: { do: 'ask', topic: '비밀 주제', members: ['검토'], rounds: 2 } });
+  const asked = await s.write(chat, doc, { turn: { do: 'ask', topic: '비밀 주제', words: ['처음 말씀'], members: ['검토'], rounds: 2 } });
   assert.equal(asked.turn?.state, 'waiting', JSON.stringify(asked));
   assert.ok(!JSON.stringify(asked).includes(WATCH));
   const joined = await s.write(member, doc, { steps: [], turn: { do: 'join', as: asOf((await s.turns(doc)).members[0].pasteLine) } });
@@ -339,7 +339,7 @@ test('여섯째로 밀린 작업에서 온 차례도 받는다. 도구를 부른
   const s = await stage(t);
   const { inbox, chat, doc: first } = await chatWithWork(s, t, '첫 작업');
   const member = await s.direct('claude-code', { 'x-aic-chat': uuid(2) });
-  assert.equal((await s.write(chat, first, { turn: { do: 'ask', topic: '주제', members: ['검토'], rounds: 2 } })).ok, true);
+  assert.equal((await s.write(chat, first, { turn: { do: 'ask', topic: '주제', words: ['처음 말씀'], members: ['검토'], rounds: 2 } })).ok, true);
   assert.equal((await s.write(member, first, { steps: [], turn: { do: 'join', as: asOf((await s.turns(first)).members[0].pasteLine) } })).ok, true);
   await s.listen(first, `?chat=${uuid(2)}`);
   const docs: string[] = [];
@@ -391,7 +391,7 @@ test('사람의 선택은 그 작업을 가장 나중에 부른 대화 하나만
 test('쉬는 동안 코어를 다시 켜도 도구 호출 없이 다시 이어 차례를 받고, 그동안 붙어 있는 대화로 보인다', { timeout: 120_000 }, async (t) => {
   const s = await stage(t);
   const { inbox, chat, doc } = await chatWithWork(s, t);
-  assert.equal((await s.write(chat, doc, { turn: { do: 'ask', topic: '주제', members: ['검토'], rounds: 2 } })).ok, true);
+  assert.equal((await s.write(chat, doc, { turn: { do: 'ask', topic: '주제', words: ['처음 말씀'], members: ['검토'], rounds: 2 } })).ok, true);
   const member = await s.direct('claude-code', { 'x-aic-chat': uuid(2) });
   assert.equal((await s.write(member, doc, { steps: [], turn: { do: 'join', as: asOf((await s.turns(doc)).members[0].pasteLine) } })).ok, true);
   await s.core.close();
@@ -513,7 +513,7 @@ test('토론의 진행 대화가 이 작업을 지켜보지 않으면 선택은 
   t.after(() => stop.abort());
   const res = await fetch(`${s.core.url}/api/events?chat=${uuid(5)}&wake=inbox`, { headers: { authorization: `Bearer ${s.core.keys.ai}` }, signal: stop.signal });
   void res.body!.pipeTo(new WritableStream()).catch(() => undefined);
-  const asked = await s.write(leader, doc, { turn: { do: 'ask', topic: '주제', members: ['검토'], rounds: 2 } });
+  const asked = await s.write(leader, doc, { turn: { do: 'ask', topic: '주제', words: ['처음 말씀'], members: ['검토'], rounds: 2 } });
   assert.equal(asked.turn?.state, 'waiting', JSON.stringify(asked));
   await chat.call('read_memos', { document: doc });
   await s.select(doc);
@@ -1002,7 +1002,7 @@ test('토론 중: 자동이면 진행 대화가 등록한 대화보다 먼저이
   const member = await s.direct('claude-code', { 'x-aic-chat': uuid(61) });
   await s.listen(doc, `?chat=${uuid(61)}`);
   await member.call('join_work', { document: doc, name: '참가', receive: true });
-  assert.equal((await s.write(chat, doc, { turn: { do: 'ask', topic: '주제', members: ['검토', '보안'] } })).ok, true);
+  assert.equal((await s.write(chat, doc, { turn: { do: 'ask', topic: '주제', words: ['처음 말씀'], members: ['검토', '보안'] } })).ok, true);
   assert.doesNotMatch(JSON.stringify((await chat.call('describe_document', { document: doc })).notes ?? ''), /join_work/);
   const read = await member.call('read_changes', { document: doc });
   assert.match(JSON.stringify(read), /검토/, '빈 역할을 알린다');

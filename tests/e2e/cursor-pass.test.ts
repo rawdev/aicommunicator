@@ -76,7 +76,7 @@ async function discussion(t: TestContext, s: Awaited<ReturnType<typeof stage>>, 
   const held: Response[] = [];
   const listen = async (n: number) => held.push(await fetch(`${s.core.url}/api/documents/${doc}/events?chat=${uuid(n)}`, { headers: { authorization: `Bearer ${s.core.keys.ai}` }, signal: stop.signal }));
   await listen(1);
-  assert.equal((await s.write(a, doc, { turn: { do: 'ask', topic: '주제', members: ['검토'], rounds: 3 } })).ok, true);
+  assert.equal((await s.write(a, doc, { turn: { do: 'ask', topic: '주제', words: ['처음 말씀'], members: ['검토'], rounds: 3 } })).ok, true);
   const turns = async () => (await s.http(`/api/documents/${doc}/turns`)).turns;
   const as = /as:"([^"]+)"/.exec((await turns()).members[0].pasteLine)![1];
   assert.equal((await s.write(b, doc, { turn: { do: 'join', as }, steps: [] })).ok, true);
