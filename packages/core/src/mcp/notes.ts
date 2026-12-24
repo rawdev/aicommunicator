@@ -108,9 +108,9 @@ export function editingChangedNote(id: string): string {
   return `The editing screen changed to ${id} since your last answer in this work: the person switched on the screen, or another conversation did. Plugin operations without instance now go to ${id}. If the switch lists "Changes by the person the AI has not seen yet", read them with read_changes.`;
 }
 
-/** 사람이 [Done] 을 누르지 않은 커서가 이 요청으로 넘어왔다(cursor.md 6절 8번). 넘어올 때 한 번이라 늘 싣는다. */
-export function cursorPassedNote(name: string): string {
-  return `${name} was editing this work and the cursor passed to you with this request, as the person set it to. Check what ${name} changed with read_changes before you edit the same things, and put done: true when you finish.`;
+/** 사람이 [Done] 을 누르지 않은 커서가 이 요청으로 넘어왔다(cursor.md 6절 8번, quiet 는 9번). 넘어올 때 한 번이라 늘 싣는다. */
+export function cursorPassedNote(name: string, quiet = false): string {
+  return `${name} was editing this work and the cursor passed to you with this request, ${quiet ? 'because nothing was edited for a while and the discussion waited for it' : 'as the person set it to'}. Check what ${name} changed with read_changes before you edit the same things, and put done: true when you finish.`;
 }
 
 /** list_documents 의 start 에 붙는 다음 할 일(start.next). 결과마다 하나이고 짧아 늘 싣는다. */

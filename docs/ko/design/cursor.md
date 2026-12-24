@@ -27,6 +27,7 @@
    | `app` | 쥔 대화의 앱 이름(MCP `initialize` 의 `clientInfo.name`). AI 에게 있고 MCP 연결일 때만 |
    | `label` | 보이는 이름 `<앱 이름> (conversation <n>)`. MCP 연결일 때만 |
    | `ip` | 쥔 대화의 IP. 이 컴퓨터(loopback)가 아닐 때만 |
+   | `returned` | 읽는 사람의 커서를 도는 토론 때문에 거둔 때(6절 9번). 그 사람이 다시 쥘 때까지 그 사람이 읽을 때만 |
 
 4. **어디서 읽나.** 호스트는 `GET /api/documents/:id/instances` 의 `cursor` 와 `presence` 칸으로 읽는다. 쥔 쪽이 바뀌거나 요청이 바뀌면 작업의 알림(SSE)에 종류 `cursor` 가 오고(id 는 쥔 쪽의 종류이고 빈 상태면 `empty`), 붙어 있는 참여자가 바뀌면 종류 `presence` 가 온다(11절). AI 에게는 `describe_document` 의 `cursor` 와 `presence`, 커서 때문에 거절된 응답의 `cursor` 와 `cursorRequest` 칸, 쥔 대화의 다음 응답의 `cursorRequests` 칸으로 간다.
 
@@ -75,7 +76,7 @@
 ## 6. 사람이 쥔 커서와 요청
 
 1. **사람이 쥐기.** 화면 위쪽의 [고치기] 를 누르거나, 커서가 비어 있을 때 화면에서 바로 고친다. 이 컴퓨터의 사람 한 명뿐이어도 같다.
-2. **사람이 돌려주기.** 시간으로 돌려주지 않는다. 고치는 중에 고민하는 시간이 있기 때문이다(032 47절 5번). 세 경우에 빈 상태가 되거나 넘어간다.
+2. **사람이 돌려주기.** 시간으로 돌려주지 않는다. 고치는 중에 고민하는 시간이 있기 때문이다(032 47절 5번). 도는 AI 토론에서만 다르다(9번). 세 경우에 빈 상태가 되거나 넘어간다.
    - [완료] 를 누른다. 커서가 빈 상태가 된다.
    - 요청에 [허락] 을 누른다. 커서가 요청한 쪽으로 넘어간다.
    - 그 사람의 화면(그 사람의 접속 구분자로 연 그 작업의 알림 연결)이 모두 닫히고 15초가 지나도 다시 열리지 않는다. 화면을 새로 고치는 동안 놓이지 않게 하려는 것이다. 시간은 환경 변수 `AIC_CURSOR_SCREEN_GRACE_MS`(밀리초)로 바꾸고 0 이면 화면이 닫혀도 돌려주지 않는다. 그 작업에 화면을 한 번도 연 적이 없는 사람(API 로만 쓰는 쪽)은 이 규칙으로 돌려주지 않는다. 요청한 사람의 화면이 모두 닫힌 뒤 [허락] 으로 그 사람에게 넘어온 커서도 같이 15초를 기다린다.
@@ -97,6 +98,14 @@
    - **바뀌지 않는 것.** 다시 읽어야 하는 대화의 `cursor_taken`, 다른 AI 대화가 쥔 때의 `cursor_with_other_ai`, 사람끼리의 요청과 허락, 사람의 쓰기가 AI 의 커서를 가져오지 않는 것, 기준 revision 검사와 부딪힘, 토론이 도는 동안 사람이 한 번 고치면 커서를 돌려주는 것이다.
    - **켜는 때.** 이미 허락을 기다리는 AI 의 요청이 있으면 작업마다 먼저 온 것 하나를 [허락] 을 누른 것처럼 넘기고 그 대화를 깨운다(5번). 사람의 요청은 건너뛴다. 깨우는 글은 [허락] 과 같다.
    - **저장과 API.** 데이터 폴더의 `settings.json` 에 `cursorToAi` 로 둔다(언어와 같은 파일이고 다른 칸은 그대로 둔다). 데이터 폴더가 없으면 메모리에만 둔다. 읽지 못하거나 `true` 가 아니면 꺼짐이다. `GET /api/settings` 의 `cursorToAi` 로 읽고 `POST /api/settings/cursor`(`{ toAi: boolean }`)로 바꾼다. 이 컴퓨터의 사람만 바꾼다. AI 는 `person_only`, 원격 사람은 `local_only`(403)로 거절한다. 바꾸면 전역 알림 `settings` 를 보내고, 열린 화면은 다시 열지 않고 글만 고친다.
+9. **도는 AI 토론에서 두고 간 커서(rawdev 2026-12-24).** 토론은 사람 없이 이어 가야 하므로, 도는 토론에서만 2번의 "시간으로 돌려주지 않는다" 에 예외를 둔다. 차례를 받은 AI 가 사람이 쥔 커서에 막혔고 그 사람이 2분 동안 고치지 않았으면 AIC 가 커서를 거둔다. 토론 밖, 시작하지 않았거나 끝난 토론, 차례가 아닌 대화의 쓰기에는 해당하지 않는다.
+   - **고친 때.** 커서를 쥔 때, 저장한 쓰기, [지금은 안 됨] 을 누른 때, 화면이 알린 고치는 기미 가운데 가장 늦은 것이다. 토론이 시작한 때보다 앞이면 시작한 때부터 잰다. 시작 전에는 화면이 기미를 알리지 않아, 저장하지 않고 쓰던 사람이 고치지 않은 것으로 보이기 때문이다. 쥔 사람의 것만 본다. 화면은 토론이 도는 동안 그 사람이 플러그인 화면에서 글자를 치거나 누르면 5초에 한 번까지 `editing`(10절)을 보낸다. 플러그인 화면 안은 보지 못하므로 브라우저의 `navigator.userActivation` 과 초점으로 안다. 무엇을 쳤는지는 알지 못한다. 저장하지 않고 글만 읽거나 생각하는 것은 고친 것으로 보지 않는다.
+   - **AI 가 쓸 때 이미 2분이 지났으면** 8번이 켜진 것처럼 거절 없이 그 자리에서 넘어가고 저장된다. 응답의 글은 `as the person set it to` 대신 `because nothing was edited for a while and the discussion waited for it` 이다.
+   - **거절된 뒤에 2분이 되면** 커서를 빈 상태로 돌리고, 기다리던 대화를 모두 깨운다. 요청을 [허락] 한 것으로 하지 않는다. 사람이 허락했다고 AI 에게 잘못 알리게 되기 때문이다. 그사이 사람이 고치면 그때부터 다시 2분을 잰다.
+   - **거절 글.** 차례를 받은 AI 에게는 사용자에게 알리라고 하지 않고, 대화창에서 커서를 달라고 하거나 다시 보내지 말고 짧은 한 줄로 답을 끝내라고 한다. 커서가 풀리면 AIC 가 깨운다. 다른 AI 가 쥔 때와 요청이 거절된 때도 같다. `cursor_taken` 도 사람의 말을 기다리라고 하지 않는다. 사람이 커서를 쥐고 있으면 깨어난 뒤 `read_changes` 부터 읽으라고 하고, 이미 놓았거나 2분이 지났으면 바로 읽고 다시 보내라고 한다.
+   - **어느 도구든 같다.** `apply_operation` 만이 아니라 `restore`, `sync_file`, 화면 옮기기, 외부 연결처럼 커서가 필요한 도구가 거절돼도 기다리는 것으로 적는다. 다른 AI 의 커서에 막혀 기다리는 사이에 사람이 [강제로 가져오기] 를 눌렀으면 그때부터 이 사람을 기다리는 것으로 바꾼다.
+   - **화면.** 쥐고 있는 동안 11번의 줄에 이 규칙을 적는다. 거둔 뒤에는 토론이 도는 동안 10분까지 까닭을 보인다. 코어는 그 사람에게만 `cursor.returned` 로 알리고, 그 사람이 커서를 다시 쥐면 지운다. 쓰던 글은 플러그인 화면에 남는다.
+   - 시간은 환경 변수 `AIC_CURSOR_QUIET_MS`(밀리초)로 바꾸고 0 이면 거두지 않는다. 8번이 켜져 있으면 전처럼 기다리지 않고 넘어간다. 코어를 다시 켜면 커서가 비므로 기다리던 AI 가 바로 깨어난다.
 
 ## 7. AI 가 쥔 커서와 요청
 
@@ -121,7 +130,7 @@
 3. 가져온 사람이 커서를 쥔다. 다 고치면 [완료] 로 돌려준다.
 4. **누가 가져왔는지.** 코어의 기록(`aic start` 의 출력)에 한 줄 `Cursor: <이름> (<참여자 id>) pressed Force take back on work <작업 id>; <label> had the cursor` 를 남기고, 그 AI 의 `cursor_taken` 거절 글에 `(<이름> pressed Force take back)` 를 넣는다. 작업 기록(revision)에는 남기지 않는다. 커서는 저장하지 않는 상태이기 때문이다(2절 2번).
 5. 가져오면 쥐고 있던 대화와, 코어를 켠 뒤 그 작업에 요청을 보낸 모든 AI 대화가 다시 읽기 전까지 커서가 필요한 쓰기를 하지 못한다(`cursor_taken`). 쥐고 있던 대화 하나만 막으면 다른 대화가 바로 커서를 가져가기 때문이다. 그 대화가 `read_changes` 나 `read_concept` 로 다시 읽으면 풀린다. 다시 읽는 대화의 것만 푼다. 이 표시가 없으면 하던 일을 잇는 AI 의 다음 요청이 커서를 다시 가져간다.
-6. `cursor_taken` 의 글은 `The person took the cursor (<이름> pressed Force take back). This request changed nothing. Stop what you were doing, read what the person changed with read_changes, then tell the person how far you got. Send again only when the person tells you to continue` 이다. GUIDE 도 같은 말을 적는다.
+6. `cursor_taken` 의 글은 `The person took the cursor (<이름> pressed Force take back). This request changed nothing. Stop what you were doing, read what the person changed with read_changes, then tell the person how far you got. Send again only when the person tells you to continue` 이다. 도는 토론에서 차례를 받은 AI 에게는 다르게 적는다(6절 9번).
 7. 사람이 아무 때나 묻지 않고 AI 의 커서를 가져오는 방법은 두지 않았다. AI 가 여러 대 붙으면 그 AI 가 하던 일을 중간에 끊기 때문이다(032 47절 6-1번). 지금까지의 [가져오기] 가 확인 창을 거치는 [강제로 가져오기] 로 바뀌었다.
 
 ## 10. 화면의 커서 버튼(호스트 API)
@@ -136,9 +145,10 @@
 | `allow` | [허락] | 쥔 사람이 `request`(요청 id)의 요청을 수락한다. 요청한 쪽이 쥔다 |
 | `decline` | [지금은 안 됨] | 쥔 사람이 `request` 의 요청을 거절한다 |
 | `cancel` | [요청 취소] | 자기가 보낸 요청을 거둔다 |
+| `editing` | 없음 | 쥔 사람의 화면이 고치는 기미를 알린다(6절 9번). 쥔 쪽은 바뀌지 않고 `changed` 는 `false` 다 |
 
 - `allow` 와 `decline` 의 요청이 없으면(이미 거두었거나 쥔 쪽이 바뀜) `cursor_request_unknown` 으로 거절한다. 화면은 "그 요청이 이미 없습니다. 화면을 다시 읽습니다" 를 보인다.
-- 그 밖의 `action` 은 `INVALID_INPUT`("action is take, edit, done, allow, decline or cancel")이다.
+- 그 밖의 `action` 은 `INVALID_INPUT`("action is take, edit, done, allow, decline, cancel or editing")이다.
 
 ## 11. 붙어 있는 참여자
 

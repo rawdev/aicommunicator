@@ -82,7 +82,7 @@ Writer   { kind: 'human' | 'ai'; name: string; app?: string }
 - **가정으로 이어 갈 수 있는 것은** 작업에 무엇을 쓸지에 관한 것이고 틀려도 나중에 고칠 수 있는 것뿐이다. 도구, 거절 글, 안내가 사람이 동의하거나 골라야 한다고 하면 답을 기다린다. 가정을 `chosen_by_human`, `human_words`, `confirm` 에 넣지 않는다. 가정을 받아들인 것은 작업 밖의 일을 허락한 것이 아니다.
 - 되돌리기 어려운 일, 돈이 드는 일, 밖으로 보내는 일의 허락과 앱의 권한 확인은 지금처럼 대화창에서 받는다.
 - 같은 질문을 두 번 남기지 않는다. 화면에서 스스로 답하거나 [가정대로] 를 누르지 않는다.
-- GUIDE 에서는 "and what you want to ask. Do not repeat an unanswered question; leave it as a memo." 를 98자 안의 새 글로 바꾼다. 자세한 것은 조작 설명, `read_tool_guide`, 답에 붙는 안내(`mcp/notes.ts`)에 둔다. Security 절은 바꾸지 않는다. 토론의 글(`turns/text.ts`)은 답을 쓰기 전에 `core.question.add` 를 따로 보내라고 한다.
+- GUIDE 에서는 "and what you want to ask. Do not repeat an unanswered question; leave it as a memo." 를 98자 안의 새 글로 바꾼다. 자세한 것은 조작 설명, `read_tool_guide`, 답에 붙는 안내(`mcp/notes.ts`)에 둔다. Security 절은 바꾸지 않는다. 토론의 글(`turns/text.ts`)은 다르다. 토론은 사용자 없이 이어 가므로 진행 대화만, `finish` 바로 앞에 한 번 남긴다([번갈아 쓰기](turn-taking.md) 7절, rawdev 2026-12-24). 코어는 참가자의 질문도 받는다.
 
 ## 7. 사람의 화면
 

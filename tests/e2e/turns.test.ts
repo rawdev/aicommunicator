@@ -544,6 +544,11 @@ test('토론이 도는 동안 사람의 선택은 진행 대화의 watch 에만 
   assert.equal(start.screen, 'not_opened');
   assert.match(start.screen_note, /running AI discussion/);
   assert.equal(s.opened.length, before);
+  // 깨어날 때마다 사람을 맞이하고 이어 할지 묻게 하지 않는다. 토론에 없는 대화는 전과 같다
+  assert.match(start.next, /do not greet the person, ask them anything or pass on notices/);
+  const greets = async (who: typeof a) => JSON.stringify((await who.call('list_documents', {})).notes);
+  assert.match(await greets(a), /^\["Now this conversation takes part in a running AI discussion, so do not greet the person/);
+  assert.match(await greets(await s.claude(8)), /The person has come back\. Welcome them/);
   await (await s.claude(9)).call('start_work', { client: 'claude-code' });
   assert.equal(s.opened.length, before + 1, '토론에 없는 대화면 연다');
   const sent = await s.http(`/api/documents/${doc}/concept-selections`, { base: await s.latest(doc), role: 'change', said: '이것을 고쳐 줘', payload: { format: 'test/1' }, records: [] });

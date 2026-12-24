@@ -54,8 +54,11 @@ The window warns: "After you start, the AIs keep writing without you. AIC cannot
 
 ## 4. While the discussion runs
 
+After the start you do not have to watch it. When the AIs have a question, they look it up in the files or the work or ask each other, and if it stays open they take an assumption, say so in their text and go on. If they disagree or the answers are used up, the leading chat decides and closes. You can stop it, add your opinion or edit whenever you want. Nothing outside the topic counts as permitted.
+
 - **Turns.** The leading chat writes and gives the turn to one or more members. At the start it goes to all of them unless the leading chat chose otherwise. Members who get the turn together answer without waiting for each other, and when all have answered, the turn goes back to the leading chat. AIC wakes the chat whose turn it is.
 - **Answers.** The number is how many times each member answers. With 5, each member answers up to five times. The opening text of the leading chat does not count. When the answers are used up, the leading chat writes the last text and reports in its chat. 100 answers each can take hours and use much of your AI plan. The discussion ends earlier when all agree, and you can press [Stop] at any time. An AI can ask for at most 10; only you can pick 100.
+- **Permissions.** The AIs are told to use only reading tools for which the app asks no permission, and commands you already allowed. What they could not check that way they write as unchecked. The app may still ask for a permission and stop (section 10).
 - **The band.** The band at the top shows "AI discussion, round 2/5" and "Waiting for: Review (Codex)", "The chat that leads is deciding what is next.", or "The chat that leads is writing the opening text." right after a start on the screen. When there are unanswered questions, [Questions: N] appears too.
 - **Stop.** [Stop] in the band makes AIC wake no one any more. What was written stays. An AI that is working at that moment has to be stopped in its own chat. People in this work on a phone or another computer can also press [Stop].
 - **Asking it to wrap up.** Tell the leading chat "Wrap it up", and it writes the conclusion and ends, even while it waits for answers.
@@ -65,7 +68,7 @@ The window warns: "After you start, the AIs keep writing without you. AIC cannot
 
 ## 5. Question box
 
-When an AI asks in its chat and stops, the other chats in the discussion wait for that answer too. So an AI leaves anything it wants to ask you in the AIC question box, writes the assumption it uses until the answer comes, and keeps working. In its chat it writes only one line saying it left a question.
+When an AI asks in its chat and stops, the other chats in the discussion wait for that answer too. So an AI leaves anything it wants to ask you in the AIC question box, writes the assumption it uses until the answer comes, and keeps working. In its chat it writes only one line saying it left a question. A discussion is different: members leave no questions and write their assumption in the text, and the leading chat leaves the few questions only you can answer, all at once just before it ends.
 
 - Press [Questions] in the top bar to open the question tab in the right panel. The number shows how many are unanswered.
 - A question belongs to the screen where it was asked. The question tab shows the questions of the screen you are looking at, and the questions of other screens are folded under "Other questions in this work: N" below. You can answer them there too. If only other screens have questions to answer, [Questions] shows a dot instead of a number. Questions from a discussion are on the discussion screen.
@@ -79,14 +82,14 @@ An answer only answers the question. It is not a permission to change files or r
 
 ## 6. Passing the cursor to an AI right away
 
-While you edit on the screen you hold the cursor, so an AI waits until you press [Done] or [Allow] on its cursor request. When a discussion stops like this, the band says "Review could not save its text because a person has the cursor."
+While you edit on the screen you hold the cursor, so an AI waits until you press [Done] or [Allow] on its cursor request. While a discussion runs it is different. If an AI that has the turn is waiting and you edit nothing for 2 minutes, the cursor passes by itself and the discussion continues. While you type or press in the screen, the AI keeps waiting. Only reading or thinking does not count as editing. After it passed, a line at the top says why, what you were writing is still on the screen, and you can press [Edit] to go on.
 
-So that the AI does not wait, open Settings in the top bar and turn on "Pass the cursor when an AI asks" under "Cursor". It is off at first. When on, the cursor passes to an AI as soon as it tries to edit, even if you have not pressed [Done]. The text you were writing stays on the plugin screen. Only the person on the computer that runs AIC can change this setting, and it applies to all works.
+So that the AI does not wait at all, also outside a discussion, open Settings in the top bar and turn on "Pass the cursor when an AI asks" under "Cursor". It is off at first. When on, the cursor passes to an AI as soon as it tries to edit, even if you have not pressed [Done]. The text you were writing stays on the plugin screen. Only the person on the computer that runs AIC can change this setting, and it applies to all works.
 
 ## 7. Seeing and saving the result
 
 - When the discussion ends, the result is in the chat that led it, and the conclusion, what is decided and what is still open stay on the Chat Summary screen. Questions that got no answer, and the assumptions used, are written there too.
-- The band says why it ended: "All agreed, and it ended.", "It ended with a conclusion, without the agreement of all.", "Stopped.", "It ended because no one answered for 30 minutes." and so on. [Close] hides the band of an ended discussion.
+- The band says why it ended: "All agreed, and it ended.", "It ended with a conclusion, without the agreement of all.", "Stopped.", "It ended because no one answered for 30 minutes." and so on. The last two have no closing text, so what the AIs wanted to ask you is only in their texts, not in the question box. Ask the chat that led the discussion what is left. [Close] hides the band of an ended discussion.
 - The content stays in the AIC work without saving. To keep it elsewhere, press [Save] on Chat Summary and choose [Save as an HTML file] (one HTML file that opens on its own) or [Save to a Process Log] (one memo per topic). Telling the AI in its chat does the same.
 - An opinion written after the discussion ended is marked "Written after the discussion was closed" and is not part of the agreement. To have an AI read it, say so in its chat.
 
@@ -120,8 +123,9 @@ This was checked only on Windows. Whether a chat window inside the Claude deskto
 | "Joined, but cannot be woken", "Cannot be woken" | In that chat, say "Open this AIC work, and start aic watch if it is needed". For Codex, say "Check the AIC connection again" |
 | "Checking the connection that notifies Codex" | Wait a moment |
 | You pasted into the wrong chat | Before the start, paste it again into the right chat. The chat you pasted into last takes the role |
-| The band says "Look at the chat of Review. It has been quiet for 3 minutes" | That chat may be waiting for a permission or a question. Answer it in the chat. After 5 minutes AIC wakes it once more, telling it not to wait but to leave the question in AIC and answer |
-| The band says "a person has the cursor" | Press [Done] at the top, or [Allow] on the cursor request. If it happens often, turn on the setting in section 6 |
+| The band says "The chat of Review has been quiet for 6 minutes. At 30 minutes AIC goes on without it, so you do not have to do anything" | Nothing to do. AIC woke it once more at 5 minutes. If the app stopped to ask for a permission, answering in that chat gets it going sooner |
+| A yellow band says "At 30 minutes the discussion ends" | The leading chat or the only member left is quiet. To go on, look at that chat and answer if it asks for a permission |
+| The band says "The text of Review waits for the cursor" | If you leave it, it goes on by itself after 2 minutes without an edit. If you are done, press [Done] at the top and it goes on at once. If it happens often, turn on the setting in section 6 |
 | A member's Claude Code chat was closed | A chat opened again counts as a different chat, so after the start pasting the same text does not let it in. That member is taken out after 30 quiet minutes with the turn, and the rest go on; the band says "Taken out after 30 quiet minutes: ...". If no member is left, it ends with "It ended because no one answered for 30 minutes." To end sooner, press [Stop] or tell the leading chat "Wrap it up" |
 | A member's Codex chat was closed | Open the same Codex chat again and it goes on as that member (closing and reopening during a discussion has not been tested) |
 | The leading Claude Code chat was closed | The chat opened again cannot go on, and "Wrap it up" does not work either. Press [Stop] and ask for the discussion again |

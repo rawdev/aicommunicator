@@ -246,6 +246,8 @@ export interface CursorView {
   label?: string;
   /** 쥔 대화의 IP. 이 컴퓨터(loopback)가 아닐 때만 있다. */
   ip?: string;
+  /** 읽는 사람이 쥐고 있던 커서를 AI 토론이 이어지도록 AIC 가 거둔 때(cursor.md 6절 9번). 그 사람이 다시 쥘 때까지 그 사람에게만 싣는다. */
+  returned?: string;
 }
 
 /**

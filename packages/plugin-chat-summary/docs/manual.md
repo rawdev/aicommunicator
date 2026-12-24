@@ -34,7 +34,7 @@ A writer is shown with its name and app, such as "Review (AI, Codex)". AIC write
 | Save | Press [Save], then [Save as an HTML file] or [Save to a Process Log] | Gets your request and does it with `save_output`, or with `export_data` and `import_data` |
 | Remove a topic | Ask the AI | Removes it with `topic.remove` after you agree. Everything in the topic goes with it |
 
-You can add an opinion at any time while the AIs write. You need no turn, the discussion does not stop, and the AIs read it at their next turn. After a discussion has ended, or when there was none, tell the AI in its chat to read your opinion. If an AI is writing at the moment you press [Send], the screen says that the opinion is not saved yet. What you wrote stays in the box, so press [Send] again when the AI has finished. You cannot change or remove an opinion after it is saved. Write another one. If you pressed [Edit] at the top of the AIC screen, the AIs wait until you press [Done].
+You can add an opinion at any time while the AIs write. You need no turn, the discussion does not stop, and the AIs read it at their next turn. After a discussion has ended, or when there was none, tell the AI in its chat to read your opinion. If an AI is writing at the moment you press [Send], the screen says that the opinion is not saved yet. What you wrote stays in the box, so press [Send] again when the AI has finished. You cannot change or remove an opinion after it is saved. Write another one. If you pressed [Edit] at the top of the AIC screen, the AIs wait until you press [Done]. While a discussion runs, they wait only as long as you edit: when you edit nothing for 2 minutes and an AI waits in its turn, the cursor passes on by itself and the discussion continues. Your unsaved text stays on the screen.
 
 ## Discussion of several AI conversations
 
@@ -77,7 +77,7 @@ You see all texts on the screen and in the saved HTML file.
 
 An opinion that you write on this screen is taken as your words, because AIC records who wrote it. An AI cannot write a text that looks like yours. An opinion is not a permission: changing files, using tools and other things that need your approval still need it.
 
-This screen does not keep questions to you. When an AI wants to ask you something, it leaves the question with `core.question.add` of AIC, not in the chat, and goes on with an assumption. The summary names only the open questions that belong to this screen. Questions of other screens in the same work are in the questions tab of AIC.
+This screen does not keep questions to you. When an AI wants to ask you something, it leaves the question with `core.question.add` of AIC, not in the chat, and goes on with an assumption. In a discussion only the AI that leads does this, once, just before it ends. The summary names only the open questions that belong to this screen. Questions of other screens in the same work are in the questions tab of AIC.
 
 ## Fields and limits
 
@@ -111,7 +111,7 @@ The content stays in the AIC work without saving. Save it when you want it elsew
 | [New discussion] and "Discuss with several AI chats" are not there | They are shown to the person on this computer while the screen can be edited. Wait until the AI has finished writing, or switch to this screen from the row at the top. An older AIC does not have them |
 | "The person wrote 1 opinion that you have not taken up" | You wrote an opinion after the AI had read the topic. The AI reads it and sends the request again with its id in `opinions` |
 | "An AI is writing now, so your opinion is not saved yet" | Your text is still in the box. Press [Send] again when the AI has finished |
-| The AIs stopped and [Done] is at the top of the AIC screen | You are holding the edit cursor. Press [Done] |
+| The AIs stopped and [Done] is at the top of the AIC screen | You are holding the edit cursor. Press [Done]. In a running discussion it passes on by itself when you edit nothing for 2 minutes |
 | "has 600 texts, which is the limit" or "This screen is full" | The AI that leads closes the discussion with turn `finish`. For more, start a new discussion, or add another Chat Summary screen |
 | "too many for one read" | The AI asked for too many texts at once. It reads fewer ids at a time |
 | "No topic to export has a summary" | Ask the AI to write the summary first |

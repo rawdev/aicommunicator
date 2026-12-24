@@ -195,6 +195,7 @@ On the `aic` command side, `aic plugin list`, `install` and `update` read the si
 | `AIC_CODEX_BIN` | Codex executable |
 | `AIC_LANG` | The language when no screen language has been chosen |
 | `AIC_CURSOR`, `AIC_CURSOR_IDLE_MS` | Turning off the cursor and the time before it returns on its own ([cursor.md](cursor.md)) |
+| `AIC_CURSOR_QUIET_MS` | The time before a cursor left behind in a running AI discussion is taken back ([cursor.md](cursor.md) section 6 item 9) |
 | `AIC_PRESENCE_IDLE_MS` | An attached AI conversation that sends no request to that work for this long (milliseconds) drops out of the marks in the top bar. The default is 5 minutes, and 0 means nothing drops out. When a Codex connection whose conversation number is unknown is linked to `aic watch`, connections with no requests for this long are also left out of the candidates ([cursor.md](cursor.md) section 11 item 2, section 12.8) |
 
 ## 10. Removed and later

@@ -9,7 +9,7 @@ import type { OperationFail, OperationOk, TurnAnswer, TurnRequest } from '@aic/p
 import { AicError } from '../engine/engine.ts';
 import type { ShowClock } from '../show/show.ts';
 import { FileTurnStore, MemoryTurnStore, type TurnStore } from './store.ts';
-import { pasteLine, TURN_NOTES, turnWakeText, yourTurnNote } from './text.ts';
+import { endedNote, endedText, pasteLine, TURN_NOTES, turnWakeText, yourTurnNote } from './text.ts';
 import { personRounds, TURN_REMIND_MS, TURN_SILENT_MS, Turns, type TurnCaller, type TurnFacts, type TurnReply } from './turns.ts';
 
 const DOC = 'doc-1';
@@ -50,10 +50,10 @@ function fakeClock() {
 type Save = { requestId: string; facts: TurnFacts };
 
 /** 토론 하나의 무대. 저장은 revision 을 하나씩 매기고, 같은 요청 번호면 앞의 답을 다시 준다. */
-function stage(o: { store?: TurnStore; clock?: ReturnType<typeof fakeClock>; revision?: number; saved?: Map<string, OperationOk> } = {}) {
+function stage(o: { cursorQuietMs?: number; store?: TurnStore; clock?: ReturnType<typeof fakeClock>; revision?: number; saved?: Map<string, OperationOk> } = {}) {
   const time = o.clock ?? fakeClock();
   const logs: string[] = [];
-  const turns = new Turns({ store: o.store ?? new MemoryTurnStore(), clock: time.clock, log: (l) => logs.push(l) });
+  const turns = new Turns({ store: o.store ?? new MemoryTurnStore(), clock: time.clock, log: (l) => logs.push(l), ...(o.cursorQuietMs === undefined ? {} : { cursorQuietMs: o.cursorQuietMs }) });
   const changes: string[] = [];
   turns.onChange = (d, id) => changes.push(`${d} ${id}`);
   const world = { revision: o.revision ?? 10, saves: [] as Save[], saved: o.saved ?? new Map<string, OperationOk>(), released: [] as string[], refuse: null as string | null, hold: null as Promise<void> | null };
@@ -442,6 +442,85 @@ test('커서: 사람의 커서를 기다리는 동안 시계가 멈추고, 풀�
   assert.equal(s.turns.view(DOC)!.reason, 'no_answer');
 });
 
+test('커서: 쥔 사람이 2분 동안 고치지 않으면 거두게 하고 깨운다. 그사이 고치면 그때부터 다시 잰다', async () => {
+  const s = await running();
+  const chat = 'codex:검토';
+  let edited: number | null = s.time.clock.now();
+  const asked: string[] = [];
+  s.turns.editedAt = () => edited;
+  // 서버는 커서를 거두고, 거둔 알림으로 그 자리에서 cursorFree 를 부른다
+  s.turns.onQuietPerson = (d) => {
+    asked.push(d);
+    edited = null;
+    s.turns.cursorFree(d);
+  };
+  assert.deepEqual([s.turns.cursorWaits(DOC, chat), s.turns.cursorWaits(DOC, CONTROL)], ['waits', null], '차례가 없는 대화는 해당하지 않는다');
+  s.world.refuse = 'cursor_with_person';
+  await s.send(chat, { do: 'answer' });
+  s.time.advance(2 * MIN - 1);
+  assert.deepEqual([asked, s.turns.cursorWaits(DOC, chat)], [[], 'waits']);
+  edited = s.time.clock.now(); // 2분이 되기 바로 전에 돌아와 고쳤다
+  s.time.advance(2 * MIN - 1);
+  assert.deepEqual([asked, s.turns.waitingFor(DOC, chat)], [[], null]);
+  s.time.advance(1);
+  assert.deepEqual(asked, [DOC]);
+  assert.equal(s.turns.view(DOC)!.members[0].cursor, false);
+  assert.equal(s.turns.waitingFor(DOC, chat)!.wake, 2);
+  s.time.advance(10 * MIN);
+  assert.deepEqual(asked, [DOC], '한 번이다');
+  // 이미 2분이 지난 커서면 쓰기가 바로 넘겨받아도 된다
+  edited = s.time.clock.now() - 2 * MIN;
+  assert.equal(s.turns.cursorWaits(DOC, chat), 'passes');
+  s.turns.stop(DOC, s.turns.view(DOC)!.id);
+  assert.equal(s.turns.cursorWaits(DOC, chat), null, '끝난 토론에서는 거두지 않는다');
+});
+
+test('커서: 토론이 시작하기 전의 시간은 고치지 않은 것으로 보지 않는다', async () => {
+  const s = await running();
+  const started = s.time.clock.now();
+  s.turns.editedAt = () => started - 10 * MIN;
+  s.time.advance(2 * MIN - 1);
+  assert.equal(s.turns.cursorWaits(DOC, 'codex:검토'), 'waits');
+  s.time.advance(1);
+  assert.equal(s.turns.cursorWaits(DOC, 'codex:검토'), 'passes');
+});
+
+test('커서: 다른 AI 의 커서를 기다리는데 사람이 가져가면 그 사람을 기다린다. 두고 가면 거두고, 그동안 조용한 것으로 보지 않는다', async () => {
+  const s = await running(['가', '나'], { rounds: 3 });
+  let edited: number | null = null;
+  const asked: string[] = [];
+  s.turns.editedAt = () => edited;
+  s.turns.onQuietPerson = (d) => {
+    asked.push(d);
+    edited = null;
+    s.turns.cursorFree(d);
+  };
+  s.world.refuse = 'cursor_with_other_ai';
+  await s.send('codex:나', { do: 'answer' });
+  const waits = () => s.turns.view(DOC)!.members.map((m) => m.cursor);
+  assert.deepEqual(waits(), [false, false]);
+  edited = s.time.clock.now();
+  s.turns.cursorToPerson(DOC);
+  assert.deepEqual(waits(), [false, true]);
+  s.time.advance(2 * MIN);
+  assert.deepEqual([asked, waits()], [[DOC], [false, false]]);
+  assert.equal(s.turns.waitingFor(DOC, 'codex:나')!.wake, 2);
+  // 거절을 적기 전에 사람이 가져갔어도 같다
+  edited = s.time.clock.now();
+  await s.send('codex:나', { do: 'answer' });
+  assert.deepEqual(waits(), [false, true]);
+});
+
+test('커서: 0 으로 두면 거두지 않고 사람을 끝없이 기다린다', async () => {
+  const s = await running(undefined, undefined, { cursorQuietMs: 0 });
+  s.turns.editedAt = () => 0;
+  s.turns.onQuietPerson = () => assert.fail('거두지 않는다');
+  s.world.refuse = 'cursor_with_person';
+  await s.send('codex:검토', { do: 'answer' });
+  s.time.advance(3 * TURN_SILENT_MS);
+  assert.deepEqual([s.turns.cursorWaits(DOC, 'codex:검토'), s.turns.view(DOC)!.members[0].cursor], ['waits', true]);
+});
+
 test('30분: 조용한 참가자는 빼고 진행 대화를 깨운다. 진행 대화가 조용하거나 참가자가 남지 않으면 no_answer 다', async () => {
   const s = await running(['가', '나'], { rounds: 3 });
   turnOf(await s.send('codex:가', { do: 'answer', agree: true }));
@@ -620,10 +699,26 @@ test('사람의 화면에 가는 모양과 깨우는 글에 대화 번호, 주�
   assert.match(turnWakeText(DOC, { ...w, role: 'control', posts: [{ instance: 'p2', records: ['a1'] }, { instance: 'p2', records: ['a2', 'a3'] }] }), /\(instance "p2"\).*\(records a1, a2, a3\)/);
   assert.doesNotMatch(turnWakeText(DOC, { ...w, posts: [{ instance: 'p2', records: [] }] }), /in full/);
   const second = turnWakeText(DOC, { ...w, wake: 2 });
-  assert.ok(!/reminder/.test(text) && /reminder.*do not wait: leave the question with core\.question\.add in a request of its own, state your assumption there, and answer now/.test(second));
-  // 질문으로 토론이 멈추지 않게 하는 규칙은 AI 에게 가는 글마다 있다. 가정은 허락이 아니다
-  for (const t of [text, second]) assert.match(t, /do not ask it in the chat and do not wait for an answer.*it is not permission/);
-  assert.match(pasteLine(DOC, '검토', 'abc'), /Do not ask me questions in this chat or wait for me/);
+  assert.ok(!/reminder/.test(text) && /reminder.*do not wait: take an assumption, or write as unchecked what needs a permission, and answer now/.test(second));
+  // 사용자 없이 이어 가는 규칙은 AI 에게 가는 글마다 있다. 가정은 허락이 아니고, 권한 창이 뜰 일은 하지 않는다
+  for (const t of [text, second, back]) {
+    assert.match(t, /Go on without your user: .*take the most sensible assumption and say it in your text; it is not permission\. Ask and report nothing in the chat/);
+    assert.match(t, /need no permission.*Never get around a permission; write what you could not check as unchecked/);
+    assert.match(t, /Propose no screen switch, storage or install, and do not ask for the cursor/);
+  }
+  // 질문함에는 진행 대화만, 끝내기 바로 앞에 한 번 남긴다. 의견이 갈리거나 횟수가 다 되어도 사용자를 부르지 않는다
+  assert.match(text, /Leave no question in the question box/);
+  assert.doesNotMatch(text, /core\.question\.add/);
+  assert.match(back, /Just before finish, leave the few questions only your user can answer, theirs and yours, once, with core\.question\.add in a request of its own.*never wait/);
+  assert.match(back, /Keep the points members leave for your user until the end/);
+  // AIC 의 도구와 명령까지 막는 말로 읽히지 않게 한다
+  for (const t of [text, second, back]) assert.match(t, /Besides the tools and commands of AIC, use only reading/);
+  assert.match(pasteLine(DOC, '검토', 'abc'), /Besides the tools and commands of AIC, use nothing that needs my permission/);
+  for (const r of ['stopped', 'no_answer'] as const) assert.match(endedNote(r), /what only your user can decide may still be in the texts/);
+  for (const r of ['agreed', 'finished', 'declined', 'work_gone'] as const) assert.equal(endedNote(r), endedText(r));
+  assert.match(back, /Decide disagreements yourself\. If the rounds run out, close with your decision and the other views as still open/);
+  assert.match(pasteLine(DOC, '검토', 'abc'), /do not ask me anything in this chat or wait for me: take an assumption/);
+  assert.doesNotMatch(pasteLine(DOC, '검토', 'abc'), /core\.question\.add/);
   for (const note of [TURN_NOTES.asked(null), TURN_NOTES.joined('검토', null)]) assert.match(note, /do not ask your user in the chat or wait for an answer/);
   assert.match(TURN_NOTES.asked(null), /pick an open chat for each member from the list, then press Start\. For a chat that is not in the list/, '창의 첫 방법을 먼저 알린다');
   assert.match(TURN_NOTES.finished, /each question they have not answered with the assumption/);

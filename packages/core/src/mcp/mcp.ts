@@ -32,7 +32,7 @@ import { isQuestionOp } from '../questions/operations.ts';
 import { mixedQuestions } from '../questions/questions.ts';
 import { QUESTION_NOTE_MAX, QUESTION_NOTES } from '../questions/text.ts';
 import { questionText } from '../questions/view.ts';
-import { START_NO_SCREEN, TURN_READ } from '../turns/text.ts';
+import { LIST_IN_DISCUSSION, START_IN_DISCUSSION, START_NO_SCREEN, TURN_READ } from '../turns/text.ts';
 import { cursorWait, turnRequest, Turns, TURN_ROUNDS_MAX, type TurnFacts } from '../turns/turns.ts';
 import type { PluginManager } from '../registry/manager.ts';
 import { updateLines, type UpdateResult } from '../registry/updates.ts';
@@ -68,7 +68,7 @@ Work order
 Cursor and switching
 - Only one side edits the concept at a time. Your first request that edits the concept takes the cursor, and the people on the screen wait. Memos, links, work intent, reads and generation do not need it.
 - When your concept edits for this turn are finished, and before you end a turn to wait for the person, put done: true on the last request or call any tool with done: true. Otherwise the screens stay read-only. A rejected request does not give the cursor back.
-- If a request is refused because the person holds the cursor, first tell the person in the chat that you are waiting for them to allow it.
+- When refused because the person holds the cursor, first tell them in the chat that you wait for their OK, unless the refusal says not to.
 - Plugin operations go to the editing instance unless you give instance: the id of another active concept screen, which you can edit directly without switching. The person's screen stays where it is and its screen list marks that screen as changed by the AI; when you want the person to see the change, use show_on_screen with that instance. Use propose_switch only to bring a screen up for the person; the switch happens right away.
 - If a response has a conflict, always tell the person. Never discard any part of the person's change without asking.
 
@@ -817,6 +817,21 @@ export function buildMcpServer(
     engine.cursors.release(store.documentId, participant, connection());
   };
   /**
+   * 차례를 쥔 대화의 쓰기가 커서 때문에 거절됐으면 토론에 적어, 커서가 풀릴 때 깨우고 두고 간 커서를 거두게 한다(turn-taking.md 5절 2번). 되돌리기, 파일
+   * 맞추기, 화면 옮기기, 외부 연결처럼 커서가 필요한 도구 모두다. apply_operation 은 차례의 줄 안에서 스스로 적는다.
+   */
+  const noteCursorWait = (out: { content: Array<{ type: string; text?: string }> }) => {
+    const store = callStore.getStore();
+    const first = out.content.find((c) => c.type === 'text')?.text ?? '';
+    if (!store?.documentId || store.tool === 'apply_operation' || !first.includes('"reason":"cursor_')) return;
+    const value = leadingJson(first)?.value;
+    const wait = value?.ok === false ? cursorWait({ ok: false, reason: String(value.reason) }) : null;
+    if (!wait) return;
+    turns.refusedByCursor(store.documentId, turnChat(), wait);
+    // 적는 사이에 커서가 풀렸으면 알림이 이미 지나갔다
+    if (engine.cursors.holderOf(store.documentId) === null) turns.cursorFree(store.documentId);
+  };
+  /**
    * 작업마다 가져온 때(documents.imported_at). 가져온 표시는 가져올 때 한 번 붙고 바뀌지 않으므로 이 연결에서 작업마다 한 번만 읽는다. 표시가
    * 없으면 null 이다. 없는 작업은 기억하지 않는다.
    */
@@ -847,6 +862,7 @@ export function buildMcpServer(
       // 원격 AI 에게 가는 거절에는 이 컴퓨터의 폴더 경로를 싣지 않는다(draft_participant_cursor.md 2.3절)
       if (!local) out = remoteReply(out);
       releaseCursor(out);
+      noteCursorWait(out);
       // 이 대화가 쥔 커서에 사람이 요청했다(032 47절 6-1번). 요청마다 한 번만 싣는다. AI 의 done 이 수락이다
       const asked = engine.cursors.deliver(participant, connection());
       if (asked.length > 0) {
@@ -988,7 +1004,7 @@ export function buildMcpServer(
     }
     const client = server.server.getClientVersion();
     // 원격 AI 의 요청이면 local 을 false 로 둔다. 답에 이 컴퓨터의 경로를 싣지 않는다(save_output 의 full_path, read_changes 의 작업 폴더 알림)
-    return { documentId, participant, tool: client ? { name: client.name, version: client.version } : undefined, ...(conn ? { connection: conn } : {}), ...(local ? {} : { local: false }), onCursorPassed: (name) => noteForCall(cursorPassedNote(name)), questionScreen: { discussion: ai && turnChat() ? turns.screenFor(documentId, turnChat()!) : null, last: lastScreen.get(documentId)?.screen ?? null }, onQuestions: (effects, createdAt) => questions.saved(documentId, { storage: starts.places.route(documentId).slot.name, createdAt, chat: turnChat() }, effects) };
+    return { documentId, participant, tool: client ? { name: client.name, version: client.version } : undefined, ...(conn ? { connection: conn } : {}), ...(local ? {} : { local: false }), onCursorPassed: (name, quiet) => noteForCall(cursorPassedNote(name, quiet)), questionScreen: { discussion: ai && turnChat() ? turns.screenFor(documentId, turnChat()!) : null, last: lastScreen.get(documentId)?.screen ?? null }, onQuestions: (effects, createdAt) => questions.saved(documentId, { storage: starts.places.route(documentId).slot.name, createdAt, chat: turnChat() }, effects) };
   };
 
   registerTool(
@@ -1018,7 +1034,9 @@ export function buildMcpServer(
         const latest = starts.latestFor(participant, ownStart);
         if (latest && latest.status !== 'waiting') starts.outcomeFor(participant, true, ownStart);
         // 시작의 안내(draft_guide_split.md 3.2절). 작업이 없으면 처음 온 사람의 소개, 있으면 다시 온 사람의 환영이다. 시작의 결과마다 할 일은 start.next 다
-        const notes = notesFor([documents.length === 0 ? 'firstUse' : 'welcome', ...(storages.some((s) => s.error) ? (['storageError'] as const) : [])]);
+        // 도는 토론에 든 대화에는 토론을 이어 가라는 글만 싣는다. 사람을 맞이하고 묻다가 차례를 놓치지 않게 한다
+        const chat = turnChat();
+        const notes = chat && turns.running(chat) ? { notes: [LIST_IN_DISCUSSION] } : notesFor([documents.length === 0 ? 'firstUse' : 'welcome', ...(storages.some((s) => s.error) ? (['storageError'] as const) : [])]);
         return fronted({ documents, storages, ...(latest ? { start: { ...startOf(latest), next: startNext(latest) } } : {}) }, notes);
       }),
   );
@@ -1111,7 +1129,7 @@ export function buildMcpServer(
           ...(session?.dataFolderWarning ? { data_folder_warning: session.dataFolderWarning } : {}),
           // 저장소에 적힌 곳에서 저절로 받지 않은 플러그인(plugin-source-updates 4절). AI 는 사람에게 한 번 전하고 명령을 실행하지 않는다
           ...(pluginNotes.length > 0 ? { plugin_notes: { lines: pluginNotes, note: PLUGIN_NOTES_NOTE } } : {}),
-          next: START_NEXT,
+          next: inDiscussion ? START_IN_DISCUSSION : START_NEXT,
         }, { notes });
       }),
   );

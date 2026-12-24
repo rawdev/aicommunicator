@@ -681,11 +681,12 @@ export function startCoreServer(opts: {
   };
   /**
    * 커서가 풀렸거나 AI 대화에 넘어갔다(turn-taking.md 5절 2번). 커서 때문에 거절된 차례의 대화를 다시 깨운다. 사람이 [Allow] 로 넘긴 것이면 받은
-   * 대화만이다.
+   * 대화만이다. 사람이 쥐었으면 기다리는 쪽이 사람으로 바뀐다.
    */
   const turnCursor = (documentId: string) => {
     const holder = engine.cursors.holderOf(documentId);
     if (!holder) return turns.cursorFree(documentId);
+    if (holder.kind === 'human') return turns.cursorToPerson(documentId);
     const s = holder.kind === 'ai' && holder.session ? sessions.get(holder.session) : undefined;
     const chat = s?.chat ? turnChatOf(s.chat) : null;
     if (chat) turns.cursorFree(documentId, chat);
@@ -804,6 +805,14 @@ export function startCoreServer(opts: {
     if (!chat.startsWith('claude:')) return turns.unreachable(documentId, chat) === null;
     const id = chat.slice('claude:'.length);
     return bridges.watches(documentId, id) || activity.chatWatch(documentId, id).watching;
+  };
+  // 사람이 쥔 채 두고 간 커서가 토론을 막지 않게 한다(cursor.md 6절 9번). 언제 거두는지는 turns 가, 거두는 일은 엔진이 한다
+  turns.editedAt = (documentId) => engine.cursors.editedAt(documentId);
+  turns.onQuietPerson = (documentId) => engine.returnQuietCursor(documentId);
+  engine.discussionTurn = (documentId, session) => {
+    const s = session ? sessions.get(engine.cursors.sessionNow(session)) : undefined;
+    const chat = s?.local && s.chat ? turnChatOf(s.chat) : null;
+    return chat ? turns.cursorWaits(documentId, chat) : null;
   };
   turns.connected = (chat) => chat.startsWith('claude:') && chatOpen(chat.slice('claude:'.length));
   /** 그 토론에 든 Codex 대화의 watcher 를 켜고(이미 켜져 있으면 그대로다) 볼 작업을 다시 읽게 한다. 끝난 토론이면 다시 읽게만 한다. aic bridge 도 다시 읽는다. */
@@ -3074,14 +3083,14 @@ export function startCoreServer(opts: {
       }
       case 'cursor': {
         // 화면의 커서 버튼(032 33절, 47절). take 는 [Force take back], edit 는 [Edit], done 은 [Done], allow 와 decline 은 쥔 사람의 답이고
-        // { request } 로 요청을 고른다. cancel 은 자기 요청을 거둔다. 사람 키로만 받는다(코어가 본다). 저장하지 않는 상태라 기준이 없다.
+        // { request } 로 요청을 고른다. cancel 은 자기 요청을 거둔다. editing 은 쥔 사람의 화면이 고치는 기미를 알린다. 사람 키로만 받는다(코어가 본다). 저장하지 않는 상태라 기준이 없다.
         if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
         const b = (await body(req)) as { action?: unknown; request?: unknown };
         if (b.action === 'take') return json(res, 200, await engine.takeCursorBack(ctx));
-        if (b.action === 'edit' || b.action === 'done' || b.action === 'allow' || b.action === 'decline' || b.action === 'cancel') {
+        if (b.action === 'edit' || b.action === 'done' || b.action === 'allow' || b.action === 'decline' || b.action === 'cancel' || b.action === 'editing') {
           return json(res, 200, await engine.cursorAction(ctx, { action: b.action, ...(typeof b.request === 'string' ? { request: b.request } : {}) }));
         }
-        throw new AicError('INVALID_INPUT', 'action is take, edit, done, allow, decline or cancel');
+        throw new AicError('INVALID_INPUT', 'action is take, edit, done, allow, decline, cancel or editing');
       }
       case 'turns': {
         // 여러 AI 대화의 번갈아 쓰기(turn-taking.md 6절, 9절). GET 은 { turns } 이고 토론이 없으면 null 이다.

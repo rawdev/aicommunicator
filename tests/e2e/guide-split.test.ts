@@ -26,6 +26,7 @@ import {
 import { buildMcpServer, GUIDE, PLUGINS_LINE, SECURITY_SECTION, START_NOTES, watchGuideText } from '../../packages/core/src/mcp/mcp.ts';
 import { editingChangedNote, leadingJson, NOTE_AGAIN_MS, NoteGate, NOTES, SHORT_NOTE_MAX, situationsIn, startNext } from '../../packages/core/src/mcp/notes.ts';
 import { TOOL_GUIDE } from '../../packages/core/src/mcp/tool-guide.ts';
+import { QUESTION_OPERATION_DESCRIPTIONS } from '../../packages/core/src/questions/operations.ts';
 import { TURN_GUIDE, TURN_RULES } from '../../packages/core/src/turns/text.ts';
 import { TURN_MEMBERS_MAX, TURN_NAME_MAX, TURN_ROUNDS_DEFAULT, TURN_ROUNDS_MAX, TURN_TOPIC_MAX } from '../../packages/core/src/turns/turns.ts';
 import { WorkFolders } from '../../packages/core/src/files/folder.ts';
@@ -73,6 +74,8 @@ test('read_tool_guide: 번갈아 쓰기의 다섯 가지 요청과 규칙이 app
   assert.match(TURN_GUIDE, /Give instance, the id of the discussion screen/);
   assert.doesNotMatch(TURN_GUIDE, /[—·]/);
   assert.ok(!GUIDE.includes('discussion between AI'));
+  // 질문 조작의 글은 대화창에 알리고 답을 기다리라고 하므로, 도는 토론에서는 다르다고 먼저 말한다
+  assert.match(JSON.stringify(QUESTION_OPERATION_DESCRIPTIONS[0].input), /In a running AI discussion, its rules replace what is said here.*nobody writes in the chat or waits.*Otherwise, after you leave it/);
 });
 
 test('안내문: 늘 필요한 부분만 남아 7,200자 아래이고, 옮긴 절은 없다. 서버 안내는 GUIDE 와 플러그인 한 줄이다', () => {
@@ -86,7 +89,7 @@ test('안내문: 늘 필요한 부분만 남아 7,200자 아래이고, 옮긴 �
   assert.ok(GUIDE.includes('- Notes in tool answers (notes, note, next, notices and reject messages) say what to do in that situation. Follow them.'));
   // 사람이 커서를 쥐어 거절되면 대화창에 먼저 알린다(rawdev 2026-12-10). 거절 글에만 있을 때 Codex 가 알리지 않고 턴을 끝냈다
   const cursor = GUIDE.slice(GUIDE.indexOf('\n\nCursor and switching\n'), GUIDE.indexOf('\n\nIn the conversation\n'));
-  assert.ok(cursor.includes('\n- If a request is refused because the person holds the cursor, first tell the person in the chat that you are waiting for them to allow it.\n'), cursor);
+  assert.ok(cursor.includes('\n- When refused because the person holds the cursor, first tell them in the chat that you wait for their OK, unless the refusal says not to.\n'), cursor);
   // watch 안내도 줄였다(draft_guide_split.md 2.4절). 명령을 빼고 1,000자 아래다
   assert.ok(watchGuideText('').length < 1000, String(watchGuideText('').length));
   assert.doesNotMatch(GUIDE + watchGuideText(''), /[—·]/);

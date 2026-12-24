@@ -15,6 +15,7 @@ import { newAiConnection } from '../../packages/core/src/host/start-guide.ts';
 import { startCore } from '../../packages/core/src/start.ts';
 
 process.env.AIC_NO_BROWSER = '1';
+process.env.AIC_CURSOR_QUIET_MS = '20000'; // 도는 토론에서 두고 간 커서를 거두는 시간. 원래는 2분이다
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const BROWSERS = [
@@ -289,31 +290,99 @@ try {
     await waitFor(async () => /^AI 토론 2\/2회/.test(await text('#turnBand')), '2회');
   });
 
+  const inFrame = async (expression) => {
+    for (const s of frames) {
+      const r = await send('Runtime.evaluate', { expression, returnByValue: true }, s).catch(() => null);
+      if (r?.result?.value) return r.result.value;
+    }
+    return null;
+  };
+  const press = async (find) => {
+    const at = await waitFor(() => inFrame(`(() => { const e = ${find}; if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`), `플러그인 화면의 ${find}`);
+    const f = await hostEval(`(() => { const r = document.getElementById('view').getBoundingClientRect(); return { x: r.left, y: r.top }; })()`);
+    for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: f.x + at.x, y: f.y + at.y, button: 'left', clickCount: 1 });
+  };
+  /** 초점이 있는 곳에 글쇠 하나를 친다. */
+  const key = async (k, code) => {
+    for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: k, code: `Key${k.toUpperCase()}`, windowsVirtualKeyCode: code, ...(type === 'keyDown' ? { text: k } : {}) });
+  };
+  const holder = async () => (await http(`/api/documents/${doc}/instances`)).cursor?.holder ?? null;
   await step('조용한 대화와 사람의 커서를 기다리는 대화를 이름과 함께 알린다', async () => {
     await http(`/api/documents/${doc}/cursor`, { action: 'edit' });
     const refused = await security('apply_operation', { document: doc, request_id: 'held', base_revision: await base(doc), steps: [{ op: 'log.add', input: { title: '글', decided: '생각' } }], turn: { do: 'answer' } });
     assert.equal(refused.reason, 'cursor_with_person', JSON.stringify(refused));
-    await hostEval('window.__ahead = 3 * 60 * 1000; refreshTurns()');
-    await waitFor(async () => /검토\(Claude Code\) 의 대화창을 보세요\. 3분째/.test(await text('#turnBand')), '조용함');
-    assert.match(await text('#turnBand'), /보안\(Codex\) 의 글을 저장하지 못했습니다/);
-    await shot('06-할-일이-있는-띠');
+    await hostEval('window.__ahead = 4 * 60 * 1000; refreshTurns()');
+    await waitFor(async () => /보안\(Codex\) 의 글이 커서를 기다립니다\. .*AIC 가 저절로 넘기고/.test(await text('#turnBand')), '커서를 기다림');
+    assert.doesNotMatch(await text('#turnBand'), /조용합니다/, '5분까지는 알리지 않는다');
+    await hostEval('window.__ahead = 6 * 60 * 1000; refreshTurns()');
+    await waitFor(async () => /검토\(Claude Code\) 의 대화가 6분째 조용합니다\. 30분이 되면 AIC 가 이 대화를 빼고 이어 가니/.test(await text('#turnBand')), '조용함');
+    assert.equal(await hostEval(`document.getElementById('turnBand').classList.contains('attention')`), false);
+    await shot('06-커서와-조용한-대화');
     await scheme('dark');
-    await shot('06-할-일이-있는-띠-어두운-화면');
+    await shot('06-커서와-조용한-대화-어두운-화면');
     await size(NARROW);
     await sleep(200);
     assert.equal(await fits(), true);
-    await shot('06-할-일이-있는-띠-좁은-창');
+    await shot('06-커서와-조용한-대화-좁은-창');
     await size(WIDE);
     await scheme('light');
     await hostEval('window.__ahead = 0; refreshTurns()');
     await http(`/api/documents/${doc}/cursor`, { action: 'done' });
-    await waitFor(async () => !/저장하지 못/.test(await text('#turnBand')), '커서가 풀림');
+    await waitFor(async () => !/커서를 기다립니다/.test(await text('#turnBand')), '커서가 풀림');
+  });
+
+  await step('사람이 플러그인 화면에서 치는 동안에는 커서를 거두지 않고, 멈추면 저절로 거두어 까닭을 보인다. 쓰던 글은 남는다', async () => {
+    await press(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '+ 메모')`);
+    await press(`document.querySelector('[data-field="title"]')`);
+    await click('#cursorBtn');
+    await waitFor(async () => /고치는 동안 AI 토론은 기다립니다/.test(await text('#cursorNote')), '도는 토론의 줄');
+    await shot('06-커서를-쥔-동안');
+    await sleep(500);
+    await press(`document.querySelector('[data-field="title"]')`);
+    const refused = await security('apply_operation', { document: doc, request_id: 'held-2', base_revision: await base(doc), steps: [{ op: 'log.add', input: { title: '글', decided: '생각' } }], turn: { do: 'answer' } });
+    assert.equal(refused.reason, 'cursor_with_person', JSON.stringify(refused));
+    // 저장하지 않고 글자만 친다. 정한 시간(20초)을 넘긴다
+    for (let i = 0; i < 26; i += 1) {
+      await key('a', 65);
+      await sleep(1000);
+      assert.equal(await holder(), 'human', `${i}초째`);
+    }
+    await waitFor(async () => (await holder()) === null, '커서를 거둠', 40000);
+    await waitFor(async () => /^2분 동안 고치지 않아 .*쓰던 글은 화면에 그대로 있습니다/.test(await text('#cursorNote')), '까닭');
+    assert.match(String(await inFrame(`document.querySelector('[data-field="title"]').value`)), /^a{20,}$/);
+    await shot('06-커서를-거둔-뒤');
+  });
+
+  await step('띠의 글: 그대로 두면 끝나는 때, 깨울 수 없는 대화, 영어. 넓은 창과 좁은 창에 들어간다', async () => {
+    // 30분 가까이 기다릴 수 없어, 코어가 준 상태를 화면에서만 바꿔 그린다
+    const states = {
+      '진행-대화가-조용함': `v.waiting = []; v.members.forEach((m) => { m.holds = false; }); Object.assign(v.control, { holds: true, wakeable: true, quietSince: at })`,
+      '하나-남은-참가자가-조용함': `v.waiting = ['검토']; Object.assign(v.members[0], { holds: true, wakeable: true, quietSince: at }); Object.assign(v.members[1], { holds: false, dropped: 'quiet' })`,
+      '깨울-수-없음': `v.waiting = ['검토']; Object.assign(v.members[0], { holds: true, wakeable: true, quietSince: new Date().toISOString() }); Object.assign(v.members[1], { holds: false, wakeable: false, note: 'codex_stopped' })`,
+    };
+    const real = await hostEval('JSON.stringify(turnsNow)');
+    for (const language of ['ko', 'en']) {
+      if (language === 'en') await open(core.keys.human, 'en');
+      for (const [name, change] of Object.entries(states)) {
+        await hostEval(`(() => { const v = JSON.parse(${JSON.stringify(real)}); const at = new Date(Date.now() - 7 * 60_000).toISOString(); ${change}; turnsNow = v; renderTurnBand(); })()`);
+        const band = await text('#turnBand');
+        assert.match(band, language === 'ko' ? (name === '깨울-수-없음' ? /지금 깨울 수 없는 AI: 보안\(Codex\)\. .*AIC 가 빼고 이어 갑니다/ : /7분째 조용합니다\. 30분이 되면 토론이 끝납니다/) : (name === '깨울-수-없음' ? /cannot be woken now\. .*AIC goes on without it/ : /quiet for 7 minutes\. At 30 minutes the discussion ends/));
+        assert.equal(await hostEval(`document.getElementById('turnBand').classList.contains('attention')`), name !== '깨울-수-없음');
+        await shot(`06-${name}-${language}`);
+        await size(NARROW);
+        await sleep(150);
+        assert.equal(await fits(), true, name);
+        await shot(`06-${name}-${language}-좁은-창`);
+        await size(WIDE);
+      }
+    }
+    await open(core.keys.human);
   });
 
   await step('모두 합의하고 끝나면 까닭이 남고 [닫기] 는 새로 고쳐도 숨어 있다', async () => {
     await say(review, doc, { do: 'answer', agree: true });
     reviewWatch.abort();
-    await waitFor(async () => /깨울 수 없는 AI: 검토\(Claude Code\)/.test(await text('#turnBand')), 'watch 가 꺼짐');
+    await waitFor(async () => /지금 깨울 수 없는 AI: 검토\(Claude Code\)/.test(await text('#turnBand')), 'watch 가 꺼짐');
     await say(security, doc, { do: 'answer', agree: true });
     await say(control, doc, { do: 'finish' });
     await waitFor(async () => /모두 합의하고 끝났습니다/.test(await text('#turnBand')), '끝');
@@ -368,18 +437,6 @@ try {
     await shot('11-멈춘-띠');
   });
 
-  const inFrame = async (expression) => {
-    for (const s of frames) {
-      const r = await send('Runtime.evaluate', { expression, returnByValue: true }, s).catch(() => null);
-      if (r?.result?.value) return r.result.value;
-    }
-    return null;
-  };
-  const press = async (find) => {
-    const at = await waitFor(() => inFrame(`(() => { const e = ${find}; if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`), `플러그인 화면의 ${find}`);
-    const f = await hostEval(`(() => { const r = document.getElementById('view').getBoundingClientRect(); return { x: r.left, y: r.top }; })()`);
-    for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: f.x + at.x, y: f.y + at.y, button: 'left', clickCount: 1 });
-  };
   await step('플러그인 화면의 버튼으로 AIC 의 창을 열고, 열린 대화를 골라 진행과 역할을 정해 바로 시작한다', async () => {
     const made = await control('create_document', { title: '가게 회의', plugin: 'aic.chat-summary' });
     const work = (await http(`/api/starts/${encodeURIComponent(made.start)}/choose`, { title: made.title })).start.document;

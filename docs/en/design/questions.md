@@ -84,7 +84,7 @@ In a discussion, the AI first sends the question and then answers with `turn`. A
 - **What can go on with an assumption** is only about what to write in the work, and only when it can be fixed later if it was wrong. When a tool, a refusal or a guide says that the person must agree or choose, wait for the answer. Do not put an assumption in `chosen_by_human`, `human_words` or `confirm`. Accepting an assumption does not allow anything outside the work.
 - Permission for something that is hard to undo, costs money or sends something out, and the permission checks of the app, still come from the chat.
 - Do not leave the same question twice. Do not answer it yourself on the screen or press [Go on with the assumption].
-- In GUIDE, "and what you want to ask. Do not repeat an unanswered question; leave it as a memo." is changed to a new text of at most 98 characters. The details are in the operation descriptions, `read_tool_guide` and the notes added to responses (`mcp/notes.ts`). The Security section is not changed. The texts of a discussion (`turns/text.ts`) say to send `core.question.add` separately before writing the answer.
+- In GUIDE, "and what you want to ask. Do not repeat an unanswered question; leave it as a memo." is changed to a new text of at most 98 characters. The details are in the operation descriptions, `read_tool_guide` and the notes added to responses (`mcp/notes.ts`). The Security section is not changed. The texts of a discussion (`turns/text.ts`) differ. A discussion goes on without the user, so only the leading conversation leaves questions, once, just before `finish` ([taking turns](turn-taking.md) section 7, rawdev 2026-12-24). The core still accepts a question from a member.
 
 ## 7. The person's screen
 

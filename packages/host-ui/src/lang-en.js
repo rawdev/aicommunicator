@@ -1734,13 +1734,24 @@ globalThis.AIC_LANG_EN = {
   '진행하는 대화가 다음 차례를 정하는 중입니다.': 'The chat that leads is deciding what is next.',
   '진행하는 대화가 여는 글을 쓰는 중입니다.': 'The chat that leads is writing the opening text.',
   '30분 동안 조용해서 빠진 AI: {names}': 'Taken out after 30 quiet minutes: {names}',
-  '{name} 의 글을 저장하지 못했습니다. 사람이 커서를 쥐고 있습니다. 위쪽의 [완료] 나 커서 요청의 [허락] 을 누르세요.': '{name} could not save its text because a person has the cursor. Press [Done] at the top, or [Allow] on the cursor request.',
-  '{name} 의 대화창을 보세요. {minutes}분째 조용합니다. 허락을 묻고 멈췄을 수 있습니다.': 'Look at the chat of {name}. It has been quiet for {minutes} minutes and may be waiting for a permission.',
-  '깨울 수 없는 AI: {name}.': '{name} cannot be woken.',
+  '{name} 의 글이 커서를 기다립니다. 커서를 쥔 사람이 2분 동안 고치지 않으면 AIC 가 저절로 넘기고 토론을 이어 갑니다. 다 고쳤으면 위쪽의 [완료] 를 누르세요.':
+    'The text of {name} waits for the cursor. When the person who has it edits nothing for 2 minutes, AIC passes it on and the discussion continues. If you are done, press [Done] at the top.',
+  '{name} 의 대화가 {minutes}분째 조용합니다. 30분이 되면 AIC 가 이 대화를 빼고 이어 가니 그대로 두어도 됩니다. 권한을 묻고 멈췄다면 그 대화창에서 답할 때 더 빨리 이어집니다.':
+    'The chat of {name} has been quiet for {minutes} minutes. At 30 minutes AIC goes on without it, so you do not have to do anything. If it stopped to ask for a permission, answering in that chat gets it going sooner.',
+  '{name} 의 대화가 {minutes}분째 조용합니다. 30분이 되면 토론이 끝납니다. 권한을 묻고 멈췄을 수 있으니 그 대화창을 한번 보세요.':
+    'The chat of {name} has been quiet for {minutes} minutes. At 30 minutes the discussion ends. It may have stopped to ask for a permission, so take a look at that chat.',
+  '지금 깨울 수 없는 AI: {name}.': '{name} cannot be woken now.',
+  '차례를 받고 30분 동안 답이 없으면 AIC 가 빼고 이어 갑니다.': 'If it does not answer for 30 minutes in its turn, AIC goes on without it.',
+  '차례를 받고 30분 동안 답이 없으면 토론이 끝납니다.': 'If it does not answer for 30 minutes in its turn, the discussion ends.',
+  '2분 동안 고치지 않아 AI 토론이 이어지도록 AIC 가 커서를 넘겼습니다. 쓰던 글은 화면에 그대로 있습니다. 더 고치려면 [{edit}] 를 누르세요.':
+    'You edited nothing for 2 minutes, so AIC passed the cursor on and the AI discussion continues. What you were writing is still on the screen. To edit more, press [{edit}].',
+  '지금 이 작업의 커서를 쥐고 있습니다. 고치는 동안 AI 토론은 기다립니다. 2분 동안 고치지 않으면 기다리는 AI 에게 커서가 저절로 넘어갑니다. 다 고쳤으면 [{done}] 를 누르세요.':
+    'You hold the cursor of this work. The AI discussion waits while you edit. If you edit nothing for 2 minutes, the cursor passes to the AI that waits. Press [{done}] when you finish.',
   '결과는 토론을 진행한 대화창에 나옵니다.': 'The result is in the chat that led it.',
   '모두 합의하고 끝났습니다.': 'All agreed, and it ended.',
   '결론을 쓰고 끝났습니다. 모두가 합의한 것은 아닙니다.': 'It ended with a conclusion, without the agreement of all.',
   '멈췄습니다. 더 깨우지 않습니다. 지금 일하는 AI 는 그 대화창에서 멈추세요.': 'Stopped. AIC wakes no one any more. Stop an AI that is working now in its own chat.',
+  '내가 정할 것이 AI 의 글에 남아 있을 수 있습니다.': 'The texts of the AIs may still have points for you to decide.',
   '30분 동안 답이 없어 끝났습니다. AI 대화창이 멈춰 있는지 보세요.': 'It ended because no one answered for 30 minutes. Check whether the AI chats are stuck.',
   '작업을 휴지통으로 옮겼거나 저장소를 뺀 뒤 끝났습니다.': 'It ended because the work was moved to the trash or its storage was removed.',
   // 사람이 대화를 골라 시작하는 창

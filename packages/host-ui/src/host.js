@@ -4431,6 +4431,30 @@ function keepsWriting() {
   return frameEdit === true && frameUsed && othersHoldCursor();
 }
 
+// ---- 고치는 기미 ----
+// 도는 AI 토론에서는 사람이 2분 동안 고치지 않은 커서를 AIC 가 거둔다(cursor.md 6절 9번). 저장하지 않고 쓰는 중인 사람의 커서까지 거두지 않도록,
+// 플러그인 화면에서 글자를 치거나 누르는 동안 코어에 알린다. 화면 안의 일은 sandbox 라 보지 못하지만, 그 안에서 누른 것은 브라우저가 이 창의
+// userActivation 에도 남긴다(몇 초 뒤 꺼진다). 무엇을 쳤는지는 알지 못한다. userActivation 이 없는 브라우저면 저장한 쓰기만 고친 것으로 본다.
+const EDITING_LOOK_MS = 2000;
+const EDITING_SEND_MS = 5000;
+let editingAt = 0; // 마지막으로 알린 때
+let editingWanted = false; // 알린 뒤에 또 고쳤다
+function lookEditing() {
+  if (!documentId || turnsNow?.state !== 'running' || !iHoldCursor()) {
+    editingAt = 0;
+    editingWanted = false;
+    return;
+  }
+  if (document.activeElement === frame && navigator.userActivation?.isActive) editingWanted = true;
+  if (!editingWanted || Date.now() - editingAt < EDITING_SEND_MS) return;
+  editingAt = Date.now();
+  editingWanted = false;
+  // 알리지 못하면 다음에 고칠 때 다시 알린다
+  api(`/api/documents/${encodeURIComponent(documentId)}/cursor`, { method: 'POST', body: JSON.stringify({ action: 'editing' }), waitNote: false }).catch(() => undefined);
+}
+setInterval(lookEditing, EDITING_LOOK_MS);
+// ---- 고치는 기미 끝 ----
+
 /**
  * [강제로 가져오기](032 47절 6-1번). AI 가 쥔 커서만 가져온다. 확인 창을 먼저 띄운다. 누가 가져왔는지는 코어가 기록하고 AI 에게 가는 글에
  * 적는다. 저장하지 않는 상태라 기준을 보내지 않는다.
@@ -4516,15 +4540,23 @@ function personBandParts(cursor) {
  * 말해주는게 좋을 것 같아"). 옮기기를 고르면 커서를 쥐고, 사람의 커서는 시간이 지나도 돌아가지 않는다(cursor.md 6절 2번). 위쪽 줄의 [완료] 만으로는
  * 알아채기 어려워 08:50 부터 09:20 까지 쥔 줄 모르고 있었다. 팁 줄 바로 아래(#cursorNote)에 두고, 닫기 버튼 없이 커서를 돌려주거나 넘기거나
  * 빼앗기면 사라진다. 요청 띠와 함께 보일 수 있다. 처음 화면에서는 보이지 않는다. 커서를 바로 넘기는 설정(cursorToAi)이 켜져 있으면 그렇다고 적는다.
+ * AI 토론이 도는 동안에는 2분 동안 고치지 않은 커서를 AIC 가 거두므로 그렇게 적고, 거두었으면 그 까닭을 10분 동안 보인다(cursor.md 6절 9번).
  */
 function renderCursorNote() {
-  const show = Boolean(documentId) && homeEl.hidden && !cursorOff() && iHoldCursor();
+  const mine = iHoldCursor();
+  const discussing = turnsNow?.state === 'running';
+  const returned = !mine && discussing && Date.now() - Date.parse(instancesState?.cursor?.returned ?? '') < CURSOR_RETURNED_MS;
+  const show = Boolean(documentId) && homeEl.hidden && !cursorOff() && (mine || returned);
   if (!show) {
     cursorNoteEl.hidden = true;
     return;
   }
-  const text = cursorToAi
+  const text = returned
+    ? t('2분 동안 고치지 않아 AI 토론이 이어지도록 AIC 가 커서를 넘겼습니다. 쓰던 글은 화면에 그대로 있습니다. 더 고치려면 [{edit}] 를 누르세요.', { edit: t('고치기') })
+    : cursorToAi
     ? t('지금 이 작업의 커서를 쥐고 있습니다. AI 가 고치려고 하면 커서가 바로 AI 로 넘어갑니다. 다 고쳤으면 [{done}] 를 누르세요.', { done: t('완료') })
+    : discussing
+    ? t('지금 이 작업의 커서를 쥐고 있습니다. 고치는 동안 AI 토론은 기다립니다. 2분 동안 고치지 않으면 기다리는 AI 에게 커서가 저절로 넘어갑니다. 다 고쳤으면 [{done}] 를 누르세요.', { done: t('완료') })
     : t('지금 이 작업의 커서를 쥐고 있습니다. 쥐고 있는 동안 AI 는 고칠 수 없고, 커서는 저절로 AI 에게 넘어가지 않습니다. 다 고쳤으면 [{done}] 를 누르세요.', { done: t('완료') });
   if (cursorNoteEl.textContent !== text) cursorNoteEl.textContent = text;
   cursorNoteEl.hidden = false;
@@ -9333,7 +9365,8 @@ const turnBandEl = document.getElementById('turnBand');
 const turnDialog = document.getElementById('turnDialog');
 const turnBody = document.getElementById('turnBody');
 const TURN_CLOSED_NAME = 'aic-turn-closed'; // 이 브라우저에서 닫은 것. 작업마다 "<토론 id> <상태>" 하나다
-const TURN_QUIET_MS = 2 * 60 * 1000;
+const TURN_QUIET_MS = 5 * 60 * 1000; // 코어가 한 번 더 깨운 뒤에도 조용할 때부터 알린다(turns.ts 의 TURN_REMIND_MS). 그 전에는 생각하는 중일 때가 많다
+const CURSOR_RETURNED_MS = 10 * 60 * 1000; // 커서를 거둔 까닭을 보이는 시간
 const TURN_ROUNDS_MAX = 10;
 const TURN_ROUNDS_LONG = 100; // 사람만 고르는 긴 토론. 고르면 경고를 보인다
 const TURN_ROUNDS_DEFAULT = 5;
@@ -9469,6 +9502,8 @@ function renderTurns() {
     hideDiscussion();
   }
   renderTurnBand();
+  // 커서 줄의 글은 토론이 도는지에 따라 다르다
+  renderCursorNote();
   if (turnOpen) return renderDiscussion();
   const waiting = v?.state === 'waiting' && !v.limited && homeEl.hidden;
   if (!waiting) turnDialog.hidden = true;
@@ -9479,28 +9514,48 @@ function renderTurns() {
 /** 끝난 까닭(turn-taking.md 7절). */
 function turnEndText(v) {
   const result = t('결과는 토론을 진행한 대화창에 나옵니다.');
+  // 끝맺는 글 없이 끝나면 사람만 정할 것이 질문함에 없고 AI 의 글에만 남아 있다
+  const left = v.round > 0 ? ` ${t('내가 정할 것이 AI 의 글에 남아 있을 수 있습니다.')}` : '';
   if (v.reason === 'agreed') return `${t('모두 합의하고 끝났습니다.')} ${result}`;
   if (v.reason === 'finished') return `${t('결론을 쓰고 끝났습니다. 모두가 합의한 것은 아닙니다.')} ${result}`;
-  if (v.reason === 'stopped') return t('멈췄습니다. 더 깨우지 않습니다. 지금 일하는 AI 는 그 대화창에서 멈추세요.');
-  if (v.reason === 'no_answer') return t('30분 동안 답이 없어 끝났습니다. AI 대화창이 멈춰 있는지 보세요.');
+  if (v.reason === 'stopped') return t('멈췄습니다. 더 깨우지 않습니다. 지금 일하는 AI 는 그 대화창에서 멈추세요.') + left;
+  if (v.reason === 'no_answer') return t('30분 동안 답이 없어 끝났습니다. AI 대화창이 멈춰 있는지 보세요.') + left;
   return t('작업을 휴지통으로 옮겼거나 저장소를 뺀 뒤 끝났습니다.');
 }
 
-/** 도는 동안 사람이 볼 것. 하나에 한 줄이고 없으면 빈 목록이다. */
+/**
+ * 도는 동안 사람에게 알릴 것. 하나에 한 줄이고 없으면 빈 목록이다. 토론은 사람 없이 이어지므로 AIC 가 스스로 하는 일을 먼저 적고, 사람이 하면 더 빠른 일은
+ * 그 뒤에 적는다. ends 는 그대로 두면 토론이 끝난다는 뜻이다(turn-taking.md 7절).
+ */
 function turnAlerts(v) {
-  const out = [];
-  for (const p of [v.control, ...turnPresent(v)]) {
-    const quiet = p.holds && p.quietSince ? Date.now() - Date.parse(p.quietSince) : 0;
+  const quietOf = (p) => (p.holds && !p.cursor && p.quietSince ? Date.now() - Date.parse(p.quietSince) : 0);
+  const present = turnPresent(v);
+  // 차례가 와도 답할 수 없는 대화. 차례를 받아 일하는 동안 watch 가 꺼진 것은 넣지 않는다
+  const lost = (m) => quietOf(m) >= TURN_QUIET_MS || (!m.wakeable && !m.holds);
+  return [v.control, ...present].flatMap((p) => {
+    const quiet = quietOf(p);
     const name = turnName(p);
-    if (p.cursor) out.push(t('{name} 의 글을 저장하지 못했습니다. 사람이 커서를 쥐고 있습니다. 위쪽의 [완료] 나 커서 요청의 [허락] 을 누르세요.', { name }));
-    else if (quiet > TURN_QUIET_MS) out.push(t('{name} 의 대화창을 보세요. {minutes}분째 조용합니다. 허락을 묻고 멈췄을 수 있습니다.', { name, minutes: Math.floor(quiet / 60_000) }));
+    if (p.cursor) return [{ text: t('{name} 의 글이 커서를 기다립니다. 커서를 쥔 사람이 2분 동안 고치지 않으면 AIC 가 저절로 넘기고 토론을 이어 갑니다. 다 고쳤으면 위쪽의 [완료] 를 누르세요.', { name }), ends: false }];
+    // 진행하는 대화가 답하지 않거나 남는 참가자가 없으면 이어 갈 수 없다
+    const ends = p === v.control || present.every((m) => m === p || quietOf(m) >= TURN_QUIET_MS);
     // 차례를 받아 일하는 동안에는 aic watch 가 잠시 꺼져 있을 수 있다. 조용할 때만 알린다
-    if (!p.wakeable && (!p.holds || quiet > TURN_QUIET_MS)) out.push(`${t('깨울 수 없는 AI: {name}.', { name })} ${turnWakeHelp(p.note)}`);
-  }
-  return out;
+    if (!p.wakeable && (!p.holds || quiet >= TURN_QUIET_MS)) {
+      const last = ends || present.every((m) => m === p || lost(m));
+      const then = last ? t('차례를 받고 30분 동안 답이 없으면 토론이 끝납니다.') : t('차례를 받고 30분 동안 답이 없으면 AIC 가 빼고 이어 갑니다.');
+      return [{ text: `${t('지금 깨울 수 없는 AI: {name}.', { name })} ${then} ${turnWakeHelp(p.note)}`, ends: last }];
+    }
+    if (quiet < TURN_QUIET_MS) return [];
+    const said = { name, minutes: Math.floor(quiet / 60_000) };
+    return [{
+      text: ends
+        ? t('{name} 의 대화가 {minutes}분째 조용합니다. 30분이 되면 토론이 끝납니다. 권한을 묻고 멈췄을 수 있으니 그 대화창을 한번 보세요.', said)
+        : t('{name} 의 대화가 {minutes}분째 조용합니다. 30분이 되면 AIC 가 이 대화를 빼고 이어 가니 그대로 두어도 됩니다. 권한을 묻고 멈췄다면 그 대화창에서 답할 때 더 빨리 이어집니다.', said),
+      ends,
+    }];
+  });
 }
 
-/** 띠. 사람이 할 일이 있을 때만 노란색이다. 글이 그대로면 다시 그리지 않아 누르던 버튼의 초점을 잃지 않는다. */
+/** 띠. 시작을 기다리거나, 그대로 두면 토론이 끝날 때만 노란색이다. 글이 그대로면 다시 그리지 않아 누르던 버튼의 초점을 잃지 않는다. */
 function renderTurnBand() {
   if (turnPress.on) {
     turnPress.wanted = true;
@@ -9526,14 +9581,14 @@ function renderTurnBand() {
       if (v.round > 0) mark = t('AI 토론 {round}/{rounds}회', { round: v.round, rounds: v.rounds });
       const gone = v.limited ? [] : v.members.filter((m) => m.dropped === 'quiet');
       const alerts = v.state === 'running' && !v.limited ? turnAlerts(v) : [];
-      attention = alerts.length > 0;
+      attention = alerts.some((a) => a.ends);
       const now = v.waiting.length
         ? t('답을 기다리는 AI: {names}', { names: v.limited ? v.waiting.join(', ') : turnNames(v.members.filter((m) => v.waiting.includes(m.name))) })
         : v.openedBy === 'person' && v.round === 0
           ? t('진행하는 대화가 여는 글을 쓰는 중입니다.')
           : t('진행하는 대화가 다음 차례를 정하는 중입니다.');
       const place = away ? screenPlace(v.screen) : null;
-      lines = [...(place ? [place.active ? t('토론하는 화면: {screen}', { screen: place.name }) : t('토론하는 화면(지운 화면): {screen}', { screen: place.name })] : []), v.state === 'running' ? now : turnEndText(v), ...(gone.length ? [t('30분 동안 조용해서 빠진 AI: {names}', { names: turnNames(gone) })] : []), ...alerts];
+      lines = [...(place ? [place.active ? t('토론하는 화면: {screen}', { screen: place.name }) : t('토론하는 화면(지운 화면): {screen}', { screen: place.name })] : []), v.state === 'running' ? now : turnEndText(v), ...(gone.length ? [t('30분 동안 조용해서 빠진 AI: {names}', { names: turnNames(gone) })] : []), ...alerts.map((a) => a.text)];
       // 이 작업에서 일하는 AI 의 기준이 바뀌지 않게, 화면을 옮기지 않고 보기로 연다
       if (place?.active) buttons.push(button(t('그 화면 보기'), () => openView(v.screen), 'btn', { 'data-turn': 'screen', 'data-home-field': 'turn-screen' }));
       // 토론의 화면에 답하지 않은 질문이 있으면 도는 토론의 띠에서 바로 연다(questions.md 7절)

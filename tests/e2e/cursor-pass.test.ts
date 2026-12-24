@@ -68,6 +68,38 @@ async function stage(t: TestContext) {
   return { data, logs, boot, down, http, claude, work, latest, cursor, write, person, press, set, guest, get core() { return core; } };
 }
 
+/** a 가 요청하고 b 가 참가한 토론을 시작한다. 두 대화는 aic watch 처럼 듣고 있다. started 를 부르기 전에는 시작하지 않은 토론이다. */
+async function discussion(t: TestContext, s: Awaited<ReturnType<typeof stage>>, a: (tool: string, args: Record<string, unknown>) => Promise<any>, b: typeof a, doc: string) {
+  const stop = new AbortController();
+  t.after(() => { stop.abort(); held.length = 0; });
+  // 응답을 붙잡아 둔다. 놓으면 Node 가 메모리를 정리할 때 연결을 닫아, 듣고 있던 대화가 사라진다
+  const held: Response[] = [];
+  const listen = async (n: number) => held.push(await fetch(`${s.core.url}/api/documents/${doc}/events?chat=${uuid(n)}`, { headers: { authorization: `Bearer ${s.core.keys.ai}` }, signal: stop.signal }));
+  await listen(1);
+  assert.equal((await s.write(a, doc, { turn: { do: 'ask', topic: '주제', members: ['검토'], rounds: 3 } })).ok, true);
+  const turns = async () => (await s.http(`/api/documents/${doc}/turns`)).turns;
+  const as = /as:"([^"]+)"/.exec((await turns()).members[0].pasteLine)![1];
+  assert.equal((await s.write(b, doc, { turn: { do: 'join', as }, steps: [] })).ok, true);
+  await listen(2);
+  let v = await turns();
+  for (let i = 0; i < 100 && !v.startable; i += 1) {
+    await new Promise((r) => setTimeout(r, 50));
+    v = await turns();
+  }
+  const start = async () => {
+    const started = await s.http(`/api/documents/${doc}/turns`, { action: 'start', id: v.id, seen: v.seen });
+    assert.equal(started.turns?.state, 'running', JSON.stringify([started, v]));
+  };
+  return { turns, start };
+}
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** 커서를 거두는 시간을 이 시험 동안만 줄인다. 코어를 켤 때 읽는다. */
+function quietAfter(t: TestContext, ms: number) {
+  process.env.AIC_CURSOR_QUIET_MS = String(ms);
+  t.after(() => { delete process.env.AIC_CURSOR_QUIET_MS; });
+}
+
 test('꺼져 있으면 전과 같이 거절하고 요청을 접수한다. 켜져 있으면 같은 쓰기가 한 번에 저장되고 커서가 그 대화로 넘어가며, 안내가 그 답에 한 번 실린다', { timeout: 60_000 }, async (t) => {
   const s = await stage(t);
   const ai = await s.claude(1);
@@ -177,30 +209,126 @@ test('토론이 도는 동안: 사람이 [고치기] 로 쥐고 있어도 차례
   const [a, b] = [await s.claude(1), await s.claude(2)];
   const doc = await s.work(a);
   await s.set(true);
-  const stop = new AbortController();
-  t.after(() => { stop.abort(); held.length = 0; });
-  // 응답을 붙잡아 둔다. 놓으면 Node 가 메모리를 정리할 때 연결을 닫아, 듣고 있던 대화가 사라진다
-  const held: Response[] = [];
-  const listen = async (n: number) => held.push(await fetch(`${s.core.url}/api/documents/${doc}/events?chat=${uuid(n)}`, { headers: { authorization: `Bearer ${s.core.keys.ai}` }, signal: stop.signal }));
-  await listen(1);
-  assert.equal((await s.write(a, doc, { turn: { do: 'ask', topic: '주제', members: ['검토'], rounds: 2 } })).ok, true);
-  const turns = async () => (await s.http(`/api/documents/${doc}/turns`)).turns;
-  const as = /as:"([^"]+)"/.exec((await turns()).members[0].pasteLine)![1];
-  assert.equal((await s.write(b, doc, { turn: { do: 'join', as }, steps: [] })).ok, true);
-  await listen(2);
-  let v = await turns();
-  for (let i = 0; i < 100 && !v.startable; i += 1) {
-    await new Promise((r) => setTimeout(r, 50));
-    v = await turns();
-  }
-  const started = await s.http(`/api/documents/${doc}/turns`, { action: 'start', id: v.id, seen: v.seen });
-  assert.equal(started.turns?.state, 'running', JSON.stringify([started, v]));
+  const { turns, start } = await discussion(t, s, a, b, doc);
+  await start();
   assert.equal((await s.person(doc)).ok, true);
   assert.equal((await s.cursor(doc)).holder, null);
   await s.press(doc, 'edit');
   const answer = await s.write(b, doc, { turn: { do: 'answer' } });
   assert.equal(answer.ok, true, JSON.stringify(answer));
-  assert.match(JSON.stringify(answer), /the cursor passed to you/);
+  assert.match(JSON.stringify(answer), /the cursor passed to you.*as the person set it to/);
+  assert.equal((await turns()).members[0].cursor, false);
+});
+
+test('설정이 꺼진 채 토론이 도는 동안: 고치는 사람의 커서는 기다리고, 고치지 않고 정한 시간이 지나면 거두어 기다리던 AI 를 깨운다', { timeout: 60_000 }, async (t) => {
+  quietAfter(t, 1500);
+  const s = await stage(t);
+  const [a, b] = [await s.claude(1), await s.claude(2)];
+  const doc = await s.work(a);
+  const { turns, start } = await discussion(t, s, a, b, doc);
+  // 시작하지 않은 토론에서는 시간이 지나도 전과 같다
+  await s.press(doc, 'edit');
+  await wait(1700);
+  const before = await s.write(a, doc);
+  assert.equal(before.reason, 'cursor_with_person');
+  assert.match(before.summary, /Tell your user now, in the chat/);
+  assert.equal((await s.cursor(doc)).holder, 'human');
+  await start();
+
+  await s.press(doc, 'done');
+  await s.press(doc, 'edit');
+  const refused = await s.write(b, doc, { turn: { do: 'answer' } });
+  assert.equal(refused.reason, 'cursor_with_person');
+  assert.match(refused.summary, /This request changed nothing\. Do not ask for the cursor in the chat and do not send this again now.*AIC wakes you when the cursor is free/);
+  assert.doesNotMatch(refused.summary, /Tell your user/);
+  assert.equal((await turns()).members[0].cursor, true);
+  // 저장하지 않고 쓰는 중이라고 화면이 알리는 동안에는 기다린다
+  for (let i = 0; i < 6; i += 1) {
+    await wait(500);
+    assert.deepEqual([(await s.press(doc, 'editing')).changed, (await s.cursor(doc)).holder], [false, 'human']);
+  }
+  const waiting = async () => (await s.http(`/api/documents/${doc}/waiting?chat=${uuid(2)}`, undefined, s.core.keys.ai)).turn;
+  assert.equal(await waiting(), null);
+  for (let i = 0; i < 80 && (await s.cursor(doc)).holder; i += 1) await wait(50);
+  const freed = await s.cursor(doc);
+  assert.deepEqual([freed.holder, typeof freed.returned], [null, 'string']);
+  assert.equal(s.logs.filter((l) => l.includes(`work ${doc} was given back for`)).length, 1, s.logs.join('\n'));
+  assert.equal((await turns()).members[0].cursor, false);
+  assert.equal((await waiting()).wake, 2);
+  assert.equal((await s.write(b, doc, { turn: { do: 'answer' } })).ok, true);
+  // 다시 쥐면 거두었다는 표시가 없어진다
+  await s.press(doc, 'edit');
+  assert.deepEqual([(await s.cursor(doc)).holder, (await s.cursor(doc)).returned], ['human', undefined]);
+});
+
+test('도는 토론: apply_operation 이 아닌 도구가 막혀도 커서를 거두고 깨운다. 다른 AI 를 기다리는 사이에 사람이 강제로 가져가도 같고, 사람의 말을 기다리라고 하지 않는다', { timeout: 60_000 }, async (t) => {
+  quietAfter(t, 1200);
+  const s = await stage(t);
+  const [a, b, c] = [await s.claude(1), await s.claude(2), await s.claude(3)];
+  const doc = await s.work(a);
+  const { turns, start } = await discussion(t, s, a, b, doc);
+  await start();
+  const own = await s.write(b, doc, { done: true });
+  const waiting = async () => (await s.http(`/api/documents/${doc}/waiting?chat=${uuid(2)}`, undefined, s.core.keys.ai)).turn;
+  const freed = async () => {
+    for (let i = 0; i < 80 && (await s.cursor(doc)).holder; i += 1) await wait(50);
+    assert.equal((await s.cursor(doc)).holder, null);
+  };
+
+  await s.press(doc, 'edit');
+  const refused = await b('restore', { document: doc, request_id: 'r-1', base_revision: await s.latest(doc), revision: own.revision, to_revision: own.revision });
+  assert.equal(refused.reason, 'cursor_with_person', JSON.stringify(refused));
+  assert.match(refused.summary, /AIC wakes you when the cursor is free/);
+  assert.equal((await turns()).members[0].cursor, true);
+  assert.equal(await waiting(), null);
+  await freed();
+  assert.equal((await waiting()).wake, 2);
+
+  // 토론 밖의 대화 c 가 쥔 커서를 b 가 기다리는데 사람이 강제로 가져가 두고 간다
+  await b('read_changes', { document: doc });
+  assert.equal((await s.write(c, doc)).ok, true);
+  assert.equal((await s.write(b, doc, { turn: { do: 'answer' } })).reason, 'cursor_with_other_ai');
+  assert.equal((await turns()).members[0].cursor, false);
+  assert.equal((await s.press(doc, 'take')).taken, true);
+  assert.equal((await turns()).members[0].cursor, true);
+  const taken = await s.write(b, doc, { turn: { do: 'answer' } });
+  assert.equal(taken.reason, 'cursor_taken');
+  assert.match(taken.summary, /pressed Force take back.*do not send this again now.*AIC wakes you when the cursor is free.*When it does, first read what the person changed with read_changes/);
+  assert.doesNotMatch(taken.summary, /tell the person|tells you to continue/);
+  await freed();
+  assert.equal((await waiting()).wake, 3);
+  // 커서가 이미 풀렸는데 읽지 않고 보냈으면 기다리지 않고 읽은 뒤 바로 보내게 한다
+  const unread = await s.write(b, doc, { turn: { do: 'answer' } });
+  assert.equal(unread.reason, 'cursor_taken');
+  assert.match(unread.summary, /with read_changes, then send your text again/);
+  assert.doesNotMatch(unread.summary, /end your reply/);
+  await b('read_changes', { document: doc });
+  assert.equal((await s.write(b, doc, { turn: { do: 'answer' } })).ok, true);
+  // 토론 밖의 대화에는 전과 같이 말한다
+  assert.match((await s.write(c, doc)).summary, /tell the person how far you got/);
+});
+
+test('설정이 꺼져 있어도 도는 토론에서 이미 오래 고치지 않은 커서는 차례의 답과 함께 넘어간다. 쥔 사람의 고침만 보고, 그 사람에게만 까닭을 알린다', { timeout: 60_000 }, async (t) => {
+  quietAfter(t, 800);
+  const s = await stage(t);
+  const [a, b] = [await s.claude(1), await s.claude(2)];
+  const doc = await s.work(a);
+  const mina = await s.guest(doc);
+  const { turns, start } = await discussion(t, s, a, b, doc);
+  await start();
+  await s.press(doc, 'edit', mina);
+  await wait(500);
+  await s.press(doc, 'editing'); // 쥐지 않은 사람이 알린 것은 상관없다
+  await wait(500);
+  // 차례가 없는 진행 대화의 쓰기는 전처럼 막힌다
+  assert.equal((await s.write(a, doc)).ok, false);
+  assert.equal((await s.cursor(doc)).holder, 'human');
+  const answer = await s.write(b, doc, { turn: { do: 'answer' } });
+  assert.equal(answer.ok, true, JSON.stringify(answer));
+  assert.match(JSON.stringify(answer), /the cursor passed to you with this request, because nothing was edited for a while and the discussion waited for it/);
+  assert.equal(typeof (await s.cursor(doc, mina)).returned, 'string');
+  assert.equal((await s.cursor(doc)).returned, undefined);
+  assert.equal(s.logs.filter((l) => /passed from Mina to .*because an AI discussion was waiting/.test(l)).length, 1, s.logs.join('\n'));
   assert.equal((await turns()).members[0].cursor, false);
 });
 

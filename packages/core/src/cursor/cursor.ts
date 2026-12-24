@@ -14,6 +14,8 @@
 //   사람이 쥔 커서는 누구도 강제로 가져오지 않는다. 답이 없는 원격 사람은 설정에서 빼면 화면이 닫히고 15초 뒤 빈 상태가 된다.
 // - 사람은 시간으로 돌려주지 않는다. 고치는 중에 고민하는 시간이 있기 때문이다. [Done], 요청 수락, 또는 그 사람의 화면이 모두 닫힌 채
 //   15초가 지나면 돌려준다. 15초는 화면을 새로 고치는 동안 놓이지 않게 하려는 것이다.
+// - 도는 AI 토론에서만 다르다(cursor.md 6절 9번). 차례를 쥔 AI 가 이 커서에 막혔고 쥔 사람이 2분 동안 고치지 않았으면 AIC 가 거둔다. 언제
+//   거두는지는 turns.ts 가 정하고, 여기는 마지막으로 고친 때만 안다.
 // - 메모와 작업 의도(코어 조작), 읽기, 생성, 열린 제안에 대한 답은 커서와 상관없다.
 // - AI 가 돌려주는 것을 잊고 한동안 아무 요청도 보내지 않으면 저절로 빈 상태가 된다(기본 5분). 가져온 것이 아니라서 AI 가 일을 이으면
 //   다시 읽지 않고도 커서를 다시 쥔다.
@@ -91,6 +93,10 @@ interface Entry {
   requests: Request[];
   /** 쥔 사람이 [Not now] 를 누른 요청의 쪽(conversationKey). 그 쪽의 다음 시도가 한 번 cursor_request_declined 로 거절된다. */
   declined: Set<string>;
+  /** 쥔 사람이 마지막으로 고친 때(ms). 쥔 때, 저장한 쓰기, 화면이 알린 고치는 기미다. */
+  editedAt: number;
+  /** 도는 토론 때문에 커서를 거둔 사람과 때. 그 사람이 다시 쥐면 지운다. */
+  returned: { participant: ParticipantId; at: string } | null;
   /** 마지막으로 강제 회수한 사람과 때. AI 의 cursor_taken 거절 글이 누가 가져갔는지 적는다. */
   forced: { participant: ParticipantId; name: string; at: string } | null;
   /** 커서를 쥔 AI 대화의 마지막 요청(ms). */
@@ -147,6 +153,12 @@ export const CURSOR_IDLE_MS = 5 * 60 * 1000;
 export const CURSOR_SCREEN_GRACE_MS = 15 * 1000;
 
 /**
+ * 도는 AI 토론에서 차례를 쥔 AI 가 사람의 커서에 막혔을 때, 쥔 사람이 이만큼 고치지 않았으면 커서를 거둔다(cursor.md 6절 9번). 토론 밖에서는
+ * 쓰지 않는다. 환경 변수 AIC_CURSOR_QUIET_MS 로 바꾸고 0 이면 거두지 않는다.
+ */
+export const CURSOR_QUIET_MS = 2 * 60 * 1000;
+
+/**
  * 붙어 있는 AI 대화가 그 작업에 이만큼 요청을 보내지 않으면 표시에서 뺀다(rawdev 2026-12-11). 대화창이 MCP 세션을 닫지(DELETE) 않고 프로세스를
  * 끝내면 코어는 대화가 끝난 것을 모르기 때문이다. 다시 요청하면 다시 나온다. 커서를 쥐었거나 쥔 쪽에게 보낸 요청이 기다리는 대화는 빼지 않는다.
  * 커서가 저절로 빈 상태가 되는 시간(CURSOR_IDLE_MS)과 같다. 서버는 대화 번호를 모르는 Codex 연결을 짐작할 때도 이 시간으로 낡은 연결을 뺀다.
@@ -165,6 +177,10 @@ export function cursorIdleMs(): number {
 
 export function cursorScreenGraceMs(): number {
   return envMs('AIC_CURSOR_SCREEN_GRACE_MS', CURSOR_SCREEN_GRACE_MS);
+}
+
+export function cursorQuietMs(): number {
+  return envMs('AIC_CURSOR_QUIET_MS', CURSOR_QUIET_MS);
 }
 
 export function presenceIdleMs(): number {
@@ -284,6 +300,8 @@ export class Cursors {
     e.holder = holder;
     e.since = this.now();
     e.lastAt = Date.now();
+    e.editedAt = Date.now();
+    if (holder?.kind === 'human' && e.returned?.participant === holder.participant) e.returned = null;
     e.requests = [];
     e.declined.clear();
     // 깨울 것은 그 허락으로 쥔 대화의 것이라 쥔 쪽이 바뀌면 지운다. [Allow] 는 넘긴 뒤에 다시 둔다
@@ -302,7 +320,7 @@ export class Cursors {
   private entry(documentId: string): Entry {
     let e = this.docs.get(documentId);
     if (!e) {
-      e = { holder: null, since: null, mustReread: new Set(), seen: new Map(), doings: new Map(), requests: [], declined: new Set(), forced: null, lastAt: 0, timer: null, away: null, idle: null, allowed: null };
+      e = { holder: null, since: null, mustReread: new Set(), seen: new Map(), doings: new Map(), requests: [], declined: new Set(), editedAt: 0, returned: null, forced: null, lastAt: 0, timer: null, away: null, idle: null, allowed: null };
       this.docs.set(documentId, e);
     }
     return e;
@@ -404,13 +422,14 @@ export class Cursors {
     if (!this.enabled()) return { holder: 'human', participant: null, since: null };
     const e = this.docs.get(documentId);
     const h = e?.holder;
-    if (!e || !h) return { holder: null, participant: null, since: e?.since ?? null };
+    const back = viewer && e?.returned?.participant === viewer.participant ? { returned: e.returned.at } : {};
+    if (!e || !h) return { holder: null, participant: null, since: e?.since ?? null, ...back };
     const viewerKey = viewer ? this.keyOf(viewer.participant, viewer.connection) : null;
     const mine = viewerKey !== null && viewerKey === holderKey(h) && e.requests.length > 0 ? { requests: e.requests.map(requestView) } : {};
     const asked = viewerKey !== null ? e.requests.find((r) => r.key === viewerKey) : undefined;
     const waiting = asked ? { requested: { id: asked.id, at: asked.at } } : {};
     if (h.kind === 'human') {
-      return { holder: 'human', participant: h.participant, since: e.since, ...(h.name !== null ? { name: h.name } : {}), ...mine, ...waiting };
+      return { holder: 'human', participant: h.participant, since: e.since, ...(h.name !== null ? { name: h.name } : {}), ...mine, ...waiting, ...back };
     }
     return {
       holder: 'ai',
@@ -421,6 +440,7 @@ export class Cursors {
       ...(h.ip !== null && !isLoopback(h.ip) ? { ip: h.ip } : {}),
       ...mine,
       ...waiting,
+      ...back,
     };
   }
 
@@ -472,15 +492,46 @@ export class Cursors {
   }
 
   /**
-   * 사람이 커서를 쥔다([Edit], 빈 커서에서 바로 고침). 이미 그 사람이 쥐고 있으면 아무것도 바꾸지 않고 false 다. AI 나 다른 사람이 쥐었는지는
+   * 사람이 커서를 쥔다([Edit], 빈 커서에서 바로 고침). 이미 그 사람이 쥐고 있으면 고친 때만 적고 false 다. AI 나 다른 사람이 쥐었는지는
    * 부르는 쪽이 먼저 본다. AI 에게서 가져오는 것은 takeBack 이다.
    */
   takeByPerson(documentId: string, participant: ParticipantId, name: string): boolean {
     const e = this.entry(documentId);
-    if (e.holder?.kind === 'human' && e.holder.participant === participant) return false;
+    if (e.holder?.kind === 'human' && e.holder.participant === participant) {
+      e.editedAt = Date.now();
+      return false;
+    }
     this.hand(documentId, e, this.holderOfParty({ kind: 'human', participant, name }));
     this.leftAlone(documentId, e);
     return true;
+  }
+
+  /** 쥔 사람의 화면이 고치는 기미(글자를 침, 누름)를 알렸다. 그 사람이 쥐고 있을 때만 적는다. */
+  editing(documentId: string, participant: ParticipantId): void {
+    const e = this.docs.get(documentId);
+    if (e?.holder?.kind === 'human' && e.holder.participant === participant) e.editedAt = Date.now();
+  }
+
+  /** 쥔 사람이 마지막으로 고친 때(ms). 사람이 쥐지 않았으면 null 이다. */
+  editedAt(documentId: string): number | null {
+    const e = this.docs.get(documentId);
+    return e?.holder?.kind === 'human' ? e.editedAt : null;
+  }
+
+  /** 사람이 쥔 커서를 도는 토론 때문에 거둔다고 적는다. 그 사람의 화면이 까닭을 보인다. 쥔 쪽은 부른 쪽이 바꾼다. */
+  noteReturned(documentId: string): void {
+    const e = this.docs.get(documentId);
+    if (e?.holder?.kind === 'human') e.returned = { participant: e.holder.participant, at: this.now() };
+  }
+
+  /** 도는 토론에서 오래 고치지 않은 사람의 커서를 빈 상태로 돌린다. 쥐고 있던 사람의 이름을 돌려주고, 사람이 쥐지 않았으면 null 이다. */
+  returnQuiet(documentId: string): string | null {
+    const e = this.docs.get(documentId);
+    if (e?.holder?.kind !== 'human') return null;
+    const name = e.holder.name ?? e.holder.participant;
+    this.noteReturned(documentId);
+    this.free(documentId, e);
+    return name;
   }
 
   /** 사람이 [Done] 을 눌렀다. 그 사람이 쥐고 있을 때만 빈 상태로 돌아간다. */
@@ -607,6 +658,7 @@ export class Cursors {
     const at = e.requests.findIndex((x) => x.id === requestId);
     if (at < 0) return null;
     const [r] = e.requests.splice(at, 1);
+    e.editedAt = Date.now();
     e.declined.add(r.key);
     this.onRequests(documentId);
     return requestView(r);

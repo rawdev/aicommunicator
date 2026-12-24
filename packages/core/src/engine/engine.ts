@@ -131,9 +131,12 @@ export interface RequestContext {
   questionScreen?: { discussion?: RecordId | null; last?: RecordId | null };
   /** 이 요청의 쓰기로 사람이 빈 커서를 쥐었을 때 부른다. 전부터 쥐고 있었으면 부르지 않는다. */
   onCursorTaken?: () => void;
-  /** 이 AI 의 쓰기로 사람이 쥔 커서가 넘어왔을 때 부른다. name 은 쥐고 있던 사람이다. 그 쓰기가 뒤에 거절돼도 커서는 넘어와 있다. */
-  onCursorPassed?: (name: string) => void;
+  /** 이 AI 의 쓰기로 사람이 쥔 커서가 넘어왔을 때 부른다. name 은 쥐고 있던 사람이다. 그 쓰기가 뒤에 거절돼도 커서는 넘어와 있다. quiet 는 설정이 아니라 도는 토론에서 그 사람이 오래 고치지 않아 넘어왔다는 표시다. */
+  onCursorPassed?: (name: string, quiet: boolean) => void;
 }
+
+/** 도는 토론에서 차례를 쥔 AI 가 커서에 막혔을 때 거절에 붙이는 글(cursorGate). 사용자를 부르지 않게 한다. */
+const DISCUSSION_WAITS = 'Do not ask for the cursor in the chat and do not send this again now: end your reply with one short line. AIC wakes you when the cursor is free, also when the person left it without editing';
 
 export class AicError extends Error {
   constructor(
@@ -571,7 +574,12 @@ export class Engine {
   });
   /** 사람이 쥔 커서를 AI 가 쓰려 할 때 바로 넘기는가(cursor.md 6절 8번). 서버가 설정(settings/cursor.ts)으로 정한다. */
   cursorToAi: () => boolean = () => false;
-  /** 커서의 기록 한 줄(누가 [Force take back] 을 눌렀는지, 설정으로 사람의 커서가 AI 에게 넘어갔는지). 켠 코어(start.ts)가 코어의 출력으로 보낸다. 엔진만 쓰는 곳은 버린다. 키와 주소는 쓰지 않는다. */
+  /**
+   * 그 MCP 세션의 대화가 도는 토론에서 차례를 쥐었는가(cursor.md 6절 9번). 쥐지 않았으면 null 이다. passes 는 사람이 쥔 커서를 넘겨받아도
+   * 된다(쥔 사람이 오래 고치지 않았다), waits 는 기다린다. 서버가 정한다.
+   */
+  discussionTurn: (documentId: string, session: string | null) => 'passes' | 'waits' | null = () => null;
+  /** 커서의 기록 한 줄(누가 [Force take back] 을 눌렀는지, 설정이나 도는 토론으로 사람의 커서가 AI 에게 넘어갔는지). 켠 코어(start.ts)가 코어의 출력으로 보낸다. 엔진만 쓰는 곳은 버린다. 키와 주소는 쓰지 않는다. */
   cursorLog: (line: string) => void = () => {};
   /** 원격 참여자가 처음 요청한 작업에 갈래를 만든 것(joinWork). 작업마다 참여자다. 코어의 메모리에만 둔다. */
   private readonly joined = new Map<string, Set<ParticipantId>>();
@@ -1285,12 +1293,15 @@ export class Engine {
    *   요청을 접수하지 않는다(지금과 같다).
    * - 다른 사람이 쥐고 있으면 AI 는 cursor_with_person, 사람은 cursor_with_other_person 으로 거절하고 쥔 사람에게 요청을 접수한다. 쥔 사람이 그
    *   쪽의 요청을 거절했으면 이번 한 번은 cursor_request_declined 이고 요청을 접수하지 않는다.
-   * - 커서를 바로 넘기는 설정(cursorToAi)이 켜져 있으면, 사람이 쥔 커서는 AI 의 쓰기를 막지 않는다. 앞의 거절 표시는 넘어갈 때 지워진다.
+   * - 커서를 바로 넘기는 설정(cursorToAi)이 켜져 있으면, 사람이 쥔 커서는 AI 의 쓰기를 막지 않는다. 앞의 거절 표시는 넘어갈 때 지워진다. 도는
+   *   토론에서 차례를 쥔 AI 면 쥔 사람이 오래 고치지 않았을 때도 같다(discussionTurn).
+   * - 도는 토론에서 차례를 쥔 AI 에게 하는 거절은 대화창에서 사용자를 부르지 말고 기다리라고 한다. 커서가 풀리면 코어가 깨운다.
    * 거절에는 cursor(그 쪽에서 본 모양)와 접수한 요청(cursorRequest)을 싣는다.
    */
   private async cursorGate(ctx: RequestContext, party: CursorParty, extra: (more?: object) => Promise<object>): Promise<void> {
     const doc = ctx.documentId;
     const c = this.cursors;
+    const turn = party.kind === 'ai' ? this.discussionTurn(doc, party.connection?.session ?? null) : null;
     const refuse = async (text: string, reason: string, request: CursorRequestView | null = null) =>
       new AicError('INVALID_STATE', text, reason, undefined, undefined, (await extra(request ? { cursorRequest: request } : {})) as AicError['extra']);
     if (party.kind === 'human') {
@@ -1306,7 +1317,10 @@ export class Engine {
     } else {
       if (c.mustReread(doc, party.participant, party.connection)) {
         const by = c.forcedBy(doc);
+        // 도는 토론에서는 사람의 말을 기다리지 않는다. 커서가 아직 그 사람의 것이면 깨울 때까지 기다리고, 아니면 다시 읽고 바로 보낸다
+        const waits = turn === 'waits' && c.heldByPerson(doc) !== null;
         throw await refuse(
+          turn ? `The person took the cursor${by ? ` (${by.name} pressed Force take back)` : ''}. This request changed nothing. ${waits ? `${DISCUSSION_WAITS}. When it does, first read what the person changed with read_changes` : 'Read what the person changed with read_changes, then send your text again. Ask and report nothing in the chat'}` :
           `The person took the cursor${by ? ` (${by.name} pressed Force take back)` : ''}. This request changed nothing. Stop what you were doing, read what the person changed with read_changes, then tell the person how far you got. Send again only when the person tells you to continue`,
           'cursor_taken',
         );
@@ -1316,6 +1330,7 @@ export class Engine {
       // 대화창에 먼저 알리라는 말을 맨 앞에 둔다(rawdev 2026-12-10). 뒤의 말만 따르고 말없이 턴을 끝내는 AI 가 있었다
       if (other) {
         throw await refuse(
+          turn ? `Another AI conversation${other.label ? `, ${other.label},` : ''} is editing this work and holds the cursor. This request changed nothing. ${DISCUSSION_WAITS}` :
           `Tell your user now, in the chat, that another AI conversation${other.label ? `, ${other.label},` : ''} is editing this work and holds the cursor, and that they can press [Force take back] on the screen if you should go on now. This request changed nothing. Wait until it finishes, or until the person has taken the cursor back, then send again. Memos can be used even now`,
           'cursor_with_other_ai',
         );
@@ -1323,15 +1338,17 @@ export class Engine {
     }
     const person = c.heldByOtherPerson(doc, party.participant);
     if (!person) return;
-    if (party.kind === 'ai' && this.cursorToAi()) {
-      this.logPassed(doc, person.name, party.connection ? c.label(party.connection) : party.participant);
-      ctx.onCursorPassed?.(person.name);
+    if (party.kind === 'ai' && (this.cursorToAi() || turn === 'passes')) {
+      const quiet = !this.cursorToAi();
+      if (quiet) c.noteReturned(doc);
+      this.logPassed(doc, person.name, party.connection ? c.label(party.connection) : party.participant, quiet);
+      ctx.onCursorPassed?.(person.name, quiet);
       return;
     }
     if (c.takeDeclined(doc, party.participant, party.connection)) {
       throw await refuse(
         party.kind === 'ai'
-          ? `Tell your user now, in the chat, that ${person.name} declined your request for the cursor. This request changed nothing. Trying again sends a new request. Memos can be used even now`
+          ? turn ? `${person.name} is editing this work and declined your request for the cursor. This request changed nothing. ${DISCUSSION_WAITS}` : `Tell your user now, in the chat, that ${person.name} declined your request for the cursor. This request changed nothing. Trying again sends a new request. Memos can be used even now`
           : `${person.name} declined the request for the cursor. This request changed nothing. Trying again sends a new request. Memos can be used even now`,
         'cursor_request_declined',
       );
@@ -1344,7 +1361,9 @@ export class Engine {
     // 대화창에 기다린다고 알리라는 말을 맨 앞에 둔다(rawdev 2026-12-10). 그 말이 watch 의 말 뒤에 있을 때 Codex 가 알리지 않았다(까닭은 기록으로 확인하지 않았다)
     if (party.kind === 'ai') {
       throw await refuse(
-        again
+        turn
+          ? `${person.name} is editing this work on the screen and holds the cursor. This request changed nothing. ${DISCUSSION_WAITS}`
+          : again
           ? `Tell your user now, in the chat, that you are still waiting for ${person.name} to allow your edit, then end your turn. Your request for the cursor is already waiting on ${person.name}'s screen; this request changed nothing and sent nothing new. Do not send it again: sending again does not reach ${person.name} sooner. When it is allowed, the watch of your conversation wakes you; then continue, or call done right away if nothing is left. Memos can be used even now`
           : `Tell your user now, in the chat, that you are waiting for ${person.name} to allow your edit (a request for the cursor was sent to ${person.name}'s screen). ${person.name} is editing this work on the screen and holds the cursor; this request changed nothing. Send again when it is allowed. If you end your turn, the watch of your conversation wakes you when it is allowed; then continue, or call done right away if nothing is left. Memos can be used even now`,
         'cursor_with_person',
@@ -1358,8 +1377,14 @@ export class Engine {
     );
   }
 
-  private logPassed(documentId: string, from: string, to: string): void {
-    this.cursorLog(`Cursor: work ${documentId} passed from ${from} to ${to} without [Done], because the setting "Pass the cursor when an AI asks" is on`);
+  private logPassed(documentId: string, from: string, to: string, quiet = false): void {
+    this.cursorLog(`Cursor: work ${documentId} passed from ${from} to ${to} without [Done], because ${quiet ? 'an AI discussion was waiting for it and nothing was edited for a while' : 'the setting "Pass the cursor when an AI asks" is on'}`);
+  }
+
+  /** 도는 토론이 기다리는데 쥔 사람이 오래 고치지 않은 커서를 빈 상태로 돌린다(cursor.md 6절 9번). 기다리던 AI 는 커서 알림을 받은 서버가 깨운다. */
+  returnQuietCursor(documentId: string): void {
+    const name = this.cursorOn ? this.cursors.returnQuiet(documentId) : null;
+    if (name) this.cursorLog(`Cursor: work ${documentId} was given back for ${name}, because an AI discussion was waiting for it and nothing was edited for a while`);
   }
 
   /** 커서를 바로 넘기는 설정을 켰다. 이미 허락을 기다리는 AI 의 요청을 작업마다 하나씩 수락한다. */
@@ -1418,9 +1443,10 @@ export class Engine {
    * - done([Done]): 자기가 쥐고 있으면 빈 상태로 돌린다.
    * - allow, decline([Allow], [Not now]): 쥔 사람이 request 의 요청에 답한다. 수락하면 요청한 쪽이 쥔다.
    * - cancel([Cancel]): 자기가 보낸 요청을 거둔다.
+   * - editing: 화면이 고치는 기미를 알린다. 쥔 쪽은 바뀌지 않고, 도는 토론이 커서를 거두는 때만 미뤄진다.
    * 커서를 끈 코어에서는 아무것도 바꾸지 않는다.
    */
-  async cursorAction(ctx: RequestContext, input: { action: 'edit' | 'done' | 'allow' | 'decline' | 'cancel'; request?: string }): Promise<{ ok: true; cursor: CursorView; changed: boolean } | OperationFail> {
+  async cursorAction(ctx: RequestContext, input: { action: 'edit' | 'done' | 'allow' | 'decline' | 'cancel' | 'editing'; request?: string }): Promise<{ ok: true; cursor: CursorView; changed: boolean } | OperationFail> {
     try {
       const party = await this.screenPerson(ctx);
       const doc = ctx.documentId;
@@ -1434,6 +1460,9 @@ export class Engine {
           return answer(this.cursors.giveBack(doc, party.participant));
         case 'cancel':
           return answer(this.cursors.cancelRequest(doc, party.participant));
+        case 'editing':
+          this.cursors.editing(doc, party.participant);
+          return answer(false);
         case 'allow':
         case 'decline': {
           const id = input.request ?? '';

@@ -29,6 +29,7 @@ Since 2026-12-01, an AI holds the cursor per AI conversation (MCP connection), n
    | `app` | The app name of the holding conversation (`clientInfo.name` of MCP `initialize`). Only when an AI holds it over an MCP connection |
    | `label` | The visible name `<app name> (conversation <n>)`. Only for MCP connections |
    | `ip` | The IP of the holding conversation. Only when it is not this computer (loopback) |
+   | `returned` | When the cursor of the reading person was taken back for a running discussion (section 6 item 9). Only for that person, until they take it again |
 
 4. **Where it is read.** The host reads the `cursor` and `presence` fields of `GET /api/documents/:id/instances`. When the holder or the requests change, a notice of kind `cursor` arrives in the work's notices (SSE) (its id is the holder's kind, or `empty`), and when the attached participants change, a notice of kind `presence` arrives (section 11). The AI gets it in `cursor` and `presence` of `describe_document`, in the `cursor` and `cursorRequest` fields of responses refused because of the cursor, and in the `cursorRequests` field of the next response to the holding conversation.
 
@@ -77,7 +78,7 @@ When a write that needs the cursor arrives, the core (`Engine.requireCursor` and
 ## 6. A cursor held by a person, and requests
 
 1. **A person taking it.** Press [Edit] at the top of the screen, or edit on the screen directly while the cursor is empty. This is the same when there is only the one person on this computer.
-2. **A person giving it back.** Not by time, because there can be time spent thinking in the middle of an edit (032 section 47 item 5). It becomes empty or moves in three cases.
+2. **A person giving it back.** Not by time, because there can be time spent thinking in the middle of an edit (032 section 47 item 5). Only a running AI discussion differs (item 9). It becomes empty or moves in three cases.
    - Pressing [Done]. The cursor becomes empty.
    - Pressing [Allow] on a request. The cursor moves to the side that asked.
    - All of that person's screens (that work's notice connections opened with that person's connection ID) close and are not opened again within 15 seconds. This keeps the cursor while a screen is reloaded. The time can be changed with the environment variable `AIC_CURSOR_SCREEN_GRACE_MS` (milliseconds); with 0, closing screens never gives it back. A person who has never opened a screen on that work (a side that only uses the API) does not give it back by this rule. A cursor that moves by [Allow] to a person whose screens are all closed also waits 15 seconds in the same way.
@@ -99,6 +100,14 @@ When a write that needs the cursor arrives, the core (`Engine.requireCursor` and
    - **What does not change.** `cursor_taken` for a conversation that must read again, `cursor_with_other_ai` while another AI conversation holds it, requests and permission between people, a person's write not taking an AI's cursor, the base revision check and conflicts, and a person's single edit giving the cursor back during a running discussion.
    - **When it is turned on.** If AI requests are already waiting for permission, the first one in each work is passed on as if [Allow] had been pressed, and that conversation is woken (item 5). People's requests are skipped. The wake line is the same as for [Allow].
    - **Storage and API.** It is kept as `cursorToAi` in `settings.json` in the data folder (the same file as the language; the other fields are kept). Without a data folder it stays in memory only. If the file cannot be read or the value is not `true`, it is off. `GET /api/settings` returns it as `cursorToAi`, and `POST /api/settings/cursor` (`{ toAi: boolean }`) changes it. Only the person on this computer changes it. An AI is refused with `person_only` and a remote person with `local_only` (403). A change sends the global notice `settings`, and open screens change only their text, without reloading.
+9. **A cursor left behind in a running AI discussion (rawdev 2026-12-24).** A discussion has to go on without the person, so "not by time" in item 2 has one exception, only while a discussion runs. If an AI that has the turn is blocked by a person's cursor and that person edited nothing for 2 minutes, AIC takes the cursor back. It does not apply outside a discussion, to one that has not started or has ended, or to a write of a conversation without the turn.
+   - **The time of the last edit.** The latest of taking the cursor, a saved write, pressing [Not now], and a sign of editing the screen reported. If that is before the discussion started, the time counts from the start. Before the start the screen reports no signs, so a person who was writing without saving would look like one who edited nothing. Only the holder's own count. While a discussion runs, the screen sends `editing` (section 10) at most once in 5 seconds when that person types or presses in the plugin screen. The host cannot see into the plugin screen, so it uses `navigator.userActivation` of the browser and the focus. It does not know what was typed. Only reading or thinking does not count as editing.
+   - **If 2 minutes have already passed when the AI writes,** the cursor moves on the spot and the request is saved, as if item 8 were on. The text in the response says `because nothing was edited for a while and the discussion waited for it` instead of `as the person set it to`.
+   - **If the 2 minutes pass after a refusal,** the cursor becomes empty and all waiting conversations are woken. It is not treated as [Allow], because that would tell the AI wrongly that the person allowed it. If the person edits in the meantime, the 2 minutes start again.
+   - **The refusal text.** An AI that has the turn is not told to tell its user. It is told not to ask for the cursor in the chat, not to send again now, and to end its reply with one short line. AIC wakes it when the cursor is free. The same holds when another AI has the cursor and when the request was declined. `cursor_taken` does not tell it to wait for the person's word either. While the person has the cursor, it is told to read `read_changes` first when it is woken. If the person already let go or the 2 minutes have passed, it is told to read and send again right away.
+   - **The same for every tool.** Not only `apply_operation`: a refusal of `restore`, `sync_file`, a screen switch, an external connection or any other tool that needs the cursor is recorded as waiting too. If an AI waits for the cursor of another AI and a person presses [Force take back] meanwhile, it waits for that person from then on.
+   - **The screen.** While the person holds the cursor, the line of item 11 states this rule. After the cursor was taken back, it shows the reason for up to 10 minutes while the discussion runs. The core tells only that person with `cursor.returned` and removes it when that person takes the cursor again. What the person was writing stays on the plugin screen.
+   - The time can be changed with the environment variable `AIC_CURSOR_QUIET_MS` (milliseconds); with 0 the cursor is never taken back. With item 8 on, the cursor passes without waiting, as before. After a restart of the core the cursor is empty, so a waiting AI is woken at once.
 
 ## 7. A cursor held by an AI, and requests
 
@@ -123,7 +132,7 @@ When a write that needs the cursor arrives, the core (`Engine.requireCursor` and
 3. The person who took it holds the cursor, and gives it back with [Done] when finished.
 4. **Who took it.** One line, `Cursor: <name> (<participant id>) pressed Force take back on work <work id>; <label> had the cursor`, goes to the core log (the output of `aic start`), and `(<name> pressed Force take back)` goes into that AI's `cursor_taken` refusal text. It is not kept in the work history (revisions), because the cursor is state that is not saved (section 2 item 2).
 5. After it is taken, the conversation that was holding it, and every AI conversation that has sent a request to that work since the core started, cannot make writes that need the cursor until they read again (`cursor_taken`). If only the holding conversation were blocked, another conversation would take the cursor right away. It is released when that conversation reads again with `read_changes` or `read_concept`. Only the conversation that reads again is released. Without this marker, the AI's next request, continuing its work, would take the cursor again.
-6. The text of `cursor_taken` is `The person took the cursor (<name> pressed Force take back). This request changed nothing. Stop what you were doing, read what the person changed with read_changes, then tell the person how far you got. Send again only when the person tells you to continue`. The GUIDE says the same.
+6. The text of `cursor_taken` is `The person took the cursor (<name> pressed Force take back). This request changed nothing. Stop what you were doing, read what the person changed with read_changes, then tell the person how far you got. Send again only when the person tells you to continue`. An AI that has the turn in a running discussion gets a different text (section 6 item 9).
 7. There is no way for a person to take an AI's cursor at any moment without asking, because with several AIs attached it cuts off the work an AI was doing (032 section 47 item 6-1). The former [Take back] became [Force take back], which goes through a confirmation box.
 
 ## 10. The screen's cursor buttons (host API)
@@ -138,9 +147,10 @@ These are the `action` values of `POST /api/documents/:id/cursor`. Only a person
 | `allow` | [Allow] | The holder accepts the request `request` (a request id). The side that asked takes it |
 | `decline` | [Not now] | The holder declines the request `request` |
 | `cancel` | [Cancel] | Withdraws the sender's own request |
+| `editing` | None | The holder's screen reports a sign of editing (section 6 item 9). The holder does not change and `changed` is `false` |
 
 - If the request of `allow` or `decline` is not there (already withdrawn, or the holder changed), it is refused with `cursor_request_unknown`. The screen shows "That request is no longer there. Reading the screen again".
-- Any other `action` gives `INVALID_INPUT` ("action is take, edit, done, allow, decline or cancel").
+- Any other `action` gives `INVALID_INPUT` ("action is take, edit, done, allow, decline, cancel or editing").
 
 ## 11. Attached participants
 

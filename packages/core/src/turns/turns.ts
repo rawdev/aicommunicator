@@ -4,11 +4,11 @@ import type { Language } from '../settings/language.ts';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { revisionSeq, type LimitedTurnsView, type OperationFail, type OperationOk, type RevisionId, type TurnAnswer, type TurnEndReason, type TurnMemberView, type TurnPartyView, type TurnPost, type TurnRequest, type TurnsView, type WaitingTurn } from '@aic/protocol';
 import type { CallContext } from '@aic/plugin-sdk';
-import { appKind, appTitle } from '../cursor/cursor.ts';
+import { appKind, appTitle, cursorQuietMs } from '../cursor/cursor.ts';
 import { AicError } from '../engine/engine.ts';
 import { realClock, type ShowClock } from '../show/show.ts';
 import { MemoryTurnStore, type Exchange, type HeldTurn, type TurnMember, type TurnParty, type TurnRecord, type TurnStore } from './store.ts';
-import { endedText, pasteLine, STATE_NOTES, TURN_NOTES, TURN_REFUSALS, yourTurnNote } from './text.ts';
+import { endedNote, endedText, pasteLine, STATE_NOTES, TURN_NOTES, TURN_REFUSALS, yourTurnNote } from './text.ts';
 
 /** 차례를 받은 대화가 조용하면 한 번 더 깨우기까지(turn-taking.md 5절 2번)와, 조용한 대화를 빼기까지(7절). */
 export const TURN_REMIND_MS = 5 * 60 * 1000;
@@ -178,6 +178,8 @@ export class Turns {
   private readonly store: TurnStore;
   private readonly clock: ShowClock;
   private readonly log: (line: string) => void;
+  /** 사람이 이만큼 고치지 않은 커서를 거둔다. 0 이면 거두지 않는다. */
+  private readonly cursorQuietMs: number;
   /** 작업마다 turn 요청의 줄. 검사부터 커서 돌려주기까지를 하나씩 한다. */
   private readonly queues = new Map<string, Promise<unknown>>();
   /** 토론마다 MCP 세션이 맡은 대화. 세션 하나가 두 역할을 갖지 못하게 한다. 메모리에만 둔다. */
@@ -200,13 +202,18 @@ export class Turns {
   watching: (documentId: string, chat: string) => boolean = (documentId, chat) => this.unreachable(documentId, chat) === null;
   /** 그 대화가 지금 붙어 있는가. watch 가 끝나 깨울 수 없는 동안에도 참이다. 서버가 정한다. */
   connected: (chat: string) => boolean = () => false;
+  /** 그 작업의 커서를 쥔 사람이 마지막으로 고친 때. 사람이 쥐지 않았으면 null 이다. 서버가 정한다. */
+  editedAt: (documentId: string) => number | null = () => null;
+  /** 차례를 쥔 대화가 사람의 커서를 기다리는데 그 사람이 오래 고치지 않았다. 서버가 커서를 거두고, 커서가 풀리면 cursorFree 로 깨운다. */
+  onQuietPerson: (documentId: string) => void = () => {};
   /** 사람의 화면 언어. 붙여 넣는 한 줄이 쓴다. 서버가 정한다. */
   language: () => Language = () => 'en';
 
-  constructor(o: { store?: TurnStore; clock?: ShowClock; log?: (line: string) => void } = {}) {
+  constructor(o: { store?: TurnStore; clock?: ShowClock; log?: (line: string) => void; cursorQuietMs?: number } = {}) {
     this.store = o.store ?? new MemoryTurnStore();
     this.clock = o.clock ?? realClock;
     this.log = o.log ?? (() => {});
+    this.cursorQuietMs = o.cursorQuietMs ?? cursorQuietMs();
     this.all = this.store.read();
   }
 
@@ -366,7 +373,7 @@ export class Turns {
     }
     const last = this.endedOf(documentId);
     const mine = last && chat ? partyOf(last, chat) : null;
-    return last && mine?.tellEnd ? this.answerOf(last, endedText(last.reason!)) : null;
+    return last && mine?.tellEnd ? this.answerOf(last, endedNote(last.reason!)) : null;
   }
 
   private answerOf(e: Exchange, note: string): TurnAnswer {
@@ -957,15 +964,24 @@ export class Turns {
     const mine = last ? partyOf(last, chat) : null;
     if (!last || !mine?.tellEnd || quiet) return null;
     this.quietly(last, (n) => { partyOf(n, chat)!.tellEnd = false; });
-    return `${endedText(last.reason!)} Do not write in it any more.`;
+    return `${endedNote(last.reason!)} Do not write in it any more.`;
   }
 
-  /** 차례를 쥔 대화의 쓰기가 커서 때문에 거절됐다. 풀리면 한 번 더 깨운다. */
+  /** 차례를 쥔 대화의 쓰기가 커서 때문에 거절됐다. 풀리면 한 번 더 깨운다. 다른 AI 에 막힌 것을 적는 사이에 사람이 가져갔으면 사람을 기다리는 것이다. */
   refusedByCursor(documentId: string, chat: string | null, wait: 'person' | 'ai'): void {
     const e = this.liveOf(documentId);
     const p = e && chat ? partyOf(e, chat) : null;
     if (!e || !p?.turn) return;
-    this.quietly(e, (n) => { partyOf(n, chat!)!.turn!.cursor = wait; });
+    this.quietly(e, (n) => { partyOf(n, chat!)!.turn!.cursor = this.editedAt(documentId) === null ? wait : 'person'; });
+    this.onChange(documentId, e.id);
+  }
+
+  /** 사람이 커서를 쥐었다. 다른 AI 의 커서를 기다리던 대화는 이제 이 사람을 기다린다([강제로 가져오기]). 그대로 두면 두고 간 커서를 거두지 않는다. */
+  cursorToPerson(documentId: string): void {
+    const e = this.liveOf(documentId);
+    const waits = (x: Exchange) => partiesOf(x).filter((p) => p.turn?.cursor === 'ai');
+    if (this.closed || !e || waits(e).length === 0) return;
+    this.quietly(e, (n) => { for (const p of waits(n)) p.turn!.cursor = 'person'; });
     this.onChange(documentId, e.id);
   }
 
@@ -986,11 +1002,27 @@ export class Turns {
     this.onChange(documentId, e.id);
   }
 
+  /** 도는 토론에서 차례를 쥔 대화가 사람의 커서를 넘겨받아도 되는가(cursor.md 6절 9번). 차례를 쥐지 않았으면 null 이다. */
+  cursorWaits(documentId: string, chat: string): 'passes' | 'waits' | null {
+    if (!this.heldBy(documentId, chat)) return null;
+    const at = this.quietAt(documentId);
+    return at !== null && this.clock.now() >= at ? 'passes' : 'waits';
+  }
+
+  /**
+   * 쥔 사람이 그대로 고치지 않으면 커서를 거둘 때. 사람이 쥐지 않았거나 거두지 않게 했으면 null 이다. 화면은 토론이 도는 동안만 고치는 기미를 알리므로
+   * 시작한 때보다 앞의 시간은 넣지 않는다. 시작 전에 저장하지 않고 쓰던 사람이 고치지 않은 것으로 보이지 않게 한다.
+   */
+  private quietAt(documentId: string): number | null {
+    const at = this.cursorQuietMs > 0 ? this.editedAt(documentId) : null;
+    return at === null ? null : Math.max(at, this.liveOf(documentId)?.startedAt ?? 0) + this.cursorQuietMs;
+  }
+
   // ---- 시간 ----
 
-  /** 그 차례에서 다음에 할 일의 때. 사람의 커서를 기다리는 동안은 없다. */
-  private deadline(t: HeldTurn): number | null {
-    if (t.cursor === 'person') return null;
+  /** 그 차례에서 다음에 할 일의 때. 사람의 커서를 기다리는 동안은 그 커서를 거둘 때다. 사람이 그사이 고쳤으면 그때 다시 잰다. */
+  private deadline(documentId: string, t: HeldTurn): number | null {
+    if (t.cursor === 'person') return this.quietAt(documentId);
     return t.since + (t.quietWoken ? TURN_SILENT_MS : TURN_REMIND_MS);
   }
 
@@ -998,13 +1030,18 @@ export class Turns {
     this.timer?.();
     this.timer = null;
     if (this.closed) return;
-    const next = at ?? Math.min(Infinity, ...this.all.filter(live).flatMap((e) => partiesOf(e).flatMap((p) => (p.turn ? [this.deadline(p.turn) ?? Infinity] : []))));
+    const next = at ?? Math.min(Infinity, ...this.all.filter(live).flatMap((e) => partiesOf(e).flatMap((p) => (p.turn ? [this.deadline(e.document, p.turn) ?? Infinity] : []))));
     if (next !== Infinity) this.timer = this.clock.later(() => this.tick(), Math.max(0, next - this.clock.now()));
   }
 
   /** 때가 된 것을 한다. 5분 조용하면 다시 깨우고, 30분 조용하면 참가자는 빼고 진행 대화면 끝낸다. 저장 중인 글을 기다리지 않는다. */
   private tick(): void {
     const now = this.clock.now();
+    // 커서를 거두면 그 자리에서 cursorFree 가 토론을 바꾼다. 아래의 것보다 먼저 한다
+    for (const { document } of this.all.filter((x) => x.state === 'running' && partiesOf(x).some((p) => p.turn?.cursor === 'person'))) {
+      const at = this.quietAt(document);
+      if (at !== null && now >= at) this.onQuietPerson(document);
+    }
     for (const e of this.all.filter((x) => x.state === 'running')) {
       const due = (p: TurnParty, ms: number) => p.turn !== null && p.turn.cursor !== 'person' && now >= p.turn.since + ms;
       if (!partiesOf(e).some((p) => due(p, p.turn?.quietWoken ? TURN_SILENT_MS : TURN_REMIND_MS))) continue;
