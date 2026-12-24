@@ -32,6 +32,8 @@ These documents describe how each feature works today. If you are new, start wit
   the Chat Summary plugin.
 - [The receiving chat](design/chat-receiver.md): which AI chat gets what the person sends from the screen, and how an AI
   registers itself in a work.
+- [Waking other AI apps](design/waking-other-apps.md): research and a to-do list for whoever wants to add Grok Build or
+  Antigravity (not built yet).
 - [Question box](design/questions.md): where the AI and the person leave questions and answers.
 - [External links](design/external-links.md) and [authentication and security of external links](design/external-links-auth.md):
   sending to, editing on and observing other services, OAuth and API keys.
