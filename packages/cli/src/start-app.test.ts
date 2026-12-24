@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { findApps, isRegistered, launchHooks, registerClient, type LaunchEnv } from './launch-apps.ts';
 import { DEFAULT_PORT, defaultDataDir, layout } from './paths.ts';
-import { appBrowser, appCommand, headlessConsole, icnsOf, icoOf, ICON_MARK, installIcon, linuxEntry, macFiles, openManager, removeIcon, showStartError, withoutKeys } from './start-app.ts';
+import { appBrowser, appCommand, headlessConsole, icnsOf, icoOf, ICON_MARK, installIcon, linkToLink, linuxEntry, macFiles, openManager, removeIcon, showStartError, withoutKeys } from './start-app.ts';
 
 const exec = promisify(execFile);
 const l = layout(path.dirname(fileURLToPath(import.meta.url)));
@@ -88,26 +88,53 @@ test('경로의 특수 글자를 macOS 의 셸과 Linux 의 Exec 규칙대로 �
   assert.ok(entry.includes('\nExec="/opt/a b/node" "/x/\\\\$H/100%%/\\\\`q\\\\"\\\\\\\\z" "app"\n'), entry);
 });
 
-test('Windows 의 바로 가기를 임시 폴더에 만들고, 다른 사람의 바로 가기는 건드리지 않는다', { skip: process.platform !== 'win32' }, async () => {
+test('Windows 의 바탕 화면 아이콘은 데이터 폴더의 바로 가기를 가리키고, 눌러서 켜지고, 옛 아이콘을 바꾸고, 다른 사람의 바로 가기는 건드리지 않는다', { skip: process.platform !== 'win32' }, async () => {
   const dir = temp();
-  const o = { layout: l, port: 4999, data: path.join(dir, '내 데이터 ไทย 😀'), dir: path.join(dir, '바탕 화면 ไทย 😀') };
+  // 아이콘이 부르는 aic 대신 받은 인자를 적는 스크립트. 코어를 켜지 않는다
+  const ran = path.join(dir, 'ran.json');
+  const script = path.join(dir, 'fake aic.mjs');
+  fs.writeFileSync(script, `import fs from 'node:fs';\nfs.writeFileSync(${JSON.stringify(ran)}, JSON.stringify(process.argv.slice(2)));\n`);
+  const o = { layout: { ...l, nodeArgs: [script] }, port: 4999, data: path.join(dir, '내 데이터 ไทย 😀'), dir: path.join(dir, '바탕 화면 ไทย 😀'), mayBeCopy: () => false };
+  const inner = path.join(o.data, 'AIC.lnk');
   const read = async (file: string) => {
     const script = '[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);$s=(New-Object -ComObject Shell.Application).NameSpace([IO.Path]::GetDirectoryName($env:LNK)).ParseName([IO.Path]::GetFileName($env:LNK)).GetLink;$icon="";$n=$s.GetIconLocation([ref]$icon);ConvertTo-Json @{target=$s.Path;args=$s.Arguments;icon="$icon,$n";description=$s.Description}';
     return JSON.parse((await exec('powershell.exe', ['-NoProfile', '-Command', script], { env: { ...process.env, LNK: file } })).stdout) as Record<string, string>;
   };
   try {
-    const file = await installIcon(o);
+    // 옛 버전의 아이콘은 conhost 를 바로 가리킨다. 데이터 폴더가 앱 전용 사본일 수 있을 때의 아이콘도 이것이다
+    const file = await installIcon({ ...o, mayBeCopy: () => true });
     assert.equal(file, path.join(o.dir, 'AIC.lnk'));
+    assert.match((await read(file)).target, /\\conhost\.exe$/i);
+    assert.equal(fs.existsSync(inner), false);
+
+    assert.equal(await installIcon(o), file);
+    assert.deepEqual([fs.readdirSync(o.dir), fs.readdirSync(o.data).sort()], [['AIC.lnk'], ['AIC.lnk', 'aic.ico']]);
     const s = await read(file);
-    assert.match(s.target, /\\conhost\.exe$/i);
-    assert.ok(s.args.startsWith('--headless '), s.args);
-    // 읽는 쪽은 인자를 259자까지만 준다. 파일에는 모두 있다
-    assert.ok(fs.readFileSync(file).includes(Buffer.from(` app --port 4999 --data "${o.data}"`, 'utf16le')));
+    assert.equal(s.target, inner);
     assert.equal(s.icon, `${path.join(o.data, 'aic.ico')},0`);
-    assert.ok(!/key/i.test(JSON.stringify(s).replaceAll('keys', '')));
-    // conhost 를 쓰지 못하면 node 를 바로 부른다
+    assert.ok(s.description.includes(ICON_MARK));
+    assert.ok(!/conhost|node\.exe/i.test(fs.readFileSync(file).toString('latin1').replaceAll('\0', '')), '작업 관리자가 이 그림을 붙일 프로그램이 없다');
+    const real = await read(inner);
+    assert.match(real.target, /\\conhost\.exe$/i);
+    assert.ok(real.args.startsWith('--headless '), real.args);
+    // 읽는 쪽은 인자를 259자까지만 준다. 파일에는 모두 있다
+    assert.ok(fs.readFileSync(inner).includes(Buffer.from(` app --port 4999 --data "${o.data}"`, 'utf16le')));
+    assert.ok(!/key/i.test(JSON.stringify([s, real]).replaceAll('keys', '')));
+
+    // 두 번 누른 것과 같이 셸로 연다
+    await exec('powershell.exe', ['-NoProfile', '-Command', 'Invoke-Item -LiteralPath $env:LNK'], { env: { ...process.env, LNK: file } });
+    for (const end = Date.now() + 20_000; !fs.existsSync(ran) && Date.now() < end; ) await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 200));
+    assert.deepEqual(JSON.parse(fs.readFileSync(ran, 'utf8')), ['app', '--port', '4999', '--data', o.data]);
+
+    // conhost 를 쓰지 못하면 node 를 바로 부른다. 다시 만들어도 바탕 화면의 것은 그대로 데이터 폴더의 것을 가리킨다
     await installIcon({ ...o, headless: () => null });
-    assert.match((await read(file)).target, /node\.exe$/i);
+    assert.match((await read(inner)).target, /node\.exe$/i);
+    assert.equal((await read(file)).target, inner);
+    // 새 아이콘을 바로 가리키는 것으로 되돌려도 된다
+    await installIcon({ ...o, mayBeCopy: () => true });
+    assert.match((await read(file)).target, /\\conhost\.exe$/i);
+    await installIcon(o);
     assert.equal(removeIcon(o), file);
     assert.deepEqual([fs.readdirSync(o.dir), fs.readdirSync(o.data)], [[], []]);
 
@@ -119,6 +146,16 @@ test('Windows 의 바로 가기를 임시 폴더에 만들고, 다른 사람의 
   } finally {
     gone(dir);
   }
+});
+
+test('바로 가기의 대상을 바꾸지 못했으면 쓰지 않는다', () => {
+  const lnk = (...names: Buffer[]) => Buffer.concat([Buffer.alloc(76), ...names]);
+  const made = linkToLink(lnk(Buffer.from('AIC.lnq'), Buffer.from('AIC.lnq', 'utf16le')), 'AIC.lnq', 'AIC.lnk')!;
+  assert.deepEqual(made.subarray(76), Buffer.concat([Buffer.from('AIC.lnk'), Buffer.from('AIC.lnk', 'utf16le')]));
+  assert.equal(made.readUInt32LE(20), 0x800000);
+  // 다른 것을 가리키거나(셸이 내용을 베낀 때) 짧은 이름으로 남아 있으면
+  assert.equal(linkToLink(lnk(Buffer.from('conhost.exe')), 'AIC.lnq', 'AIC.lnk'), null);
+  assert.equal(linkToLink(lnk(Buffer.from('AIC.LNQ'), Buffer.from('AIC.lnq', 'utf16le')), 'AIC.lnq', 'AIC.lnk'), null);
 });
 
 test('ico 와 icns 의 머리에 그림의 자리와 길이가 맞게 들어간다', () => {

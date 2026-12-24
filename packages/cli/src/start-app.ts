@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { openInBrowser } from '../../core/src/host/open-browser.ts';
 import { stopPngRenderer, svgToPng } from '../../core/src/render/png.ts';
+import { underAppData } from '../../core/src/store/folders.ts';
 import { DEFAULT_PORT, defaultDataDir, isNpxCache, type Layout } from './paths.ts';
 import { ensureRunning, readKeys } from './run.ts';
 import { which } from './setup.ts';
@@ -92,6 +93,8 @@ export interface IconOptions {
   dir?: string;
   /** 명령 창이 보이지 않게 켤 수 있는가를 볼 때 쓴다. 시험이 바꿔 넣는다. */
   headless?: () => string | null;
+  /** 이 폴더에 쓴 파일이 앱 전용 사본으로 갈 수 있는가. 시험은 AppData 아래의 임시 폴더를 쓰므로 바꿔 넣는다. */
+  mayBeCopy?: (dir: string) => boolean;
 }
 
 /** 바로 가기는 Windows 에 든 PowerShell 로 만들고 읽는다. 값은 환경 변수로 넘겨 따옴표를 풀 일이 없게 한다. */
@@ -109,6 +112,62 @@ function powershell(script: string, env: Record<string, string>): string {
 
 /** $env:AIC_LNK 의 바로 가기. WScript.Shell 은 시스템 코드 페이지에 없는 글자를 ? 로 바꾸므로 쓰지 않는다. */
 const SHORTCUT = '$s=(New-Object -ComObject Shell.Application).NameSpace([IO.Path]::GetDirectoryName($env:AIC_LNK)).ParseName([IO.Path]::GetFileName($env:AIC_LNK)).GetLink;';
+
+interface Shortcut {
+  target: string;
+  args: string[];
+  cwd: string;
+  icon: string;
+}
+
+/** 바로 가기 하나를 만들거나 고친다. */
+function writeShortcut(file: string, s: Shortcut): void {
+  const fresh = !fs.existsSync(file);
+  // 빈 파일이 있어야 바로 가기로 열어 채울 수 있다
+  if (fresh) fs.writeFileSync(file, '');
+  try {
+    // 7 은 최소화한 창이다. conhost 를 쓰지 못할 때 명령 창이 앞에 나오지 않는다
+    powershell(
+      `${SHORTCUT}$s.Path=$env:AIC_TARGET;$s.Arguments=$env:AIC_ARGS;$s.WorkingDirectory=$env:AIC_CWD;$s.SetIconLocation($env:AIC_ICON,0);$s.Description=$env:AIC_MARK;$s.ShowCommand=7;$s.Save()`,
+      { AIC_LNK: file, AIC_TARGET: s.target, AIC_ARGS: s.args.map(winArg).join(' '), AIC_CWD: s.cwd, AIC_ICON: s.icon, AIC_MARK: `AIC (${ICON_MARK})` },
+    );
+  } catch (e) {
+    if (fresh) fs.rmSync(file, { force: true });
+    throw e;
+  }
+}
+
+/** 바로 가기의 대상 이름을 같은 길이의 이름으로 바꾸고, 다른 바로 가기를 가리켜도 된다는 표시(MS-SHLLINK 의 AllowLinkToLink)를 켠다. 옛 이름이 남으면 null 이다. */
+export function linkToLink(lnk: Buffer, from: string, to: string): Buffer | null {
+  let s = lnk.toString('latin1');
+  for (const e of ['latin1', 'utf16le'] as const) {
+    s = s.replaceAll(Buffer.from(from, e).toString('latin1'), Buffer.from(to, e).toString('latin1'));
+    if (s.toLowerCase().includes(Buffer.from(from.toLowerCase(), e).toString('latin1'))) return null;
+  }
+  const out = Buffer.from(s, 'latin1');
+  if (from.length !== to.length || out.equals(lnk)) return null;
+  out.writeUInt32LE((out.readUInt32LE(20) | 0x800000) >>> 0, 20);
+  return out;
+}
+
+/**
+ * 바로 가기 inner 를 가리키는 바로 가기의 내용. 셸은 대상이 바로 가기이면 그 내용을 베껴 저장하므로, 확장자만 다른 빈 파일을 가리켜 만든 뒤 이름을
+ * 바꾼다. 되지 않으면 null 이다.
+ */
+function shortcutTo(inner: string, s: Pick<Shortcut, 'cwd' | 'icon'>): Buffer | null {
+  const stand = inner.replace(/k$/, 'q');
+  const draft = `${inner}.draft.lnk`;
+  try {
+    fs.writeFileSync(stand, '');
+    writeShortcut(draft, { ...s, target: stand, args: [] });
+    return linkToLink(fs.readFileSync(draft), path.basename(stand), path.basename(inner));
+  } finally {
+    for (const f of [stand, draft]) fs.rmSync(f, { force: true });
+  }
+}
+
+/** 바탕 화면의 아이콘이 가리키는 바로 가기. 데이터 폴더에 둔다. */
+const innerShortcut = (o: IconOptions) => path.join(path.resolve(o.data), 'AIC.lnk');
 
 /** 바탕 화면. OneDrive 로 옮긴 바탕 화면도 시스템이 안다. */
 const windowsDesktop = () => powershell("[Environment]::GetFolderPath('Desktop')", {});
@@ -168,17 +227,19 @@ export async function installIcon(o: IconOptions): Promise<string> {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       const conhost = (o.headless ?? headlessConsole)();
       const [target, ...args] = conhost ? [conhost, '--headless', ...command] : command;
-      // 7 은 최소화한 창이다. conhost 를 쓰지 못할 때 명령 창이 앞에 나오지 않는다
-      // 빈 파일이 있어야 바로 가기로 열어 채울 수 있다
-      if (mine === null) fs.writeFileSync(file, '');
-      try {
-        powershell(
-          `${SHORTCUT}$s.Path=$env:AIC_TARGET;$s.Arguments=$env:AIC_ARGS;$s.WorkingDirectory=$env:AIC_CWD;$s.SetIconLocation($env:AIC_ICON,0);$s.Description=$env:AIC_MARK;$s.ShowCommand=7;$s.Save()`,
-          { AIC_LNK: file, AIC_TARGET: target, AIC_ARGS: args.map(winArg).join(' '), AIC_CWD: o.home ?? os.homedir(), AIC_ICON: icon, AIC_MARK: `AIC (${ICON_MARK})` },
-        );
-      } catch (e) {
-        if (mine === null) fs.rmSync(file, { force: true });
-        throw e;
+      const look = { cwd: o.home ?? os.homedir(), icon };
+      const inner = innerShortcut(o);
+      // Windows 는 바탕 화면의 바로 가기가 가리키는 프로그램에 그 그림을 쓴다. conhost 를 바로 가리키면 작업 관리자가 다른 프로그램의 conhost 에도 AIC
+      // 그림을 보인다. 그래서 데이터 폴더의 바로 가기를 거친다. 그 폴더가 앱 전용 사본일 수 있으면 바탕 화면에서 찾지 못하므로 바로 가리킨다
+      let outer: Buffer | null = null;
+      if (!(o.mayBeCopy ?? underAppData)(o.data)) {
+        writeShortcut(inner, { ...look, target, args });
+        outer = shortcutTo(inner, look);
+      }
+      if (outer) fs.writeFileSync(file, outer);
+      else {
+        writeShortcut(file, { ...look, target, args });
+        fs.rmSync(inner, { force: true });
       }
     } else if (platform === 'darwin') {
       const { plist, script } = macFiles(command);
@@ -208,6 +269,7 @@ export function removeIcon(o: IconOptions): string | null {
   if (mine === false) throw new Error(`${file} was not made by AIC, so it was not removed.`);
   if (mine === null) return null;
   fs.rmSync(file, { recursive: true, force: true });
+  if (platform === 'win32') fs.rmSync(innerShortcut(o), { force: true });
   if (platform !== 'darwin') fs.rmSync(path.join(o.data, platform === 'win32' ? 'aic.ico' : 'aic.png'), { force: true });
   return file;
 }
