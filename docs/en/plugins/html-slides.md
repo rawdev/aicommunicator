@@ -114,7 +114,7 @@ Implemented as `packages/plugin-html-slides` (aic.html-slides 0.1.0). The core, 
 | `ui/index.html` | Based on the HTML design screen, with a page list and adding, moving, deleting, choosing link targets and the presentation preview added. Measurement divides the box on the visible page by the scale to give values on the 1920×1080 basis. |
 | `check/core.check.mjs` | Clicks through the criteria of section 10 with the real core (SQLite in memory, port 4471) and Edge. It starts from choosing a sample in an empty work. |
 
-The page sources of the built-in samples are 2,753 to 4,243 characters (light lecture). The picture and description page, which has one picture as `data:`, is the longest.
+The page sources of the built-in samples are 2,731 to 4,262 characters (light lecture). The picture and description page, which has one picture as `data:`, is the longest.
 
 ### Status against the criteria of section 10
 
@@ -149,7 +149,7 @@ The sample record does not include the measured values from pointing and re-meas
 rawdev tried it on the 4422 test core and said the word "pointing" was vague. The screen must make clear what to do to talk with the AI, and like the image editing plugin it should have a conversation input field so the person reads the guidance, clicks, and writes right away. Area dragging was there from the start, but the place to send was "Talk with this selection" at the bottom of the side panel, which only appeared after picking and was easy to miss. It was fixed the same way the SVG plugin moved its send panel right below the picture for the same reason (4df2188).
 
 - The mode button [Point] (가리키기) was renamed [Pick] (고르기). It is the same word as [Pick] in the SVG plugin. The side panel headings also changed to "Picked", "Picked element" and "Picked area".
-- A send panel (`#talkBar`) is always right below the slide. Before picking, it writes the steps in two lines (click or drag to pick, write a message in this panel and send) and "Picking alone does not tell the AI", with the button disabled (changed later in "Reporting pick-only"). After picking without sending, it writes "Picked: the title "빛으로 그리는 풍경" on page 1" and "Not yet sent to the AI", with a darker border. After sending, it writes the selection id and the message sent.
+- A send panel (`#talkBar`) is always right below the slide. Before picking, it writes the steps in two lines (click or drag to pick, write a message in this panel and send) and "Picking alone does not tell the AI", with the button disabled (changed later in "Reporting pick-only"). After picking without sending, it writes "Picked: the title "Painting Landscapes with Light" on page 1" and "Not yet sent to the AI", with a darker border. After sending, it writes the selection id and the message sent.
 - "Talk with this selection" and [Send selection and message] in the side panel were removed and moved to [Send to the AI] in the send panel. The message field is a single-line input and Enter also sends. Enter while composing Korean characters does not send. The message can be empty.
 - Clicking or dragging on the slide to pick moves focus to the message field so the person can write right away. Picking from the element list or wrapping-area buttons does not move focus, so it does not steal focus from someone moving through the list with the keyboard. Pressing Esc returns focus to the slide so the arrow keys move pages.
 - When moving focus, scrolling is prevented (`preventScroll`), and only when the send panel is off screen does it scroll just enough to show it. This keeps the place just picked from being pushed far away when the screen is long, as at mobile width.
@@ -305,8 +305,8 @@ A person can pick several elements on one page together and talk about them at o
   "kind": "elements",
   "elements": ["title", "subtitle"],
   "paths": { "title": ["title", "page"], "subtitle": ["subtitle", "page"] },
-  "labels": { "title": "h1 \"빛으로 그리는 풍경\"", "subtitle": "p \"색과 거리의 기초\"" },
-  "texts": { "title": "빛으로 그리는 풍경", "subtitle": "색과 거리의 기초" },
+  "labels": { "title": "h1 \"Painting Landscapes with Light\"", "subtitle": "p \"The basics of color and distance\"" },
+  "texts": { "title": "Painting Landscapes with Light", "subtitle": "The basics of color and distance" },
   "measured": { "title": { "x": 160, "y": 380, "width": 1100, "height": 132 }, "subtitle": { "x": 160, "y": 540, "width": 400, "height": 53, "lines": 1 } }
 }
 ```
@@ -314,8 +314,8 @@ A person can pick several elements on one page together and talk about them at o
 ```
 At selection: base h9, page sl1 (page 1), page 1920×1080, screen scale 50%, aic.html-slides 0.5.0, srcdoc iframe
 Picked elements (2, in the order picked):
-  [title] h1 "빛으로 그리는 풍경", text at that time "빛으로 그리는 풍경". x 160, y 380, 1100×132
-  [subtitle] p "색과 거리의 기초", text at that time "색과 거리의 기초". x 160, y 540, 400×53, 1 line
+  [title] h1 "Painting Landscapes with Light", text at that time "Painting Landscapes with Light". x 160, y 380, 1100×132
+  [subtitle] p "The basics of color and distance", text at that time "The basics of color and distance". x 160, y 540, 400×53, 1 line
 The person picked these together. Apply the request to all of them unless the message names one.
 No redrawn values: the screen is closed, it has not drawn the new revision yet, or the person is looking at another page (waiting for measurement).
 ```

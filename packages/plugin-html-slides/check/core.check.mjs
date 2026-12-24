@@ -221,11 +221,11 @@ await step('기준 1: 빈 작업에서 두 샘플을 번갈아 보고, 고른 �
   const caps = await main('METHODS.capabilities()');
   assert.equal(caps.conceptSelection, true);
   assert.ok(caps.output.includes('html'));
-  assert.match(await sideText(), /Sample: 밝은 강의[\s\S]*1\. 표지/);
-  await clickButton('어두운 발표');
-  await waitFor(async () => /Sample: 어두운 발표/.test(await sideText()), '어두운 발표 펼침');
+  assert.match(await sideText(), /Sample: Light lecture[\s\S]*1\. Cover/);
+  await clickButton('Dark keynote');
+  await waitFor(async () => /Sample: Dark keynote/.test(await sideText()), 'Dark keynote 펼침');
   await waitFor(() => inner(`getComputedStyle(document.querySelector('.aic-slide')).backgroundColor === 'rgb(17, 19, 22)'`), '어두운 테마');
-  await clickButton('밝은 강의');
+  await clickButton('Light lecture');
   await waitFor(() => inner(`getComputedStyle(document.querySelector('.aic-slide')).backgroundColor === 'rgb(251, 250, 247)'`), '밝은 테마');
   await typeInto('Reason for picking (optional)', '설명이 많은 강의라서');
   await clickButton('Start a deck from this sample');
@@ -248,14 +248,14 @@ await step('기준 2: 페이지를 더하고 옮기면 이동 줄과 다음 링�
   assert.deepEqual(k.deck.order.slice(0, 3), [s1, added, s2]);
   await waitFor(async () => (await visibleSlide()) === added, '더한 페이지로 감');
   assert.equal(await inner(`document.getElementById(${JSON.stringify(added)}).querySelector('.aic-num').textContent`), '2 / 5');
-  const start = await idOf(1, '시작하기');
+  const start = await idOf(1, 'Start');
   assert.equal(start, 'start', '첫 페이지는 샘플의 이름을 지킨다');
   assert.equal(await inner(`document.querySelector('[data-aic-key="${start}"]').getAttribute('href')`), `#${added}`);
   await clickButton('Move later');
   await waitFor(async () => (await screenJson()).deck.order[2] === added, '셋째로 옮김');
   await waitDrawn(await latest());
   // AI 가 마무리 페이지의 링크를 둘째 페이지로 바꾼다
-  const again = await idOf(5, '처음으로');
+  const again = await idOf(5, 'Back to start');
   await aiApply([{ op: 'link.set', input: { element: again, target: s2 } }]);
   await waitDrawn(await latest());
   assert.equal(await inner(`document.querySelector('[data-aic-key="${again}"]').getAttribute('href')`), `#${s2}`);
@@ -276,7 +276,7 @@ await step('기준 4: 발표 미리보기에서 키, 클릭, 링크로 넘기고
   await waitFor(async () => (await visibleSlide()) === j.slides[2].id, '빈 곳 클릭으로 다음');
   await key('End');
   await waitFor(async () => (await visibleSlide()) === j.slides[4].id, '끝 페이지');
-  const again = await idOf(5, '처음으로');
+  const again = await idOf(5, 'Back to start');
   const b = (await boxes([again]))[again];
   await clickInner({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
   await waitFor(async () => (await visibleSlide()) === j.slides[1].id, '링크로 둘째 페이지');
@@ -294,8 +294,8 @@ await step('기준 3: 표지의 제목과 부제 사이를 끌어 보내면 AI �
   const j = await screenJson();
   await clickPage(1);
   await waitFor(async () => (await visibleSlide()) === j.slides[0].id, '첫 페이지');
-  titleId = await idOf(1, '빛으로 그리는 풍경');
-  subId = await idOf(1, '색과 거리의 기초');
+  titleId = await idOf(1, 'Painting Landscapes with Light');
+  subId = await idOf(1, 'The basics of color and distance');
   const b = await boxes([titleId, subId]);
   const y = (b[titleId].bottom + b[subId].y) / 2;
   await dragInner({ x: b[titleId].x - 20, y: y - 2 }, { x: b[titleId].x + 200, y: y + 2 });
@@ -303,13 +303,13 @@ await step('기준 3: 표지의 제목과 부제 사이를 끌어 보내면 AI �
   // 보내기 전에도 AI 는 고른 것을 read_selection 으로 읽는다(032 30절 11번). 선택 id 는 없고 보내면 사라진다
   // AI 가 읽는 글은 영어다(concept.ts 의 PICK_LABEL)
   const picked = await waitFor(async () => { const t = await readSelection(); return /Picked on screen now \(not sent\)/.test(t) ? t : null; }, '고른 것을 AI 가 읽음');
-  assert.match(picked, new RegExp(`vertical gap between \\[${titleId}\\] h1 "빛으로 그리는 풍경" and \\[${subId}\\] p "색과 거리의 기초"`));
+  assert.match(picked, new RegExp(`vertical gap between \\[${titleId}\\] h1 "Painting Landscapes with Light" and \\[${subId}\\] p "The basics of color and distance"`));
   await typeInto('What to tell the AI about the picked place', '여기가 좁아');
   await clickButton('Send to AI');
   const sel = await waitFor(currentSelection, '코어에 보관된 선택');
   assert.deepEqual(sel.records, [j.slides[0].id], '선택이 걸친 record 는 그 페이지다(요소는 record 가 아니라 번호다)');
   const text = await readSelection();
-  const m = new RegExp(`vertical gap between \\[${titleId}\\] h1 "빛으로 그리는 풍경" and \\[${subId}\\] p "색과 거리의 기초": ([\\d.]+) CSS px`).exec(text);
+  const m = new RegExp(`vertical gap between \\[${titleId}\\] h1 "Painting Landscapes with Light" and \\[${subId}\\] p "The basics of color and distance": ([\\d.]+) CSS px`).exec(text);
   assert.ok(m, text);
   gapAtSelection = Number(m[1]);
   const sb = await slideBoxes([titleId, subId]);
@@ -325,7 +325,7 @@ await step('기준 3: AI 가 부제 위 여백을 넣으면 다시 그린 간격
   await waitDrawn(await latest());
   await waitFor(async () => { const r = await redrawnAt(); return r && r !== at; }, '새 다시 잰 값', 15000);
   const text = await readSelection();
-  const m = new RegExp(`"색과 거리의 기초": ([\\d.]+) CSS px \\(was ${gapAtSelection}\\)`).exec(text);
+  const m = new RegExp(`"The basics of color and distance": ([\\d.]+) CSS px \\(was ${gapAtSelection}\\)`).exec(text);
   assert.ok(m, text);
   assert.ok(Math.abs(Number(m[1]) - (gapAtSelection + 40)) < 1, m[1]);
 });
@@ -716,7 +716,7 @@ await step('언어: capabilities 의 language 가 ko 이면 화면의 lang 과 �
   assert.equal(got.side, '편집 칸');
   // 편집 칸의 글도 한국어이고, 작업 내용인 샘플 이름은 그대로다
   assert.match(await sideText(), /페이지 \(5\)[\s\S]*소스 [\d,]+자/);
-  assert.match(await sideText(), /발표 자료: 빛으로 그리는 풍경/);
+  assert.match(await sideText(), /발표 자료: Painting Landscapes with Light/);
 });
 
 if (shots) {

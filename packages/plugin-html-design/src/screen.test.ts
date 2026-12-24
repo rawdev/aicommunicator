@@ -179,7 +179,7 @@ test('작업본은 sandbox(allow-scripts) 로 출처를 나눈 srcdoc iframe 에
   assert.equal(f.attrs.get('sandbox'), 'allow-scripts');
   assert.equal(f.attrs.get('width'), '390');
   assert.match(f.srcdoc, /^<!doctype html>/);
-  assert.match(f.srcdoc, /data-aic-key="title">물결 위의 정원</);
+  assert.match(f.srcdoc, /data-aic-key="title">Garden on the Water</);
   assert.match(f.srcdoc, /src="data:image\/svg\+xml/);
   assert.match(f.srcdoc, /"mode":"select","width":390,"height":760/);
   // 안쪽 스크립트 안의 닫는 태그는 깨지지 않게 바꿨다
@@ -201,9 +201,9 @@ test('요소를 누르면 id 로 바꾼 선택을 만들고, 감싼 구역을 �
   const t = await setup();
   await t.agent({ type: 'ready', m: { measured: {}, missing: [], texts: {}, viewport: VP, open: [] } });
   const [cta, hero] = [t.idOf('cta'), t.idOf('hero')];
-  await t.agent({ type: 'pick', path: ['cta', 'hero'], m: { measured: { cta: { x: 16, y: 600, width: 130, height: 48, lines: 1 }, hero: { x: 0, y: 0, width: 375, height: 760 } }, missing: [], texts: { cta: '자세히 보기' }, viewport: VP, open: [] } });
+  await t.agent({ type: 'pick', path: ['cta', 'hero'], m: { measured: { cta: { x: 16, y: 600, width: 130, height: 48, lines: 1 }, hero: { x: 0, y: 0, width: 375, height: 760 } }, missing: [], texts: { cta: 'See more' }, viewport: VP, open: [] } });
   const s = text(t.side());
-  assert.match(s, /Picked elementElementa "자세히 보기" \(cta\)Text자세히 보기/);
+  assert.match(s, /Picked elementElementa "See more" \(cta\)TextSee more/);
   assert.match(s, /Pick a wrapping section/);
   assert.match(s, /Nothing has changed yet, so the values are the same as when picked/);
   const marks = t.toAgent.filter((m) => m.type === 'marks').at(-1)!;
@@ -222,14 +222,14 @@ test('요소를 누르면 id 로 바꾼 선택을 만들고, 감싼 구역을 �
   assert.deepEqual(p.path, [cta, hero]);
   assert.equal(p.rev, await t.w.latest());
   assert.deepEqual(p.viewport, VP);
-  assert.deepEqual(p.texts, { [cta]: '자세히 보기' });
+  assert.deepEqual(p.texts, { [cta]: 'See more' });
   assert.deepEqual(Object.keys(p.measured).sort(), [cta, hero].sort());
-  assert.equal(p.labels[cta], 'a "자세히 보기"');
-  assert.match(text(t.talk()), /Sent to the AI \(selection sel1\)\. a "자세히 보기", message "이 문구만 바꿔"/);
+  assert.equal(p.labels[cta], 'a "See more"');
+  assert.match(text(t.talk()), /Sent to the AI \(selection sel1\)\. a "See more", message "이 문구만 바꿔"/);
   // 보낸 선택 내용을 논리의 선택 설명이 그대로 읽는다(코어가 read_selection 에서 할 일)
   const snap = await t.w.tx(async (x) => pluginSnapshot(await t.w.engine.history.view(x, t.w.human.participant)));
   const described = runner.call(htmlDesign, 'describeSelection' as 'describe', [snap, { selection: p }] as never) as any;
-  assert.match(described.text, /Other elements with the same text: \[about-cta\] a "자세히 보기"/);
+  assert.match(described.text, /Other elements with the same text: \[about-cta\] a "See more"/);
   // 감싼 구역을 고르면 그 구역을 다시 잰다
   await t.press(t.side(), t.get("concept.body.elements.find((e) => e.key === 'hero').label"));
   await t.answerMeasure({ hero: { x: 0, y: 0, width: 375, height: 760 } });
@@ -242,7 +242,7 @@ test('문구를 바꾸면 다시 그린 뒤 같은 대상을 다시 재고, 당�
   await t.agent({ type: 'ready', m: { measured: {}, missing: [], texts: {}, viewport: VP, open: [] } });
   const cta = t.idOf('cta');
   const firstRev = await t.w.latest();
-  await t.agent({ type: 'pick', path: ['cta', 'hero'], m: { measured: { cta: { x: 16, y: 600, width: 130, height: 48, lines: 1 } }, missing: [], texts: { cta: '자세히 보기' }, viewport: VP, open: [] } });
+  await t.agent({ type: 'pick', path: ['cta', 'hero'], m: { measured: { cta: { x: 16, y: 600, width: 130, height: 48, lines: 1 } }, missing: [], texts: { cta: 'See more' }, viewport: VP, open: [] } });
   await t.press(t.talk(), 'Send to AI');
   t.type(t.side(), 'New text', '작품 보러 가기');
   const oldNonce = t.nonce();
@@ -252,7 +252,7 @@ test('문구를 바꾸면 다시 그린 뒤 같은 대상을 다시 재고, 당�
   // 문서가 바뀌어 새로 그린다. 안쪽 문서가 준비되면 그린 기준을 알리고 다시 잰다
   assert.notEqual(t.nonce(), oldNonce);
   assert.match(t.frame().srcdoc, /data-aic-key="cta">작품 보러 가기</);
-  assert.match(t.frame().srcdoc, /data-aic-key="about-cta">자세히 보기</);
+  assert.match(t.frame().srcdoc, /data-aic-key="about-cta">See more</);
   await t.agent({ type: 'ready', m: { measured: {}, missing: [], texts: {}, viewport: VP, open: [] } });
   const newRev = await t.w.latest();
   assert.notEqual(newRev, firstRev);
@@ -281,7 +281,7 @@ test('영역을 끌면 걸친 요소와 인접한 두 요소의 간격을 id 로
   const p = t.get('selection.payload');
   assert.equal(p.kind, 'area');
   assert.deepEqual(p.gap, { a: caption, b: title, direction: 'vertical', px: 28 });
-  assert.match(text(t.side()), /Gapvertical 28px between figcaption "물결 위의 정원, 2026, 캔버스에 유채" and h1 "물결 위의 정원"/);
+  assert.match(text(t.side()), /Gapvertical 28px between figcaption "Garden on the Water, 2026, oil on canvas" and h1 "Garden on the Water"/);
   const marks = t.toAgent.filter((m) => m.type === 'marks').at(-1)!;
   assert.deepEqual(marks.marks.gap, { a: 'caption', b: 'title', direction: 'vertical', px: 28 });
   // 영역 선택에는 고치기 칸이 없다. 요소를 골라 고친다
@@ -300,7 +300,7 @@ test('영역을 끌면 걸친 요소와 인접한 두 요소의 간격을 id 로
 test('참고 샘플은 보기만 한다. 고른 것이 없고 스타일 수정은 고른 요소에만 간다', async () => {
   const t = await setup();
   await t.agent({ type: 'ready', m: { measured: {}, missing: [], texts: {}, viewport: VP, open: [] } });
-  await t.press(t.bar(), 'Reference: 제목이 먼저');
+  await t.press(t.bar(), 'Reference: Title first');
   assert.match(t.frame().srcdoc, /grid-template-columns:5fr 7fr/);
   await t.agent({ type: 'ready', m: { measured: {}, missing: [], texts: {}, viewport: VP, open: [] } });
   await t.agent({ type: 'pick', path: ['title', 'hero'], m: { measured: {}, missing: [], texts: {}, viewport: VP, open: [] } });
@@ -308,7 +308,7 @@ test('참고 샘플은 보기만 한다. 고른 것이 없고 스타일 수정�
   assert.equal(t.calls.filter((c) => c.method === 'setPick').length, 0, '참고 샘플에서 고른 것은 알리지 않는다');
   await t.press(t.side(), 'Back to the working copy');
   await t.agent({ type: 'ready', m: { measured: {}, missing: [], texts: {}, viewport: VP, open: [] } });
-  await t.agent({ type: 'pick', path: ['title', 'hero'], m: { measured: {}, missing: [], texts: { title: '물결 위의 정원' }, viewport: VP, open: [] } });
+  await t.agent({ type: 'pick', path: ['title', 'hero'], m: { measured: {}, missing: [], texts: { title: 'Garden on the Water' }, viewport: VP, open: [] } });
   t.type(t.side(), 'Value', '36px');
   t.run(`form.property = 'font-size'; form.media = 'mobile';`);
   await t.press(t.side(), 'Change style');
@@ -320,16 +320,16 @@ test('참고 샘플은 보기만 한다. 고른 것이 없고 스타일 수정�
 test('작업본이 없으면 샘플을 하나씩 펼치고, 고른 샘플을 복사해 시작한다. 샘플은 참고용이라고 알린다', async () => {
   const t = await setup({ start: false });
   // 보는 화면은 메뉴 하나다. 메뉴 이름이 지금 보는 샘플이다
-  assert.match(text(t.bar()), /Sample: 사진이 먼저사진이 먼저제목이 먼저/);
-  assert.match(text(t.side()), /Sample: 사진이 먼저/);
+  assert.match(text(t.bar()), /Sample: Photo firstPhoto firstTitle first/);
+  assert.match(text(t.side()), /Sample: Photo first/);
   assert.match(text(t.side()), /The samples are only references\. You can also ask the AI to write a page from scratch\./);
-  await t.press(t.bar(), '제목이 먼저');
-  assert.match(text(t.side()), /Sample: 제목이 먼저/);
+  await t.press(t.bar(), 'Title first');
+  assert.match(text(t.side()), /Sample: Title first/);
   t.type(t.side(), 'Reason for the choice', '제목이 또렷해서');
   await t.press(t.side(), 'Start a working copy from this sample');
   const sent = t.calls.find((c) => c.method === 'applyOperation')!;
   assert.deepEqual(sent.params.steps, [{ op: 'page.write', input: { sample: 'title-first', reason: '제목이 또렷해서' } }]);
-  assert.match(text(t.bar()), /Working copyWorking copyReference: 사진이 먼저Reference: 제목이 먼저/);
+  assert.match(text(t.bar()), /Working copyWorking copyReference: Photo firstReference: Title first/);
   assert.match(text(t.side()), /Reason for the choice제목이 또렷해서/);
 });
 
@@ -367,10 +367,10 @@ test('보내는 칸: 고르기 전에는 할 일을 차례로 적고 버튼을 �
   const off = findAll(t.talk(), (e) => e.tag === 'button' && text(e) === 'Send to AI')[0];
   assert.ok(off.attrs.has('disabled'), '고르기 전에는 보내지 못한다');
   // 화면에서 누르면 보내는 칸으로 초점이 간다
-  await t.agent({ type: 'pick', path: ['cta', 'hero'], m: { measured: { cta: { x: 16, y: 600, width: 130, height: 48, lines: 1 } }, missing: [], texts: { cta: '자세히 보기' }, viewport: VP, open: [] } });
+  await t.agent({ type: 'pick', path: ['cta', 'hero'], m: { measured: { cta: { x: 16, y: 600, width: 130, height: 48, lines: 1 } }, missing: [], texts: { cta: 'See more' }, viewport: VP, open: [] } });
   const input = findAll(t.talk(), (e) => e.attrs.get('aria-label') === 'Message to the AI about what you picked')[0];
   assert.equal(input.focused, 1);
-  assert.match(text(t.talk()), /Picked: a "자세히 보기"\. Not sent to the AI yet\./);
+  assert.match(text(t.talk()), /Picked: a "See more"\. Not sent to the AI yet\./);
   // 목록에서 고를 때는 초점을 옮기지 않는다
   await t.press(t.side(), t.get("concept.body.elements.find((e) => e.key === 'hero').label"));
   await t.answerMeasure({ hero: { x: 0, y: 0, width: 375, height: 760 } });
@@ -378,7 +378,7 @@ test('보내는 칸: 고르기 전에는 할 일을 차례로 적고 버튼을 �
   assert.equal(again.focused, 0);
   // 영역은 걸친 요소의 이름으로 적는다
   await t.agent({ type: 'area', rect: { x: 0, y: 380, width: 375, height: 200 }, candidates: ['caption', 'title', 'cta'], gap: null, m: { measured: {}, missing: [], texts: {}, viewport: VP, open: [] } });
-  assert.match(text(t.talk()), /Picked: area \(figcaption "물결 위의 정원, 2026, 캔버스에 유채", h1 "물결 위의 정원", a "자세히 보기"\)\./);
+  assert.match(text(t.talk()), /Picked: area \(figcaption "Garden on the Water, 2026, oil on canvas", h1 "Garden on the Water", a "See more"\)\./);
   t.type(t.talk(), 'Message to the AI about what you picked', '여기 간격을 좁혀');
   const box = findAll(t.talk(), (e) => e.attrs.get('aria-label') === 'Message to the AI about what you picked')[0];
   void box.handlers.get('keydown')!({ key: 'Enter', isComposing: false, preventDefault() {} });
@@ -387,7 +387,7 @@ test('보내는 칸: 고르기 전에는 할 일을 차례로 적고 버튼을 �
   assert.equal(share.length, 1);
   assert.equal(share[0].params.said, '여기 간격을 좁혀');
   assert.equal(share[0].params.payload.kind, 'area');
-  assert.match(text(t.talk()), /Sent to the AI \(selection sel1\)\. area \(figcaption "물결 위의 정원, 2026, 캔버스에 유채", h1 "물결 위의 정원", a "자세히 보기"\), message "여기 간격을 좁혀"/);
+  assert.match(text(t.talk()), /Sent to the AI \(selection sel1\)\. area \(figcaption "Garden on the Water, 2026, oil on canvas", h1 "Garden on the Water", a "See more"\), message "여기 간격을 좁혀"/);
   // 한글을 조합하는 중의 Enter 로는 보내지 않는다
   void box.handlers.get('keydown')!({ key: 'Enter', isComposing: true, preventDefault() {} });
   await t.settle();
@@ -399,7 +399,7 @@ test('고른 것 알리기: 고를 때마다 setPick 에 보내는 것과 같은
   await t.agent({ type: 'ready', m: { measured: {}, missing: [], texts: {}, viewport: VP, open: [] } });
   assert.match(text(t.talk()), /The AI can read what you picked, but picking does not wake the AI/);
   const [cta, hero] = [t.idOf('cta'), t.idOf('hero')];
-  await t.agent({ type: 'pick', path: ['cta', 'hero'], m: { measured: { cta: { x: 16, y: 600, width: 130, height: 48, lines: 1 } }, missing: [], texts: { cta: '자세히 보기' }, viewport: VP, open: [] } });
+  await t.agent({ type: 'pick', path: ['cta', 'hero'], m: { measured: { cta: { x: 16, y: 600, width: 130, height: 48, lines: 1 } }, missing: [], texts: { cta: 'See more' }, viewport: VP, open: [] } });
   const picks = () => t.calls.filter((c) => c.method === 'setPick');
   assert.equal(picks().length, 1);
   const pick = picks()[0].params;
@@ -456,7 +456,7 @@ test('간단한 화면: 편집 칸은 닫힌 채 시작해 버튼으로 열고, 
     type: 'area', rect: { x: 20, y: 470, width: 300, height: 20 }, candidates: [], gap: { a: 'caption', b: 'title', direction: 'vertical', px: 28 },
     m: { measured: { caption: { x: 0, y: 420, width: 375, height: 36 }, title: { x: 16, y: 484, width: 343, height: 76, lines: 2 } }, missing: [], texts: {}, viewport: VP, open: [] },
   });
-  assert.match(text(t.talk()), /Picked: area between figcaption "물결 위의 정원, 2026, 캔버스에 유채" and h1 "물결 위의 정원"\. Not sent to the AI yet\./);
+  assert.match(text(t.talk()), /Picked: area between figcaption "Garden on the Water, 2026, oil on canvas" and h1 "Garden on the Water"\. Not sent to the AI yet\./);
   assert.doesNotMatch(text(t.talk()), /Edit directly/, '영역에는 직접 고칠 칸이 없다');
   // AI 가 간격을 줄인 뒤 다시 재면, 닫힌 칸 대신 보내는 칸이 변화를 말하고 버튼에 점이 찍힌다
   ok(await t.w.apply(t.w.human, await t.w.latest(), [{ op: 'style.set', input: { element: caption, property: 'padding-bottom', value: '0', media: 'mobile' } }]));
@@ -481,16 +481,16 @@ test('간단한 화면: 편집 칸은 닫힌 채 시작해 버튼으로 열고, 
   assert.equal(t.side().hidden, true);
   assert.equal(findAll(sideBtn(), (e) => e.className === 'dot').length, 0);
   // 요소를 고르면 칸이 닫혀 있을 때 [직접 고치기] 로 연다
-  await t.agent({ type: 'pick', path: ['title', 'hero'], m: { measured: {}, missing: [], texts: { title: '물결 위의 정원' }, viewport: VP, open: [] } });
+  await t.agent({ type: 'pick', path: ['title', 'hero'], m: { measured: {}, missing: [], texts: { title: 'Garden on the Water' }, viewport: VP, open: [] } });
   await t.press(t.talk(), 'Edit directly');
   assert.equal(t.side().hidden, false);
-  assert.ok(text(t.side()).includes(`Edit: h1 "물결 위의 정원" (${title})`));
+  assert.ok(text(t.side()).includes(`Edit: h1 "Garden on the Water" (${title})`));
   // 참고 샘플 화면에서는 그 칸이 할 일(돌아가기)이라 늘 보이고 편집 칸 버튼이 없다
   await t.press(t.bar(), 'Edit panel');
-  await t.press(t.bar(), 'Reference: 제목이 먼저');
+  await t.press(t.bar(), 'Reference: Title first');
   assert.equal(t.side().hidden, false);
   assert.equal(sideBtn(), undefined);
-  assert.match(text(t.bar()), /^Reference: 제목이 먼저/);
+  assert.match(text(t.bar()), /^Reference: Title first/);
 });
 
 test('computeGap: 감싼 구역은 후보에서 빼고, 영역 가운데 줄 위아래의 가장 가까운 두 요소 사이 간격을 낸다', async () => {
@@ -611,16 +611,16 @@ test('언어: language 가 ko 면 capabilities 를 받은 뒤 그리고, 고정 
   const said = findAll(t.talk(), (e) => e.attrs.get('aria-label') === '고른 곳에 대해 AI 에게 할 말')[0];
   assert.match(said.attrs.get('placeholder')!, /^먼저 위 화면에서 고칠 곳을/);
   assert.match(text(t.talk()), /고른 것은 AI 가 읽을 수 있지만 AI 를 깨우지는 않습니다/);
-  await t.agent({ type: 'pick', path: ['cta', 'hero'], m: { measured: { cta: { x: 16, y: 600, width: 130, height: 48, lines: 1 } }, missing: [], texts: { cta: '자세히 보기' }, viewport: VP, open: [] } });
-  assert.match(text(t.talk()), /고른 것: a "자세히 보기"\. 아직 AI 에게 보내지 않았습니다\./);
+  await t.agent({ type: 'pick', path: ['cta', 'hero'], m: { measured: { cta: { x: 16, y: 600, width: 130, height: 48, lines: 1 } }, missing: [], texts: { cta: 'See more' }, viewport: VP, open: [] } });
+  assert.match(text(t.talk()), /고른 것: a "See more"\. 아직 AI 에게 보내지 않았습니다\./);
   await t.press(t.talk(), 'AI 에게 보내기');
-  assert.match(text(t.talk()), /AI 에게 보냈습니다\(선택 sel1\)\. a "자세히 보기", 말 없음\./);
+  assert.match(text(t.talk()), /AI 에게 보냈습니다\(선택 sel1\)\. a "See more", 말 없음\./);
   // 편집 칸
   await t.press(t.bar(), '편집 칸');
   const s = text(t.side());
-  assert.match(s, /작업본: 물결 위의 정원/);
-  assert.match(s, /고른 요소요소a "자세히 보기"/);
-  assert.match(s, /고치기: a "자세히 보기"/);
+  assert.match(s, /작업본: Garden on the Water/);
+  assert.match(s, /고른 요소요소a "See more"/);
+  assert.match(s, /고치기: a "See more"/);
   assert.match(s, /16, 600 \/ 130×48, 1줄/);
   // 조작은 언어와 상관없이 같다
   t.type(t.side(), '새 문구', '작품 보러 가기');
@@ -670,9 +670,9 @@ test('여러 요소: Shift 로 누르면 더하고 고른 차례로 둔다. 잰 
   const hint = 'To pick several elements together, hold Shift or Ctrl (Cmd on a Mac) while you click or drag; clicking a picked element that way takes it out.';
   assert.ok(text(t.side()).includes(`With a keyboard, pick from the elements list below. ${hint}`));
   assert.ok(text(findAll(t.talk(), (e) => e.tag === 'details')[0]).includes(hint));
-  await t.agent({ type: 'pick', path: ['title', 'hero'], m: m({ title: box(16, 484), hero: box(0, 0, 375, 760) }, { title: '물결 위의 정원' }) });
+  await t.agent({ type: 'pick', path: ['title', 'hero'], m: m({ title: box(16, 484), hero: box(0, 0, 375, 760) }, { title: 'Garden on the Water' }) });
   assert.deepEqual(lastMarks(t).picked, ['title'], '안쪽 문서에 지금 고른 요소를 알린다');
-  await t.agent({ type: 'pick', add: true, path: ['cta', 'hero'], m: m({ cta: box(16, 600), hero: box(0, 0, 375, 760), title: box(16, 470) }, { cta: '자세히 보기', title: '물결 위의 정원' }, { ...VP, scrollY: 14 }) });
+  await t.agent({ type: 'pick', add: true, path: ['cta', 'hero'], m: m({ cta: box(16, 600), hero: box(0, 0, 375, 760), title: box(16, 470) }, { cta: 'See more', title: 'Garden on the Water' }, { ...VP, scrollY: 14 }) });
   const p = t.get('selection.payload');
   assert.equal(p.format, 'aic.html-design/selection-1');
   assert.equal(p.kind, 'elements');
@@ -681,19 +681,19 @@ test('여러 요소: Shift 로 누르면 더하고 고른 차례로 둔다. 잰 
   assert.equal(p.element, undefined);
   assert.equal(p.path, undefined);
   assert.deepEqual(p.measured, { [title]: box(16, 470), [cta]: box(16, 600) }, '이번에 잰 값이 앞서고, 감싼 구역의 값은 두지 않는다');
-  assert.deepEqual(p.texts, { [title]: '물결 위의 정원', [cta]: '자세히 보기' });
-  assert.deepEqual(p.labels, { [title]: 'h1 "물결 위의 정원"', [cta]: 'a "자세히 보기"' });
+  assert.deepEqual(p.texts, { [title]: 'Garden on the Water', [cta]: 'See more' });
+  assert.deepEqual(p.labels, { [title]: 'h1 "Garden on the Water"', [cta]: 'a "See more"' });
   assert.equal(p.viewport.scrollY, 14, '화면 폭과 스크롤은 이번에 고른 것을 따른다');
   assert.equal(p.rev, await t.w.latest());
   assert.deepEqual(lastMarks(t).keys, ['title', 'cta'], '고른 요소 모두에 상자를 그린다');
   assert.deepEqual(lastMarks(t).picked, ['title', 'cta']);
   // 보내는 칸, 편집 칸
-  assert.match(text(t.talk()), /Picked: 2 elements \(h1 "물결 위의 정원", a "자세히 보기"\)\. Not sent to the AI yet\./);
+  assert.match(text(t.talk()), /Picked: 2 elements \(h1 "Garden on the Water", a "See more"\)\. Not sent to the AI yet\./);
   assert.match(text(t.talk()), /Edit directly/, '마지막에 고른 요소를 직접 고칠 수 있다');
   const s = text(t.side());
-  assert.match(s, /Picked elements \(2\)h1 "물결 위의 정원"a "자세히 보기"Edits below change only the last one picked\. Click one to pick only that element\./);
-  assert.ok(s.includes(`Edit: a "자세히 보기" (${cta})`), '직접 고치기는 마지막에 고른 요소');
-  assert.match(s, /h1 "물결 위의 정원"16, 470 \/ 100×20-a "자세히 보기"16, 600 \/ 100×20-/, '잰 값 표는 고른 요소마다 한 줄');
+  assert.match(s, /Picked elements \(2\)h1 "Garden on the Water"a "See more"Edits below change only the last one picked\. Click one to pick only that element\./);
+  assert.ok(s.includes(`Edit: a "See more" (${cta})`), '직접 고치기는 마지막에 고른 요소');
+  assert.match(s, /h1 "Garden on the Water"16, 470 \/ 100×20-a "See more"16, 600 \/ 100×20-/, '잰 값 표는 고른 요소마다 한 줄');
   const current = findAll(t.side(), (e) => e.tag === 'button' && e.attrs.has('style') && e.attrs.get('aria-current') === 'true').map((e) => findAll(e, (c) => c.className === 'id').map(text).join());
   assert.deepEqual(current, [title, cta], '요소 목록에는 고른 요소 모두에 표시한다');
   // 셋째 요소를 다른 덩어리에서 더하면 record 는 두 덩어리다
@@ -704,11 +704,11 @@ test('여러 요소: Shift 로 누르면 더하고 고른 차례로 둔다. 잰 
   assert.equal(share.params.payload.kind, 'elements');
   assert.deepEqual(share.params.records, [t.get("concept.body.elements.find((e) => e.key === 'title').block"), t.get("concept.body.elements.find((e) => e.key === 'logo').block")]);
   assert.deepEqual(t.calls.filter((c) => c.method === 'setPick').at(-1)!.params.records, share.params.records);
-  assert.match(text(t.talk()), /Sent to the AI \(selection sel1\)\. 3 elements \(h1 "물결 위의 정원", a "자세히 보기", a "윤슬 갤러리"\), no message\./);
+  assert.match(text(t.talk()), /Sent to the AI \(selection sel1\)\. 3 elements \(h1 "Garden on the Water", a "See more", a "Ripple Gallery"\), no message\./);
   const snap = await t.w.tx(async (x) => pluginSnapshot(await t.w.engine.history.view(x, t.w.human.participant)));
   const described = runner.call(htmlDesign, 'describeSelection' as 'describe', [snap, { selection: share.params.payload }] as never) as any;
   assert.deepEqual(described.targets, [title, cta, logo]);
-  assert.match(described.text, /Picked elements \(3, in the order picked\):\n {2}\[title\] h1 "물결 위의 정원", text at that time "물결 위의 정원"\. x 16, y 470, 100×20\. In block pb2\n {2}\[cta\] a "자세히 보기", text at that time "자세히 보기"\. x 16, y 600, 100×20\. In block pb2\n {2}\[logo\] a "윤슬 갤러리"\. x 16, y 10, 100×20\. In block pb1\nThe person picked these together\./);
+  assert.match(described.text, /Picked elements \(3, in the order picked\):\n {2}\[title\] h1 "Garden on the Water", text at that time "Garden on the Water"\. x 16, y 470, 100×20\. In block pb2\n {2}\[cta\] a "See more", text at that time "See more"\. x 16, y 600, 100×20\. In block pb2\n {2}\[logo\] a "Ripple Gallery"\. x 16, y 10, 100×20\. In block pb1\nThe person picked these together\./);
   // 다시 그린 뒤 고른 요소 모두를 다시 잰다
   ok(await t.w.apply(t.w.human, await t.w.latest(), [{ op: 'style.set', input: { element: cta, property: 'padding-top', value: '18px' } }]));
   await t.run('refresh()');
@@ -726,7 +726,7 @@ test('여러 요소: 고른 요소를 다시 Shift 로 누르면 빼고, 하나�
   await t.agent({ type: 'ready', m: m({}) });
   const [title, cta, hero, caption] = [t.idOf('title'), t.idOf('cta'), t.idOf('hero'), t.idOf('caption')];
   await t.agent({ type: 'pick', path: ['title', 'hero'], m: m({ title: box(16, 484), hero: box(0, 0) }) });
-  await t.agent({ type: 'pick', add: true, path: ['cta', 'hero'], m: m({ cta: box(16, 600), hero: box(0, 0), title: box(16, 484) }, { cta: '자세히 보기' }) });
+  await t.agent({ type: 'pick', add: true, path: ['cta', 'hero'], m: m({ cta: box(16, 600), hero: box(0, 0), title: box(16, 484) }, { cta: 'See more' }) });
   await t.press(t.talk(), 'Send to AI');
   assert.equal(t.get('selection.shared.id'), 'sel1');
   // 제목을 다시 더하며 누르면 뺀다. 남은 하나는 element 이고 그 감싼 구역이 path 다
@@ -738,10 +738,10 @@ test('여러 요소: 고른 요소를 다시 Shift 로 누르면 빼고, 하나�
   assert.equal(one.elements, undefined);
   assert.equal(one.paths, undefined);
   assert.deepEqual(Object.keys(one.measured).sort(), [cta, hero].sort());
-  assert.deepEqual(one.labels, { [cta]: 'a "자세히 보기"', [hero]: t.get("concept.body.elements.find((e) => e.key === 'hero').label") });
+  assert.deepEqual(one.labels, { [cta]: 'a "See more"', [hero]: t.get("concept.body.elements.find((e) => e.key === 'hero').label") });
   assert.equal(t.get('selection.shared'), null, '바뀐 선택은 아직 보내지 않은 것이다');
   assert.deepEqual(lastMarks(t).keys, ['cta']);
-  assert.match(text(t.side()), /Picked elementElementa "자세히 보기" \(cta\)/);
+  assert.match(text(t.side()), /Picked elementElementa "See more" \(cta\)/);
   // 마지막 하나도 빼면 고른 것이 없다. 호스트에도 알린다
   await t.agent({ type: 'pick', add: true, path: ['cta', 'hero'], m: m({ cta: box(16, 600), hero: box(0, 0) }) });
   assert.equal(t.get('selection'), null);
@@ -865,7 +865,7 @@ test('여러 요소: 요소 목록과 고른 요소의 칩도 Shift, Ctrl, Cmd �
   // 고른 요소의 칩을 그냥 누르면 그 요소만 고른다
   await t.agent({ type: 'pick', path: ['title', 'hero'], m: m({ title: box(16, 484), hero: box(0, 0) }) });
   await t.agent({ type: 'pick', add: true, path: ['cta', 'hero'], m: m({ cta: box(16, 600), hero: box(0, 0), title: box(16, 484) }) });
-  const chip = findAll(t.side(), (e) => e.tag === 'button' && e.className === 'chip' && text(e) === 'h1 "물결 위의 정원"')[0];
+  const chip = findAll(t.side(), (e) => e.tag === 'button' && e.className === 'chip' && text(e) === 'h1 "Garden on the Water"')[0];
   assert.equal(chip.attrs.get('aria-current'), 'false');
   void chip.handlers.get('click')!({});
   await t.settle();

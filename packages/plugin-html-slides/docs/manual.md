@@ -4,7 +4,7 @@ HTML Slides (`aic.html-slides`) is a screen where the AI writes a multi-page HTM
 
 ## What you do on this screen
 
-- You ask the AI for a deck in your own words. The AI writes the pages from scratch, or copies one of the two built-in samples (밝은 강의, a light lecture, and 어두운 발표, a dark keynote) and changes it from there. The samples are only references.
+- You ask the AI for a deck in your own words. The AI writes the pages from scratch, or copies one of the two built-in samples (Light lecture and Dark keynote) and changes it from there. The samples are only references.
 - You click an element or drag an area on a page to pick it, then tell the AI what to change. The AI reads what you picked and the size and spacing measured at that time. After the change, the AI checks the result with the values the screen measures again.
 - You can also change the text, style and link target of one element yourself, and move, remove or add pages.
 - A navigation bar with previous, page number and next is added below every page. The AI can turn it off and make its own.
@@ -15,7 +15,7 @@ Each page is fixed at 1920×1080 CSS px. On the screen it shrinks to fit the win
 ## Parts of the screen
 
 - **Top bar**: one line with icons and short names only.
-  - At the far left is the view menu. Its name is what you are looking at now: "Sample: 밝은 강의" before a deck exists, and "Deck" or "Reference: 어두운 발표" after you start one. Open it to look at a sample.
+  - At the far left is the view menu. Its name is what you are looking at now: "Sample: Light lecture" before a deck exists, and "Deck" or "Reference: Dark keynote" after you start one. Open it to look at a sample.
   - Next come the previous page and next page icons and the current page ("2 / 4"). When the source of the current page is over the AiAkiv save limit, "Over AiAkiv limit" also shows.
   - Then the mode buttons ([Pick] and [Presentation preview]) and the display scale.
   - At the far right are the save icon ([Save as HTML file]) and the edit panel icon. Hover over an icon to see its name.
@@ -130,7 +130,7 @@ The AI reads the length of each page and whether it can use AiAkiv in the concep
 Things known only after the screen draws them (position, size, line count, spacing) are not in the concept text. When you pick a place on the slide and send it, the measurements at that time go into the selection. The AI can also read what you only picked, with `read_selection`, as "what you picked on the screen now (not sent)". But picking alone does not wake the AI. To have the AI work, write a message and send it. When you send, a selection number is made and it stays in the change history as the cause.
 
 1. In [Pick] mode (the screen opens in this mode), click the title on the slide to pick that element. Start on an empty spot and drag across several elements to pick an area. If the area covers the space between two elements, the two elements and the gap between them are picked together. To pick several elements on the same page, hold Shift or Ctrl (Cmd on a Mac) while you click: the element is added to what you picked, or taken out if it was already picked. Hold the key while you drag to add the elements in the area. The same keys work in the element list of the edit panel. If you do this on another page, you start a new pick on that page. The text, link and style forms and [Add file] work on the element you picked last.
-2. After you pick, the cursor moves to the send bar at the top, and the bar shows what you picked, like "Picked: h1 "빛으로 그리는 풍경" on page 1". Open the edit panel to see the picked element, the enclosing elements and the measurements. You can also click an enclosing element to pick a larger part.
+2. After you pick, the cursor moves to the send bar at the top, and the bar shows what you picked, like "Picked: h1 "Painting Landscapes with Light" on page 1". Open the edit panel to see the picked element, the enclosing elements and the measurements. You can also click an enclosing element to pick a larger part.
 3. Write your message in the send bar and press [Send to AI] or Enter. You can send it with an empty message. To ask the AI to follow another example instead of changing what you picked, say so in your message. Press Esc to move the cursor back to the slide, so the arrow keys turn pages again.
 4. The AI reads it with `read_selection`. It shows the number of the picked element, its text at that time, the page it is on, the enclosing elements, its neighbors, other elements with the same text and the gap (CSS px). When you picked several elements, it lists them in the order you picked them, with the text and measurements of each, and tells the AI to apply your message to all of them unless the message names one.
 5. After the AI makes a change, the screen draws the new revision, measures the same target again and sends it. The next `read_selection` shows the "Redrawn values" next to the values at that time. The measurements table in the edit panel also shows both side by side, and if the gap changed, the send bar line shows it too.

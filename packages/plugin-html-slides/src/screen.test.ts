@@ -152,9 +152,9 @@ test('여러 요소: Shift 로 누르면 같은 페이지 안에서 더하고 �
   const hint = 'To pick several elements together, hold Shift or Ctrl (Cmd on a Mac) while you click or drag; clicking a picked element that way takes it out.';
   assert.ok(text(t.side()).includes(`With the keyboard, pick from the element list below. ${hint}`));
   assert.ok(text(findAll(t.talk(), (e) => e.tag === 'details')[0]).includes(hint));
-  await t.agent({ type: 'pick', path: ['title', 'page'], m: m('sl1', { title: box(160, 380), page: box(0, 0, 1920, 1080) }, { title: '빛으로 그리는 풍경' }) });
+  await t.agent({ type: 'pick', path: ['title', 'page'], m: m('sl1', { title: box(160, 380), page: box(0, 0, 1920, 1080) }, { title: 'Painting Landscapes with Light' }) });
   assert.deepEqual(lastMarks(t).picked, ['title']);
-  await t.agent({ type: 'pick', add: true, path: ['subtitle', 'page'], m: m('sl1', { subtitle: box(160, 540), page: box(0, 0, 1920, 1080), title: box(160, 380) }, { subtitle: '색과 거리의 기초' }) });
+  await t.agent({ type: 'pick', add: true, path: ['subtitle', 'page'], m: m('sl1', { subtitle: box(160, 540), page: box(0, 0, 1920, 1080), title: box(160, 380) }, { subtitle: 'The basics of color and distance' }) });
   const p = t.get('selection.payload');
   assert.equal(p.format, 'aic.html-slides/selection-1');
   assert.equal(p.kind, 'elements');
@@ -163,18 +163,18 @@ test('여러 요소: Shift 로 누르면 같은 페이지 안에서 더하고 �
   assert.deepEqual(p.elements, ['title', 'subtitle']);
   assert.deepEqual(p.paths, { title: ['title', 'page'], subtitle: ['subtitle', 'page'] });
   assert.deepEqual(Object.keys(p.measured), ['title', 'subtitle'], '감싼 구역의 값은 두지 않는다');
-  assert.deepEqual(lastMarks(t), { slide: 'sl1', keys: ['title', 'subtitle'], labels: { title: 'h1 "빛으로 그리는 풍경" title', subtitle: 'p "색과 거리의 기초" subtitle' }, picked: ['title', 'subtitle'] });
-  assert.match(text(t.talk()), /Picked: 2 elements on page 1 \(h1 "빛으로 그리는 풍경", p "색과 거리의 기초"\)\. Not sent to the AI yet\./);
+  assert.deepEqual(lastMarks(t), { slide: 'sl1', keys: ['title', 'subtitle'], labels: { title: 'h1 "Painting Landscapes with Light" title', subtitle: 'p "The basics of color and distance" subtitle' }, picked: ['title', 'subtitle'] });
+  assert.match(text(t.talk()), /Picked: 2 elements on page 1 \(h1 "Painting Landscapes with Light", p "The basics of color and distance"\)\. Not sent to the AI yet\./);
   const s = text(t.side());
-  assert.match(s, /Picked elements \(2, page 1\)h1 "빛으로 그리는 풍경"p "색과 거리의 기초"Edits below change only the last one picked\./);
-  assert.ok(s.includes('Edit: p "색과 거리의 기초" (subtitle)'), '직접 고치기는 마지막에 고른 요소');
+  assert.match(s, /Picked elements \(2, page 1\)h1 "Painting Landscapes with Light"p "The basics of color and distance"Edits below change only the last one picked\./);
+  assert.ok(s.includes('Edit: p "The basics of color and distance" (subtitle)'), '직접 고치기는 마지막에 고른 요소');
   await t.press(t.talk(), 'Send to AI');
   const share = t.calls.find((c) => c.method === 'shareSelection')!;
   assert.deepEqual(share.params.records, ['sl1']);
   const snap = await t.w.tx(async (x) => pluginSnapshot(await t.w.engine.history.view(x, t.w.human.participant)));
   const described = runner.call(htmlSlides, 'describeSelection' as 'describe', [snap, { selection: share.params.payload }] as never) as any;
   assert.deepEqual(described.targets, ['title', 'subtitle']);
-  assert.match(described.text, /Picked elements \(2, in the order picked\):\n {2}\[title\] h1 "빛으로 그리는 풍경", text at that time "빛으로 그리는 풍경"\. x 160, y 380, 400×60\n {2}\[subtitle\] p "색과 거리의 기초", text at that time "색과 거리의 기초"\. x 160, y 540, 400×60\nThe person picked these together\./);
+  assert.match(described.text, /Picked elements \(2, in the order picked\):\n {2}\[title\] h1 "Painting Landscapes with Light", text at that time "Painting Landscapes with Light"\. x 160, y 380, 400×60\n {2}\[subtitle\] p "The basics of color and distance", text at that time "The basics of color and distance"\. x 160, y 540, 400×60\nThe person picked these together\./);
   // 제목을 다시 더하며 누르면 빼서 부제 하나가 element 로 남는다. 모두 빼면 고른 것이 없다
   await t.agent({ type: 'pick', add: true, path: ['title', 'page'], m: m('sl1', { title: box(160, 380), page: box(0, 0, 1920, 1080), subtitle: box(160, 540) }) });
   const one = t.get('selection.payload');
@@ -258,7 +258,7 @@ test('AI 가 보인 곳(show): ready 에 supports 를 밝히고, 그 페이지�
   const t = await setup();
   assert.deepEqual(t.posted[0], { aic: 1, event: 'ready', rendered: true, supports: ['show'] });
   await t.agent({ type: 'ready', slide: 'sl1', m: m('sl1', {}) });
-  await t.agent({ type: 'pick', path: ['title', 'page'], m: m('sl1', { title: box(160, 380), page: box(0, 0, 1920, 1080) }, { title: '빛으로 그리는 풍경' }) });
+  await t.agent({ type: 'pick', path: ['title', 'page'], m: m('sl1', { title: box(160, 380), page: box(0, 0, 1920, 1080) }, { title: 'Painting Landscapes with Light' }) });
   const slides = t.get('concept.body.slides.map((s) => s.id)') as string[];
   assert.ok(slides.length >= 2);
   const deck = t.get('concept.body.deck.id') as string;

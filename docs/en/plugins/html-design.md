@@ -324,8 +324,8 @@ This lets the person choose several elements together and speak about them at on
   "kind": "elements",
   "elements": ["title", "cta"],
   "paths": { "title": ["title", "e4", "hero", "e2"], "cta": ["cta", "e4", "hero", "e2"] },
-  "labels": { "title": "h1 \"물결 위의 정원\"", "cta": "a \"자세히 보기\"" },
-  "texts": { "title": "물결 위의 정원", "cta": "자세히 보기" },
+  "labels": { "title": "h1 \"Garden on the Water\"", "cta": "a \"See more\"" },
+  "texts": { "title": "Garden on the Water", "cta": "See more" },
   "measured": { "title": { "x": 16, "y": 470, "width": 343, "height": 76, "lines": 2 }, "cta": { "x": 16, "y": 600, "width": 130, "height": 48, "lines": 1 } }
 }
 ```
@@ -340,8 +340,8 @@ This lets the person choose several elements together and speak about them at on
 ```
 At selection: base h12, width 390×760 (document width 375), aic.html-design 0.6.0, srcdoc iframe
 Picked elements (2, in the order picked):
-  [title] h1 "물결 위의 정원", text at that time "물결 위의 정원". x 16, y 470, 343×76, 2 lines. In block pb2
-  [cta] a "자세히 보기", text at that time "자세히 보기". x 16, y 600, 130×48, 1 line. In block pb2
+  [title] h1 "Garden on the Water", text at that time "Garden on the Water". x 16, y 470, 343×76, 2 lines. In block pb2
+  [cta] a "See more", text at that time "See more". x 16, y 600, 130×48, 1 line. In block pb2
 The person picked these together. Apply the request to all of them unless the message names one.
 No redrawn values: the screen is closed or has not drawn the new revision yet (waiting for measurement).
 ```
@@ -353,7 +353,7 @@ If the text changed after choosing, `text now "..."` is added to that element's 
 - When Shift, Ctrl or Cmd is held during a click or drag, the inner document adds `add: true` to its notice. In that case it also measures the currently chosen elements the outer screen told it about through `marks.picked`. So all measurements of the merged selection are taken at the scroll and width of the last choice and match `viewport` (this is an addition not in the brief, because if the person scrolls or changes the width between choices, y values measured separately would not match each other). While dragging to add, the boxes of the currently chosen elements are not cleared.
 - Actions on a single element apply to the last chosen element: changing text and style in the edit panel, [Edit directly] at the end of the send bar, where [Add file] places an image, and the scroll after choosing from the element list.
 - Edit panel: the title is "Picked elements (n)", and the chosen elements are shown as chips in the order chosen (with a mark on the last one). A plain click on a chip chooses only that element, and a Shift click removes it. Below it says "Edits below change only the last one picked. Click one to pick only that element." The measurement table has one row per chosen element. The element list and block list mark all chosen elements and all blocks that contain them.
-- Send bar: it says something like "Picked: 2 elements (h1 "물결 위의 정원", a "자세히 보기")." and with four or more, it lists the first three and the remaining count.
+- Send bar: it says something like "Picked: 2 elements (h1 "Garden on the Water", a "See more")." and with four or more, it lists the first three and the remaining count.
 - The added sentence (English original and Korean screen): "To pick several elements together, hold Shift or Ctrl (Cmd on a Mac) while you click or drag; clicking a picked element that way takes it out." / "Shift 나 Ctrl(Mac 은 Cmd)을 누른 채 누르거나 끌면 여러 요소를 함께 고르고, 이미 고른 요소를 그렇게 누르면 뺍니다."
 
 ### 15.5 Checks

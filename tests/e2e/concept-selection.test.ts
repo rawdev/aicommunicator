@@ -88,8 +88,8 @@ const selection = (rev: string, cta: string) => ({
   kind: 'element',
   element: cta,
   path: [cta],
-  labels: { [cta]: '첫 구역의 자세히 보기 버튼' },
-  texts: { [cta]: '자세히 보기' },
+  labels: { [cta]: '첫 구역의 See more 버튼' },
+  texts: { [cta]: 'See more' },
   measured: { [cta]: { x: 16, y: 600, width: 130, height: 48, lines: 1 } },
 });
 
@@ -131,7 +131,7 @@ test('선택 보내기: 지금 선택이 되어 read_concept 에 나오고, read
   assert.match(read, /Measured values: none yet/);
   assert.match(read, new RegExp(`Base revision ${base}\\.`));
   // 플러그인이 쓴 설명: 당시 문구와 같은 문구의 다른 버튼
-  assert.match(read, new RegExp(`Pointed element: \\[${cta}\\] .+ text at that time "자세히 보기"`));
+  assert.match(read, new RegExp(`Pointed element: \\[${cta}\\] .+ text at that time "See more"`));
   assert.match(read, /Other elements with the same text: /);
   assert.equal(await callText(ai, 'read_selection', { document: doc, selection: shared.selection }), read);
 
@@ -159,7 +159,7 @@ test('사람이 방금 바꾼 곳을 가리키면 read_selection 은 AI 가 합�
   // 사람이 화면에서 문구를 고친다. AI 는 아직 조작을 보내지 않아 자기 상태에는 옛 문구가 있다
   const edited = await api(`/api/documents/${doc}/operations`, { requestId: 'h-cta', base: await latestOf(doc), steps: [{ op: 'text.set', input: { element: cta, text: '사람이 고친 문구' } }] });
   assert.equal(edited.ok, true, JSON.stringify(edited));
-  assert.match(await callText(ai, 'read_concept', { document: doc }), /자세히 보기/);
+  assert.match(await callText(ai, 'read_concept', { document: doc }), /See more/);
   // 사람은 고친 화면을 보고 그 버튼을 가리킨다
   const base = await latestOf(doc);
   const sel = { ...selection(base, cta), texts: { [cta]: '사람이 고친 문구' } };
@@ -168,8 +168,8 @@ test('사람이 방금 바꾼 곳을 가리키면 read_selection 은 AI 가 합�
 
   const read = await callText(ai, 'read_selection', { document: doc });
   assert.match(read, new RegExp(`Pointed element: \\[${cta}\\] .+ text at that time "사람이 고친 문구"`));
-  // AI 자기 상태로 설명하면 지금 문구가 옛 것("자세히 보기")이라 다르다고 나온다
-  assert.doesNotMatch(read, /Text now: "자세히 보기"/);
+  // AI 자기 상태로 설명하면 지금 문구가 옛 것("See more")이라 다르다고 나온다
+  assert.doesNotMatch(read, /Text now: "See more"/);
   assert.match(read, new RegExp(`Described state: same as the person's screen\\. Changes by other participants not yet in the shared history \\(${edited.revision}\\) were laid on top`));
 
   // 응답의 기준으로 조작하면 사람의 변경이 합쳐지고, 그 뒤의 설명에는 얹은 변경이 없다
@@ -256,7 +256,7 @@ test('출력 저장: 그린 기준의 HTML 을 바이트 그대로 보관하고 
   assert.match(res.headers.get('content-security-policy') ?? '', /sandbox/);
   const first = await res.text();
   assert.match(first, /^<!doctype html>/);
-  assert.match(first, /data-aic-key="cta">자세히 보기</);
+  assert.match(first, /data-aic-key="cta">See more</);
   assert.equal(Number(res.headers.get('content-length')), Buffer.byteLength(first, 'utf8'));
 
   // 고친 뒤 새로 저장하면 새 파일이고, 앞의 파일은 그대로다(html-design.md 7절 4)

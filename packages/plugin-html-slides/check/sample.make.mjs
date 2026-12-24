@@ -37,7 +37,7 @@ const humanKey = await auth.issue(HUMAN_ID);
 const engine = new Engine(storage, runner, plugins);
 const reads = new Reads(engine);
 const generations = new Generations(engine, reads);
-const made = await engine.createDocument({ documentId: '', participant: AI_ID, tool: { name: 'check' } }, { title: '신입 교육 첫 주 강의', plugin: 'aic.html-slides' });
+const made = await engine.createDocument({ documentId: '', participant: AI_ID, tool: { name: 'check' } }, { title: 'First-week lecture for new hires', plugin: 'aic.html-slides' });
 const doc = made.documentId;
 const ai = { documentId: doc, participant: AI_ID, tool: { name: 'check' } };
 let reqNo = 0;
@@ -199,29 +199,29 @@ try {
   // 1. 사람이 두 샘플을 번갈아 보고, 고른 이유를 적어 화면에서 시작한다
   // 보는 화면 고르기는 위쪽 줄 맨 왼쪽의 접힌 메뉴 안에 있다
   await clickAt(await pluginPoint("document.querySelector('details.menu > summary')", '보는 화면 메뉴'));
-  await clickButton('어두운 발표');
-  await waitFor(async () => /Sample: 어두운 발표/.test(await sideText()), '어두운 발표 펼침');
+  await clickButton('Dark keynote');
+  await waitFor(async () => /Sample: Dark keynote/.test(await sideText()), 'Dark keynote 펼침');
   await clickAt(await pluginPoint("document.querySelector('details.menu > summary')", '보는 화면 메뉴'));
-  await clickButton('밝은 강의');
-  await waitFor(async () => /Sample: 밝은 강의/.test(await sideText()), '밝은 강의 펼침');
-  await typeInto('Reason for picking (optional)', '글이 많은 강의라 밝은 쪽이 읽기 편해서');
+  await clickButton('Light lecture');
+  await waitFor(async () => /Sample: Light lecture/.test(await sideText()), 'Light lecture 펼침');
+  await typeInto('Reason for picking (optional)', 'The lecture has a lot of text, and the light one is easier to read');
   await clickButton('Start a deck from this sample');
   await waitFor(async () => /Pages \(4\)/.test(await sideText()), '페이지 넷');
   await waitDrawn(await latest());
-  log('1. 사람이 밝은 강의로 시작');
+  log('1. 사람이 Light lecture로 시작');
 
   // 2. AI 가 사람의 말대로 표지 문구를 고친다
   let [cover, list, picture, closing] = await slideIds();
   await aiApply([
-    { op: 'text.set', input: { element: await elementOf(cover, 'title'), text: '신입 교육: 첫 주 안내' } },
-    { op: 'text.set', input: { element: await elementOf(cover, 'subtitle'), text: '첫 주에 할 일과 만날 사람' } },
-  ], '표지 제목은 "신입 교육: 첫 주 안내", 부제는 "첫 주에 할 일과 만날 사람" 으로 바꿔 줘');
+    { op: 'text.set', input: { element: await elementOf(cover, 'title'), text: 'New hire training: your first week' } },
+    { op: 'text.set', input: { element: await elementOf(cover, 'subtitle'), text: 'What you will do and who you will meet' } },
+  ], 'Change the cover title to "New hire training: your first week" and the subtitle to "What you will do and who you will meet".');
   await waitDrawn(await latest());
   log('2. AI 가 표지 문구');
 
   // 3. AI 가 목록 페이지 뒤에 일정 페이지의 HTML 을 직접 쓴다(0.2.0, rawdev 2026-11-25). 샘플 CSS 의 클래스를 그대로 쓴다
-  const planHtml = ['<div class="page list">', '  <h2 class="heading">첫 주 일정</h2>', '  <ul class="points">', '    <li>월요일: 자리 배정과 계정 받기</li>', '    <li>수요일: 팀별 소개와 점심</li>', '    <li>금요일: 첫 주 돌아보기</li>', '  </ul>', '</div>'].join('\n');
-  await aiApply([{ op: 'slide.write', as: '$plan', input: { html: planHtml, after: list } }], '목록 페이지 뒤에 첫 주 일정 페이지를 넣어 줘. 월요일 자리 배정과 계정 받기, 수요일 팀별 소개와 점심, 금요일 첫 주 돌아보기야');
+  const planHtml = ['<div class="page list">', '  <h2 class="heading">First week schedule</h2>', '  <ul class="points">', '    <li>Monday: get your desk and accounts</li>', '    <li>Wednesday: meet the teams and have lunch</li>', '    <li>Friday: look back on the week</li>', '  </ul>', '</div>'].join('\n');
+  await aiApply([{ op: 'slide.write', as: '$plan', input: { html: planHtml, after: list } }], 'After the list page, add a page with the first week schedule: Monday, desk and accounts; Wednesday, team introductions and lunch; Friday, a look back on the week.');
   const order = await slideIds();
   const plan = order[2];
   await waitDrawn(await latest());
@@ -236,7 +236,7 @@ try {
   const y = (b[title].bottom + b[sub].y) / 2;
   await dragInner({ x: b[title].x - 20, y: y - 2 }, { x: b[title].x + 200, y: y + 2 });
   await waitFor(async () => /Picked area \(page 1\)/.test(await sideText()), '가리킨 영역');
-  await typeInto('What to tell the AI about the picked place', '제목과 부제가 너무 붙어 보여. 조금 띄워 줘');
+  await typeInto('What to tell the AI about the picked place', 'The title and the subtitle look too close. Add a little space between them.');
   await clickButton('Send to AI');
   const sel = await waitFor(currentSelection, '코어에 보관된 선택');
   const read = await readSelection();
@@ -253,7 +253,7 @@ try {
 
   // 6. AI 가 마무리 페이지의 "처음으로" 링크를 일정 페이지로 가게 한다
   closing = (await slideIds()).at(-1);
-  await aiApply([{ op: 'link.set', input: { element: await tagOf(closing, 'a'), target: plan } }], '마무리 페이지의 처음으로 링크는 일정 페이지로 가게 해 줘');
+  await aiApply([{ op: 'link.set', input: { element: await tagOf(closing, 'a'), target: plan } }], 'Make the "Back to start" link on the closing page go to the schedule page.');
   await waitDrawn(await latest());
   log('6. AI 가 링크 대상');
 
@@ -262,10 +262,10 @@ try {
   await waitFor(async () => (await visibleSlide()) === closing, '마무리 페이지');
   const endTitle = await tagOf(closing, 'h2');
   await clickElement(endTitle);
-  await waitFor(async () => /Edit: h2 "고맙습니다"/.test(await sideText()), '마무리 제목을 가리킴');
-  await setNewText('질문은 언제든 환영합니다');
+  await waitFor(async () => /Edit: h2 "Thank you"/.test(await sideText()), '마무리 제목을 가리킴');
+  await setNewText('Questions are always welcome');
   await clickButton('Change text');
-  await waitFor(async () => (await screenJson()).slides.at(-1).elements.find((e) => e.id === endTitle).original === '질문은 언제든 환영합니다', '사람이 고친 문구');
+  await waitFor(async () => (await screenJson()).slides.at(-1).elements.find((e) => e.id === endTitle).original === 'Questions are always welcome', '사람이 고친 문구');
   await waitDrawn(await latest());
   log('7. 사람이 마무리 제목');
 

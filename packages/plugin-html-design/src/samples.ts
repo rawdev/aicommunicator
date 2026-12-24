@@ -59,47 +59,47 @@ const ARTWORK = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800">
 const ARTWORK_URI = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(ARTWORK)}`;
 
 const SHARED_ELEMENTS: SampleElement[] = [
-  { key: 'header', label: '머리말', kind: 'box' },
-  { key: 'logo', label: '로고', kind: 'text' },
-  { key: 'menu', label: '메뉴', kind: 'box' },
-  { key: 'menu-toggle', label: '메뉴 버튼', kind: 'button' },
-  { key: 'nav-works', label: '메뉴: 작품', kind: 'button' },
-  { key: 'nav-about', label: '메뉴: 소개', kind: 'button' },
-  { key: 'nav-contact', label: '메뉴: 문의', kind: 'button' },
-  { key: 'hero', label: '첫 구역', kind: 'box' },
-  { key: 'title', label: '제목', kind: 'text' },
-  { key: 'subtitle', label: '부제', kind: 'text' },
-  { key: 'photo', label: '작품 사진', kind: 'image' },
-  { key: 'caption', label: '사진 설명', kind: 'text' },
-  { key: 'cta', label: '첫 구역의 자세히 보기 버튼', kind: 'button' },
-  { key: 'about', label: '소개 구역', kind: 'box' },
-  { key: 'about-title', label: '소개 제목', kind: 'text' },
-  { key: 'about-body', label: '소개 글', kind: 'text' },
-  { key: 'about-cta', label: '소개 구역의 자세히 보기 버튼', kind: 'button' },
-  { key: 'footer', label: '바닥글', kind: 'box' },
-  { key: 'footer-text', label: '바닥글 문구', kind: 'text' },
+  { key: 'header', label: 'Header', kind: 'box' },
+  { key: 'logo', label: 'Logo', kind: 'text' },
+  { key: 'menu', label: 'Menu', kind: 'box' },
+  { key: 'menu-toggle', label: 'Menu button', kind: 'button' },
+  { key: 'nav-works', label: 'Menu: Works', kind: 'button' },
+  { key: 'nav-about', label: 'Menu: About', kind: 'button' },
+  { key: 'nav-contact', label: 'Menu: Contact', kind: 'button' },
+  { key: 'hero', label: 'First section', kind: 'box' },
+  { key: 'title', label: 'Title', kind: 'text' },
+  { key: 'subtitle', label: 'Subtitle', kind: 'text' },
+  { key: 'photo', label: 'Artwork photo', kind: 'image' },
+  { key: 'caption', label: 'Photo caption', kind: 'text' },
+  { key: 'cta', label: 'See more button in the first section', kind: 'button' },
+  { key: 'about', label: 'About section', kind: 'box' },
+  { key: 'about-title', label: 'About title', kind: 'text' },
+  { key: 'about-body', label: 'About text', kind: 'text' },
+  { key: 'about-cta', label: 'See more button in the about section', kind: 'button' },
+  { key: 'footer', label: 'Footer', kind: 'box' },
+  { key: 'footer-text', label: 'Footer text', kind: 'text' },
 ];
 
 // 머리말과 메뉴, 소개, 바닥글은 두 시안이 같은 마크업을 쓴다. 메뉴는 스크립트 없이 details 로 펼친다.
 const HEADER = `<header class="top" data-aic-key="header">
-  <a class="logo" href="#top" data-aic-key="logo">윤슬 갤러리</a>
+  <a class="logo" href="#top" data-aic-key="logo">Ripple Gallery</a>
   <details class="menu" data-aic-key="menu">
-    <summary data-aic-key="menu-toggle">메뉴</summary>
+    <summary data-aic-key="menu-toggle">Menu</summary>
     <nav>
-      <a href="#works" data-aic-key="nav-works">작품</a>
-      <a href="#about" data-aic-key="nav-about">소개</a>
-      <a href="#contact" data-aic-key="nav-contact">문의</a>
+      <a href="#works" data-aic-key="nav-works">Works</a>
+      <a href="#about" data-aic-key="nav-about">About</a>
+      <a href="#contact" data-aic-key="nav-contact">Contact</a>
     </nav>
   </details>
 </header>`;
 
 const ABOUT = `<section class="about" id="about" data-aic-key="about">
-  <h2 data-aic-key="about-title">작가 노트</h2>
-  <p data-aic-key="about-body">물결이 빛을 받아 잘게 부서지는 순간을 정원의 꽃과 겹쳐 그렸습니다. 가까이 보면 붓 자국이, 멀리서 보면 하나의 수면이 보입니다.</p>
-  <a class="btn ghost" href="#works" data-aic-key="about-cta">자세히 보기</a>
+  <h2 data-aic-key="about-title">Artist note</h2>
+  <p data-aic-key="about-body">I painted the moment when ripples break the light into pieces, layered with flowers from a garden. Up close you see brush strokes. From far away you see one sheet of water.</p>
+  <a class="btn ghost" href="#works" data-aic-key="about-cta">See more</a>
 </section>
 <footer class="foot" id="contact" data-aic-key="footer">
-  <p data-aic-key="footer-text">윤슬 갤러리, 화요일부터 일요일까지 11시에서 19시</p>
+  <p data-aic-key="footer-text">Ripple Gallery, open Tuesday to Sunday, 11 am to 7 pm</p>
 </footer>`;
 
 const BASE_CSS = `*{box-sizing:border-box}
@@ -135,29 +135,29 @@ const PLACEHOLDER_URI = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(P
 const KINDS: SectionKind[] = [
   {
     key: 'text',
-    title: '글',
+    title: 'Text',
     about: 'A heading and a paragraph, in the same look as the about section.',
     html: `<section class="about" data-aic-key="{k}">
-  <h2 data-aic-key="{k}-title">새 제목</h2>
-  <p data-aic-key="{k}-body">여기에 글을 씁니다.</p>
+  <h2 data-aic-key="{k}-title">New title</h2>
+  <p data-aic-key="{k}-body">Write your text here.</p>
 </section>`,
     css: '',
     assets: {},
     elements: [
-      { suffix: '', label: '구역', kind: 'box' },
-      { suffix: '-title', label: '제목', kind: 'text' },
-      { suffix: '-body', label: '글', kind: 'text' },
+      { suffix: '', label: 'Section', kind: 'box' },
+      { suffix: '-title', label: 'Title', kind: 'text' },
+      { suffix: '-body', label: 'Text', kind: 'text' },
     ],
   },
   {
     key: 'figure',
-    title: '그림과 설명',
+    title: 'Picture and caption',
     about: 'A heading, a picture at full width and a caption below it.',
     html: `<section class="about plate" data-aic-key="{k}">
-  <h2 data-aic-key="{k}-title">새 제목</h2>
+  <h2 data-aic-key="{k}-title">New title</h2>
   <figure>
-    <img src="asset:{k}-image" alt="그림" data-aic-key="{k}-image">
-    <figcaption data-aic-key="{k}-caption">그림 설명</figcaption>
+    <img src="asset:{k}-image" alt="Picture" data-aic-key="{k}-image">
+    <figcaption data-aic-key="{k}-caption">Caption</figcaption>
   </figure>
 </section>`,
     css: `.plate figure{margin:0}
@@ -165,31 +165,31 @@ const KINDS: SectionKind[] = [
 .plate figcaption{padding-top:8px;font-size:13px;color:#5f6771}`,
     assets: { '{k}-image': PLACEHOLDER_URI },
     elements: [
-      { suffix: '', label: '구역', kind: 'box' },
-      { suffix: '-title', label: '제목', kind: 'text' },
-      { suffix: '-image', label: '그림', kind: 'image' },
-      { suffix: '-caption', label: '그림 설명', kind: 'text' },
+      { suffix: '', label: 'Section', kind: 'box' },
+      { suffix: '-title', label: 'Title', kind: 'text' },
+      { suffix: '-image', label: 'Picture', kind: 'image' },
+      { suffix: '-caption', label: 'Caption', kind: 'text' },
     ],
   },
 ];
 
 const PHOTO_FIRST: Omit<Sample, 'digest'> = {
   id: 'photo-first',
-  version: '1',
-  title: '사진이 먼저',
-  about: '작품 사진이 화면을 가득 채우고, 제목과 버튼은 사진 아래에 놓인다.',
+  version: '2',
+  title: 'Photo first',
+  about: 'The artwork photo fills the screen, with the title and the button below it.',
   mobileMax: 600,
   html: `${HEADER}
 <main id="top">
   <section class="hero" id="works" data-aic-key="hero">
     <figure class="shot">
-      <img src="asset:artwork" alt="물결 위의 정원" data-aic-key="photo">
-      <figcaption data-aic-key="caption">물결 위의 정원, 2026, 캔버스에 유채</figcaption>
+      <img src="asset:artwork" alt="Garden on the Water" data-aic-key="photo">
+      <figcaption data-aic-key="caption">Garden on the Water, 2026, oil on canvas</figcaption>
     </figure>
     <div class="intro">
-      <h1 data-aic-key="title">물결 위의 정원</h1>
-      <p class="sub" data-aic-key="subtitle">빛이 수면에 닿는 순간을 그린 열두 점의 연작</p>
-      <a class="btn" href="#about" data-aic-key="cta">자세히 보기</a>
+      <h1 data-aic-key="title">Garden on the Water</h1>
+      <p class="sub" data-aic-key="subtitle">A series of twelve paintings of light meeting the water</p>
+      <a class="btn" href="#about" data-aic-key="cta">See more</a>
     </div>
   </section>
 ${ABOUT}
@@ -217,21 +217,21 @@ ${ABOUT}
 
 const TITLE_FIRST: Omit<Sample, 'digest'> = {
   id: 'title-first',
-  version: '1',
-  title: '제목이 먼저',
-  about: '큰 제목과 소개가 먼저 나오고, 작품 사진은 액자처럼 그 아래에 놓인다.',
+  version: '2',
+  title: 'Title first',
+  about: 'A large title and introduction come first, with the artwork photo framed beside them.',
   mobileMax: 600,
   html: `${HEADER}
 <main id="top">
   <section class="hero" id="works" data-aic-key="hero">
     <div class="intro">
-      <h1 data-aic-key="title">물결 위의 정원</h1>
-      <p class="sub" data-aic-key="subtitle">빛이 수면에 닿는 순간을 그린 열두 점의 연작</p>
-      <a class="btn" href="#about" data-aic-key="cta">자세히 보기</a>
+      <h1 data-aic-key="title">Garden on the Water</h1>
+      <p class="sub" data-aic-key="subtitle">A series of twelve paintings of light meeting the water</p>
+      <a class="btn" href="#about" data-aic-key="cta">See more</a>
     </div>
     <figure class="shot">
-      <img src="asset:artwork" alt="물결 위의 정원" data-aic-key="photo">
-      <figcaption data-aic-key="caption">물결 위의 정원, 2026, 캔버스에 유채</figcaption>
+      <img src="asset:artwork" alt="Garden on the Water" data-aic-key="photo">
+      <figcaption data-aic-key="caption">Garden on the Water, 2026, oil on canvas</figcaption>
     </figure>
   </section>
 ${ABOUT}
@@ -268,8 +268,8 @@ export const SAMPLES: Sample[] = [
 
 // digest 는 QuickJS 에 해시가 없어 미리 계산해 적는다. samples.test 가 node:crypto 로 같은지 본다.
 const DIGESTS: Record<string, string> = {
-  'photo-first@1': 'c8dba99dabaa1f0c068ac56c28c0a69a8022282b6b56519382a63211fce8c632',
-  'title-first@1': 'd85a9fd8be2b1d23a013a750d982bea3450fe8bce72aecf55cfe6ace3a1c32bd',
+  'photo-first@2': 'b107ee2c231c8556e5556566aa8905ebda5bba19b65864daad70ea5696675814',
+  'title-first@2': 'b0a2e21bcfe86f5bbc547aeec8ab5142ef1726de8460e3eb22f58701d2d669f9',
 };
 for (const s of SAMPLES) s.digest = DIGESTS[`${s.id}@${s.version}`] ?? '';
 

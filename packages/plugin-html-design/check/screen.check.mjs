@@ -229,7 +229,7 @@ await step('버튼을 누르면 그 요소를 가리키고, 링크는 움직이�
   await inner(`window.scrollTo(0, ${Math.max(0, b.y - 300)})`);
   const after = (await boxes(['cta'])).cta;
   await clickInner({ x: after.x + after.width / 2, y: after.y + after.height / 2 });
-  await waitFor(async () => /Picked element.*a "자세히 보기" \(cta\)/.test(await sideText()), '가리킨 요소 표시');
+  await waitFor(async () => /Picked element.*a "See more" \(cta\)/.test(await sideText()), '가리킨 요소 표시');
   const loc = await inner(`location.hash`);
   assert.equal(loc, '', '고르기 모드에서는 링크가 움직이지 않는다');
   await clickPluginButton('Send to AI');
@@ -240,7 +240,7 @@ await step('버튼을 누르면 그 요소를 가리키고, 링크는 움직이�
   assert.equal(p.viewport.innerWidth, 390);
   assert.equal(p.measured[cta].lines, 1);
   assert.ok(Math.abs(p.measured[cta].width - after.width) < 1, `잰 폭 ${p.measured[cta].width}, 실제 ${after.width}`);
-  assert.equal(p.texts[cta], '자세히 보기');
+  assert.equal(p.texts[cta], 'See more');
 });
 
 const [caption, title] = [await idOf('caption'), await idOf('title')];
@@ -287,10 +287,10 @@ await step('여러 요소: Shift 를 누른 채 누르면 요소를 더하고, �
   const center = (b) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
   const b = await boxes(['title', 'cta']);
   await clickInner(center(b.title));
-  await waitFor(async () => /Picked element.*h1 "물결 위의 정원" \(title\)/.test(await sideText()), '제목을 고름');
+  await waitFor(async () => /Picked element.*h1 "Garden on the Water" \(title\)/.test(await sideText()), '제목을 고름');
   await clickInner(center(b.cta), SHIFT);
   await waitFor(async () => /Picked elements \(2\)/.test(await sideText()), '두 요소를 함께 고름');
-  assert.match(await plugin(`document.getElementById('talkBar').textContent`), /Picked: 2 elements \(h1 "물결 위의 정원", a "자세히 보기"\)/);
+  assert.match(await plugin(`document.getElementById('talkBar').textContent`), /Picked: 2 elements \(h1 "Garden on the Water", a "See more"\)/);
   assert.equal(await inner(`location.hash`), '', 'Shift 로 눌러도 링크는 움직이지 않는다');
   const sent = calls.filter((c) => c.method === 'shareSelection').length;
   await clickPluginButton('Send to AI');

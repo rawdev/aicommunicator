@@ -395,7 +395,7 @@ const OPERATIONS: Record<string, Handler> = {
       body = composeSample(sample).html;
       css ??= sample.css;
       title ??= leafText(sample.html, 'title') ?? sample.title;
-      lang ??= 'ko';
+      lang ??= 'en';
     }
     if (has('html')) {
       const doc = fromDocument(htmlInput(input.html, 'html', ctx, true));

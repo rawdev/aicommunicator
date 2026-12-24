@@ -207,7 +207,7 @@ await step('기준 1: 작업본을 그리고, 호스트가 선택과 저장 기�
   const caps = await main('METHODS.capabilities()');
   assert.equal(caps.conceptSelection, true);
   assert.deepEqual(caps.output, ['html', 'svg']);
-  assert.match(await sideText(), /사진이 먼저 \(photo-first\) version 1[\s\S]*사진이 먼저 보인다/);
+  assert.match(await sideText(), /Photo first \(photo-first\) version 2[\s\S]*사진이 먼저 보인다/);
   await pluginPoint(findButton('Save as HTML file'), '켜진 저장 버튼');
 });
 
@@ -216,19 +216,19 @@ const [cta, aboutCta, title, caption, hero] = [await idOf('cta'), await idOf('ab
 await step('기준 2: 버튼을 눌러 "이 문구만 바꿔" 를 보내면 AI 가 같은 문구의 다른 버튼과 구분해 읽는다', async () => {
   const b = (await boxes(['cta'])).cta;
   await clickInner({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
-  await waitFor(async () => /Picked element[\s\S]*a "자세히 보기" \(cta\)/.test(await sideText()), '가리킨 요소');
+  await waitFor(async () => /Picked element[\s\S]*a "See more" \(cta\)/.test(await sideText()), '가리킨 요소');
   // 보내기 전에도 AI 는 고른 것을 read_selection 으로 읽는다(032 30절 11번). 선택 id 는 없고 보내면 사라진다
   // AI 가 읽는 글은 영어다(concept.ts 의 PICK_LABEL)
   const picked = await waitFor(async () => { const t = await readSelection(); return /Picked on screen now \(not sent\)/.test(t) ? t : null; }, '고른 것을 AI 가 읽음');
-  assert.match(picked, /Pointed element: \[cta\] a "자세히 보기", text at that time "자세히 보기"/);
+  assert.match(picked, /Pointed element: \[cta\] a "See more", text at that time "See more"/);
   await typeInto('Message to the AI about what you picked', '이 문구만 바꿔');
   await clickButton('Send to AI');
   const sel = await waitFor(currentSelection, '코어에 보관된 선택').catch(async (e) => { throw new Error(`${e.message}; 화면 알림: ${await plugin_("document.getElementById('toast').textContent")}; 말 칸: ${await plugin_("document.querySelector('[aria-label=\"Message to the AI about what you picked\"]')?.value")}; 보낸 부름: ${await main('JSON.stringify(window.__calls ?? null)')}`); });
   assert.equal(sel.said, '이 문구만 바꿔');
   assert.deepEqual(sel.records, [await blockOf('cta')]);
   const text = await readSelection();
-  assert.match(text, /Pointed element: \[cta\] a "자세히 보기", text at that time "자세히 보기"/);
-  assert.match(text, /Other elements with the same text: \[about-cta\] a "자세히 보기"\. To change only this element, send the operation to cta only/);
+  assert.match(text, /Pointed element: \[cta\] a "See more", text at that time "See more"/);
+  assert.match(text, /Other elements with the same text: \[about-cta\] a "See more"\. To change only this element, send the operation to cta only/);
   assert.match(text, /Measured values: none yet/);
   assert.match(text, /No redrawn values/);
   assert.match(await main('document.body.innerText'), /지금 선택|sel/);
@@ -239,7 +239,7 @@ await step('기준 2: AI 가 그 버튼만 고치면 화면이 다시 그리고 
   await waitDrawn(await latest());
   await waitFor(redrawnAt, '다시 잰 값 보관', 15000);
   const t = await inner(`[document.querySelector('[data-aic-key=cta]').textContent, document.querySelector('[data-aic-key=about-cta]').textContent]`);
-  assert.deepEqual(t, ['작품 보러 가기', '자세히 보기']);
+  assert.deepEqual(t, ['작품 보러 가기', 'See more']);
   const text = await readSelection();
   assert.match(text, new RegExp(`Redrawn values: base ${await latest()}`));
   assert.match(text, new RegExp(`Text now: "작품 보러 가기"`));
@@ -299,7 +299,7 @@ await step('기준 3: AI 가 모바일에서만 줄이면 다시 그린 간격�
   const desk = `(() => { const q = (k) => document.querySelector('[data-aic-key=' + k + ']').getBoundingClientRect(); return { hero: q('hero').height, title: q('title').top, caption: q('caption').bottom, font: getComputedStyle(document.querySelector('[data-aic-key=title]')).fontSize }; })()`;
   const d = await inner(desk);
   // 같은 폭에서 원래 샘플과 견준다. 모바일 한정 변경이라 데스크톱 값이 같아야 한다
-  await clickButton('Reference: 사진이 먼저');
+  await clickButton('Reference: Photo first');
   await waitFor(() => inner(`innerWidth === 1280 && document.readyState === 'complete' && !!document.querySelector('[data-aic-key=hero]')`), '참고 샘플');
   await sleep(300);
   const original = await inner(desk);
