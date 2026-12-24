@@ -1960,6 +1960,9 @@ globalThis.AIC_LANG_EN = {
   // 커서를 바로 넘기는 설정(cursor.md 6절 8번)
   '커서': 'Cursor',
   'AI 가 요청하면 커서 넘기기': 'Pass the cursor when an AI asks',
+  '"AI 가 요청하면 커서 넘기기" 설정이 꺼져 있습니다. 내가 화면에서 고치는 동안 토론이 멈춰 기다릴 수 있으니, 켜고 시작하세요.':
+    'The setting "Pass the cursor when an AI asks" is off. The discussion may stop and wait while you edit on the screen, so turn it on before you start.',
+  'AI 가 요청하면 커서 넘기기 켜기': 'Turn on "Pass the cursor when an AI asks"',
   'AI 가 고치고 있습니다. 쓰던 글은 이 화면에 남아 있습니다.': 'An AI is editing. The text you were writing is still on this screen.',
   '쓰던 글은 이 화면에 남아 있습니다.': 'The text you were writing is still on this screen.',
   '켜면 내가 [완료] 를 누르지 않아도, AI 가 고치려고 할 때 커서가 바로 AI 로 넘어갑니다.': 'When on, the cursor passes to an AI as soon as it tries to edit, even if you have not pressed [Done].',

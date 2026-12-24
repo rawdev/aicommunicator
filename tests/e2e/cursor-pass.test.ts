@@ -394,7 +394,7 @@ test('화면: settings 알림을 받으면 커서 설정만 바뀐 때는 다시
   const from = HOST.indexOf('async function refreshSettings() {');
   const env = vm.createContext({ reply: {}, drawn: 0, reloads: 0, lang: 'ko', cursorToAi: false });
   vm.runInContext(
-    `const api = async () => reply; const renderCursorNote = () => { drawn += 1; }; const renderSettings = () => {}; const location = { reload: () => { reloads += 1; } };\n${HOST.slice(from, HOST.indexOf('\n}\n', from) + 3)}`,
+    `const api = async () => reply; const renderCursorNote = () => { drawn += 1; }; const renderSettings = () => {}; const renderTurns = () => {}; const location = { reload: () => { reloads += 1; } };\n${HOST.slice(from, HOST.indexOf('\n}\n', from) + 3)}`,
     env,
   );
   const got = async (reply: unknown) => {

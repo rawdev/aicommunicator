@@ -108,6 +108,7 @@ async function refreshSettings() {
       cursorToAi = r.cursorToAi;
       renderCursorNote();
       renderSettings();
+      renderTurns();
     }
   } catch {
     // 다음 알림에서 다시 본다
@@ -10052,10 +10053,22 @@ function turnFoot(warn, error, why, ...buttons) {
     { class: 'turn-foot' },
     h('p', { class: 'turn-note' }, t('시작하면 AI 들이 사람 없이 이어서 글을 씁니다. AIC 는 대화창이 파일을 고치거나 명령을 실행하는 것을 막지 못합니다.')),
     warn,
+    turnCursorOff(),
     h('p', { class: 'warn-text', role: 'alert', 'data-turn': 'error' }, error),
     why,
     h('div', { class: 'actions' }, buttons),
   );
+}
+
+/** 커서를 바로 넘기는 설정이 꺼져 있으면 시작하기 전에 켜라고 알린다(rawdev 2026-12-25). 꺼 둔 채로도 시작할 수 있다. 켜면 이 줄이 없어진다. */
+function turnCursorOff() {
+  if (cursorToAi) return null;
+  const on = async () => {
+    const o = turnOpen ?? turnUi;
+    o.error = await chooseCursorToAi(true);
+    renderTurns();
+  };
+  return h('p', { class: 'talk-lost', 'data-turn': 'cursor-off' }, t('"AI 가 요청하면 커서 넘기기" 설정이 꺼져 있습니다. 내가 화면에서 고치는 동안 토론이 멈춰 기다릴 수 있으니, 켜고 시작하세요.'), ' ', button(t('켜기'), on, 'btn', { 'aria-label': t('AI 가 요청하면 커서 넘기기 켜기'), 'data-turn': 'cursor-on', 'data-home-field': 'turn-cursor-on' }));
 }
 
 /** 사람이 누른 것을 보낸다. 답에 바뀐 상태가 들어 있다. 거절되면 까닭을 보이고 지금 상태를 다시 읽는다. */
@@ -13811,19 +13824,23 @@ function cursorSettingView() {
   );
 }
 
-/** 커서 설정을 바꾼다. 누른 값을 먼저 두어 settings 알림이 와도 다시 그리지 않는다(체크 상자의 초점이 남는다). 저장하지 못하면 되돌린다. */
+/** 커서 설정을 바꾼다. 누른 값을 먼저 두어 settings 알림이 와도 다시 그리지 않는다(체크 상자의 초점이 남는다). 저장하지 못하면 되돌리고 그 까닭을 돌려준다. 설정과 토론을 시작하는 창이 함께 쓴다. */
 async function chooseCursorToAi(on) {
   const before = cursorToAi;
   cursorToAi = on;
   renderCursorNote();
+  renderTurns();
   try {
     const r = await api('/api/settings/cursor', { method: 'POST', body: JSON.stringify({ toAi: on }) });
     if (r?.ok === false) throw new Error(refusalText(r));
+    return '';
   } catch (err) {
     cursorToAi = before;
     renderCursorNote();
     renderSettings();
+    renderTurns();
     setStatus(err.message, true);
+    return err.message;
   }
 }
 

@@ -109,7 +109,7 @@ function host(o: { fresh?: boolean; language?: 'ko' | 'en'; stored?: Map<string,
   const intervals = new Set<() => void>();
   const timeouts = new Set<() => void>();
   const win = new FakeNode('window');
-  const s = { turns: null as TurnsView | null, now: NOW, reads: 0, asked: [] as string[], askedOf: [] as unknown[], opened: [] as unknown[], viewed: [] as string[], clipboard: true, reply: null as Record<string, unknown> | null, read: null as (() => Promise<unknown>) | null, chats: [] as TurnChatView[], closed: [] as TurnPart[], teams: { teams: [] as TalkTeam[], readable: true, damaged: 0 }, fill: null as TurnFill | null, saved: [] as unknown[], talks: [] as TalkRow[] | null, unrecorded: false, apps: null as Record<string, unknown> | null, local: true, held: false, modal: false, launched: [] as unknown[] };
+  const s = { turns: null as TurnsView | null, now: NOW, cursor: [] as unknown[], reads: 0, asked: [] as string[], askedOf: [] as unknown[], opened: [] as unknown[], viewed: [] as string[], clipboard: true, reply: null as Record<string, unknown> | null, read: null as (() => Promise<unknown>) | null, chats: [] as TurnChatView[], closed: [] as TurnPart[], teams: { teams: [] as TalkTeam[], readable: true, damaged: 0 }, fill: null as TurnFill | null, saved: [] as unknown[], talks: [] as TalkRow[] | null, unrecorded: false, apps: null as Record<string, unknown> | null, local: true, held: false, modal: false, launched: [] as unknown[] };
   FakeNode.focused = null;
   const env = vm.createContext({
     ...lang,
@@ -121,6 +121,8 @@ function host(o: { fresh?: boolean; language?: 'ko' | 'en'; stored?: Map<string,
     localScreen: () => s.local,
     othersHoldCursor: () => s.held,
     renderCursorNote: () => undefined,
+    renderSettings: () => undefined,
+    cursorToAi: true,
     dateLocale: () => 'ko-KR',
     homeEl: elements.get('home'),
     questionsWaiting: (screen: string) => (s.askedOf.push(screen), s.asked),
@@ -159,6 +161,10 @@ function host(o: { fresh?: boolean; language?: 'ko' | 'en'; stored?: Map<string,
         s.launched.push([p, JSON.parse(init.body!)]);
         return p.endsWith('/open') ? { ok: true, opened: true, line: 'line' } : { ok: true, registered: true, output: '', apps: { claude: { installed: true, registered: true, route: 'claude-code' } } };
       }
+      if (p === '/api/settings/cursor') {
+        s.cursor.push(JSON.parse(init.body!));
+        return s.reply ?? { ok: true, cursorToAi: true };
+      }
       if (p.endsWith('?talks=1')) return s.talks ? { ok: true, turns: s.turns, talks: s.talks, unrecorded: s.unrecorded } : null;
       if (init.method === 'POST') {
         posts.push(JSON.parse(init.body!));
@@ -169,7 +175,7 @@ function host(o: { fresh?: boolean; language?: 'ko' | 'en'; stored?: Map<string,
       return { ok: true, turns: s.turns };
     },
   });
-  vm.runInContext(`${slice('function refusalText(res) {', '\n/** 저장소의 알림(StorageView')}\n${slice('function receiverName(', '\n/** 목록에서 같은 대화인지')}\n${slice('function growQuestion(', '\nconst growQuestions')}\n${slice('// ---- 번갈아 쓰기 ----', '// ---- 번갈아 쓰기 끝 ----')}`, env);
+  vm.runInContext(`${slice('async function chooseCursorToAi(on) {', '\nfunction renderSettings() {')}\n${slice('function refusalText(res) {', '\n/** 저장소의 알림(StorageView')}\n${slice('function receiverName(', '\n/** 목록에서 같은 대화인지')}\n${slice('function growQuestion(', '\nconst growQuestions')}\n${slice('// ---- 번갈아 쓰기 ----', '// ---- 번갈아 쓰기 끝 ----')}`, env);
   const run = (code: string) => vm.runInContext(code, env);
   /** 코어의 답을 바꾸고 알림이 온 것처럼 다시 읽는다. */
   const show = async (v: TurnsView | null) => {
@@ -620,6 +626,34 @@ test('다른 화면에서도 도는 띠는 보이고 토론의 화면을 적는�
   await en.show(running({ members: [ready('Review')] }));
   assert.equal(en.bandButton('screen')!.text, 'View that screen');
   assert.deepEqual(en.warnings, []);
+});
+
+test('커서 넘기기 설정이 꺼져 있으면 시작하는 두 창이 알리고 그 자리에서 켠다. 켜지 않아도 시작할 수 있고, 저장하지 못하면 까닭을 보인다', async () => {
+  const a = host();
+  await a.show(view({ members: [ready('검토')], startable: true }));
+  assert.equal(a.at('cursor-off'), undefined, '켜져 있으면 줄이 없다');
+  a.run('cursorToAi = false; renderTurns()');
+  assert.match(a.at('cursor-off')!.text, /"AI 가 요청하면 커서 넘기기" 설정이 꺼져 있습니다/);
+  assert.equal(a.at('start')!.disabled, false);
+  a.s.reply = { ok: false, summary: 'no' };
+  await a.press(a.at('cursor-on'));
+  assert.ok(a.at('cursor-off'));
+  assert.notEqual(a.at('error')!.text, '');
+  a.s.reply = null;
+  await a.press(a.at('cursor-on'));
+  assert.deepEqual(a.s.cursor, [{ toAi: true }, { toAi: true }]);
+  assert.equal(a.at('cursor-off'), undefined);
+  assert.equal(a.at('error')!.text, '');
+  assert.deepEqual(a.posts, [], '토론은 시작하지 않는다');
+  // 사람이 여는 창. 다른 창에서 설정을 바꾸면 줄도 따라 바뀐다
+  const b = host({ language: 'en' });
+  b.run('cursorToAi = false');
+  b.run("openDiscussionFor({ topic: 'An app' })");
+  await turnsAround();
+  assert.match(b.at('cursor-off')!.text, /is off\..*Turn on/);
+  await b.press(b.at('cursor-on'));
+  assert.equal(b.at('cursor-off'), undefined);
+  assert.deepEqual(b.warnings, []);
 });
 
 test('버튼을 누르는 사이에 AI 가 들어와도 창과 띠를 다시 그리지 않는다. 손을 떼거나 누르기가 끝나면 한 번 그린다', async () => {

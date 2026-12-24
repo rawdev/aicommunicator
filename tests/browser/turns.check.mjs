@@ -210,6 +210,8 @@ try {
   const review = await chat('claude-code', { 'x-aic-chat': uuid(2) });
   const security = await chat('codex-mcp-client', { 'x-aic-codex-thread': uuid(3) });
 
+  // 앞의 단계들은 커서를 바로 넘기는 설정을 끈 때를 본다. 영어 화면의 단계에서 창의 버튼으로 켠다
+  await http('/api/settings/cursor', { toAi: false });
   await step('AI 가 토론을 요청하면 확인 창이 스스로 열린다. 초점은 제목이고 [시작] 은 눌리지 않으며 주제는 글자로만 보인다', async () => {
     assert.equal(await text('#turnBand'), '');
     await say(control, doc, { do: 'ask', topic: '<b>모바일 앱</b>을 먼저 만들지, 웹 화면을 다듬을지 정한다', after: 'new', words: ['처음 말씀'], members: ['검토', '보안'], rounds: 3 });
@@ -218,6 +220,7 @@ try {
     assert.equal(await hostEval(`document.querySelector('[data-turn="start"]').disabled`), true);
     assert.match(await text('#turnDialog'), /<b>모바일 앱<\/b>을 먼저/);
     assert.equal(await text('[data-turn="why"]'), '아직 시작할 수 없습니다. 들어오지 않은 AI: 검토, 보안');
+    assert.match(await text('[data-turn="cursor-off"]'), /설정이 꺼져 있습니다.*켜기$/);
     await shot('01-요청');
   });
 
@@ -437,6 +440,14 @@ try {
     await shot('08-영어-어두운-좁은-창');
     await size(WIDE);
     await scheme('light');
+    // 꺼진 커서 설정을 창에서 켠다(rawdev 2026-12-25). 다른 곳에서 끄고 켜도 창이 따라 바뀐다
+    await click('[data-turn="cursor-on"]');
+    await waitFor(async () => (await http('/api/settings')).cursorToAi === true && (await text('[data-turn="cursor-off"]')) === '', '켜짐');
+    assert.equal(await hostEval('document.activeElement.id'), 'turnTitle');
+    await http('/api/settings/cursor', { toAi: false });
+    await waitFor(() => text('[data-turn="cursor-off"]'), '다시 꺼짐');
+    await http('/api/settings/cursor', { toAi: true });
+    await waitFor(async () => (await text('[data-turn="cursor-off"]')) === '', '다시 켜짐');
   });
 
   await step('원격 사람(휴대폰)의 화면에는 확인 창이 없고 띠와 [멈추기] 만 있다', async () => {
