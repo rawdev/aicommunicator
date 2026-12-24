@@ -2,15 +2,16 @@
 // MCP 를 부르지 않고, 저장과 커서와 알림은 부른 쪽이 준 것으로만 한다. AI 에게 가는 글은 text.ts 에 있다.
 import type { Language } from '../settings/language.ts';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
-import { revisionSeq, type LimitedTurnsView, type OperationFail, type OperationOk, type RevisionId, type TalkChoice, type TalkTeam, type TalkView, type TurnAnswer, type TurnEndReason, type TurnMemberView, type TurnPart, type TurnPartyView, type TurnPost, type TurnRequest, type TurnSetup, type TurnsView, type TurnTalkView, type WaitingTurn } from '@aic/protocol';
+import { revisionSeq, type LimitedTurnsView, type OperationFail, type OperationOk, type RevisionId, type TalkChoice, type TalkTeam, type TalkView, type TurnAnswer, type TurnEndReason, type TurnMemberView, type TurnPart, type TurnPartyView, type TurnPost, type TurnRequest, type TurnSettings, type TurnSetup, type TurnsView, type TurnTalkView, type WaitingTurn } from '@aic/protocol';
 import type { CallContext } from '@aic/plugin-sdk';
-import type { StartedTalk } from '../activity/receivers.ts';
+import { sameName, type StartedTalk } from '../activity/receivers.ts';
 import { appKind, appTitle, cursorQuietMs } from '../cursor/cursor.ts';
 import { AicError } from '../engine/engine.ts';
 import { realClock, type ShowClock } from '../show/show.ts';
-import { askedTalk, chosenTalk, talkResult, type EndedTalk } from '../talks/talks.ts';
+import { askedTalk, changedTalk, chosenTalk, talkResult, type EndedTalk } from '../talks/talks.ts';
 import type { TalkTurn, TurnRoles } from '../talks/text.ts';
-import { askedJobs, askedTeam, chosenSetup, teamTexts, type RoleTexts } from './setup.ts';
+import { appAsked, appChats, namedChat, type OpenChat } from './chats.ts';
+import { askedChats, askedTeam, askedTexts, chosenSetup, teamTexts, withAsked, type AskedTexts, type RoleTexts } from './setup.ts';
 import { MemoryTurnStore, type Exchange, type HeldTurn, type TurnMember, type TurnParty, type TurnRecord, type TurnStore } from './store.ts';
 import { endedNote, endedText, pasteLine, STATE_NOTES, TURN_NOTES, TURN_REFUSALS, yourTurnNote } from './text.ts';
 
@@ -25,7 +26,7 @@ const RETRY_SAVE_MS = 2 * 1000;
 export const TALK_RETRY_MS = 10 * 1000;
 export const TURN_MEMBERS_MAX = 4;
 export const TURN_ROUNDS_MAX = 10;
-/** 사람만 고를 수 있는 긴 토론의 횟수(rawdev 2026-12-24). 11 부터 99 까지는 없다. AI 의 ask 는 TURN_ROUNDS_MAX 까지다. */
+/** 긴 토론의 횟수(rawdev 2026-12-24). 11 부터 99 까지는 없다. AI 는 사용자가 100 이라고 말했을 때만 요청한다. */
 export const TURN_ROUNDS_LONG = 100;
 export const TURN_ROUNDS_DEFAULT = 5;
 export const TURN_NAME_MAX = 20;
@@ -42,6 +43,8 @@ const CODE_LENGTH = 6;
  * 차례마다 쓰는 파일이 끝없이 커진다. 버린 요청이 다시 와도 엔진이 앞서 저장한 revision 을 주어 옛 요청으로 거절된다.
  */
 const REQUESTS_KEPT = 3;
+/** 시작을 기다리는 동안 두는 수. 글 없이 고친 요청(change)은 revision 으로 가릴 수 없어, 늦게 다시 온 옛 요청이 설정을 되돌리지 않게 더 둔다. */
+const REQUESTS_KEPT_WAITING = 30;
 
 /** turn 요청을 보낸 대화. chat 은 모르면 null, session 은 MCP 세션, app 은 initialize 의 앱 이름, watch 는 이 작업을 지켜볼 aic watch 명령이다. */
 export interface TurnCaller {
@@ -76,30 +79,27 @@ export interface TurnIo {
   release(): void;
 }
 
+/** 도구가 받은 turn 칸. */
+type RawTurn = { do: TurnRequest['do']; topic?: string; members?: string[]; to?: string[]; rounds?: number; as?: string; agree?: boolean; after?: string; words?: string[]; leaves_out?: Array<{ what: string; why: string }>; result?: { answer: string; aside?: Array<{ what: string; why: string }> }; team?: string; jobs?: Array<{ name: string; job: string }>; rules?: string; chats?: Array<{ name: string; chat: string }> };
+
 /**
  * apply_operation 의 turn 칸을 읽는다. 도구의 칸은 do 마다 갈라지지 않은 객체 하나라서(갈래가 있는 모양을 읽지 못하는 대화창이 있다) do 에 맞는 칸인지는
  * 여기서 본다.
  */
-export function turnRequest(raw: { do: TurnRequest['do']; topic?: string; members?: string[]; to?: string[]; rounds?: number; as?: string; agree?: boolean; after?: string; words?: string[]; leaves_out?: Array<{ what: string; why: string }>; result?: { answer: string; aside?: Array<{ what: string; why: string }> }; team?: string; jobs?: Array<{ name: string; job: string }> }): TurnRequest {
-  const FIELDS: Record<TurnRequest['do'], string[]> = { ask: ['topic', 'members', 'to', 'rounds', 'after', 'words', 'leaves_out', 'team', 'jobs'], join: ['as'], give: ['to'], answer: ['agree'], finish: ['result'] };
+export function turnRequest(raw: RawTurn): TurnRequest {
+  const FIELDS: Record<TurnRequest['do'], string[]> = { ask: ['topic', ...SETTINGS], change: ['topic', ...SETTINGS], join: ['as'], give: ['to'], answer: ['agree'], finish: ['result'] };
   const extra = Object.entries(raw).find(([k, v]) => k !== 'do' && v !== undefined && !FIELDS[raw.do].includes(k));
   if (extra) throw invalid(`turn { do: "${raw.do}" } does not take ${extra[0]}`);
   switch (raw.do) {
     case 'ask':
       if (raw.topic === undefined || (!raw.members && raw.team === undefined)) throw invalid('turn { do: "ask" } needs topic and members');
       // words 가 빠진 것과 팀만 준 것은 ask 가 온전한 모양을 적어 거절한다
-      return {
-        do: 'ask',
-        topic: raw.topic,
-        ...(raw.members ? { members: raw.members } : {}),
-        ...(raw.to ? { to: raw.to } : {}),
-        ...(raw.rounds !== undefined ? { rounds: raw.rounds } : {}),
-        ...(raw.after !== undefined ? { after: raw.after } : {}),
-        ...(raw.words ? { words: raw.words } : {}),
-        ...(raw.leaves_out ? { leavesOut: raw.leaves_out } : {}),
-        ...(raw.team !== undefined ? { team: raw.team } : {}),
-        ...(raw.jobs ? { jobs: raw.jobs } : {}),
-      };
+      return { do: 'ask', topic: raw.topic, ...settingsOf(raw) };
+    case 'change': {
+      const settings = settingsOf(raw);
+      if (raw.topic === undefined && !Object.keys(settings).length) throw invalid('turn { do: "change" } needs at least one setting that your user wants different: topic, members, to, rounds, after, words, leaves_out, team, jobs, rules or chats. This request changed nothing');
+      return { do: 'change', ...(raw.topic !== undefined ? { topic: raw.topic } : {}), ...settings };
+    }
     case 'join':
       if (raw.as === undefined) throw invalid('turn { do: "join" } needs as: the name and code from the line the person copied, or the name of a free role');
       return { do: 'join', as: raw.as };
@@ -113,7 +113,15 @@ export function turnRequest(raw: { do: TurnRequest['do']; topic?: string; member
   }
 }
 
-/** 사람이 화면에서 고른 횟수. 고르지 않았으면 undefined 다. */
+const SETTINGS = ['members', 'to', 'rounds', 'after', 'words', 'leaves_out', 'team', 'jobs', 'rules', 'chats'];
+/** 요청에 적힌 설정만. 도구의 칸 이름은 leaves_out 만 다르다. */
+function settingsOf(raw: RawTurn): TurnSettings {
+  personRounds(raw.rounds);
+  const { members, to, rounds, after, words, leaves_out: leavesOut, team, jobs, rules, chats } = raw;
+  return Object.fromEntries(Object.entries({ members, to, rounds, after, words, leavesOut, team, jobs, rules, chats }).filter(([, v]) => v !== undefined));
+}
+
+/** 횟수의 검사. 사람이 화면에서 고른 것과 AI 의 요청에 함께 쓴다. 고르지 않았으면 undefined 다. */
 export function personRounds(raw: unknown): number | undefined {
   if (raw === undefined || raw === TURN_ROUNDS_LONG || (Number.isInteger(raw) && (raw as number) >= 1 && (raw as number) <= TURN_ROUNDS_MAX)) return raw as number | undefined;
   throw invalid(`rounds is a whole number from 1 to ${TURN_ROUNDS_MAX}, or ${TURN_ROUNDS_LONG}`);
@@ -158,6 +166,7 @@ const vacate = (m: TurnMember) => {
   Object.assign(m, { chat: null, app: null, joinedBy: null });
   delete m.before;
   delete m.pick;
+  delete m.asked;
 };
 /** 역할마다 맡은 일을 적는다. 들지 않은 역할의 것은 지운다. */
 const setJobs = (members: TurnMember[], texts: RoleTexts) => {
@@ -169,13 +178,16 @@ const setJobs = (members: TurnMember[], texts: RoleTexts) => {
 };
 /** 이 토론에 적어 둔 맡은 일과 규칙. */
 const textsOf = (e: Exchange): RoleTexts => ({ jobs: e.members.flatMap((m) => (m.job ? [{ name: m.name, job: m.job }] : [])), ...(e.rules ? { rules: e.rules } : {}) });
-/** 앞 토론을 보고 미리 넣었을 뿐인 역할. 사람이 그 대화를 다른 역할에 넣으면 비운다. */
+/** 앞 토론이나 사용자가 부른 말로 AIC 가 미리 넣었을 뿐인 역할. 사람이 그 대화를 다른 역할에 넣으면 비운다. */
 const prefilled = (e: Exchange, chat: string) => e.members.find((m) => m.chat === chat && m.before) ?? null;
 /** 끝났는데 작업에 기록을 아직 적지 못한 토론인가. 시작하지 않았거나 작업이 없어진 것은 적지 않는다. */
 const unsaved = (e: Exchange) => !live(e) && e.startedAt !== null && e.talk !== undefined && !e.talk.saved && e.reason !== 'work_gone';
 /** 끝난 것은 작업마다 마지막 하나와, 기록을 아직 적지 못한 것만 남긴다. */
 const lastEnded = (all: Exchange[]) =>
   all.filter((e, i) => live(e) || unsaved(e) || !all.some((x, j) => !live(x) && x.document === e.document && (x.endedAt! > e.endedAt! || (x.endedAt === e.endedAt && j > i))));
+const SETTINGS_CHANGED = 'The settings changed since the screen showed them. Read them again';
+/** 엔진을 거치지 않는 요청의 답에 적는 요약. */
+const NOTHING_WRITTEN = { ask: 'Asked for a discussion. Nothing was written', change: 'Changed the request for a discussion. Nothing was written', join: 'Joined the discussion. Nothing was written' } as const;
 const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
 
 /** 지금 몇 회째인가. 답을 기다리는 참가자가 있으면 그 답이 몇 번째인지, 아니면 가장 많이 답한 횟수다. */
@@ -233,6 +245,33 @@ const talkView = ({ saved: _, ...talk }: NonNullable<Exchange['talk']>): TurnTal
 
 /** 아직 아무도 맡지 않은 대화의 칸. */
 const emptyParty = (name: string): TurnParty => ({ name, chat: null, app: null, turn: null, tellEnd: false });
+const emptyMember = (name: string): TurnMember => ({ ...emptyParty(name), code: newCode(), answers: 0, agree: null, answeredGive: 0, dropped: null, joinedBy: null });
+
+/** ask 나 change 의 설정을 모두 검사한 것. 빠진 칸은 기다리는 요청의 것을 그대로 둔다. */
+interface AskedSettings {
+  topic?: string;
+  names?: string[];
+  to?: string[];
+  rounds?: number;
+  team?: TalkTeam;
+  texts: AskedTexts;
+  chats: Array<{ name: string; chat: string }>;
+  /** 불러온 팀에서 다시 넣는 역할의, 저장한 맡은 일. */
+  saved: RoleTexts['jobs'];
+  talk: TurnTalkView;
+}
+
+/** 첫 차례를 받을, 남은 참가자의 이름. */
+const firstOf = (e: Exchange) => present(e).map((m) => m.name).filter((n) => e.first.includes(n));
+/** 창에 보이는 설정. 도구의 칸 이름으로 적는다. 무엇이 바뀌었는지를 견준다. */
+const settingsShown = (e: Exchange): Record<string, unknown> => ({
+  topic: e.topic, members: present(e).map((m) => m.name), to: firstOf(e), rounds: e.rounds, after: e.talk?.after, words: [e.talk?.first, e.talk?.words], leaves_out: e.talk?.leavesOut, team: e.team, rules: e.rules,
+});
+/** 역할마다의 맡은 일과 대화. 견주는 데 쓴다. */
+const jobsIn = (e: Exchange) => new Map(e.members.map((m) => [m.name, m.job?.text]));
+const chatsIn = (e: Exchange) => new Map(e.members.map((m) => [m.name, m.chat]));
+/** 앞의 것과 값이 달라진 역할. 없어진 역할은 넣지 않는다. */
+const rolesChanged = <T>(was: Map<string, T | undefined>, now: Map<string, T | undefined>) => [...now].filter(([name, v]) => (v ?? null) !== (was.get(name) ?? null)).map(([name]) => name);
 
 export class Turns {
   /** 토론마다 하나. 작업 하나에 기다리거나 도는 것 하나와 마지막으로 끝난 것 하나까지다. */
@@ -269,6 +308,8 @@ export class Turns {
   before: (documentId: string, role: string) => PickedChat | null = () => null;
   /** 다른 작업에서 그 역할을 맡았고 지금 열려 있는 대화. 나중에 맡은 것이 앞이다. 저장한 팀의 역할에만 쓴다. 서버가 정한다. */
   elsewhere: (documentId: string, role: string) => PickedChat[] = () => [];
+  /** 지금 열려 있는 대화와 그 이름, 제목. 사용자가 부른 대화를 찾는 데만 쓰고 이 파일 밖으로 내지 않는다. 서버가 정한다. */
+  openChats: (documentId: string) => Promise<OpenChat[]> = async () => [];
   /** 이 작업에서 마지막으로 시작한 토론의 몫과 맡은 일. 사람이 앞 토론의 것을 불러와 그대로 시작하면 누가 썼는지를 지킨다. 서버가 정한다. */
   lastParts: (documentId: string) => TurnPart[] = () => [];
   /** 사람이 저장한 팀. 읽지 못하면 던진다. 서버가 정한다. */
@@ -396,10 +437,30 @@ export class Turns {
     return this.partOf(documentId, chat) ? this.liveOf(documentId)!.post?.instance || null : null;
   }
 
-  /** 기다리거나 도는 토론에서 지금 그 역할을 맡은 대화. 아무도 맡지 않았으면 null 이다. */
+  /**
+   * 사용자가 부른 대화를 찾아 둔 토론이 있는가. 그동안은 어느 역할이 찼고 비었는지를 AI 에게 말하지 않는다. 부른 대화는 다른 역할이나 다른 작업의 역할에서 빠지므로, 빈 역할을 보면 찾았는지를
+   * 안다. 찾았는지와 상관없이 정해지는 것만 본다.
+   */
+  private hushed(): boolean {
+    return this.all.some((e) => live(e) && e.members.some((m) => m.asked !== undefined));
+  }
+
+  /** AI 가 스스로 맡을 수 있는 역할. 사용자가 대화를 부른 역할은 찾지 못했어도 넣지 않는다. 앞서 맡은 대화가 있는데 빈 역할은 그 대화를 부른 말로 찾았다는 뜻일 수 있다(hushed). */
+  private freeRoles(e: Exchange): string[] {
+    const quiet = this.hushed();
+    const had = (role: string) => [this.before(e.document, role), ...(e.team === undefined ? [] : this.elsewhere(e.document, role))].some((c) => c && c.chat !== e.control.chat);
+    return present(e).filter((m) => m.chat === null && m.asked === undefined && !(quiet && had(m.name))).map((m) => m.name);
+  }
+
+  /**
+   * 기다리거나 도는 토론에서 지금 그 역할을 맡은 대화. 아무도 맡지 않았으면 null 이다. 사용자가 부른 대화가 있는 토론이 있으면(hushed) AIC 가 넣은 역할과 빈 역할은 빈 글이다. 이것으로 정하는
+   * 대화의 이름을 join_work 가 AI 에게도 주므로, 그 대화를 찾았는지가 이름에 나타나지 않게 한다.
+   */
   holderOf(documentId: string, role: string): string | null {
     const e = this.liveOf(documentId);
-    return e ? (present(e).find((m) => same(m.name, role))?.chat ?? null) : null;
+    const m = e ? present(e).find((x) => same(x.name, role)) : null;
+    if (!e || !m) return null;
+    return e.state === 'waiting' && this.hushed() && (m.before || m.chat === null) ? '' : m.chat;
   }
 
   /** 기다리거나 도는 토론에서 이 대화의 몫(chat-receiver.md 5절). role 은 참가자의 이름이다. 토론에 들지 않았거나 빠졌으면 null 이다. */
@@ -476,7 +537,7 @@ export class Turns {
     if (e) {
       if (!p) {
         // 번호를 모르는 대화는 맡지 못하므로 알리지 않는다
-        const free = chat && e.state === 'waiting' ? present(e).filter((m) => m.chat === null).map((m) => m.name) : [];
+        const free = chat && e.state === 'waiting' ? this.freeRoles(e) : [];
         return this.answerOf(e, free.length ? STATE_NOTES.freeRoles(free) : STATE_NOTES.outsider);
       }
       const control = !isMember(e, p);
@@ -521,7 +582,7 @@ export class Turns {
     const members = e.members.map((m): TurnMemberView => ({
       ...party(m),
       joined: m.chat !== null,
-      joinedBy: m.chat === null ? null : m.before ? 'before' : (m.joinedBy ?? 'line'),
+      joinedBy: m.chat === null ? null : m.before ? (m.asked ? 'asked' : 'before') : (m.joinedBy ?? 'line'),
       answers: m.answers,
       left: e.rounds - m.answers,
       agreed: m.agree,
@@ -529,7 +590,9 @@ export class Turns {
       pasteLine: e.state === 'waiting' && m.dropped === null ? pasteLine(documentId, m.name, m.code, this.language()) : null,
       ...(m.job ? { job: m.job } : {}),
       ...(m.pick && e.state === 'waiting' ? { pick: m.pick } : {}),
+      ...(m.asked && e.state === 'waiting' ? { asked: m.asked } : {}),
     }));
+    const first = firstOf(e);
     return {
       id: e.id,
       state: e.state,
@@ -544,6 +607,9 @@ export class Turns {
       members,
       waiting: e.members.filter((m) => m.turn).map((m) => m.name),
       startable: e.state === 'waiting' && this.notReady(e) === null,
+      ...(first.length > 0 && first.length < present(e).length ? { first } : {}),
+      changes: e.changes ?? 0,
+      ...(e.touched ? { touched: e.touched } : {}),
       talk: e.talk ? talkView(e.talk) : null,
       ...(e.rules ? { rules: e.rules } : {}),
       ...(e.team !== undefined ? { team: e.team } : {}),
@@ -557,9 +623,9 @@ export class Turns {
     return v && { id: v.id, state: v.state, screen: v.screen, round: v.round, rounds: v.rounds, reason: v.reason, waiting: v.waiting };
   }
 
-  /** 화면에 보인 참가자의 표. 이름, 대화, 뺀 것이 바뀌면 달라진다. */
+  /** 창에 보인 설정 모두의 표(protocol 의 TurnsView). 하나라도 바뀌면 달라진다. AI 가 고쳤으면 값이 그대로여도 달라져, 창이 그것을 그리기 전의 [시작] 을 받지 않는다. */
   private seenOf(e: Exchange): string {
-    return createHash('sha256').update(JSON.stringify(e.members.map((m) => [m.name, m.chat, m.dropped]))).digest('hex').slice(0, 16);
+    return createHash('sha256').update(JSON.stringify([settingsShown(e), e.changes ?? 0, e.talk?.unrecorded, e.members.map((m) => [m.name, m.chat, m.dropped, m.asked, m.job])])).digest('hex').slice(0, 16);
   }
 
   /** 시작하지 못하는 까닭. 없으면 null 이다. */
@@ -634,7 +700,7 @@ export class Turns {
   assign(documentId: string, o: { id: string; member: string; seen?: string; to: PickedChat }): void {
     const e = this.shown(documentId, o.id);
     if (e.state !== 'waiting') throw refuse('turn_started', 'The discussion has already started. Chats can be chosen only before the start');
-    if (o.seen !== this.seenOf(e)) throw refuse('turn_changed', 'The members changed since the screen showed them. Read them again');
+    if (o.seen !== this.seenOf(e)) throw refuse('turn_changed', SETTINGS_CHANGED);
     const m = present(e).find((x) => x.name === o.member);
     if (!m) throw new AicError('TARGET_NOT_FOUND', `There is no member "${o.member}"`);
     const now = partyOf(e, o.to.chat);
@@ -649,6 +715,7 @@ export class Turns {
       me.joinedBy = 'line';
       delete me.before;
       delete me.pick;
+      delete me.asked;
     }));
     this.onChange(documentId, e.id);
   }
@@ -676,7 +743,7 @@ export class Turns {
   start(documentId: string, o: { id: string; rounds?: number; seen?: string; latest: RevisionId; choice?: TalkChoice; setup?: TurnSetup; talks?: readonly TalkView[] }): void {
     const e = this.shown(documentId, o.id);
     if (e.state !== 'waiting') throw refuse('turn_started', 'The discussion has already started');
-    if (o.seen !== this.seenOf(e)) throw refuse('turn_changed', 'The members changed since the screen showed them. Read them again');
+    if (o.seen !== this.seenOf(e)) throw refuse('turn_changed', SETTINGS_CHANGED);
     const problem = this.notReady(e);
     if (problem) throw refuse('turn_not_ready', problem);
     if (o.choice && !e.talk) throw invalid('This discussion was asked for before AIC passed on the words of the person, so it takes no talk');
@@ -775,11 +842,12 @@ export class Turns {
     // 1. 받아들인 요청이 다시 왔다. 검사를 건너뛰어 같은 답을 준다. 번호는 대화와 짝이다
     const done = this.recorded(documentId, call.requestId);
     if (done) {
-      if (done.chat !== chat || done.do !== turn.do || done.saved !== call.steps > 0) throw new AicError('REQUEST_ID_REUSED', `Request id ${call.requestId} was already used with different content`);
-      const out = done.saved ? (await io.save({})).out : await this.nothingSaved(io, turn.do);
+      if (done.chat !== chat || done.do !== (turn.do === 'change' ? 'ask' : turn.do) || (done.change === true) !== (turn.do === 'change') || done.saved !== call.steps > 0) throw new AicError('REQUEST_ID_REUSED', `Request id ${call.requestId} was already used with different content`);
+      const out = done.saved ? (await io.save({})).out : await this.nothingSaved(io, turn.do === 'join' || turn.do === 'change' ? turn.do : 'ask');
       return { out: out.ok ? { ...out, turn: done.answer } : out, changed: null };
     }
     if (turn.do === 'ask') return this.ask(documentId, caller, chat, call, turn, io);
+    if (turn.do === 'change') return this.changeAsk(documentId, caller, chat, call, turn, io);
     if (turn.do === 'join') return this.join(documentId, caller, chat, call, turn.as, io);
     // 새 요청이니 지금의 차례를 받은 대화다. 앞의 답을 되풀이한 요청은 그사이 받은 차례를 모를 수 있어 여기까지 오지 않는다. e 를 읽기 전에 한다
     this.called(documentId, chat, this.clock.now());
@@ -866,17 +934,16 @@ export class Turns {
   }
 
   private async ask(documentId: string, caller: TurnCaller, chat: string, call: TurnCall, turn: Extract<TurnRequest, { do: 'ask' }>, io: TurnIo): Promise<{ out: TurnReply; changed: string | null }> {
-    if (this.liveOf(documentId)) throw refuse('turn_waiting', TURN_REFUSALS.waiting);
-    const topic = topicLine(turn.topic);
+    const live = this.liveOf(documentId);
+    if (live) throw refuse('turn_waiting', live.state === 'waiting' && live.control.chat === chat ? TURN_REFUSALS.waitingOwn : TURN_REFUSALS.waiting);
+    topicLine(turn.topic);
     await this.settleTalks(documentId);
     const work = await io.work();
     const app = appTitle(caller.app);
     // 아래의 것은 모두 글을 저장하기 전이다. 거절하면 아무것도 남지 않는다
-    const team = turn.team === undefined ? null : askedTeam(turn, this.teams, work, app);
-    const members = memberNames(team ? team.roles.map((r) => r.name) : (turn.members ?? []), app, work.people);
-    const texts = team ? teamTexts(team) : turn.jobs ? askedJobs(turn.jobs, members) : null;
-    const first = turn.to === undefined ? members : [...new Set(turn.to.map((t) => this.named(members, t)))];
-    const talk = { ...askedTalk(turn, work.talks), ...this.unrecorded(documentId, work.talks) };
+    const asked = this.settings(documentId, turn, null, work, app);
+    const { talk, team } = asked;
+    const open = asked.chats.length ? await this.openChats(documentId) : [];
     // 여는 글이 이미 있으면 steps 가 비어도 된다. 그러면 엔진을 거치지 않는다
     const saving = call.steps > 0;
     const writer = { kind: 'ai' as const, name: app, app };
@@ -890,33 +957,31 @@ export class Turns {
       storage: work.storage,
       document: documentId,
       documentCreatedAt: work.createdAt,
-      topic,
-      // 100 은 사람만 고른다. 그런 팀이면 AI 가 요청할 수 있는 가장 많은 횟수다
-      rounds: turn.rounds ?? (team ? Math.min(team.rounds, TURN_ROUNDS_MAX) : TURN_ROUNDS_DEFAULT),
+      topic: '',
+      rounds: TURN_ROUNDS_DEFAULT,
       state: 'waiting',
       reason: null,
       askedAt: this.clock.now(),
       startedAt: null,
       endedAt: null,
       give: 0,
-      first,
+      first: [],
       givenTo: [],
       givenRevision: null,
       lastRevision: out.revision,
       post: saving ? postOf(out as OperationOk) : { instance: work.editing, records: [] },
       answers: [],
       talk,
-      ...(texts?.rules ? { rules: texts.rules } : {}),
-      ...(team ? { team: team.name } : {}),
       control: { ...emptyParty(app), chat, app },
-      members: members.map((name) => ({ ...emptyParty(name), code: newCode(), answers: 0, agree: null, answeredGive: 0, dropped: null, joinedBy: null })),
+      members: [],
       requests: [],
     };
-    if (texts) setJobs(e.members, texts);
-    const far = this.fillFromBefore(e);
+    const far = this.put(e, asked, open);
     const roles = (filled: boolean) => e.members.filter((m) => (m.chat !== null) === filled).map((m) => m.name);
     const answer = this.answerOf(e, TURN_NOTES.asked(this.watchFor(e, chat, caller), roles(true), roles(false), talk.unrecorded, {
-      ...(team ? { team: team.name, rules: team.rules !== undefined, ...(turn.rounds === undefined && team.rounds > e.rounds ? { rounds: team.rounds } : {}) } : {}),
+      ...(team ? { team: team.name, rules: team.rules !== undefined && e.rules !== undefined, own: turn.jobs !== undefined || turn.rules !== undefined } : {}),
+      chats: asked.chats.length > 0,
+      quiet: this.hushed(),
       jobs: e.members.filter((m) => m.job).map((m) => m.name),
       elsewhere: e.members.filter((m) => m.pick === 'elsewhere').map((m) => m.name),
       far,
@@ -933,38 +998,201 @@ export class Turns {
     return { out: { ...out, turn: answer }, changed: e.id };
   }
 
+  /**
+   * 시작을 기다리는 자기 요청을 고친다(turn-taking.md 3절). 사람의 버튼은 줄을 서지 않으므로 기다리는 일(작업 읽기, 대화 찾기, 글 저장)을 모두 먼저 하고, 다시 읽은
+   * 토론에 한 번에 얹는다. 그사이 사람이 시작했거나 거절했으면 글만 남는다.
+   */
+  private async changeAsk(documentId: string, caller: TurnCaller, chat: string, call: TurnCall, turn: Extract<TurnRequest, { do: 'change' }>, io: TurnIo): Promise<{ out: TurnReply; changed: string | null }> {
+    this.changeable(documentId, chat, caller.session);
+    const work = await io.work();
+    const open = turn.chats?.length ? await this.openChats(documentId) : [];
+    const e = this.changeable(documentId, chat, caller.session);
+    const app = appTitle(caller.app);
+    const asked = this.settings(documentId, turn, e, work, app);
+    const saving = call.steps > 0;
+    const { out, replayed } = saving ? await io.save({ writer: { kind: 'ai', name: app, app }, turn: { do: 'ask' } }) : { out: { ok: true as const, revision: work.latest, summary: NOTHING_WRITTEN.change }, replayed: null };
+    if (!out.ok) return { out, changed: null };
+    if (replayed !== null && e.lastRevision && revisionSeq(replayed) <= revisionSeq(e.lastRevision)) throw refuse('turn_needs_write', TURN_REFUSALS.oldRequest);
+    const now = this.all.find((x) => x.id === e.id);
+    const record = (answer: TurnAnswer): TurnRecord => ({ chat, id: call.requestId, do: 'ask', change: true, saved: saving, answer });
+    if (now?.state !== 'waiting') {
+      const answer = now ? this.answerOf(now, TURN_NOTES.changeKept(now.reason)) : { state: 'ended' as const, rounds: e.rounds, reason: 'work_gone' as const, note: TURN_NOTES.changeKept('work_gone') };
+      if (now) this.quietly(now, (n) => { n.lastRevision = out.revision; keepRequest(n, record(answer)); });
+      return { out: { ...out, turn: answer }, changed: null };
+    }
+    try {
+      const answer = this.change(now, (n) => {
+        const before = settingsShown(n);
+        const [jobs, chats] = [jobsIn(n), chatsIn(n)];
+        this.put(n, asked, open);
+        // 값이 그대로여도 고친 것이다. 사람이 창에서 고른 것을 되돌리라는 말일 수 있고, 여는 글만 바뀌었을 수도 있다
+        n.changes = (n.changes ?? 0) + 1;
+        if (saving) {
+          n.post = postOf(out as OperationOk);
+          n.lastRevision = out.revision;
+        }
+        const shown = settingsShown(n);
+        const fields = Object.keys(shown).filter((k) => JSON.stringify(shown[k]) !== JSON.stringify(before[k]) && (k !== 'to' || turn.to !== undefined));
+        const jobbed = rolesChanged(jobs, jobsIn(n));
+        const { do: _, leavesOut, ...sent } = turn;
+        const touched = [
+          ...fields, ...Object.keys(sent), ...(leavesOut ? ['leaves_out'] : []), ...(asked.team ? ['rounds', 'rules'] : []), ...(saving ? ['text'] : []),
+          ...[...jobbed, ...asked.texts.jobs.map((j) => j.name), ...(asked.team ? n.members.map((m) => m.name) : [])].map((name) => `job:${name}`),
+          ...[...rolesChanged(chats, chatsIn(n)), ...asked.chats.map((c) => c.name)].map((name) => `chat:${name}`),
+        ];
+        n.touched = { ...n.touched, ...Object.fromEntries(touched.map((k) => [k, n.changes!])) };
+        // 부른 대화를 찾았는지가 답에 나타나지 않게, chats 가 있으면 늘 바뀐 것으로 적는다
+        const a = this.answerOf(n, TURN_NOTES.changed([...fields, ...(jobbed.length ? ['jobs'] : []), ...(asked.chats.length ? ['chats'] : [])], this.watchFor(n, chat, caller)));
+        keepRequest(n, record(a));
+        return a;
+      });
+      this.holdsRole(e, caller.session, chat);
+      return { out: { ...out, turn: answer }, changed: e.id };
+    } catch (err) {
+      this.log(`turns.json could not be written: ${(err as Error).message}`);
+      if (!saving) throw refuse('turn_not_saved', TURN_REFUSALS.saveFailed);
+      return { out: { ...out, turn: this.answerOf(now, TURN_NOTES.changeNotSaved) }, changed: null };
+    }
+  }
+
+  /** 이 대화가 고칠 수 있는, 시작을 기다리는 자기 요청. 아니면 까닭마다 거절한다. */
+  private changeable(documentId: string, chat: string, session: string | null): Exchange {
+    const e = this.liveOf(documentId);
+    if (!e) {
+      const last = this.endedOf(documentId);
+      if (last && partyOf(last, chat)) throw refuse('turn_ended', TURN_REFUSALS.changeEnded(last.reason!));
+      throw refuse('turn_not_started', TURN_REFUSALS.noneWaits);
+    }
+    if (e.control.chat !== chat || !this.holdsRole(e, session, chat, false)) throw refuse('turn_not_yours', TURN_REFUSALS.changeNotYours);
+    if (e.state !== 'waiting') throw refuse('turn_started', TURN_REFUSALS.changeRuns);
+    if (!e.talk) throw refuse('turn_old_request', TURN_REFUSALS.changeOld);
+    return e;
+  }
+
   /** 앞서 토론을 했는데 기록이 하나도 없는가. 시작하면 이 토론도 한 것이 되어 알 수 없으므로 만들 때 적어 둔다. */
   private unrecorded(documentId: string, talks: readonly TalkView[]): { unrecorded?: true } {
     return !talks.some((t) => !t.imported) && this.talkedBefore(documentId) ? { unrecorded: true } : {};
   }
 
-  /** 앞 토론의 대화를 같은 역할에 미리 넣는다. 목록에서 고른 것과 같은 것만 보고, 시작은 그대로 사람이 누른다. 닫혔거나 다른 토론에 든 대화의 역할은 비워 둔다. 이 작업을 쓰지 않는 대화를 넣은 역할을 답한다. */
-  private fillFromBefore(e: Exchange): string[] {
-    const rows = this.proposed(e.document, e.members.map((m) => m.name), e.control.chat, e.team !== undefined);
+  /**
+   * 요청의 설정을 모두 검사한다. e 는 고칠 요청이고 처음 요청이면 null 이다. 아무것도 바꾸지 않고, 틀리면 모두 거절한다. 글을 저장하기 전에 부른다.
+   */
+  private settings(documentId: string, turn: Extract<TurnRequest, { do: 'ask' | 'change' }>, e: Exchange | null, work: TurnWork, app: string): AskedSettings {
+    const team = turn.team === undefined ? null : askedTeam(turn, this.teams, work, app);
+    // 남는 역할은 있던 이름 그대로 쓴다
+    const names = !e || team || turn.members ? memberNames(team ? team.names : (turn.members ?? []), app, work.people).map((n) => e?.members.find((m) => same(m.name, n))?.name ?? n) : undefined;
+    const members = names ?? present(e!).map((m) => m.name);
+    const texts = askedTexts(turn, members);
+    // 불러온 팀의 역할을 다시 넣으면 저장한 맡은 일도 함께 온다
+    const back = team || !e?.team ? [] : members.filter((n) => !e.members.some((m) => m.name === n));
+    const loaded = back.length ? this.teams().find((t) => sameName(t.name, e!.team!)) : undefined;
+    const saved = loaded ? teamTexts(loaded).jobs.filter((j) => back.some((n) => same(n, j.name))) : [];
+    const chats = askedChats(turn.chats ?? [], members);
+    const to = turn.to && [...new Set(turn.to.map((t) => this.named(members, t)))];
+    const again = e && (turn.after === undefined || turn.after === (e.talk!.after ?? 'new'));
+    const unrecorded = again ? e.talk!.unrecorded : this.unrecorded(documentId, work.talks).unrecorded;
+    const talk = { ...(e ? changedTalk(turn, talkView(e.talk!), work.talks) : askedTalk(turn, work.talks)), ...(unrecorded ? { unrecorded } : {}) };
+    return { ...(turn.topic === undefined ? {} : { topic: topicLine(turn.topic) }), ...(names ? { names } : {}), ...(to ? { to } : {}), ...(turn.rounds === undefined ? {} : { rounds: turn.rounds }), ...(team ? { team: team.team } : {}), texts, chats, saved, talk };
+  }
+
+  /**
+   * 검사한 설정을 토론에 얹는다. 처음 요청이면 빈 토론에, 고치는 요청이면 저장한 뒤의 토론에 얹는다. 그사이 사람이 뺀 역할의 것은 건너뛰고 던지지 않는다. 이 작업을 쓰지 않는
+   * 대화를 넣은 역할을 답한다.
+   */
+  private put(n: Exchange, a: AskedSettings, open: readonly OpenChat[]): string[] {
+    if (a.topic !== undefined) n.topic = a.topic;
+    const fresh = new Set<string>();
+    if (a.names) {
+      const all = present(n).every((m) => n.first.includes(m.name));
+      n.members = a.names.map((name) => {
+        const old = n.members.find((m) => m.name === name);
+        if (old?.dropped === null) return old;
+        fresh.add(name);
+        return { ...emptyMember(name), ...(old?.job ? { job: old.job } : {}) };
+      });
+      const kept = firstOf(n);
+      n.first = all || !kept.length ? [...a.names] : kept;
+    }
+    const names = present(n).map((m) => m.name);
+    if (a.to) n.first = names.filter((x) => a.to!.includes(x));
+    if (!n.first.length) n.first = names;
+    if (a.team) n.team = a.team.name;
+    n.rounds = a.rounds ?? a.team?.rounds ?? n.rounds;
+    const had = textsOf(n);
+    const texts = withAsked(a.team ? teamTexts(a.team) : { ...had, jobs: [...had.jobs, ...a.saved] }, a.texts);
+    setJobs(n.members, texts);
+    if (texts.rules) n.rules = texts.rules;
+    else delete n.rules;
+    n.talk = a.talk;
+    return this.fill(n, fresh, a.chats, open);
+  }
+
+  /**
+   * 사용자가 부른 대화와 앞 토론의 대화를 역할에 미리 넣는다. 새 역할(fresh)과 부른 말이 온 역할만 채우고, 시작은 그대로 사람이 누른다. 찾지 못한 역할은 비워 둔다. 사람이 정한
+   * 다른 역할의 대화는 옮기지 않는다. 대화를 옮겨 빈 역할이 앱의 이름만 부른 것이면 그 앱의 남은 대화로 다시 채운다. 이 작업을 쓰지 않는 대화를 넣은 역할을 답한다.
+   */
+  private fill(n: Exchange, fresh: ReadonlySet<string>, chats: AskedSettings['chats'], open: readonly OpenChat[]): string[] {
+    const said = new Map(chats.map((c) => [c.name, c.chat]));
+    const mine = present(n).filter((m) => fresh.has(m.name) || said.has(m.name));
+    if (!mine.length) return [];
+    const last = new Map<string, string>();
+    for (const m of mine) {
+      const words = said.get(m.name);
+      if (words !== undefined && m.chat !== null && appAsked(words) === m.app) last.set(m.name, m.chat);
+      vacate(m);
+      if (words !== undefined) m.asked = words;
+    }
+    const others = present(n).filter((m) => !mine.includes(m) && m.chat !== null);
+    const chatsOf = (list: TurnMember[]) => list.map((m) => m.chat!);
+    const rows = this.proposed(n.document, mine.map((m) => m.name), n.control.chat, n.team !== undefined, { said, last, open, fixed: chatsOf(others.filter((m) => !m.before)), placed: chatsOf(others.filter((m) => m.before)) });
+    const again: AskedSettings['chats'] = [];
     rows.forEach(({ to, pick }, i) => {
-      if (to) Object.assign(e.members[i], { chat: to.chat, app: to.app, joinedBy: 'line', before: true });
-      if (pick) e.members[i].pick = pick;
+      if (to) {
+        // AIC 가 넣었던 다른 역할의 것이면 그 역할은 비고, 부른 말은 남는다
+        for (const m of others.filter((x) => x.chat === to.chat)) {
+          const { asked } = m;
+          vacate(m);
+          if (asked) m.asked = asked;
+          if (asked && appAsked(asked)) again.push({ name: m.name, chat: asked });
+        }
+        Object.assign(mine[i], { chat: to.chat, app: to.app, joinedBy: 'line', before: true });
+      }
+      if (pick) mine[i].pick = pick;
     });
-    return rows.filter((r) => r.pick === 'elsewhere' && !r.to!.here).map((r) => r.role);
+    const far = rows.filter((r) => r.pick === 'elsewhere' && !r.to!.here).map((r) => r.role);
+    return again.length ? [...far, ...this.fill(n, new Set(), again, open)] : far;
   }
 
   /**
    * 역할마다 미리 넣을 대화. 이 작업에서 그 역할을 맡았던 대화가 먼저이고, 저장한 팀이면(team) 빈 역할에 다른 작업에서 맡았던 대화까지 본다. 진행 대화(lead)와 다른 토론에
-   * 든 대화는 넣지 않고, 한 대화는 역할 하나다. 요청의 창과 화면에서 시작하는 창이 함께 쓴다.
+   * 든 대화는 넣지 않고, 한 대화는 역할 하나다. 요청의 창과 화면에서 시작하는 창이 함께 쓴다. said 는 사용자가 역할의 대화를 부른 말이고 open 은 그것을 찾을 열린
+   * 대화다. 하나로 정한 것이 먼저이고, 앱의 이름만 불렀으면 앞서 맡았던 그 앱의 대화, 남은 그 앱의 대화 차례다. 부른 말이 있는데 찾지 못하면 비워 둔다. last 는 앱의 이름을 다시 부른 역할이
+   * 맡겼던 그 앱의 대화다. 다른 대화로 바꾸라는 말이라 남은 것이 없을 때만 다시 넣는다. fixed 는 사람이
+   * 정해 둔 대화이고, placed 는 AIC 가 다른 역할에 넣어 둔 것이라 바로 부른 말로만 옮긴다.
    */
-  proposed(documentId: string, roles: readonly string[], lead: string | null, team: boolean): Array<{ role: string; to: PickedChat | null; pick?: 'elsewhere' | 'leads' }> {
-    const used = new Set([lead]);
-    const take = (list: readonly PickedChat[]): PickedChat | null => {
-      const c = list.find((x) => !used.has(x.chat) && !this.busyElsewhere(documentId, x.chat) && this.unpickable(documentId, x.chat) === null) ?? null;
+  proposed(documentId: string, roles: readonly string[], lead: string | null, team: boolean, o: { said?: ReadonlyMap<string, string>; last?: ReadonlyMap<string, string>; open?: readonly OpenChat[]; fixed?: readonly string[]; placed?: readonly string[] } = {}): Array<{ role: string; to: PickedChat | null; pick?: 'elsewhere' | 'leads' }> {
+    const used = new Set([lead, ...(o.fixed ?? [])]);
+    // 진행 대화는 역할을 맡지 못하므로 부른 말과 견주지 않는다
+    const open = (o.open ?? []).filter((c) => c.chat !== lead);
+    const take = (list: readonly PickedChat[], placed = o.placed ?? []): PickedChat | null => {
+      const c = list.find((x) => !used.has(x.chat) && !placed.includes(x.chat) && !this.busyElsewhere(documentId, x.chat) && this.unpickable(documentId, x.chat) === null) ?? null;
       if (c) used.add(c.chat);
       return c;
     };
-    const rows = roles.map((role) => {
-      const had = this.before(documentId, role);
-      return { role, had, to: take(had ? [had] : []) };
+    const picked = (c: OpenChat): PickedChat => ({ chat: c.chat, app: c.app });
+    const named = roles.map((role) => {
+      const words = o.said?.get(role);
+      const c = words === undefined ? null : namedChat(words, open);
+      return { role, words, app: words === undefined ? null : appAsked(words), to: take(c ? [picked(c)] : [], []) };
     });
-    return rows.map(({ role, had, to }) => {
-      if (to || !team) return { role, to };
+    const known = named.map(({ role, words, app, to }) => {
+      const had = this.before(documentId, role);
+      return { role, words, app, had, to: to ?? take(had && had.chat !== o.last?.get(role) && (words === undefined || had.app === app) ? [had] : []) };
+    });
+    const lastly = (role: string, list: OpenChat[]) => list.sort((a, b) => Number(a.chat === o.last?.get(role)) - Number(b.chat === o.last?.get(role)));
+    const rows = known.map((r) => ({ ...r, to: r.to ?? take(r.app ? lastly(r.role, appChats(r.app, open)).map(picked) : []) }));
+    return rows.map(({ role, words, had, to }) => {
+      if (to || !team || words !== undefined) return { role, to };
       const others = this.elsewhere(documentId, role);
       const found = take(others);
       if (found) return { role, to: found, pick: 'elsewhere' };
@@ -998,7 +1226,8 @@ export class Turns {
     if ((now && now !== m) || !this.holdsRole(e, caller.session, chat, false)) throw refuse('turn_name', TURN_REFUSALS.secondName);
     // 사람이 같은 줄을 두 번 붙여 넣을 수 있다. 이미 든 대화면 지금 상태를 답한다
     if (!now && e.state !== 'waiting') throw refuse('turn_not_member', TURN_REFUSALS.notMember);
-    if (!lined && m.chat !== null && m.chat !== chat) throw refuse('turn_role_taken', TURN_REFUSALS.roleTaken(m.name, present(e).filter((x) => x.chat === null).map((x) => x.name)));
+    const free = this.freeRoles(e);
+    if (!lined && m.chat !== chat && !free.includes(m.name)) throw refuse('turn_role_taken', TURN_REFUSALS.roleTaken(m.name, free));
     // 스스로 맡은 대화에 사람이 줄을 붙여 넣으면 사람이 정한 것이 된다. 이름만 다시 보낸 것은 바꾸지 않는다
     const by = lined ? 'line' : now ? (m.joinedBy ?? 'line') : 'self';
     const moved = !now || by !== (m.joinedBy ?? 'line') || (lined !== undefined && m.before === true);
@@ -1012,6 +1241,7 @@ export class Turns {
         if (lined || !now) {
           delete me.before;
           delete me.pick;
+          delete me.asked;
         }
         me.app = appTitle(caller.app);
         const a = this.answerOf(n, TURN_NOTES.joined(me.name, this.watchFor(n, chat, caller)));
@@ -1027,8 +1257,8 @@ export class Turns {
   }
 
   /** 엔진을 거치지 않는 요청의 답. */
-  private async nothingSaved(io: TurnIo, what: TurnRequest['do']): Promise<{ ok: true; revision: RevisionId; summary: string }> {
-    return { ok: true, revision: (await io.work()).latest, summary: what === 'join' ? 'Joined the discussion. Nothing was written' : 'Asked for a discussion. Nothing was written' };
+  private async nothingSaved(io: TurnIo, what: 'ask' | 'change' | 'join'): Promise<{ ok: true; revision: RevisionId; summary: string }> {
+    return { ok: true, revision: (await io.work()).latest, summary: NOTHING_WRITTEN[what] };
   }
 
   private recorded(documentId: string, requestId: string): TurnRecord | null {
@@ -1407,7 +1637,7 @@ export class Turns {
 
 /** 받아들인 요청을 적고 그 대화의 오래된 것을 버린다. */
 function keepRequest(n: Exchange, r: TurnRecord): void {
-  const mine = [...n.requests.filter((x) => x.chat === r.chat), r].slice(-REQUESTS_KEPT);
+  const mine = [...n.requests.filter((x) => x.chat === r.chat), r].slice(-(n.state === 'waiting' ? REQUESTS_KEPT_WAITING : REQUESTS_KEPT));
   n.requests = [...n.requests.filter((x) => x.chat !== r.chat), ...mine];
 }
 

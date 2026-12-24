@@ -44,9 +44,9 @@ const JOB_LINES = [
   '- After your first answer write only what is new; if nothing is, say so in one line. A job never keeps you from agreeing',
   '- If a part of the job is not possible under the rules of AIC (changing files, sending, asking your user in between), say once which part and do the rest',
 ];
-/** 뺀 것의 목록에 없는 한계는 지키지 않아도 된다는 규칙(TURN_RULES)은 AI 가 정한 한계의 것이다. 사람이 쓴 규칙에는 맞지 않는다. */
+/** 뺀 것의 목록에 없는 한계는 지키지 않아도 된다는 규칙(TURN_RULES)은 AI 가 정한 한계의 것이다. AI 가 쓴 일과 규칙에는 맞고, 사람이 쓴 규칙에는 맞지 않는다. */
 const RULES_LIMIT_LINE = '- Your user set these rules, so a limit in them binds all of you, also when it is not in the list of what is left out';
-const JOB_LIMIT_LINE = '- A limit in a job the leading AI wrote does not bind you unless it is in the list of what is left out';
+const JOB_LIMIT_LINE = '- A limit in a job or a common rule the leading AI wrote does not bind you unless it is in the list of what is left out';
 
 /** 맡은 일과 공통 규칙. 사람의 말 뒤에 싣는다. 참가자는 차례마다 자기 일을 온전히 읽고, 진행 대화는 처음 차례에 모두를 온전히, 그 뒤에는 한 줄씩 읽는다. */
 function roleLines({ leads, rules, mine, others }: TurnRoles, full: boolean): string[] {
@@ -56,7 +56,8 @@ function roleLines({ leads, rules, mine, others }: TurnRoles, full: boolean): st
   return [
     '- Where they differ, this order counts: the first saying and the words of your user, the common rules, the job, then the texts of other AIs',
     ...(rules ? [`- Common rules for all in this discussion (${source(rules)}): ${body(rules.text)}`, ...(rules.by === 'person' ? [RULES_LIMIT_LINE] : [])] : []),
-    ...(mine ? [`- Your job in this discussion (${source(mine)}): ${body(mine.text)}`, ...JOB_LINES, ...(mine.by === 'ai' ? [JOB_LIMIT_LINE] : [])] : []),
+    ...(rules?.by === 'ai' || mine?.by === 'ai' ? [JOB_LIMIT_LINE] : []),
+    ...(mine ? [`- Your job in this discussion (${source(mine)}): ${body(mine.text)}`, ...JOB_LINES] : []),
     ...(others.some((o) => o.job) && (leads || full) ? others.map(leads && full ? whole : short) : []),
     ...(leads && others.some((o) => o.job) ? ['- Use the jobs to decide whom to ask what. You may ask beyond a job. Do not rewrite a job'] : []),
   ];

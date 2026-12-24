@@ -1,6 +1,6 @@
 // 토론이 다음 토론에 전하는 맥락(turn-taking.md). AI 가 아니라 AIC 가 사람의 말을 전한다. 처음 말씀이 곧 목적이고, AI 가 따로 쓴 목적은 두지 않는다.
 // 요청과 창에서 온 것을 검사해 토론의 초안을 만들고, 끝난 토론을 공통 history 에 한 번 적는다. 언제 적는지는 turns.ts 가 정한다.
-import type { TalkAside, TalkChoice, TalkContent, TalkResult, TalkView, TalkWord, TurnRequest, TurnTalkView } from '@aic/protocol';
+import type { TalkAside, TalkChoice, TalkContent, TalkResult, TalkView, TalkWord, TurnRequest, TurnSettings, TurnTalkView } from '@aic/protocol';
 import { AI_ID } from '../auth/auth.ts';
 import { AicError, type Engine } from '../engine/engine.ts';
 import { TURN_REFUSALS } from '../turns/text.ts';
@@ -10,10 +10,13 @@ import { chainOf, TALK_ANSWER_MAX, TALK_ASIDE_MAX, TALK_ASIDES_MAX, TALK_HIDDEN,
 const refuse = (reason: string, text: string) => new AicError('INVALID_STATE', text, reason);
 const invalid = (text: string, reason?: string) => new AicError('INVALID_INPUT', text, reason);
 
+/** 줄바꿈과 탭을 한 가지로 모은 글. */
+const tidy = (raw: string) => raw.replace(/\r\n?/g, '\n').replaceAll('\t', ' ').trim();
+
 /** 글 하나의 검사. 사람의 말로 여러 AI 에게 가므로 화면에 보이지 않는 글자를 받지 않는다. 탭은 빈칸으로 둔다. */
 export function plain(raw: unknown, max: number, what: string): string {
   if (typeof raw !== 'string') throw invalid(`${what} is text`);
-  const text = raw.replace(/\r\n?/g, '\n').replaceAll('\t', ' ').trim();
+  const text = tidy(raw);
   if (!text) throw invalid(`${what} is empty. This request changed nothing`);
   if ([...text].length > max) throw invalid(`${what} is too long (${[...text].length} characters, limit ${max}). This request changed nothing`);
   if (TALK_HIDDEN.test(text)) throw invalid(`${what} has control characters or characters that cannot be seen, such as emoji joiners. Leave those characters out and send it again. This request changed nothing`);
@@ -35,14 +38,14 @@ function drafted(after: TalkView | null, all: TalkWord[], leavesOut: TalkAside[]
 const ownTalks = (talks: readonly TalkView[]) => talks.filter((t) => !t.imported);
 
 /** ask 에 빠진 맥락의 칸. 팀의 거절이 모자란 것을 한 번에 적는 데 쓴다. */
-export function talkGaps(turn: Extract<TurnRequest, { do: 'ask' }>, talks: readonly TalkView[]): string[] {
+export function talkGaps(turn: TurnSettings, talks: readonly TalkView[]): string[] {
   const own = ownTalks(talks);
   const known = turn.after === 'new' || own.some((t) => t.id === turn.after) || (turn.after === undefined && !own.length);
   return [...(known ? [] : [TURN_REFUSALS.gapAfter(talkLines(own.slice(-3).reverse()))]), ...(turn.words?.length ? [] : [TURN_REFUSALS.gapWords])];
 }
 
-/** ask 의 칸으로 만든 초안. 글을 저장하기 전에 부르고, 모자라면 온전한 모양을 적어 거절한다. */
-export function askedTalk(turn: Extract<TurnRequest, { do: 'ask' }>, talks: readonly TalkView[]): TurnTalkView {
+/** 요청의 칸으로 만든 초안. 글을 저장하기 전에 부르고, 모자라면 온전한 모양을 적어 거절한다. */
+export function askedTalk(turn: TurnSettings, talks: readonly TalkView[]): TurnTalkView {
   const own = ownTalks(talks);
   const after = own.find((t) => t.id === turn.after) ?? null;
   if (!after && turn.after !== 'new' && (turn.after !== undefined || own.length > 0)) throw refuse('turn_needs_after', TURN_REFUSALS.needsAfter(talkLines(own.slice(-3).reverse())));
@@ -54,6 +57,18 @@ export function askedTalk(turn: Extract<TurnRequest, { do: 'ask' }>, talks: read
   const total = [...all.map((w) => w.text), ...leavesOut.flatMap((x) => [x.what, x.why])].reduce((n, x) => n + [...x].length + 4 * (x.split('\n').length - 1), 0);
   if (total > TALK_WORDS_TOTAL_MAX) throw invalid(`words and leaves_out have ${total} characters together (a line break counts as 5), limit ${TALK_WORDS_TOTAL_MAX}. Leave out material your user only pasted, such as logs, and write [pasted text left out] there. This request changed nothing`);
   return drafted(after, all, leavesOut);
+}
+
+/** 고치는 요청(change)이 바꾼 초안. 말은 앞의 것 뒤에 더하고, 합친 것 전체를 처음 요청과 같이 검사한다. 이미 있는 말은 다시 더하지 않는다. */
+export function changedTalk(turn: TurnSettings, old: TurnTalkView, talks: readonly TalkView[]): TurnTalkView {
+  if (turn.after === undefined && !turn.words && !turn.leavesOut) return old;
+  const { unrecorded: _, ...talk } = old;
+  const had = [...(talk.after === null ? [talk.first] : []), ...talk.words].map((w) => w.text);
+  const after = turn.after ?? talk.after ?? 'new';
+  const words = [...had, ...(turn.words ?? []).filter((w) => !had.includes(tidy(w)))];
+  // 이어 가는 토론은 이번에 한 말이 하나도 없을 수 있다. 처음 말씀은 앞 토론의 것이라 넣어도 더해지지 않는다
+  if (!words.length && after === talk.after) words.push(talk.first.text);
+  return askedTalk({ after, words, leavesOut: turn.leavesOut ?? talk.leavesOut }, talks);
 }
 
 /** finish 의 result. 저장하기 전에 부른다. */

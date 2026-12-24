@@ -1179,6 +1179,17 @@ export function startCoreServer(opts: {
       })
       .sort((a, b) => (b.view.lastAt ?? '').localeCompare(a.view.lastAt ?? ''));
   };
+  // 사용자가 부른 대화를 찾는 데만 쓴다. 제목과 작업의 이름은 turns 밖으로 나가지 않는다
+  turns.openChats = async (documentId) =>
+    (await turnChats(documentId)).map(({ chat, view: v }) => ({
+      chat,
+      app: v.app,
+      names: [v.name, v.number === null ? null : `${v.app} ${v.number}`, v.last?.role ?? null].filter((n) => n !== null),
+      title: v.title,
+      work: v.here ? null : v.work,
+      here: v.here,
+      lastAt: v.lastAt === null ? 0 : Date.parse(v.lastAt),
+    }));
   /** 저장한 팀의 역할마다 미리 넣을 대화. 요청의 창을 채우는 규칙과 같다. 진행은 이 작업의 앞 토론을 이끈 대화가 지금 고를 수 있을 때만 준다. */
   const teamFill = (documentId: string, name: string, chats: Array<{ chat: string; view: TurnChatView }>): TurnFill => {
     const team = teams.list().find((t) => sameName(t.name, name));

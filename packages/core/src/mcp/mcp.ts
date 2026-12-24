@@ -35,7 +35,7 @@ import { questionText } from '../questions/view.ts';
 import { LIST_IN_DISCUSSION, START_IN_DISCUSSION, START_NO_SCREEN, TURN_READ } from '../turns/text.ts';
 import { talkContext } from '../talks/text.ts';
 import { talkViews } from '../talks/view.ts';
-import { cursorWait, turnRequest, Turns, TURN_ROUNDS_MAX, type TurnFacts } from '../turns/turns.ts';
+import { cursorWait, turnRequest, Turns, TURN_ROUNDS_LONG, type TurnFacts } from '../turns/turns.ts';
 import type { PluginManager } from '../registry/manager.ts';
 import { updateLines, type UpdateResult } from '../registry/updates.ts';
 import { TurnPictures } from './turn-pictures.ts';
@@ -1540,11 +1540,11 @@ export function buildMcpServer(
         // do 마다 칸이 다르지만 객체 하나로 둔다. 갈래가 있는 모양(oneOf)을 읽지 못하고 글로 보내는 대화창이 있다. do 에 맞는 칸인지는 turnRequest 가 본다
         turn: z
           .strictObject({
-            do: z.enum(['ask', 'join', 'give', 'answer', 'finish']),
+            do: z.enum(['ask', 'change', 'join', 'give', 'answer', 'finish']),
             topic: z.string().optional(),
             members: z.array(z.string()).optional(),
             to: z.array(z.string()).optional(),
-            rounds: z.number().int().min(1).max(TURN_ROUNDS_MAX).optional(),
+            rounds: z.number().int().min(1).max(TURN_ROUNDS_LONG).optional(),
             as: z.string().optional(),
             agree: z.boolean().optional(),
             after: z.string().optional(),
@@ -1552,6 +1552,8 @@ export function buildMcpServer(
             leaves_out: z.array(z.object({ what: z.string(), why: z.string() })).optional(),
             team: z.string().optional(),
             jobs: z.array(z.object({ name: z.string(), job: z.string() })).optional(),
+            rules: z.string().optional(),
+            chats: z.array(z.object({ name: z.string(), chat: z.string() })).optional(),
             result: z.object({ answer: z.string(), aside: z.array(z.object({ what: z.string(), why: z.string() })).optional() }).optional(),
           })
           .optional()

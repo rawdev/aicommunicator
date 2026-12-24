@@ -28,9 +28,9 @@ import { editingChangedNote, leadingJson, NOTE_AGAIN_MS, NoteGate, NOTES, SHORT_
 import { TOOL_GUIDE } from '../../packages/core/src/mcp/tool-guide.ts';
 import { QUESTION_OPERATION_DESCRIPTIONS } from '../../packages/core/src/questions/operations.ts';
 import { TALK_ANSWER_MAX, TALK_ASIDE_MAX, TALK_ASIDES_MAX, TALK_WORD_MAX, TALK_WORDS_MAX, TALK_WORDS_TOTAL_MAX } from '../../packages/core/src/talks/view.ts';
-import { JOB_ASKED_MAX } from '../../packages/core/src/turns/roles.ts';
+import { JOB_ASKED_MAX, RULES_ASKED_MAX } from '../../packages/core/src/turns/roles.ts';
 import { TURN_GUIDE, TURN_RULES } from '../../packages/core/src/turns/text.ts';
-import { TURN_MEMBERS_MAX, TURN_NAME_MAX, TURN_ROUNDS_DEFAULT, TURN_ROUNDS_MAX, TURN_TOPIC_MAX } from '../../packages/core/src/turns/turns.ts';
+import { TURN_MEMBERS_MAX, TURN_NAME_MAX, TURN_ROUNDS_DEFAULT, TURN_ROUNDS_LONG, TURN_ROUNDS_MAX, TURN_TOPIC_MAX } from '../../packages/core/src/turns/turns.ts';
 import { WorkFolders } from '../../packages/core/src/files/folder.ts';
 import { runner, story } from '../conformance/helpers.ts';
 
@@ -66,18 +66,20 @@ async function connect(c: { engine: Engine; reads: Reads }, opts: Parameters<typ
   };
 }
 
-test('read_tool_guide: 번갈아 쓰기의 다섯 가지 요청과 규칙이 apply_operation 절에 있고, 도구 목록에는 칸만 있다(turn-taking.md 7절)', () => {
+test('read_tool_guide: 번갈아 쓰기의 여섯 가지 요청과 규칙이 apply_operation 절에 있고, 도구 목록에는 칸만 있다(turn-taking.md 7절)', () => {
   const section = TOOL_GUIDE.apply_operation;
-  for (const form of ['{ do: "ask", topic, members: [names], after: "new" | "talk1", words: [texts], leaves_out?: [{ what, why }], to?, rounds?, jobs?: [{ name, job }], team? }', '{ do: "join", as }', '{ do: "give", to: [names] }', '{ do: "answer", agree? }', '{ do: "finish", result: { answer, aside?: [{ what, why }] } }']) assert.ok(section.includes(form), form);
+  for (const form of ['{ do: "ask", topic, members: [names], after: "new" | "talk1", words: [texts], leaves_out?: [{ what, why }], to?, rounds?, jobs?: [{ name, job }], rules?, team?, chats?: [{ name, chat }] }', '{ do: "change", ...the fields of ask }', '{ do: "join", as }', '{ do: "give", to: [names] }', '{ do: "answer", agree? }', '{ do: "finish", result: { answer, aside?: [{ what, why }] } }']) assert.ok(section.includes(form), form);
   for (const rule of [...TURN_RULES.all, ...TURN_RULES.member, ...TURN_RULES.control]) assert.ok(section.includes(rule), rule);
   // 글에 적은 한도는 코어의 것이다
-  assert.ok(section.includes(`up to ${TURN_TOPIC_MAX} characters`) && section.includes(`1 to ${TURN_MEMBERS_MAX} names of up to ${TURN_NAME_MAX}`) && section.includes(`default ${TURN_ROUNDS_DEFAULT}, at most ${TURN_ROUNDS_MAX}`));
+  assert.ok(section.includes(`up to ${TURN_TOPIC_MAX} characters`) && section.includes(`1 to ${TURN_MEMBERS_MAX} names of up to ${TURN_NAME_MAX}`) && section.includes(`default ${TURN_ROUNDS_DEFAULT}, at most ${TURN_ROUNDS_MAX}; ${TURN_ROUNDS_LONG} only when your user said ${TURN_ROUNDS_LONG}`));
   assert.ok(section.includes(`words are 1 to ${TALK_WORDS_MAX} of their sayings`) && section.includes(`each up to ${TALK_WORD_MAX} characters and ${TALK_WORDS_TOTAL_MAX.toLocaleString('en')} together`));
   assert.ok(section.includes(`(up to ${TALK_ASIDES_MAX}, each text up to ${TALK_ASIDE_MAX} characters)`) && section.includes(`answer (up to ${TALK_ANSWER_MAX} characters)`));
-  assert.ok(section.includes(`job up to ${JOB_ASKED_MAX} characters`) && section.includes('never what to leave out (that belongs in leaves_out)') && section.includes('Ask first with team and without members'));
+  assert.ok(section.includes(`jobs are what each member looks at, up to ${JOB_ASKED_MAX} characters each`) && section.includes(`rules hold for all members, up to ${RULES_ASKED_MAX} characters`) && section.includes('never what to leave out (that belongs in leaves_out)') && section.includes('Ask first with team and without members'));
   assert.match(TURN_GUIDE, /steps may be \[\]; then give instance, the id of the screen that has it/);
   assert.match(TURN_GUIDE, /Give instance, the id of the discussion screen/);
   assert.doesNotMatch(TURN_GUIDE, /[—·]/);
+  // 많은 대화가 읽는 글이라 새 칸을 더할 때 다른 글을 줄인다
+  assert.ok(TURN_GUIDE.length <= 7900, String(TURN_GUIDE.length));
   assert.ok(!GUIDE.includes('discussion between AI'));
   // 질문 조작의 글은 대화창에 알리고 답을 기다리라고 하므로, 도는 토론에서는 다르다고 먼저 말한다
   assert.match(JSON.stringify(QUESTION_OPERATION_DESCRIPTIONS[0].input), /In a running AI discussion, its rules replace what is said here.*nobody writes in the chat or waits.*Otherwise, after you leave it/);

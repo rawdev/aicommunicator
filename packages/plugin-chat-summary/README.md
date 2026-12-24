@@ -11,7 +11,7 @@ The detailed manual for people and AI is [docs/manual.md](docs/manual.md). A rec
 The core program loads the built package by itself. In a freshly cloned repository, build it first with `npm run build:plugin`.
 
 - For one conversation, tell the AI "Summarize this conversation in AIC". It adds this screen with `create_document` or `add_instance` and writes a topic with a summary.
-- For a discussion, tell the AI "Discuss this with several AI chats". It writes the opening text, and AIC asks you to choose the other conversations and press [Start].
+- For a discussion, tell the AI "Discuss this with several AI chats". It writes the opening text and fills in the settings from what you said, such as the members and the number of rounds. You check them in the window of AIC, pick a chat for a member that has none, and press [Start].
 - You can also start a discussion yourself: write the topic on the first screen, or press [New discussion], and press [Set up the discussion]. AIC opens its own window with the AI chats that are open. You pick who leads and who takes part, and press [Start] there.
 
 This plugin needs an AIC with turns, which tells a plugin who sends a request. On an older AIC the operations that write text are refused with that reason.

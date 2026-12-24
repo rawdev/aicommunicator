@@ -646,18 +646,26 @@
   #startDialog { z-index: 62; }
   #startDialog .box, #settingsDialog .box, #statsDialog .box, #phoneDialog .box, #turnDialog .box, #talkDialog .box { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; width: min(94vw, 640px); max-height: 90vh; overflow: auto; }
   #startDialog h2, #settingsDialog h2, #statsDialog h2, #phoneDialog h2, #turnDialog h2, #talkDialog h2 { font-size: 15px; margin: 6px 0 6px; }
-  /* 여러 AI 대화의 토론(turn-taking.md 6절). 확인 창은 할 일의 순서대로 놓는다. 띠는 여느 때는 조용한 색이고 사람이 할 일이 있을 때만(.attention)
+  /* 여러 AI 대화의 토론(turn-taking.md 6절). 창의 줄은 이름표, 채워진 내용, [고치기] 이고 자세한 것은 그 줄 안에서 편다. 띠는 여느 때는 조용한 색이고 사람이 할 일이 있을 때만(.attention)
      다른 띠와 같은 노란색이다 */
+  #turnDialog .box { width: min(94vw, 720px); }
   #turnDialog h2:focus, #talkDialog h2:focus, #turnBand:focus { outline: none; }
   #turnDialog h3, #talkDialog h3 { font-size: 14px; font-weight: 600; margin: 14px 0 6px; }
   #turnDialog p, #talkDialog p { margin: 6px 0; overflow-wrap: anywhere; }
   #turnDialog .meta, #talkDialog .meta { font-size: 12px; color: var(--muted); }
-  #turnDialog .turn-topic { padding: 6px 10px; background: var(--bg); border-radius: 6px; }
-  #turnDialog .turn-topic .meta { display: block; }
-  .turn-rows { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
-  .turn-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; }
-  .turn-row .who { flex: 1 1 140px; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
-  .turn-row .who .meta, .turn-row .who .talk-more-btn { font-weight: 400; }
+  .turn-part { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; gap: 0 10px; align-items: start; padding: 5px 0; border-top: 1px solid var(--line); font-size: 13px; }
+  #turnDialog .turn-part h3 { margin: 0; font-size: 13px; line-height: 20px; color: var(--muted); }
+  #turnDialog .turn-part p { margin: 0; }
+  .turn-said { display: flex; flex-direction: column; gap: 4px; min-width: 0; line-height: 20px; overflow-wrap: anywhere; }
+  .turn-said:not(:has(+ .turn-edit)) { grid-column: 2 / -1; }
+  .turn-said [data-turn="topic"] { font-weight: 600; }
+  .turn-said > select { align-self: flex-start; }
+  #turnDialog .turn-news { font-size: 13px; font-weight: 600; color: var(--accent); }
+  .turn-news:empty { display: none; }
+  .turn-rows { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+  .turn-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
+  .team-role { gap: 4px 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; }
+  .turn-row .who { flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
   .turn-row .state { color: var(--muted); font-size: 13px; }
   .turn-row[data-state="ready"] .state { color: var(--accent); font-weight: 600; }
   .turn-row[data-state="stuck"] .state { color: var(--warn); font-weight: 600; }
@@ -667,17 +675,13 @@
   .turn-row textarea, .turn-new textarea { font-size: 12px; border-color: var(--line); }
   .turn-row .pick { flex: 1 1 100%; min-width: 0; max-width: 100%; }
   /* 사람이 대화를 골라 시작하는 창. 줄마다 고르기, 진행, 역할 이름이다 */
-  #turnDialog label.turn-topic { display: block; }
   #turnDialog input[type="text"] { box-sizing: border-box; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; }
-  #turnDialog .turn-topic textarea { color: var(--text); min-height: 0; margin-top: 2px; padding: 5px 8px; border-color: var(--line); border-radius: 6px; box-sizing: border-box; resize: none; overflow: hidden; }
+  #turnDialog .turn-said > textarea { width: 100%; color: var(--text); min-height: 0; margin: 0; padding: 4px 8px; border-color: var(--line); border-radius: 6px; box-sizing: border-box; resize: none; overflow: hidden; font-size: 13px; }
+  #turnDialog .turn-said > textarea[data-turn="talk-more"] { max-height: 96px; overflow: auto; }
   /* 구성 불러오기와 맡은 일(discussion-teams.md). 고치는 칸은 말씀의 칸과 같은 모양이다 */
-  .turn-setup { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 8px; margin-bottom: 8px; }
-  .turn-setup label { flex: 1 1 240px; min-width: 0; color: var(--text); font-size: 13px; }
-  #turnDialog .turn-row .who input[type="text"] { width: 100%; max-width: 260px; }
-  .turn-setup select { display: block; width: 100%; max-width: 100%; margin-top: 2px; }
+  .turn-setup { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+  .turn-setup select { flex: 1 1 240px; min-width: 0; max-width: 100%; }
   .turn-job { flex: 1 1 100%; min-width: 0; font-size: 13px; }
-  .turn-job .talk-text { overflow-wrap: anywhere; }
-  .turn-job .by { margin-right: 8px; }
   #turnDialog .turn-job textarea { min-height: 0; max-height: 220px; padding: 5px 8px; border-color: var(--line); border-radius: 6px; box-sizing: border-box; resize: none; overflow: auto; font-size: 13px; }
   #turnDialog .turn-job .help { margin: 4px 0; }
   .team-role .talk-field { flex: 1 1 200px; min-width: 0; }
@@ -691,11 +695,14 @@
   .turn-chat input[type="checkbox"], .turn-chat input[type="radio"] { flex: none; width: auto; margin: 0; }
   .turn-new { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 4px 0; }
   .turn-new p { flex: 1 1 220px; }
+  #turnDialog .turn-row > .talk-field { flex: 1 1 100%; margin: 2px 0; }
+  .turn-row > .talk-field input { max-width: 260px; }
   #turnDialog .turn-copied { color: var(--accent); }
   .turn-copied:empty, .turn-why:empty, .turn-foot .warn-text:empty { display: none; }
   .turn-rounds { display: flex; align-items: center; gap: 8px; color: var(--text); }
   #turnDialog .turn-note { font-size: 13px; }
   #turnDialog .turn-why { color: var(--warn); }
+  #turnDialog .turn-foot p { margin: 4px 0; }
   #turnDialog .btn:disabled { opacity: .45; cursor: default; }
   /* 창이 화면보다 길어도 주의할 것과 까닭과 버튼은 늘 보인다. 초점이 옮겨 간 칸이 그 밑에 가려지지 않게 그만큼 비워 두고 보인다 */
   #turnDialog .box { scroll-padding-bottom: 190px; }
@@ -718,20 +725,33 @@
   .talk-rows .kept { border-color: var(--accent); }
   #turnDialog .talk-text, #talkDialog .talk-text { margin: 0; font-size: 13px; white-space: pre-wrap; }
   .talk-text:not(.open) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-  .talk-words .talk-text { -webkit-line-clamp: 2; }
+  .talk-words .talk-text, .talk-text.two { -webkit-line-clamp: 2; }
+  .talk-text.one { -webkit-line-clamp: 1; }
+  /* 줄여 보이는 글. [더 보기] 가 그 줄의 오른쪽 끝에 있다 */
+  .talk-line { display: flex; align-items: flex-end; gap: 0 8px; }
+  .talk-line .talk-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+  .talk-line .talk-more-btn { flex: none; margin: 0; line-height: 16px; }
+  .talk-brief { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
   .talk-more-btn { padding: 2px 0; margin-right: 8px; border: 0; background: none; color: var(--accent); font: inherit; font-size: 12px; cursor: pointer; }
-  #turnDialog .talk-after { width: 100%; max-width: 100%; margin-top: 6px; }
+  .turn-edit { margin-right: 0; line-height: 16px; white-space: nowrap; }
+  #turnDialog .talk-after { width: 100%; max-width: 100%; }
   #turnDialog .talk-lost { padding: 6px 10px; border-left: 3px solid var(--warn); background: var(--bg); font-size: 13px; }
   .talk-fold { margin: 6px 0; font-size: 13px; }
   .talk-fold summary { color: var(--muted); cursor: pointer; }
   .talk-fold > ul { margin-top: 4px; }
+  .turn-said .talk-fold { margin: 0; }
   #turnDialog .talk-field { display: block; margin: 10px 0 4px; color: var(--text); font-size: 13px; font-weight: 600; }
   #turnDialog .talk-field textarea { display: block; width: 100%; min-height: 0; max-height: 220px; margin-top: 4px; padding: 5px 8px; border-color: var(--line); border-radius: 6px; box-sizing: border-box; resize: none; overflow: auto; color: var(--text); font-weight: 400; }
   #talkDialog .box { width: min(94vw, 860px); }
   .talk-pair { display: flex; flex-wrap: wrap; gap: 0 20px; }
   .talk-pair section { flex: 1 1 300px; min-width: 0; }
   #talkDialog .actions { justify-content: flex-end; margin-top: 10px; }
-  @media (max-width: 560px) { #turnBand .btn { margin-left: auto; } #turnBand .text { order: 1; flex-basis: 100%; } }
+  @media (max-width: 560px) {
+    #turnBand .btn { margin-left: auto; }
+    #turnBand .text { order: 1; flex-basis: 100%; }
+    .turn-part { grid-template-columns: minmax(0, 1fr) auto; }
+    .turn-part > .turn-said { grid-column: 1 / -1; order: 1; }
+  }
   /* 휴대폰에서 접속하기(install-and-cli.md 12절 8번). 작은 창이다. QR 코드는 어두운 화면에서도 흰 바탕에 검은 모듈로 그린다(카메라가 읽도록) */
   #phoneDialog .box { width: min(94vw, 440px); }
   #phoneDialog p { margin: 6px 0; overflow-wrap: anywhere; }
