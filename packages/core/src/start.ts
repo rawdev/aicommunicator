@@ -145,6 +145,8 @@ export interface RunningCore {
    * 적어 aic status 가 보인다.
    */
   pluginNotes(): string[];
+  /** 열리지 않는 작업을 모두 기록에 적었을 때 끝난다. 서버를 연 뒤에 하는 일이고 던지지 않는다. */
+  worksChecked: Promise<void>;
   close(): Promise<void>;
 }
 
@@ -557,8 +559,12 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
       const r = away.get(plugin);
       return r?.place ? storedPluginHint({ ...r, place: r.place }) : null;
     };
-    // 작업에 적힌 플러그인이 없거나 낮거나 데이터 버전이 다르면 그 작업이 열리지 않는다. 켤 때 한 줄씩 알린다(036 14.4절)
-    for (const u of await engine.unopenableInstances()) log(`Work that does not open: ${u.title} (${u.instance}) of ${u.documentTitle} (${u.document}). ${u.notice}`);
+    // 작업에 적힌 플러그인이 없거나 낮거나 데이터 버전이 다르면 그 작업이 열리지 않는다. 켤 때 한 줄씩 알린다(036 14.4절). 모든 작업을 읽으므로
+    // 원격 저장소에서는 몇 초가 걸린다. 기록만 남기는 일이라 서버를 연 뒤에 한다(2026-12-25, 대화창은 30초 안에 답을 받아야 한다)
+    let closing = false;
+    const listUnopenable = async () => {
+      for (const u of await engine.unopenableInstances(() => closing)) log(`Work that does not open: ${u.title} (${u.instance}) of ${u.documentTitle} (${u.document}). ${u.notice}`);
+    };
 
     // 연결 정의는 부를 때마다 파일에서 다시 읽는다. 잘못된 파일은 켤 때 알린다.
     const connections = new FileConnectionBook(opts.connections ?? path.join(opts.data, 'connections.json'));
@@ -671,6 +677,9 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
     advisories.start();
     // 서버를 연 뒤 뒤에서 한 번 확인한다. 요청마다 2초를 넘지 않고, 실패해도 켜기에 닿지 않는다
     updates.start();
+    const worksChecked = listUnopenable().catch((e: Error) => {
+      if (!closing) error(`Could not check which works do not open: ${e.message}`);
+    });
     // 사용 보고도 뒤에서 보낸다. 꺼져 있으면 아무것도 보내지 않는다
     const usageStats = usage;
     usageStats.start();
@@ -688,9 +697,11 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
       updates,
       usage: usageStats,
       toolUsage,
+      worksChecked,
       pluginNotes: () => [...new Set([...catalog.notes.values()].flat().filter((n) => PLUGIN_NOTE_KINDS.includes(n.kind)).map((n) => n.text))],
       // 저장소를 닫으며 WAL 이 본 파일에 합쳐진다. 그 뒤의 aic.sqlite 는 혼자 열리는 파일이라 그대로 복사해도 된다
       close: () => {
+        closing = true;
         advised.close();
         usageStats.close();
         return server
@@ -700,6 +711,7 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
           .then(() => openRelays.close())
           .then(() => openLinks.close())
           .then(() => openExchange.close().catch(() => undefined))
+          .then(() => worksChecked)
           .then(() => storage.close());
       },
     };

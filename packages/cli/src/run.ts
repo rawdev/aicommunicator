@@ -5,6 +5,7 @@ import path from 'node:path';
 import { assertDataWritable } from '../../core/src/data-folder.ts';
 import { checkDataFolder, dataFolderWarning } from './appdata.ts';
 import type { Layout } from './paths.ts';
+import { alive, ALREADY_STARTING_EXIT, startingPid, type StartLock } from './start-lock.ts';
 
 export interface RunInfo {
   pid: number;
@@ -174,11 +175,12 @@ function spawnCore(l: Layout, data: string, port: number, extra: string[]): Chil
 
 /**
  * 뒤에서 켠 코어가 자기 뒤를 이을 프로세스를 켠다(관리 창의 [다시 켜기], start-app.md 3절). 부르는 쪽은 저장소와 포트를 놓은 뒤에 부르고, 켜졌으면
- * 바로 끝난다. 답할 때까지 기다리지 않는다. 새 코어가 켜지지 못한 까닭은 그 코어가 core.log 에 적는다. 프로세스를 켜지 못하면 던진다.
+ * 바로 끝난다. lock 을 주면 새 프로세스에 넘겨, 그사이 bridge 가 다른 코어를 켜지 않고 기다리게 한다(start-lock.ts). 답할 때까지 기다리지 않는다. 새 코어가 켜지지 못한 까닭은 그 코어가 core.log 에 적는다. 프로세스를 켜지 못하면 던진다.
  */
-export function startNext(l: Layout, data: string, port: number, extra: string[] = []): Promise<void> {
+export function startNext(l: Layout, data: string, port: number, extra: string[] = [], lock?: StartLock | null): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawnCore(l, data, port, extra);
+    if (child.pid !== undefined) lock?.handOver(child.pid);
     child.once('spawn', () => {
       child.unref();
       resolve();
@@ -192,30 +194,76 @@ export function startNext(l: Layout, data: string, port: number, extra: string[]
  * 붙여 그 파일에 쓰고, 켤 때와 끝날 때의 줄을 남기며, AI 의 start_work 에 그 파일을 알린다(core-log.ts, rawdev 2026-12-04). 표준 출력과
  * 표준 오류도 같은 파일로 열어 두어, 코어가 감싸지 못하는 Node 의 치명적인 오류도 그 파일에 남는다.
  * 이 데이터 폴더의 키를 거절하는 코어가 답하면 켜지 않는다(refuseIfKeyRejected). 켜지 못하면 데이터 폴더가 Store 판 앱의 사본으로 갈라졌을 때
- * 그 안내를 오류 글에 붙인다(appdata.ts). bridge 가 켜다 실패하면 이 글을 표준 오류(처음 붙을 때)나 JSON-RPC 오류(다시 붙을 때)로 대화창에 낸다.
+ * 그 안내를 오류 글에 붙인다(appdata.ts).
+ * 다른 프로세스가 이미 켜고 있으면 새로 켜지 않고 그 코어를 기다린다(start-lock.ts). 켜는 중인 동안은 waitMs 가 지나도 startingMs 까지 기다린다.
+ * 그 프로세스가 켜지 못하고 끝나면 이곳에서 한 번 켜 본다. 기다리던 여럿이 차례로 켜 보며 까닭을 늦게 알리지 않게, 그것도 안 되면 그만둔다.
+ * bridge 가 켜다 실패하면 이 글을 표준 오류(처음 붙을 때)나 JSON-RPC 오류(다시 붙을 때)로 대화창에 낸다.
  */
-export async function startBackground(l: Layout, data: string, port: number, extra: string[] = [], waitMs = 30_000): Promise<RunInfo> {
+export async function startBackground(l: Layout, data: string, port: number, extra: string[] = [], waitMs = 30_000, startingMs = 180_000): Promise<RunInfo> {
+  return (await startOrJoin(l, data, port, extra, waitMs, startingMs)).info;
+}
+
+/** startBackground 와 같고, 답한 코어를 이 부름이 켰는지(started)를 함께 돌려준다. 아니면 다른 프로세스가 켠 코어라 extra 가 쓰이지 않았다. */
+export async function startOrJoin(l: Layout, data: string, port: number, extra: string[] = [], waitMs = 30_000, startingMs = 180_000): Promise<{ info: RunInfo; started: boolean }> {
   await refuseIfKeyRejected(data, port);
   // 이 프로세스가 데이터 폴더에 쓰지 못하면(Codex 의 샌드박스 같은 것) core.log 를 열다 EPERM 으로 끝나지 않고 무엇을 하면 되는지 적은 글로
   // 멈춘다(2026-12-08, core/src/data-folder.ts). bridge 는 이 글을 대화창에 낸다
   assertDataWritable(data);
   fs.mkdirSync(data, { recursive: true });
-  const child = spawnCore(l, data, port, extra);
+  let child: ChildProcess | null = null;
   let exited: number | null = null;
-  child.on('exit', (code) => {
-    exited = code ?? -1;
-  });
-  child.unref();
-  const until = Date.now() + waitMs;
-  while (Date.now() < until) {
+  let deadline = Date.now() + waitMs;
+  const hardDeadline = Date.now() + startingMs;
+  const launch = () => {
+    exited = null;
+    deadline = Date.now() + waitMs;
+    child = spawnCore(l, data, port, extra);
+    child.on('exit', (code) => {
+      exited = code ?? -1;
+    });
+    child.unref();
+  };
+  let starting = startingPid(data) !== null;
+  /** 켜지 못하고 끝난 다른 프로세스의 수. */
+  let othersFailed = 0;
+  if (!starting && !justStarted(data)) launch();
+  for (;;) {
     await sleep(200);
+    // 답하는지 묻기 전에 읽는다. 켜는 프로세스는 run.json 을 쓴 뒤에 표시를 지우므로, 표시도 막 쓴 run.json 도 없으면 켜는 프로세스가 없다
+    const ended = exited as number | null;
+    const before = starting;
+    starting = startingPid(data) !== null;
     const st = await status(data);
-    if (st.running && st.info) return st.info;
-    if (exited !== null) break;
+    if (st.running && st.info) return { info: st.info, started: st.info.pid === (child as ChildProcess | null)?.pid };
+    if (starting) {
+      if (Date.now() < hardDeadline) continue;
+      break;
+    }
+    if (before) deadline = Date.now() + waitMs;
+    // 막 켜진 코어는 바빠서 답이 늦을 수 있다. 켜지지 않은 것으로 보고 또 켜지 않는다
+    if (justStarted(data)) {
+      if (Date.now() < deadline) continue;
+      break;
+    }
+    if (child === null || ended === ALREADY_STARTING_EXIT) {
+      // 기다리던 프로세스가 켜지 못하고 끝났다
+      othersFailed += 1;
+      if (othersFailed > 1) break;
+      launch();
+    } else if (ended !== null || Date.now() >= deadline) break;
   }
   const tail = fs.existsSync(logFile(data)) ? fs.readFileSync(logFile(data), 'utf8').split(/\r?\n/).slice(-8).join('\n') : '';
   const warning = dataFolderWarning(checkDataFolder(data));
+  if (starting) throw new Error(`The core is still starting (${logFile(data)}). Try again shortly.\n${tail}${warning ? `\n${warning}` : ''}`);
   throw new Error(`Could not start the core in the background (${logFile(data)}).\n${tail}${warning ? `\n${warning}` : ''}`);
+}
+
+/** run.json 을 쓴 지 1분이 안 되었고 그 프로세스가 있다. */
+function justStarted(data: string): boolean {
+  const info = readRun(data);
+  if (!info) return false;
+  const age = Date.now() - Date.parse(info.startedAt);
+  return age > -5_000 && age < 60_000 && alive(info.pid);
 }
 
 /** 켜져 있으면 그대로, 꺼져 있으면 뒤에서 켠다. 코어가 답하는데 이 데이터 폴더의 키를 거절하면 켜지 않고 KeyRefusedError 를 던진다. */

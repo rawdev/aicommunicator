@@ -9,6 +9,7 @@ import { defaultStorageIn } from '../../core/src/store/storages.ts';
 import { updateLines } from '../../core/src/registry/updates.ts';
 import { checkStartUpdates, extraArgs, lanLines, register, runningCore, screenUrl, startDetached, startGuideLines, startHere } from './app.ts';
 import { runBridge } from './bridge.ts';
+import { ALREADY_STARTING_EXIT, startingPid, takeStartLock } from './start-lock.ts';
 import { DEFAULT_PORT, defaultDataDir, layout, version, type Layout } from './paths.ts';
 import { installCoreLog, noteExitReason } from './core-log.ts';
 import { coreUrl, ensureRunning, logFile, reachable, readKeys, readRun, refuseIfKeyRejected, staleRun, startNext, status, stop, stopLines } from './run.ts';
@@ -311,7 +312,36 @@ async function cmdStart(l: Layout, args: string[]) {
     const keys = readKeys(data);
     if (info.lan && keys) for (const line of lanLines(info.port, data, keys.human)) console.log(line);
   };
+  const checkLan = (info: { lan?: boolean }) => {
+    if (!lan || info.lan) return;
+    console.log('It is running without --lan, so only this computer can connect. To open it to this network, run aic stop and then aic start --lan.');
+    process.exitCode = 1;
+  };
   const already = await runningCore(data);
+  // 여러 대화창이 함께 켜도 코어를 켜는 프로세스는 하나다(start-lock.ts). 무거운 일(새 버전 확인, 공유 서버, 플러그인, 저장소)보다 먼저 정한다.
+  // 뒤에서 켜 달라는 부름(--background)은 켜는 프로세스가 아니라 startBackground 가 기다린다
+  const lock = already || values.background ? null : takeStartLock(data);
+  if (!already && !values.background) {
+    if (!lock) {
+      if (logPath) {
+        // 이 프로세스를 켠 startOrJoin 이 그 코어를 기다린다. 설치 전부터 돌던 옛 bridge 는 켠 프로세스가 끝나면 바로 실패로 보므로, 그 코어가
+        // 켜지기를 기다린 뒤에 끝난다
+        while (startingPid(data) !== null) await new Promise((r) => setTimeout(r, 200));
+        await new Promise((r) => setTimeout(r, 1000));
+        noteExitReason('another process is already starting the core for this data folder');
+        process.exitCode = ALREADY_STARTING_EXIT;
+        return;
+      }
+      console.log('Another process is already starting AIC for this data folder. Waiting for it.');
+      while (startingPid(data) !== null) await new Promise((r) => setTimeout(r, 200));
+      return cmdStart(l, args);
+    }
+    // 위에서 본 뒤 표시를 얻기 전에 다른 프로세스가 켜기를 마쳤을 수 있다
+    if (await runningCore(data)) {
+      lock.release();
+      return cmdStart(l, args);
+    }
+  }
   // 새 버전 알리기(035 14절). 알리기만 하고 설치는 사람이 적힌 명령으로 한다. 요청마다 2초를 넘지 않고 실패해도 켜기는 그대로다.
   // 결과는 update-check.json 에 남아 곧 켜지는 코어가 다시 묻지 않고 화면에 보인다
   const updates = checkStartUpdates(l, data, already?.info ?? null);
@@ -322,10 +352,7 @@ async function cmdStart(l: Layout, args: string[]) {
     if (logPath) noteExitReason('a core was already running for this data folder');
     console.log(`Already running (process ${already.info.pid}).`);
     // --lan 없이 켠 코어는 이 컴퓨터만 받는다. 켠 채로 망을 열 수 없으므로 끄고 다시 켜라고 알린다(install-and-cli.md 12절 5번)
-    if (lan && !already.info.lan) {
-      console.log('It is running without --lan, so only this computer can connect. To open it to this network, run aic stop and then aic start --lan.');
-      process.exitCode = 1;
-    }
+    checkLan(already.info);
     await checkServer(already.info.url);
     console.log(`Screen: ${already.screen}`);
     network(already.info);
@@ -344,7 +371,9 @@ async function cmdStart(l: Layout, args: string[]) {
     await updates;
     const started = await startDetached({ layout: l, port, data, ...extra });
     await checkServer(started.info.url);
-    console.log(`Started in the background (process ${started.info.pid}). To stop it, run aic stop.`);
+    // 그사이 다른 프로세스(대화창의 bridge)가 켠 코어면 이 명령의 옵션은 쓰이지 않았다
+    console.log(started.already ? `Already running (process ${started.info.pid}).` : `Started in the background (process ${started.info.pid}). To stop it, run aic stop.`);
+    checkLan(started.info);
     // 코어가 멈추면 까닭은 이 파일의 끝에 있다(rawdev 2026-12-04)
     console.log(`Log: ${logFile(data)}`);
     console.log(`Screen: ${started.screen}`);
@@ -373,6 +402,8 @@ async function cmdStart(l: Layout, args: string[]) {
     if (logPath) noteExitReason('could not start');
     throw e;
   });
+  // run.json 을 썼으므로 이제 기다리던 프로세스가 이 코어를 찾는다
+  lock?.release();
   console.log(`Data folder: ${data}`);
   console.log(`Screen: ${started.screen}`);
   network(started.info);
@@ -395,6 +426,8 @@ async function cmdStart(l: Layout, args: string[]) {
     ending = true;
     relaunch = again;
     noteExitReason(why);
+    // 다시 켜는 동안 대화창의 bridge 가 --lan 과 --db 없이 먼저 켜지 않게, 닫기 전에 표시를 얻어 새 프로세스에 넘긴다(start-lock.ts)
+    const next = again ? takeStartLock(data) : null;
     // 포트와 저장소를 놓은 뒤에 새 코어를 켠다. 닫다가 난 오류는 적어 두고 이어서 켠다. 이 프로세스가 끝나면 어차피 놓는다
     const closed = started.stop().catch((e: Error) => {
       if (!relaunch) throw e;
@@ -402,7 +435,7 @@ async function cmdStart(l: Layout, args: string[]) {
     });
     closed
       .then(async () => {
-        if (relaunch) await startNext(l, data, runPort, extraArgs(extra)).catch((e: Error) => console.error(`Could not start the new core: ${e.message}`));
+        if (relaunch) await startNext(l, data, runPort, extraArgs(extra), next).catch((e: Error) => console.error(`Could not start the new core: ${e.message}`));
       })
       .then(() => process.exit(0));
   };

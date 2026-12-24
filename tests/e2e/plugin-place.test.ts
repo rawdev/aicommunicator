@@ -204,6 +204,7 @@ test('다른 컴퓨터는 이 컴퓨터의 등록 사이트에 적힌 것과 곳
     for (const note of [listedNote, companyNote, fileNote]) assert.ok(lines.includes(note), note);
     // 열리지 않는 작업의 알림은 등록 사이트의 id 가 아니라 적힌 곳의 명령이다(AI 의 describe_document 도 이 글이다)
     const hint = `The storage records that rawdev.listed ${V} comes from the index file ${INDEX}, which this computer does not download from automatically. Tell the person once that they can check it and install it with ${listedCommand}. Do not run the command yourself`;
+    await b.worksChecked;
     assert.ok(lines.some((l) => l.startsWith('Work that does not open: ') && l.includes(hint)), lines.join('\n'));
     // 화면의 저장소 알림
     assert.deepEqual(await storageNotes(b), [
@@ -312,6 +313,7 @@ test('저장소의 목록에 있어도 작업에 남은 화면이 쓰지 않는 
     // 사이트의 id 가 아니라 적힌 곳의 명령이다
     assert.ok(!lines.some((l) => l.includes('away.json') && !l.startsWith('Work that does not open: ')), lines.join('\n'));
     const awayHint = 'The storage records that test.away 1.0.0 comes from the index file https://example.test/away.json';
+    await a.worksChecked;
     assert.ok(lines.some((l) => l.startsWith('Work that does not open: ') && l.includes(awayHint)), lines.join('\n'));
     // acme.private 는 둘째 저장소의 남은 화면이 쓴다. 기본 저장소에는 지운 화면만 있으므로 알리지 않는다
     assert.deepEqual(await storageNotes(a), [unavailable('acme.live')]);

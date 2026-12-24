@@ -936,9 +936,12 @@ export class Engine {
    * 저장소의 작업마다 이 컴퓨터의 플러그인으로 열리지 않는 인스턴스(036 14.4절 "열리지 않는 작업 알리기"). 켤 때와 호스트 화면의
    * 플러그인 창이 부른다. 사이트에 닿지 않고 플러그인이 어디서 왔든 잡는다.
    */
-  async unopenableInstances(): Promise<Array<{ document: string; documentTitle: string; instance: RecordId; title: string; notice: string }>> {
+  async unopenableInstances(stop: () => boolean = () => false): Promise<Array<{ document: string; documentTitle: string; instance: RecordId; title: string; notice: string }>> {
     const out: Array<{ document: string; documentTitle: string; instance: RecordId; title: string; notice: string }> = [];
     for (const d of await this.storage.listDocuments()) {
+      // SQLite 의 읽기는 기다림 없이 이어지므로, 작업마다 다른 요청에 차례를 준다
+      await new Promise((r) => setImmediate(r));
+      if (stop()) break;
       await this.storage.transaction(d.id, async (tx) => {
         for (const r of instanceRecords(await this.history.commonState(tx))) {
           const c = r.content as InstanceContent;

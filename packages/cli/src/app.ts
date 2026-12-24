@@ -16,7 +16,8 @@ import { prepareData, startCore, type RunningCore } from '../../core/src/start.t
 import { noteExitReason } from './core-log.ts';
 import { checkDataFolder, dataFolderNote, dataFolderWarning, storageFolderNotes } from './appdata.ts';
 import { DEFAULT_PORT, defaultDataDir, isNpxCache, version, type Layout } from './paths.ts';
-import { readKeys, removeRun, startBackground, status, writeRun, type RunInfo } from './run.ts';
+import { takeStartLock } from './start-lock.ts';
+import { readKeys, removeRun, startOrJoin, status, writeRun, type RunInfo } from './run.ts';
 import { runCommand, setup, which, type Client, type SetupEnv, type SetupResult } from './setup.ts';
 import { watchCommand } from './watch.ts';
 import { dropInboxEnv } from './claude-inbox.ts';
@@ -275,8 +276,14 @@ export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore
     restarting ??= (async () => {
       const port = core.server.port;
       o.log?.('Plugins changed. Restarting the core');
-      await core.close();
-      await boot(port);
+      // 닫고 다시 켜는 사이에 대화창의 bridge 가 다른 코어를 켜지 않고 기다리게 한다(start-lock.ts)
+      const lock = takeStartLock(o.data);
+      try {
+        await core.close();
+        await boot(port);
+      } finally {
+        lock?.release();
+      }
       o.log?.(`Restarted. Plugins: ${info.plugins.map((p) => `${p.id} ${p.version}`).join(', ') || 'none'}`);
     })()
       .catch((e: Error) => {
@@ -330,13 +337,13 @@ export function extraArgs(o: StartExtra): string[] {
   ];
 }
 
-/** 코어를 다른 프로세스로 뒤에서 켜고 답할 때까지 기다린다. 이미 켜져 있으면 그것을 돌려준다. */
+/** 코어를 다른 프로세스로 뒤에서 켜고 답할 때까지 기다린다. 이미 켜져 있거나 다른 프로세스가 켜는 중이면 그 코어를 돌려준다(already). */
 export async function startDetached(o: AppOptions & StartExtra): Promise<{ info: RunInfo; screen: string; already: boolean }> {
   const running = await runningCore(o.data);
   if (running) return { ...running, already: true };
-  const info = await startBackground(o.layout, o.data, o.port, extraArgs(o));
+  const { info, started } = await startOrJoin(o.layout, o.data, o.port, extraArgs(o));
   const keys = readKeys(o.data);
-  return { info, screen: keys ? screenUrl(info.url, keys.human) : info.url, already: false };
+  return { info, screen: keys ? screenUrl(info.url, keys.human) : info.url, already: !started };
 }
 
 /** 셸에 그대로 넣을 낱말. 경로의 역슬래시는 슬래시로 바꾸고, 공백이나 셸이 읽는 글자가 있으면 큰따옴표로 감싼다. */
