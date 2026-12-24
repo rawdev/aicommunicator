@@ -1,5 +1,5 @@
 // 토론의 기록을 읽는 모양(turn-taking.md). 가져온 파일의 내용은 무엇이든 될 수 있어 칸마다 형식과 길이를 보고, 틀린 것은 빼고, 던지지 않는다.
-import type { RecordId, TalkAside, TalkResult, TalkRow, TalkView, TalkWord, TurnEndReason } from '@aic/protocol';
+import type { RecordId, TalkAside, TalkContent, TalkResult, TalkRow, TalkView, TalkWord, TurnEndReason, TurnOutcome } from '@aic/protocol';
 import { writtenBeforeImport } from '../reads/imported.ts';
 import type { DocTx } from '../store/store.ts';
 
@@ -10,12 +10,15 @@ export const TALK_WORDS_TOTAL_MAX = 12_000;
 export const TALK_ASIDES_MAX = 10;
 export const TALK_ASIDE_MAX = 300;
 export const TALK_ANSWER_MAX = 3000;
+/** 함께 작업에서 확인하지 못한 채 끝낸 것. */
+export const TALK_UNCHECKED_MAX = 1000;
 const TOPIC_MAX = 200;
 /** 화면에 보이지 않는 글자. turns.ts 의 주제와 같다. 줄바꿈은 뺀다. */
 export const TALK_HIDDEN = /(?!\n)[\p{C}\p{Default_Ignorable_Code_Point}\u2028\u2029]/u;
 const ALL_HIDDEN = new RegExp(TALK_HIDDEN, 'gu');
 
 const REASONS: readonly TurnEndReason[] = ['agreed', 'finished', 'stopped', 'no_answer', 'declined', 'work_gone'];
+const OUTCOMES: readonly TurnOutcome[] = ['checked', 'open', 'unchanged'];
 const numberOf = (id: RecordId) => Number(id.replace(/\D/g, ''));
 const fieldsOf = (v: unknown) => (typeof v === 'object' && v !== null ? v : {}) as Record<string, unknown>;
 const listOf = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
@@ -49,7 +52,15 @@ function resultOf(v: unknown): TalkResult | null {
   const answer = textOf(r.answer, TALK_ANSWER_MAX);
   if (answer === null) return null;
   const aside = asidesOf(r.aside, TALK_ASIDES_MAX);
-  return { answer, ...(aside.length ? { aside } : {}) };
+  const unchecked = textOf(r.unchecked, TALK_UNCHECKED_MAX);
+  return { answer, ...(aside.length ? { aside } : {}), ...(unchecked === null ? {} : { unchecked }) };
+}
+
+/** 함께 작업이었는가와 그 끝. 하나라도 틀렸으면 토론으로 읽는다. */
+function madeOf(v: unknown): TalkContent['made'] | null {
+  const { changes, outcome } = fieldsOf(v);
+  const known = OUTCOMES.find((x) => x === outcome);
+  return known && Number.isSafeInteger(changes) && (changes as number) >= 0 ? { changes: changes as number, outcome: known } : null;
 }
 
 /** 이 작업의 토론의 기록 모두. 끝난 차례다. 처음 말씀이나 토론의 id 를 읽지 못하는 것은 이을 수 없어 뺀다. */
@@ -69,6 +80,7 @@ export async function talkViews(tx: DocTx): Promise<TalkView[]> {
       if (!first || exchange === null) return [];
       const at = (v: unknown) => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? v : written);
       const result = resultOf(c.result);
+      const made = madeOf(c.made);
       return [
         {
           id: r.id,
@@ -84,6 +96,7 @@ export async function talkViews(tx: DocTx): Promise<TalkView[]> {
           leavesOut: asidesOf(c.leavesOut, TALK_ASIDES_MAX * 2),
           ended: REASONS.find((x) => x === c.ended) ?? null,
           ...(result ? { result } : {}),
+          ...(made ? { made } : {}),
           ...(c.unrecorded === true ? { unrecorded: true as const } : {}),
           startedAt: at(c.startedAt),
           endedAt: at(c.endedAt),

@@ -1779,6 +1779,68 @@ globalThis.AIC_LANG_EN = {
   '내가 정할 것이 AI 의 글에 남아 있을 수 있습니다.': 'The texts of the AIs may still have points for you to decide.',
   '30분 동안 답이 없어 끝났습니다. AI 대화창이 멈춰 있는지 보세요.': 'It ended because no one answered for 30 minutes. Check whether the AI chats are stuck.',
   '작업을 휴지통으로 옮겼거나 저장소를 뺀 뒤 끝났습니다.': 'It ended because the work was moved to the trash or its storage was removed.',
+  // 함께 작업(joint-work.md). 확인 창의 "작업" 칸, 띠, 끝난 까닭, 거절
+  'joint|작업': 'Work',
+  'AI 공동 작업': 'AI joint work',
+  'AI 공동 작업 {round}/{rounds}회': 'AI joint work, round {round} of {rounds}',
+  'AI 공동 작업 시작하기': 'Start an AI joint work',
+  'AI 공동 작업 요청을 거절했습니다': 'Declined the AI joint work',
+  'AI 가 공동 작업을 요청했습니다. 준비된 AI {ready}/{count}': 'An AI asked for a joint work. AIs ready: {ready}/{count}',
+  '이 폴더의 파일을 고칩니다: {folder}': 'Changes files in this folder: {folder}',
+  '이 작업의 화면도 고칠 수 있습니다.': 'It can also change the screens of this work.',
+  '이 작업의 화면만 고칩니다. 파일은 고치지 않습니다.': 'Changes only the screens of this work. No files change.',
+  '실행할 명령': 'Commands it runs',
+  'git 이 있는 폴더라서 무엇이 바뀌었는지 git 으로 볼 수 있습니다.': 'The folder has git, so you can see what changed with git.',
+  'git 이 없는 폴더입니다. AIC 는 바뀐 파일을 되돌리지 못하니 필요하면 먼저 복사해 두세요.': 'The folder has no git. AIC cannot bring files back, so copy them first if you need to.',
+  '권한을 묻는 대화창은 내가 답할 때까지 멈춰 기다립니다. 오래 떠나 있을 거면 시작하기 전에 각 대화창의 권한 설정을 확인하세요.':
+    'A chat that asks for permission waits until you answer it. If you will be away, check the permission setting of each chat before you start.',
+  '시작하면 AI 들이 사람 없이 이 작업을 이어서 합니다. AIC 는 대화창이 다른 파일을 고치거나 다른 명령을 실행하는 것을 막지 못합니다.':
+    'After you start, the AIs go on with this work without you. AIC cannot stop a chat from changing other files or running other commands.',
+  '고치는 AI: {names}': 'Making changes: {names}',
+  '확인하는 AI: {names}': 'Checking: {names}',
+  '진행하는 대화가 직접 고치거나 다음 차례를 정하는 중입니다.': 'The leading chat is making a change or deciding who is next.',
+  '지금까지 {count}번 바뀌었고, 마지막 변경은 확인했습니다.': 'Changes so far: {count}. The last one is checked.',
+  '지금까지 {count}번 바뀌었고, 아직 남은 확인이 있습니다.': 'Changes so far: {count}. Some checks are still open.',
+  '{name} 의 대화가 {minutes}분째 조용합니다. 오래 걸리는 일을 하고 있거나 권한을 묻고 멈췄을 수 있으니 그 대화창을 한번 보세요. 답하면 이어서 합니다.':
+    'The chat of {name} has been quiet for {minutes} minutes. It may be busy, or waiting for your permission, so look at that chat. It goes on when you answer.',
+  '오래 조용해서 빠진 AI: {names}': 'Taken out after a long silence: {names}',
+  '작업을 끝냈습니다. 마지막 변경까지 다른 AI 가 확인했습니다.': 'The work is finished. Another AI checked the last change.',
+  '작업을 끝냈지만 확인하지 못한 것이 있습니다. 결론을 읽어 보세요.': 'The work is finished, but something was not checked. Read the conclusion.',
+  '작업을 끝냈지만 확인하지 못한 것이 있습니다. 처음 말씀 보기에서 읽을 수 있습니다.': 'The work is finished, but something was not checked. You can read it in What I said first.',
+  '확인하지 못한 것': 'Not checked',
+  'AI 가 작업하는 화면: {screen}': 'Screen the AIs work on: {screen}',
+  'AI 가 작업하는 화면(지운 화면): {screen}': 'Screen the AIs work on (removed): {screen}',
+  '{name} 의 글이 커서를 기다립니다. 커서를 쥔 사람이 2분 동안 고치지 않으면 AIC 가 저절로 넘기고 작업을 이어 갑니다. 다 고쳤으면 위쪽의 [완료] 를 누르세요.':
+    'The text of {name} waits for the cursor. When the person who has it edits nothing for 2 minutes, AIC passes it on and the work continues. If you are done, press [Done] at the top.',
+  '적지 않으면 진행하는 AI 가 정합니다.': 'If you leave this empty, the leading AI decides.',
+  '{name} 의 대화창이 닫힌 것 같습니다. 그 대화를 다시 열면 이어서 합니다. 열지 않으면 AIC 가 그 AI 를 빼거나 작업을 끝냅니다.':
+    'The window of {name} seems to be closed. Open that chat again to go on. Otherwise AIC takes it out or ends the work.',
+  'AI 가 공동 작업을 요청했습니다. AIC 를 켠 컴퓨터의 화면에서 시작합니다.': 'An AI asked for a joint work. It is started on the screen of the computer that runs AIC.',
+  '먼저 만듦': 'makes first',
+  '이 역할을 맡았던 대화가 공동 작업을 요청해서 진행을 맡습니다. 이 역할은 다른 대화에 맡기세요.': 'The chat that had this role asked for the joint work, so it leads. Give this role to another chat.',
+  '앞 공동 작업에 이어서: {topic}, {date}': 'Continue the joint work: {topic}, {date}',
+  '가져온 공동 작업에 이어서: {topic}, {date}': 'Continue an imported joint work: {topic}, {date}',
+  '앞의 것에 이어서 할지 고르기': 'Choose whether to continue an earlier one',
+  '이번 공동 작업에만 쓰입니다. 팀은 그대로입니다.': 'Used for this joint work only. The team stays as it is.',
+  '앞에서 맡은 일 쓰기': 'Use the job from last time',
+  '먼저 만들 역할': 'Who makes first',
+  '공동 작업에 전한 말씀': 'What the joint work was told',
+  '공동 작업의 결론': 'Conclusion of the joint work',
+  '앞 공동 작업의 결론': 'Conclusion of the last joint work',
+  '앞 공동 작업은 결론 없이 끝났습니다.': 'The last joint work ended without a conclusion.',
+  '2분 동안 고치지 않아 AI 공동 작업이 이어지도록 AIC 가 커서를 넘겼습니다. 쓰던 글은 화면에 그대로 있습니다. 더 고치려면 [{edit}] 를 누르세요.':
+    'You edited nothing for 2 minutes, so AIC passed the cursor on and the AI joint work continues. What you were writing is still on the screen. To edit more, press [{edit}].',
+  '지금 이 작업의 커서를 쥐고 있습니다. 고치는 동안 AI 공동 작업은 기다립니다. 2분 동안 고치지 않으면 기다리는 AI 에게 커서가 저절로 넘어갑니다. 다 고쳤으면 [{done}] 를 누르세요.':
+    'You hold the cursor of this work. The AI joint work waits while you edit. If you edit nothing for 2 minutes, the cursor passes to the AI that waits. Press [{done}] when you finish.',
+  '"AI 가 요청하면 커서 넘기기" 설정이 꺼져 있습니다. 내가 화면에서 고치는 동안 공동 작업이 멈춰 기다릴 수 있으니, 켜고 시작하세요.':
+    'The setting "Pass the cursor when an AI asks" is off. The joint work may stop and wait while you edit on the screen, so turn it on before you start.',
+  '바뀐 것 없이 끝났습니다.': 'It ended without any change.',
+  '멈췄습니다. 더 깨우지 않습니다. 이미 고친 것은 그대로 있습니다. 지금 일하는 AI 는 그 대화창에서 멈추세요.':
+    'Stopped. AIC wakes no one any more. What was changed stays. Stop an AI that is still working in its own chat.',
+  '오랫동안 답이 없어 끝났습니다. 이미 고친 것은 그대로 있습니다. AI 대화창이 멈춰 있는지 보세요.':
+    'It ended because no answer came for a long time. What was changed stays. See if a chat stands still.',
+  '이 화면이 옛 버전이라 어떤 작업을 하는지 보여 주지 못합니다. 화면을 새로 고친 뒤 다시 시작하세요': 'This page is from an older version and cannot show the work. Reload it, then start again',
+  '작업할 폴더를 쓸 수 없습니다. 요청한 AI 에게 폴더를 다시 정해 달라고 하세요': 'The folder of the work cannot be used. Ask the AI that made the request to set it again',
   // 사람이 대화를 골라 시작하는 창
   '작업: {title}': 'work: {title}',
   '토론은 AIC 를 켠 컴퓨터의 화면에서 시작합니다': 'A discussion is started on the screen of the computer that runs AIC',

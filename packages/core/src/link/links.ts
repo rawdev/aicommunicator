@@ -958,9 +958,11 @@ export class Links {
 
   /** 외부 연결의 보내기, 갱신, 관찰은 그 인스턴스가 편집 인스턴스일 때만 된다(032 3.3절). */
   private async requireEditing(tx: DocTx, ctx: RequestContext, instance: RecordId, cursor = true): Promise<void> {
+    // 그 화면으로 옮기라는 거절보다 먼저 본다. 함께 작업에서는 옮기지도 못한다
+    if (cursor) await this.engine.requireJoint(tx, ctx, { screen: instance, kind: 'outside' });
     if ((await this.engine.editing(tx)) === instance) {
       // 외부 연결의 보내기, 갱신, 관찰도 커서가 필요한 쓰기다(032 33절). 설명을 다시 읽는 것(read_link 의 refresh)은 읽기라 커서를 쥐지 않는다
-      if (cursor) await this.engine.requireCursor(tx, ctx);
+      if (cursor) await this.engine.requireCursor(tx, ctx, { screen: instance, kind: 'outside' });
       return;
     }
     // 지운 화면이면 옮기라고 하지 않는다. 지운 화면으로는 옮길 수 없다(032 41.3절)
@@ -970,7 +972,8 @@ export class Links {
   }
 
   /** send_artifact 는 인스턴스를 받지 않는다. 지금 편집 인스턴스가 외부 연결이어야 한다. */
-  private async editingLink(tx: DocTx): Promise<{ instance: RecordId; content: InstanceContent }> {
+  private async editingLink(tx: DocTx, ctx: RequestContext): Promise<{ instance: RecordId; content: InstanceContent }> {
+    await this.engine.requireJoint(tx, ctx, { screen: null, kind: 'outside' });
     const instance = await this.engine.editing(tx);
     const rec = (await this.engine.history.commonState(tx)).get(instance);
     const content = rec?.content as InstanceContent | undefined;
@@ -1471,7 +1474,7 @@ export class Links {
         await this.requireAi(tx, ctx);
         const seen = await this.seen(tx, ctx, req.requestId, hash);
         if (seen) return { kind: 'seen' as const, seen };
-        const { instance, content } = await this.editingLink(tx);
+        const { instance, content } = await this.editingLink(tx, ctx);
         await this.checkVersion(tx, ctx, instance, content, false);
         const d = await this.described(tx, instance);
         return { kind: 'new' as const, instance, connection: content.connection!, describedBinding: d ? d.row.binding : undefined };
@@ -1538,7 +1541,7 @@ export class Links {
     await this.expire(tx);
     const seen = await this.seen(tx, ctx, req.requestId, hash);
     if (seen) return { kind: 'seen' as const, seen };
-    const { instance, content } = await this.editingLink(tx);
+    const { instance, content } = await this.editingLink(tx, ctx);
     // 연결은 A 앞에서 처음 읽은 편집 인스턴스의 것이다. 설명을 기다리는 사이 사람이 옮겼으면 그 연결로 다른 인스턴스의 실행을
     // 만들지 않는다(Sol D 리뷰 F1). 실행 기록과 외부 호출 없이 거절한다.
     if (instance !== expected) {

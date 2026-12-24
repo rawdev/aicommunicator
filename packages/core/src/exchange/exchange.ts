@@ -759,7 +759,7 @@ export class Exchanges {
       out = await this.engine.event(ctx, eventReq, async (tx, getPlugin, merged) => {
         await this.screen(tx, input.instance ?? (await this.engine.editing(tx)), 'import');
         const instance = await this.engine.writeTarget(tx, input.instance);
-        await this.engine.requireCursor(tx, ctx);
+        await this.engine.requireCursor(tx, ctx, { screen: instance });
         if (input.selection && !(await tx.selection(input.selection)) && !(await tx.conceptSelection(input.selection))) throw new AicError('TARGET_NOT_FOUND', `Selection ${input.selection} is not in this work`);
         const view = await this.engine.history.view(tx, ctx.participant);
         const imported = await this.state.imported.mapFor(tx, sourceOf(meta), instance, view);

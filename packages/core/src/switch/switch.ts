@@ -62,7 +62,7 @@ export class Switches {
       async (tx, plugin, merged) => {
         const me = await kindOf(tx, ctx.participant);
         // 옮기기도 커서가 필요하다(032 33절). AI 가 고치는 동안 사람은 옮기지 못하고, AI 의 제안은 커서를 쥔다
-        await this.engine.requireCursor(tx, ctx);
+        await this.engine.requireCursor(tx, ctx, { screen: null, kind: 'switch' });
         const editing = await this.engine.editing(tx);
         await this.checkTarget(tx, req.to, editing);
         const open = await tx.openSwitchProposal();

@@ -830,6 +830,11 @@ export function startCoreServer(opts: {
     const chat = s?.local && s.chat ? turnChatOf(s.chat) : null;
     return chat ? turns.cursorWaits(documentId, chat) : null;
   };
+  engine.jointGate = (documentId, session, want) => {
+    const s = session ? sessions.get(engine.cursors.sessionNow(session)) : undefined;
+    const chat = s?.local && s.chat ? turnChatOf(s.chat) : null;
+    return chat ? turns.gate(documentId, chat, want) : null;
+  };
   turns.connected = (chat) => chat.startsWith('claude:') && chatOpen(chat.slice('claude:'.length));
   /** 그 토론에 든 Codex 대화의 watcher 를 켜고(이미 켜져 있으면 그대로다) 볼 작업을 다시 읽게 한다. 끝난 토론이면 다시 읽게만 한다. aic bridge 도 다시 읽는다. */
   const turnCodex = (exchange: string) => {
@@ -3156,7 +3161,7 @@ export function startCoreServer(opts: {
         // 여러 AI 대화의 번갈아 쓰기(turn-taking.md 6절, 9절). GET 은 { turns } 이고 토론이 없으면 null 이다.
         // POST { action: start | decline | stop | drop | assign, id, rounds?, member?, chat?, seen? }. id 와 seen 은 GET 이 준 것이다. 모두 바뀐 뒤의 turns 를
         // 답한다. POST { action: open, instance, topic, lead, members: [{ ref, name }], rounds? } 는 사람이 고른 대화들로 바로 시작한다. lead, ref, chat 은
-        // turn-chats 가 준 ref 다. start 와 open 의 talk 는 사람이 창에서 정한 맥락이고(protocol 의 TalkChoice), setup 은 창에 보인 맡은 일과 규칙이다(TurnSetup).
+        // turn-chats 가 준 ref 다. start 의 make: true 는 함께 작업의 폴더와 명령을 보여 준 창이라는 표시다. start 와 open 의 talk 는 사람이 창에서 정한 맥락이고(protocol 의 TalkChoice), setup 은 창에 보인 맡은 일과 규칙이다(TurnSetup).
         // GET ?talks=1 은 끝난 토론의 기록까지 준다(TalksRead). 이 컴퓨터의 사람만이다
         // 사람만 읽고 누른다. AI 의 요청은 apply_operation 의 turn 이고, AI 가 스스로 시작하지 못하게 한다. 원격 사람은 줄인 모양(limited: true)을
         // 읽고 멈추기만 한다
@@ -3169,7 +3174,7 @@ export function startCoreServer(opts: {
         }
         if (req.method === 'GET') return view();
         if (req.method !== 'POST') return json(res, 405, { error: 'GET or POST' });
-        const b = (await body(req)) as { action?: unknown; talk?: unknown; setup?: unknown; id?: unknown; rounds?: unknown; member?: unknown; seen?: unknown; chat?: unknown; instance?: unknown; topic?: unknown; lead?: unknown; members?: unknown };
+        const b = (await body(req)) as { action?: unknown; talk?: unknown; setup?: unknown; id?: unknown; rounds?: unknown; member?: unknown; seen?: unknown; chat?: unknown; instance?: unknown; topic?: unknown; lead?: unknown; members?: unknown; make?: unknown };
         if (ctx.local === false && b.action !== 'stop') return localOnly(res);
         const goodRounds = () => {
           const rounds = personRounds(b.rounds);
@@ -3229,7 +3234,7 @@ export function startCoreServer(opts: {
           const choice = talkChoice(b.talk);
           const setup = turnSetup(b.setup);
           const now = await engine.storage.transaction(ctx.documentId, async (tx) => ({ latest: (await tx.latestRevision())!, talks: choice ? await talkViews(tx) : [] }), { readOnly: true });
-          turns.start(ctx.documentId, { id: b.id, seen: b.seen, ...now, ...rounds, ...(choice ? { choice } : {}), ...(setup ? { setup } : {}) });
+          turns.start(ctx.documentId, { id: b.id, seen: b.seen, ...now, ...rounds, ...(choice ? { choice } : {}), ...(setup ? { setup } : {}), make: b.make === true });
           usedTeam();
         } else if (b.action === 'decline') turns.decline(ctx.documentId, b.id);
         else if (b.action === 'stop') turns.stop(ctx.documentId, b.id);

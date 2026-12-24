@@ -96,6 +96,7 @@ import { pluginDocs, pluginIcon } from '../manual/files.ts';
 import { ScreenPicks } from '../concept/picks.ts';
 import { noteRelayPackages, relayCauses } from '../link/relay-marks.ts';
 import { counted } from '../plural.ts';
+import type { JointWant } from '../turns/joint.ts';
 
 export interface RequestContext {
   documentId: string;
@@ -580,6 +581,10 @@ export class Engine {
    * 된다(쥔 사람이 오래 고치지 않았다), waits 는 기다린다. 서버가 정한다.
    */
   discussionTurn: (documentId: string, session: string | null) => 'passes' | 'waits' | null = () => null;
+  /**
+   * 그 MCP 세션의 대화가 함께 작업에 들었으면 이 쓰기를 해도 되는가(joint-work.md). 안 되면 거절을 준다. 커서를 끈 코어에서도 본다. 서버가 정한다.
+   */
+  jointGate: (documentId: string, session: string | null, want: JointWant) => AicError | null = () => null;
   /** 커서의 기록 한 줄(누가 [Force take back] 을 눌렀는지, 설정이나 도는 토론으로 사람의 커서가 AI 에게 넘어갔는지). 켠 코어(start.ts)가 코어의 출력으로 보낸다. 엔진만 쓰는 곳은 버린다. 키와 주소는 쓰지 않는다. */
   cursorLog: (line: string) => void = () => {};
   /** 원격 참여자가 처음 요청한 작업에 갈래를 만든 것(joinWork). 작업마다 참여자다. 코어의 메모리에만 둔다. */
@@ -869,7 +874,7 @@ export class Engine {
   }
 
   /** 인스턴스의 이름. 더할 때 준 이름, 플러그인의 이름, 패키지 이름 차례다. */
-  private instanceTitle(content: InstanceContent): string {
+  instanceTitle(content: InstanceContent): string {
     return content.title ?? this.plugins.get(content.package)?.manifest.title ?? content.package;
   }
 
@@ -1138,7 +1143,9 @@ export class Engine {
       // 쓰기도 커서 없이 쓰고 쥔 쪽을 바꾸지 않는다. 사람이 개념을 고친 것이 아니라 화면이 받은 바깥 데이터의 기록이기 때문이다. 표시만으로 커서를
       // 피하지 못하게, 그 화면이 최근에 그 연결을 불러 성공한 때만이다. 아니면 보통의 커서 규칙을 따른다(relay.md 2절 12번, rawdev 2026-12-09)
       const relayResult = relay !== undefined && this.relayCallSeen(ctx.documentId, instance, relay.connection);
-      if (!relayResult && req.steps.some((s) => !s.op.startsWith(CORE_OP_PREFIX))) await this.requireCursor(tx, ctx);
+      if (!relayResult && req.steps.some((s) => !s.op.startsWith(CORE_OP_PREFIX))) await this.requireCursor(tx, ctx, { screen: instance });
+      // 부딪힘을 푸는 것은 조작이 없어도 고른 내용으로 화면을 바꾼다. 커서는 보지 않지만 함께 작업의 차례는 본다
+      if (req.resolves?.length) await this.conflictGate(tx, ctx, req.resolves);
       // 선택은 그 작업의 것이어야 한다. 원인에 선택 id 가 남는다(030 6.3절). 개념 화면 선택도 같은 id 계열이다(032 30절).
       if (req.selection && !(await tx.selection(req.selection)) && !(await tx.conceptSelection(req.selection))) throw new AicError('TARGET_NOT_FOUND', `Selection ${req.selection} is not in this work`);
       // 원인으로 남길 보고도 그 작업의 것이어야 한다(032 5절 "보고를 원인으로 한 조작").
@@ -1148,6 +1155,19 @@ export class Engine {
       if (req.resolves && req.resolves.length > 0) return this.applyCorrection(ctx, tx, plugin, req, cause, instance, made);
       return this.applyOps(ctx, tx, plugin, req, cause, merged, instance, artifact, made);
     }, notify);
+  }
+
+  /** 푸는 부딪힘이 걸린 화면마다 함께 작업의 차례를 본다. 메모처럼 화면의 것이 아닌 record 만이면 보지 않는다. */
+  private async conflictGate(tx: DocTx, ctx: RequestContext, ids: readonly string[]): Promise<void> {
+    const view = await this.history.view(tx, ctx.participant);
+    const screens = new Set<RecordId | null>();
+    for (const id of ids) for (const { record } of (await tx.conflict(id))?.sides ?? []) {
+      const r = view.get(record);
+      // 지워진 record 가 어느 화면의 것이었는지는 모르고, 화면 자신의 이름과 상태는 어느 화면의 내용도 아니다. 다른 화면의 것으로 본다
+      if (!r || r.type === 'instance') screens.add(null);
+      else if (r.owner !== null) screens.add(r.owner);
+    }
+    for (const screen of screens) await this.requireJoint(tx, ctx, { screen });
   }
 
   /**
@@ -1272,11 +1292,22 @@ export class Engine {
   }
 
   /**
+   * 화면을 바꾸거나 밖으로 보내는 AI 의 쓰기 앞에서 부른다(joint-work.md). 함께 작업에 든 대화가 자기 차례와 일에 맞지 않으면 거절한다. 사람은 보지 않는다. 커서가 필요한 쓰기는
+   * requireCursor 가 부르고, 커서 없이 화면을 바꾸는 쓰기는 따로 부른다. screen 은 바꿀 화면이고, 새 화면이나 여러 화면이면 null 이다. path 는
+   * 화면의 내용을 쓸 파일(kind 가 file 일 때)이다.
+   */
+  async requireJoint(tx: DocTx, ctx: RequestContext, want: { screen: RecordId | null; kind?: JointWant['kind']; path?: string }): Promise<void> {
+    const no = this.jointGate(ctx.documentId, ctx.connection?.session ?? null, { screen: want.screen, kind: want.kind ?? 'screen', ...(want.path === undefined ? {} : { path: want.path }), turn: ctx.turn !== undefined });
+    if (no && (await this.cursorParty(tx, ctx)).kind !== 'human') throw no;
+  }
+
+  /**
    * 커서가 필요한 쓰기 앞에서 부른다(032 33절, 47절). 개념 record 를 쓰는 조작, 되돌리기, 옮기기, 외부 연결의 보내기와 갱신과 관찰이다.
    * 커서가 비어 있거나 이미 그 쪽에 있으면 된다. 비어 있으면 그 쪽이 쥔다. AI 도 묻지 않는다. 다른 쪽이 쥐고 있으면 거절하고 쥔 쪽에게 요청을
    * 접수한다(cursorGate). 거절은 모두 아무것도 저장하지 않는다. 메모와 작업 의도, 읽기, 생성, 열린 제안에 대한 답은 부르지 않는다.
    */
-  async requireCursor(tx: DocTx, ctx: RequestContext): Promise<void> {
+  async requireCursor(tx: DocTx, ctx: RequestContext, want: { screen: RecordId | null; kind?: JointWant['kind'] }): Promise<void> {
+    await this.requireJoint(tx, ctx, want);
     if (!this.cursorOn) return;
     const party = await this.cursorParty(tx, ctx);
     await this.cursorGate(ctx, party, async (more = {}) => ({ editing: await this.editingInfo(tx), cursor: this.cursors.view(ctx.documentId, ctx), ...more }));
@@ -1648,6 +1679,7 @@ export class Engine {
     if (typeof req.package !== 'string' || req.package === '') return this.failure(ctx, new AicError('INVALID_INPUT', 'package is required'));
     return this.event(ctx, req, async (tx, _plugin, merged) => {
       if (opts.byPerson) await this.requirePerson(tx, ctx, PERSON_ADDS_SCREEN);
+      await this.requireJoint(tx, ctx, { screen: null });
       const plugin = this.plugins.get(req.package!);
       if (!plugin) throw new AicError('TARGET_NOT_FOUND', `Plugin ${req.package} is not in the core`);
       this.checkNotBlocked(plugin);
@@ -1700,6 +1732,7 @@ export class Engine {
     if (typeof req.title !== 'string' || req.title.trim() === '') return this.failure(ctx, new AicError('INVALID_INPUT', 'title must be non-empty text'));
     if (req.title.trim().length > INSTANCE_TITLE_MAX) return this.failure(ctx, new AicError('INVALID_INPUT', `title is up to ${INSTANCE_TITLE_MAX} characters`));
     return this.event(ctx, req, async (tx, _plugin, merged) => {
+      await this.requireJoint(tx, ctx, { screen: null });
       const record = (await this.history.commonState(tx)).get(req.instance);
       if (!record || record.type !== 'instance' || record.owner !== null) throw new AicError('TARGET_NOT_FOUND', `Instance ${req.instance} is not in this work`);
       const before = record.content as InstanceContent;
@@ -1737,6 +1770,8 @@ export class Engine {
     if (req.closeGenerations !== undefined && typeof req.closeGenerations !== 'boolean') return this.failure(ctx, new AicError('INVALID_INPUT', 'closeGenerations must be true or false'));
     if (req.closeGenerations && req.active) return this.failure(ctx, new AicError('INVALID_INPUT', 'closeGenerations is used only for removing (active false)'));
     return this.event(ctx, req, async (tx, _plugin, merged) => {
+      // 지워진 토론의 화면은 확인하는 차례의 대화도 되살려 답할 수 있어야 한다
+      await this.requireJoint(tx, ctx, { screen: req.active ? req.instance : null });
       const instances = await this.instanceState(tx);
       const record = instances.get(req.instance);
       if (!record || record.owner !== null) throw new AicError('TARGET_NOT_FOUND', `Instance ${req.instance} is not in this work`);
@@ -1863,6 +1898,7 @@ export class Engine {
     if (problem) return this.failure(ctx, new AicError('INVALID_INPUT', problem));
     if (req.closeGenerations !== undefined && typeof req.closeGenerations !== 'boolean') return this.failure(ctx, new AicError('INVALID_INPUT', 'closeGenerations must be true or false'));
     return this.event(ctx, req, async (tx, plugin, merged) => {
+      await this.requireJoint(tx, ctx, { screen: null });
       await this.mergeOwnOf(tx, ctx.participant, new Set(req.instances), plugin);
       const instances = await this.instanceState(tx);
       for (const id of req.instances) {
@@ -1996,6 +2032,7 @@ export class Engine {
     }
     const connection = req.connection;
     return this.event(ctx, req, async (tx, _plugin, merged) => {
+      await this.requireJoint(tx, ctx, { screen: null });
       if (!defs) throw new AicError('INVALID_STATE', `Could not read the connection definition file: ${unreadable}`, 'connections_invalid');
       const def = defs.get(connection);
       if (!def || isRelayConnection(def)) {
@@ -2065,7 +2102,7 @@ export class Engine {
     }
     return this.event(ctx, req, async (tx, plugin, merged) => {
       if (!(await tx.revisionInfo(req.to))) throw new AicError('TARGET_NOT_FOUND', `Revision ${req.to} to go back to does not exist`);
-      await this.requireCursor(tx, ctx);
+      await this.requireCursor(tx, ctx, { screen: null });
       const view = await this.history.view(tx, ctx.participant);
       const target = await this.history.viewAtRevision(tx, req.to, ctx.participant);
       const only = req.records ? new Set(req.records) : null;

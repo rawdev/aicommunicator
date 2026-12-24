@@ -311,6 +311,11 @@ try {
     await waitFor(async () => /^AI 토론 2\/2회/.test(await text('#turnBand')), '2회');
   });
 
+  /**
+   * 화면을 연 뒤 저절로 열린 첫 작업의 플러그인 화면이 다 올라오기를 기다린다. 올라오는 동안 다른 작업을 열면, 컴퓨터가 바쁠 때 브라우저가 iframe 의 두 번째 주소를
+   * 가끔 버려 앞 작업의 플러그인 화면이 남는다. 이 검사가 보려는 것이 아니다.
+   */
+  const firstShown = () => waitFor(() => hostEval(`document.getElementById('workTitle')?.textContent.length > 0 && frameReady`), '첫 작업의 화면', 20000);
   const inFrame = async (expression) => {
     for (const s of frames) {
       const r = await send('Runtime.evaluate', { expression, returnByValue: true }, s).catch(() => null);
@@ -492,7 +497,7 @@ try {
     await http('/api/settings/language', { language: 'ko' });
     await send('Page.navigate', { url: 'about:blank' });
     await send('Page.navigate', { url: `${core.url}/#key=${core.keys.human}` });
-    await waitFor(() => hostEval(`document.getElementById('workTitle')?.textContent.length > 0`), '화면');
+    await firstShown();
     await hostEval(`openDocument(${JSON.stringify(work)})`);
     await waitFor(() => hostEval(`document.getElementById('workTitle')?.textContent === '가게 회의' && !document.getElementById('view').hidden`), '작업이 열림', 20000);
     await press(`document.querySelector('[data-field="discuss"]')`);
@@ -914,7 +919,7 @@ try {
     await http('/api/settings/language', { language: 'en' });
     await send('Page.navigate', { url: 'about:blank' });
     await send('Page.navigate', { url: `${core.url}/#key=${core.keys.human}` });
-    await waitFor(() => hostEval(`document.getElementById('workTitle')?.textContent.length > 0`), '화면');
+    await firstShown();
     await hostEval(`openDocument(${JSON.stringify(talks)})`);
     await waitFor(() => hostEval(`document.getElementById('workTitle')?.textContent === '홍보할 곳' && !document.getElementById('view').hidden`), '작업이 열림', 20000);
     await say(control, talks, { do: 'ask', topic: 'What to write on the boards', after: 'talk12', words: ['From memory: write the text for the boards'], leaves_out: [{ what: 'Paid ads', why: 'They cost money' }], members: ['검토', '보안', '조사', '반대 의견'] }, speech('Boards'));
@@ -957,7 +962,7 @@ try {
     await http('/api/settings/language', { language: 'ko' });
     await send('Page.navigate', { url: 'about:blank' });
     await send('Page.navigate', { url: `${core.url}/#key=${core.keys.human}` });
-    await waitFor(() => hostEval(`document.getElementById('workTitle')?.textContent.length > 0`), '화면');
+    await firstShown();
     await show(talks, '홍보할 곳');
     await hostEval(`openDiscussionFor({ topic: '게시판에 붙일 글을 다듬는다' })`);
     const open = await waitFor(() => hostEval(`(() => { const r = [...document.querySelectorAll('[data-turn-pick]')].filter((e) => !e.disabled && !e.closest('label').textContent.includes('작업: ')); return r.length >= 5 && document.querySelector('[data-turn="setup"]') ? r.map((e) => e.dataset.turnPick) : null; })()`), '대화의 목록');
@@ -1250,7 +1255,7 @@ try {
     await http('/api/settings/language', { language: 'en' });
     await send('Page.navigate', { url: 'about:blank' });
     await send('Page.navigate', { url: `${core.url}/#key=${core.keys.human}` });
-    await waitFor(() => hostEval(`document.getElementById('workTitle')?.textContent.length > 0`), '화면');
+    await firstShown();
     await show(other, '새 가게 홍보');
     await hostEval(`openDiscussionFor({ topic: 'How to tell people about the new shop' })`);
     await waitFor(() => hostEval(`document.querySelectorAll('[data-turn="setup"] option').length === 3`), '목록');

@@ -21,6 +21,8 @@ import { stopPngRenderer } from '../../packages/core/src/render/png.ts';
 import { exchangePlugin } from '../fixtures/exchange-fixture.ts';
 import { fixture } from '../fixtures/fixture-plugin.ts';
 import { decodePng } from '../fixtures/png-decode.ts';
+import { revisionSeq } from '@aic/protocol';
+import { screenChanges } from '../../packages/core/src/turns/joint.ts';
 import { fail, ok, runner, story, world } from './helpers.ts';
 
 const tree = exchangePlugin('tree');
@@ -636,8 +638,14 @@ test('바깥 표시: 내보낸 항목 가운데 중개기 데이터로 만든 re
   const inside = okOf(await w.ex.importData(w.ai, { data: out.data, instance: 'p2', preview: true, instructions: { select: { subtree: 'n1' } } }));
   assert.equal(inside.outside, undefined, '바깥 자료가 아닌 항목만 들이면 알리지 않는다');
   await w.switchTo('p2');
+  const seq = revisionSeq(await w.latest());
   const done = okOf(await w.importReal(out.data));
   assert.deepEqual([done.outside.items, done.outsideDoors.entries], [1, doors.entries]);
+  // 함께 작업은 AI 가 들인 것을 바뀐 화면으로 본다(joint-work.md). 사람의 화면이 중개기에서 받아 적은 것은 보지 않는다
+  const changes = (after: number) => w.tx((t) => screenChanges(t, after, 'p1', (c) => c.title ?? c.package));
+  assert.deepEqual(await changes(seq), { seq: revisionSeq(done.revision), changed: true, screens: [(await changes(seq)).screens[0]], ids: ['p2'], person: false });
+  await w.add([{ op: 'node.add', input: { name: 'Received' } }], w.human, { relay: 'Company DB' });
+  assert.equal((await changes(revisionSeq(done.revision))).changed, false);
   const cause = (await w.tx((t) => t.revision(done.revision)))!.cause as Record<string, any>;
   assert.deepEqual(cause.relay, relay);
   assert.deepEqual(cause.importData.relays, [relay]);

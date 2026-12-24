@@ -2,7 +2,7 @@
 // 가져온 쪽이나 같은 서버 DB 를 쓰는 다른 컴퓨터가 사람의 허락을 들여오지 못한다. 규칙은 turns.ts 에 있고 여기는 모양과 파일만 안다.
 import fs from 'node:fs';
 import path from 'node:path';
-import type { RevisionId, RoleText, TurnAnswer, TurnEndReason, TurnPost, TurnRequest, TurnTalkView } from '@aic/protocol';
+import type { RevisionId, RoleText, TurnAnswer, TurnEndReason, TurnOutcome, TurnPost, TurnRequest, TurnTalkView, TurnTask } from '@aic/protocol';
 import { CHAT_ASKED_MAX, JOB_MAX, keepGood, readError, savedLine, savedName, savedText, TEAM_RULES_MAX } from './roles.ts';
 
 /** 대화 하나가 쥔 차례. 답하거나 토론이 끝나거나 빠질 때까지 남는다. 때는 모두 ms 다. */
@@ -34,6 +34,8 @@ export interface TurnParty {
   turn: HeldTurn | null;
   /** 끝난 것을 이 대화에 알려야 하는가. 알리면 false 다. */
   tellEnd: boolean;
+  /** 함께 작업에서 고치던 중에 끝났거나 빠졌다. 그 작업에 다음에 하려는 화면 쓰기를 거절하고, 그때부터 잠시(turns.ts 의 JOINT_HALT_MS) 뒤에 지운다. 수는 처음 거절한 때다. */
+  halt?: true | number;
 }
 
 export interface TurnMember extends TurnParty {
@@ -65,6 +67,51 @@ export interface TurnRecord {
   change?: true;
   saved: boolean;
   answer: TurnAnswer;
+}
+
+/**
+ * 함께 작업의 설정과 지금까지 견준 것(joint-work.md). 나중에 생겨 옛 파일에는 없고, 옛 코어는 모르고 토론으로 이어 간다. 하나라도 틀렸으면 모두 버린다. 허락이 줄어들 뿐
+ * 늘지 않는다.
+ */
+export interface JointState {
+  folder?: string;
+  git?: boolean;
+  commands?: string[];
+  /** 요청이 to 로 부른 하나뿐인 참가자. 시작할 때 남아 있으면 처음 것을 만든다. 없으면 진행 대화가 처음 차례를 받는다. */
+  first?: string;
+  /** 화면이 바뀌었는지 본 마지막 revision 의 번호. */
+  seq: number;
+  /** 마지막 변경의 번호와, 파일이 바뀐 마지막 변경의 번호. 0 이면 아직 없다. */
+  n: number;
+  fileN: number;
+  /** 마지막 변경을 만든 쪽의 이름. 사람이나 토론 밖의 대화가 만들었거나 AIC 가 가리지 못하면 null 이다. */
+  by: string | null;
+  /** 지금의 차례를 줄 때의 n 과, 차례를 쥔 참가자들의 일. 진행 대화가 쥐었으면 null 이다. */
+  start: number;
+  task: TurnTask | null;
+  /** 지금까지 알린 파일과 그때의 값. 없는 파일은 null 이다. more 는 너무 많아 보지 않는 파일의 수다. */
+  files: Record<string, string | null>;
+  more: number;
+  /** 만든 쪽마다 마지막 변경. 사람이나 가리지 못한 쪽은 null 이다. 모두 문제없다는 확인(ok)이 있고 남은 문제(bad)가 없어야 확인한 것이다. */
+  open: JointOpen[];
+  /** 명령마다 마지막 실행. n 은 그것이 본 변경의 번호다. */
+  runs: Array<{ command: string; exit: number; name: string; n: number }>;
+  /** 마지막 변경에서 바뀐 것. screens 는 화면의 제목이고 ids 는 같은 차례의 id 다. 만들던 대화가 빠진 것이면 null 이다. */
+  last: { files: string[]; more: number; screens: string[]; ids?: string[]; person?: true } | null;
+  /** 끝난 상태. 끝날 때 한 번 적는다. */
+  outcome?: TurnOutcome;
+}
+
+/**
+ * 한 쪽의 마지막 변경. from 은 앞의 변경도 확인되지 않았으면 그 처음 번호다. bad 는 문제를 찾은 대화마다 하나이고, n 은 찾은 때의 마지막 변경의 번호, out 은 그 대화가 그 뒤에 빠졌다는 표시다. n 이
+ * 0 인 것은 아무것도 바뀌기 전의 상태에서 찾은 문제다.
+ */
+export interface JointOpen {
+  name: string | null;
+  n: number;
+  from?: number;
+  ok?: true;
+  bad?: Array<{ name: string; n: number; out?: true }>;
 }
 
 /** 토론이 AI 들에게 전하는 맥락. saved 는 끝난 뒤 작업에 record 로 적었는가다. */
@@ -105,6 +152,8 @@ export interface Exchange {
   changes?: number;
   /** 고친 칸마다 마지막으로 고친 때의 changes(protocol 의 TurnsView). */
   touched?: Record<string, number>;
+  /** 함께 작업이면 있다. */
+  joint?: JointState;
   control: TurnParty;
   members: TurnMember[];
   /** 대화마다 받아들인 마지막 몇 개. 다시 온 요청에 같은 답을 준다. */
@@ -146,7 +195,8 @@ export class FileTurnStore implements TurnStore {
       if (raw.format !== TURNS_FORMAT || !Array.isArray(raw.exchanges)) throw new Error('unknown format');
       const all = raw.exchanges.filter(isExchange);
       for (const e of all) {
-        keepGood(e, { rules: (v) => savedText(v, TEAM_RULES_MAX), team: savedName, changes: (v) => (Number.isSafeInteger(v) && (v as number) > 0 ? v : undefined), touched: (v) => (isRow(v) && Object.values(v).every(Number.isSafeInteger) ? v : undefined) });
+        keepGood(e, { rules: (v) => savedText(v, TEAM_RULES_MAX), team: savedName, changes: (v) => (Number.isSafeInteger(v) && (v as number) > 0 ? v : undefined), touched: (v) => (isRow(v) && Object.values(v).every(Number.isSafeInteger) ? v : undefined), joint: (v) => (isJoint(v) ? v : undefined) });
+        for (const p of [e.control, ...e.members]) keepGood(p, { halt: (v) => (v === true || isNumber(v) ? v : undefined) });
         for (const m of e.members) keepGood(m, { job: (v) => savedText(v, JOB_MAX), pick: (v) => (v === 'elsewhere' || v === 'leads' ? v : undefined), asked: (v) => savedLine(v, CHAT_ASKED_MAX) });
       }
       if (all.length < raw.exchanges.length) this.log(`turns.json: ignored ${raw.exchanges.length - all.length} damaged discussion(s)`);
@@ -187,6 +237,34 @@ const maybe = (check: (v: unknown) => boolean) => (v: unknown) => v === undefine
 const isWord = shaped({ text: isText, by: oneOf('person', 'ai', 'import') });
 const isAside = shaped({ what: isText, why: isText, cover: oneOf(true, undefined) });
 const isTalk = shaped({ after: orNull(isText), first: isWord, words: listOf(isWord), leavesOut: listOf(isAside), result: maybe(shaped({ answer: isText, aside: maybe(listOf(isAside)) })), unrecorded: oneOf(true, undefined), saved: oneOf(true, undefined) });
+const isCount = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0;
+const isTask = oneOf('make', 'check');
+const isLine = (max: number) => (v: unknown) => savedLine(v, max) !== undefined;
+const upTo = (max: number, check: (v: unknown) => boolean) => (v: unknown) => listOf(check)(v) && (v as unknown[]).length <= max;
+const isJointRow = shaped({
+  folder: maybe((v) => isLine(300)(v) && !(v as string).includes('"')),
+  git: maybe(isFlag),
+  commands: maybe(upTo(5, isLine(200))),
+  first: maybe(isText),
+  seq: isCount,
+  n: isCount,
+  fileN: isCount,
+  by: orNull(isText),
+  start: isCount,
+  task: orNull(isTask),
+  files: (v) => isRow(v) && Object.values(v).every(orNull(isText)),
+  more: isCount,
+  open: listOf(shaped({ name: orNull(isText), n: isCount, from: maybe(isCount), ok: oneOf(true, undefined), bad: maybe(listOf(shaped({ name: isText, n: isCount, out: oneOf(true, undefined) }))) })),
+  runs: listOf(shaped({ command: isText, exit: isNumber, name: isText, n: isCount })),
+  last: orNull(shaped({ files: listOf(isLine(300)), more: isCount, screens: listOf(isText), ids: maybe(listOf(isText)), person: oneOf(true, undefined) })),
+  outcome: oneOf('checked', 'open', 'unchanged', undefined),
+});
+/** 명령은 폴더가 있을 때만 있고, 번호는 마지막 변경을 넘지 않는다. */
+const isJoint = (v: unknown): v is JointState => {
+  if (!isJointRow(v)) return false;
+  const j = v as JointState;
+  return (!j.commands || j.folder !== undefined) && j.fileN <= j.n && j.start <= j.n && j.open.every((o) => o.n <= j.n && (o.from ?? 0) <= o.n && (o.bad ?? []).every((b) => b.n <= j.n));
+};
 const isExchangeRow = shaped({
   id: isText,
   storage: isText,

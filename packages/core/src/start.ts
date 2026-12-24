@@ -577,7 +577,7 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
       stderrLog: new RelayStderrLog(opts.data),
     });
     // 여러 AI 대화의 번갈아 쓰기(turn-taking.md 8절). 사람이 시작을 허락한 것이라 데이터 폴더의 파일에만 두고 DB 와 내보내기에는 넣지 않는다
-    const turns = new Turns({ store: new FileTurnStore(path.join(opts.data, 'turns.json'), log), log });
+    const turns = new Turns({ store: new FileTurnStore(path.join(opts.data, 'turns.json'), log), log, dataDir: opts.data });
     // 사람이 저장한 토론 팀. 맡은 일은 이 컴퓨터의 사람의 글이라 같은 폴더에만 둔다
     const teams = new Teams(path.join(opts.data, 'teams.json'), log);
     // 질문과 답을 전할 대화(questions.md 4절 6번). 대화의 번호가 작업을 따라가지 않게 turns.json 처럼 데이터 폴더에만 둔다

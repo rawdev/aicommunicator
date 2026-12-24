@@ -7,7 +7,7 @@ import vm from 'node:vm';
 import { world } from '../../../tests/conformance/helpers.ts';
 import { ConceptScreens } from '../../core/src/concept/concept.ts';
 // @ts-expect-error 형이 없는 확인용 파일이다
-import { discuss, long } from '../check/discussion.mjs';
+import { discuss, joint, long } from '../check/discussion.mjs';
 import { chatSummary } from './load.ts';
 
 const html = fs.readFileSync(new URL('../ui/index.html', import.meta.url), 'utf8');
@@ -293,6 +293,50 @@ test('language 가 ko 이면 화면 글이 한국어이고 AI 의 글은 그대�
   assert.equal(s.field().getAttribute('placeholder'), '의견 남기기');
   const code = SCRIPT.replace(/^\s*\/\/.*$/gm, '');
   assert.doesNotMatch(code, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|createContextualFragment|srcdoc/);
+});
+
+test('함께 작업: AIC 가 적은 사실이 글 아래에 따로 작게 보이고, 확인한 뒤에 바뀌었으면 그렇다고 적는다. 토론에는 없다', async (t) => {
+  const lines = (s: Awaited<ReturnType<typeof setup>>) => findAll(s.stage, (e) => e.className === 'made').map(text);
+  const open = async (caps?: Record<string, unknown>) => {
+    const s = await setup(t, { caps, build: (w) => joint({ engine: w.engine, storage: w.storage, documentId: w.documentId, ai: w.ai.participant }) });
+    await s.press(caps ? '원문 7개' : 'Original texts (7)');
+    return s;
+  };
+  const s = await open();
+  const long = `src/${'아주-긴-폴더-이름/'.repeat(12)}index.ts`;
+  assert.deepEqual(lines(s), [
+    'Checked change 3: no problems', 'npm test: exit code 0, as the AI reported it',
+    'Change 3: src/signup/form.ts', 'npm test: exit code 0, as the AI reported it',
+    'Change 2, made by the person: screen "화면 그림"',
+    'Checked change 1: problems found. It changed again after this', 'npm test: exit code 1, as the AI reported it',
+    `Change 1: src/signup/form.ts, src/signup/form.test.ts, ${long}, screen "화면 그림" and 4 more`, 'npm test: exit code 1, as the AI reported it',
+  ]);
+  // AI 의 글에 적은 같은 줄은 글 안에 남고 사실의 칸이 되지 않는다
+  assert.match(text(findAll(s.box('sy2'), (e) => e.className === 'text')[0]), /Recorded by AIC: check of change 1: ok$/);
+  const ko = lines(await open({ language: 'ko' }));
+  assert.deepEqual([ko[0], ko[1], ko[2], ko[4], ko[5]], ['변경 3 확인: 문제 없음', 'npm test: 종료 코드 0. AI 가 적은 값입니다', '변경 3: src/signup/form.ts', '변경 2(사람이 고침): 화면 "화면 그림"', '변경 1 확인: 문제 있음. 그 뒤에 다시 바뀌었습니다']);
+  assert.match(ko[7], /외 4개$/);
+  // 같은 주제의 다음 작업은 1부터 다시 고친다. 빠진 AI 의 변경은 글이 없고 뒤의 확인이 더 큰 번호를 본다
+  const passed = 'Checked change 3: no problems';
+  for (const [next, says] of [
+    [[{ change: 1 }], [`${passed}. It changed again after this`]],
+    [[{ check: 'problems', of: 4 }], [`${passed}. It changed again after this`]],
+    [[{ check: 'ok', of: 3 }], [passed, passed]],
+    [[{ change: 4, check: 'ok', of: 3 }, { check: 'ok', of: 3 }], Array(3).fill(`${passed}. It changed again after this`)],
+  ] as Array<[Array<Record<string, unknown>>, string[]]>) {
+    const more = await setup(t, { build: (w) => joint({ engine: w.engine, storage: w.storage, documentId: w.documentId, ai: w.ai.participant, next }) });
+    await more.press(`Original texts (${7 + next.length})`);
+    assert.deepEqual(lines(more).filter((x) => x.startsWith(passed)), says);
+  }
+  // 바뀐 것이 없을 때의 확인. 끝맺은 앞 작업의 변경 3 은 견주지 않는다
+  for (const [language, says] of [['en', ['The present state could not be checked', 'Checked the present state: problems found', 'Checked the present state: no problems']], ['ko', ['지금 상태: 확인하지 못함', '지금 상태 확인: 문제 있음', '지금 상태 확인: 문제 없음']]] as const) {
+    const now = await setup(t, { caps: { language }, build: (w) => joint({ engine: w.engine, storage: w.storage, documentId: w.documentId, ai: w.ai.participant, next: [{ check: 'ok', of: 0 }, { check: 'problems', of: 0 }, { check: 'not_checked', of: 0 }] }) });
+    await now.press(language === 'en' ? 'Original texts (10)' : '원문 10개');
+    assert.deepEqual(lines(now).slice(0, 3), says);
+  }
+  const plainOne = await setup(t);
+  await plainOne.press('Original texts (9)');
+  assert.deepEqual(lines(plainOne), []);
 });
 
 // ---- 토론 준비하기 ----
