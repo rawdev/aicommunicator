@@ -8,7 +8,7 @@
 ## 사용 안내
 
 - [AIC 사용 방법](guide/usage_guide.md): 실제로 쓰면서 알게 된 좋은 사용 순서를 작업 종류별로 모은 글입니다.
-- [아이콘으로 AIC 시작하기](guide/start-window.md): 바탕 화면 아이콘으로 AIC 를 켜고, 다시 켜고, 끄는 안내입니다.
+- [아이콘으로 AIC 시작하기](guide/start-window.md): 바탕 화면 아이콘으로 AIC 를 켜고, 다시 켜고, 끄는 방법과 여러 작업을 함께 하는 방법을 안내합니다.
 - [여러 AI 대화가 한 작업에서 토론하기](guide/ai-discussion.md): 토론을 시작하고, 도는 동안 의견을 더하고, 질문함에 답하고, 막힐 때 할 일을 적은 안내입니다.
 - 설치와 `aic` 명령 전체는 [packages/cli/README.md](../../packages/cli/README.md)(영어)에 있습니다.
 

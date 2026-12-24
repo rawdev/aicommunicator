@@ -32,7 +32,17 @@ If the AIs are in a discussion or an AI is editing a work, the window asks befor
 
 How to let several AI chats discuss is in [A discussion between several AI chats in one work](ai-discussion.md).
 
-## 3. When you are stuck
+## 3. Working on several works at once
+
+You only need one AIC running. AIC saves the history (the record of changes) of each work separately, so you can work on several works at once and they do not mix.
+
+- **Each AI chat can work on a different work.** You can make slides in one chat and write a story in another. Do not start a second AIC. All the chats connect to the one that is running.
+- **Each browser tab can have a different work open.** Open one more screen with [Open the AIC screen] in the manager window or with `aic open`, then click the work name in the top bar and choose another work.
+- **Say the name of the work you want.** If you do not, the AI continues the work you opened most recently on the screen. When you use several chats, say something like "Let's continue the story work".
+
+Several chats can also use the same work. Then only one side edits at a time, and the others wait for their turn. The AI chats on this computer share one AI history in that work. For things that have nothing to do with each other, it is better to make separate works. To let several chats exchange opinions in one work, see [the discussion guide](ai-discussion.md).
+
+## 4. When you are stuck
 
 | What you see | What to do |
 | --- | --- |
@@ -44,6 +54,6 @@ How to let several AI chats discuss is in [A discussion between several AI chats
 | "AIC did not start within 30 seconds" | Double-click the icon to start it. If that does not work either, paste the last part of `core.log` in the data folder into an AI chat and ask for help |
 | "AIC is off now" | It was turned off somewhere else or went off by itself. Double-click the icon, and AIC turns on and the window comes back |
 
-## 4. What was checked
+## 5. What was checked
 
 On Windows 11, AIC started from the icon without a command window, and the three buttons of the manager window worked. Whether [Restart] starts a newly installed version, and whether the icon works when clicked on macOS and Linux, have not been checked yet.

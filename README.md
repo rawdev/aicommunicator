@@ -31,6 +31,10 @@ page, with mind maps and flowcharts you can zoom, is at [aic.aiakiv.net/design](
 Whoever makes a change, it is the same work. AIC keeps the history of changes, merges your changes and the AI's, and
 shows a conflict when both changed the same thing.
 
+One running AIC handles several works at once. Each work has its own history, so they do not mix, and each AI chat and
+each browser tab can be on a different work. See section 3 of
+[the start guide](docs/en/guide/start-window.md).
+
 The AI can leave its questions on the AIC screen, each with what it will do if you do not answer. You can read and
 answer them under [Questions] when it suits you.
 
