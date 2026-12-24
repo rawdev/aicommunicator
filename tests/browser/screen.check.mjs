@@ -913,8 +913,12 @@ try {
     await click('.node-row button.node', '철수');
     await waitFor(() => frameEval(`document.querySelectorAll('.line.hit').length >= 1`), '강조');
     await shot('06-강조');
+    // 그냥 다시 누르면 그 하나를 고른 채로 두고, Esc 가 비운다(novel.md 25절)
     await click('.node-row button.node', '철수');
-    await waitFor(() => frameEval(`document.querySelectorAll('.hit').length === 0`), '해제');
+    assert.equal(await frameEval(`document.querySelector('.node-row button.node.on')?.textContent`), '철수');
+    // 여기서 press('Escape') 로 실제 키를 보내면 headless Edge 159 의 창이 닫혀 확인이 멈춘다(2026-12-24, 까닭은 모른다). 그래서 이벤트로 보낸다
+    await frameEval(`document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); true`);
+    await waitFor(() => frameEval(`document.querySelectorAll('.hit').length === 0 && !document.querySelector('.node-row button.node.on')`), '해제');
   });
 
   // 장면 아래의 본문(docs/ko/plugins/novel.md 7절). 첫 장면에 문단을 쓰고 고치고, 접고, 이어 읽고, 강조하고, 스티커를 붙인다.
@@ -1696,8 +1700,8 @@ try {
     for (let i = 0; i < Number(report.id.slice(2)); i++) await linkCmd({ edit: { externalId: sent.transmission.representation.externalId, change: { kind: 'comment', key: row.ids.$s } } });
     const observed = JSON.parse(await mcp('observe_representation', { document: d, representation: sent.transmission.representation.id }));
     assert.equal(observed.ok, true, JSON.stringify(observed));
-    // 위쪽 줄의 작업 고르기는 select 가 아니라 작업 목록이다(032 35.2절). 화면의 open 을 바로 부른다
-    const pick = (id) => hostEval(`(() => { open(${JSON.stringify(id)}); return true; })()`);
+    // 위쪽 줄의 작업 고르기는 select 가 아니라 작업 목록이다(032 35.2절). 목록의 줄이 부르는 openWork 를 바로 부른다
+    const pick = (id) => hostEval(`(() => { openWork(${JSON.stringify(id)}); return true; })()`);
     await hostEval('refreshDocuments()');
     await pick(d);
     await waitFor(() => hostEval(`documentId === ${JSON.stringify(d)} && linkState?.link?.revision?.length > 0 && !!document.querySelector('#linkView .link-screen')`), 'B 기본 화면');
