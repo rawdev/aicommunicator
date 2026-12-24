@@ -1,4 +1,4 @@
-// 이 컴퓨터의 AI 앱을 찾고, 등록하고, 새 대화를 여는 주소(start-app.md)와 관리 창이 보는 코어의 상태. 앱 찾기, 등록, 주소 열기는 코어를 켠 쪽(aic)이 준다.
+// 이 컴퓨터의 AI 앱을 찾고, 등록하고, 새 대화를 여는 주소(new-chat.md). 앱 찾기, 등록, 주소 열기는 코어를 켠 쪽(aic)이 준다.
 // 이 컴퓨터의 사람만 부른다(server.ts 가 먼저 가린다).
 import { AicError } from '../engine/engine.ts';
 import { isStartApp, newChatAddress, startLine, type StartApp, type StartRoute } from './address.ts';
@@ -26,12 +26,8 @@ export interface LaunchOptions {
   hooks?: LaunchHooks;
   /** 설치 패키지의 버전. 소스로 켰으면 null 이다. */
   version: string | null;
-  /** 새 프로세스로 다시 켤 수 있는가. 아니면 관리 창에 [다시 켜기] 가 없다. */
-  restart: boolean;
   /** 그 작업이 있는가. */
   hasWork(document: string): Promise<boolean>;
-  /** 도는 토론이 있는가와 AI 가 고치고 있는 작업이 있는가. [끄기] 와 [다시 켜기] 가 먼저 묻는다. */
-  busy(): { discussion: boolean; writing: boolean };
 }
 
 export class Launch {
@@ -43,10 +39,8 @@ export class Launch {
     const ok = (extra: object) => ({ status: 200, body: { ok: true, ...extra } });
     const route = `${method} ${path}`;
     const version = this.o.version === null ? {} : { version: this.o.version };
-    // 자주 묻는 것. 이 컴퓨터의 앱과 저장소를 읽지 않는다
-    if (route === 'GET /state') return ok({ now: Date.now(), ...version, restart: this.o.restart, busy: this.o.busy() });
     if (!['GET ', 'POST /open', 'POST /register'].includes(route)) return null;
-    if (!hooks) throw new AicError('INVALID_STATE', 'This core cannot open AI apps. Start it with aic app or aic start', 'launch_unavailable');
+    if (!hooks) throw new AicError('INVALID_STATE', 'This core cannot open AI apps. Start it with aic start', 'launch_unavailable');
     if (route === 'GET ') return ok({ apps: await hooks.apps(), ...version });
 
     const b = ((await body()) ?? {}) as { app?: unknown; document?: unknown };

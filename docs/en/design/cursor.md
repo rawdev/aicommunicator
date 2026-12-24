@@ -263,7 +263,7 @@ The session number is long and meaningless, so it is not shown. After the core s
      - Storages: `GET /api/folders`, `POST /api/storages` (adding), `/api/storages/test`, `/api/storages/databases`, and `export`, `import`, `open-folder`, `dsn`, `login`, `reopen`, `remove` under `/api/storages/<name>/`.
      - Work folder: `/api/documents/<id>/folder` (reading included) and `resolve`, `export-files`, `open`, `save`, `pick`, `default` under it.
      - Relays: reading the confirmation box (`GET /api/documents/<id>/relay`) and [Connect] (`approve` of `POST .../relay`). Calls to a relay already allowed and [Disconnect] stay open.
-     - Things of this computer: `/api/start-guide`, `/api/codex-server`, `/api/stop`, `/api/restart`, `/api/usage-stats`, `/api/process`.
+     - Things of this computer: `/api/start-guide`, `/api/codex-server`, `/api/stop`, `/api/usage-stats`, `/api/process`.
    - **Left out of responses.** Remote callers are not refused here; only the paths of this computer are left out.
      - `/api/home`: `local: false`, no `folder` on storages, and `stop`, `openFolder`, `workFolder`, `pickFolder` in `features` are false. `/api/whoami` also carries `local`.
      - `GET /api/storages`: no `folder` or `login` on storages, and `canAdd: false`.

@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { startHere } from './app.ts';
 import { layout } from './paths.ts';
-import { coreUrl, readKeys, readRun, startBackground, stop, writeRun } from './run.ts';
+import { coreUrl, readRun, startBackground, stop, writeRun } from './run.ts';
 import { START_LOCK_MAX_AGE_MS, startLockFile, startingPid, takeStartLock } from './start-lock.ts';
 
 process.env.AIC_NO_BROWSER = '1';
@@ -192,19 +192,14 @@ test('늘 실패하는 켜기는 기다리던 여럿이 차례로 되풀이하�
   assert.ok(count(data, / Plugins: /g) <= 4, `${count(data, / Plugins: /g)}번 켜 보았다`);
 });
 
-test('다시 켜는 동안 붙는 bridge 는 새 코어를 기다리고, 새 코어는 켤 때의 옵션을 그대로 갖는다', { timeout: 120_000 }, async () => {
+test('aic start --background --db 로 켠 코어는 그 저장소를 쓴다', { timeout: 120_000 }, async () => {
   const data = tmp();
   const db = path.join(tmp(), 'other.sqlite');
+  const child = spawn(process.execPath, [...l.nodeArgs, 'start', '--background', '--db', `sqlite:${db}`, '--port', '0', '--data', data], { stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true });
   try {
-    const first = await startBackground(l, data, 0, ['--db', `sqlite:${db}`]);
-    const res = await fetch(`${first.url}/api/restart`, { method: 'POST', headers: { authorization: `Bearer ${readKeys(data)!.human}` } });
-    assert.equal(res.status, 200);
-    while (readRun(data)?.pid === first.pid) await new Promise((r) => setTimeout(r, 5));
-    const urls = await Promise.all(Array.from({ length: 4 }, () => coreUrl(l, data, 0)));
-    assert.equal(new Set(urls).size, 1);
-    assert.notEqual(readRun(data)?.pid, first.pid);
-    assert.equal(count(data, / Plugins: /g), 2, '앞의 코어와 새 코어뿐이다');
-    assert.equal(fs.existsSync(path.join(data, 'aic.sqlite')), false, '새 코어도 --db 의 저장소를 쓴다');
+    assert.equal(await new Promise<number | null>((r) => child.once('exit', r)), 0);
+    assert.ok(fs.existsSync(db));
+    assert.equal(fs.existsSync(path.join(data, 'aic.sqlite')), false, '기본 저장소를 열지 않는다');
   } finally {
     await stopAll(data);
   }

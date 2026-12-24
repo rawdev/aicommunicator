@@ -21,8 +21,6 @@ export const START_LOCK_MAX_AGE_MS = 10 * 60_000;
 const EMPTY_GRACE_MS = 5_000;
 
 export interface StartLock {
-  /** 이 프로세스가 끝난 뒤 코어를 켤 프로세스에 표시를 넘긴다(다시 켜기). 그 프로세스가 takeStartLock 으로 이어 갖는다. */
-  handOver(pid: number): void;
   /** 표시를 지운다. 여러 번 불러도 되고, 그사이 다른 프로세스의 것이 되었으면 두고 온다. */
   release(): void;
 }
@@ -68,8 +66,8 @@ export function startingPid(data: string): number | null {
 }
 
 /**
- * 코어를 켜는 프로세스가 된다. 앞의 코어가 이 프로세스에 넘긴 표시(handOver)가 있으면 이어 갖는다. 다른 프로세스가 켜는 중이면
- * null 이다. 프로세스가 끝나면 표시는 저절로 지워진다. 폴더에 쓰지 못하는 것처럼 표시를 만들 수 없으면 아무것도 막지 않는 표시를 돌려준다.
+ * 코어를 켜는 프로세스가 된다. 다른 프로세스가 켜는 중이면 null 이다. 프로세스가 끝나면 표시는 저절로 지워진다. 폴더에
+ * 쓰지 못하는 것처럼 표시를 만들 수 없으면 아무것도 막지 않는 표시를 돌려준다.
  */
 export function takeStartLock(data: string): StartLock | null {
   const file = startLockFile(data);
@@ -85,8 +83,7 @@ export function takeStartLock(data: string): StartLock | null {
   for (let i = 0; i < 25; i += 1) {
     try {
       fs.mkdirSync(data, { recursive: true });
-      const handed = !held.has(file) && read()?.split(' ')[0] === String(process.pid);
-      fs.writeFileSync(file, mine, handed ? {} : { flag: 'wx' });
+      fs.writeFileSync(file, mine, { flag: 'wx' });
       held.add(file);
       const release = () => {
         process.off('exit', release);
@@ -98,11 +95,7 @@ export function takeStartLock(data: string): StartLock | null {
         }
       };
       process.on('exit', release);
-      const handOver = (pid: number) => {
-        if (read() === mine) fs.writeFileSync(file, `${pid} ${randomUUID()}`);
-        release();
-      };
-      return { release, handOver };
+      return { release };
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === 'EEXIST') {
         const mark = readMark(data);
@@ -113,7 +106,7 @@ export function takeStartLock(data: string): StartLock | null {
       pause(20);
     }
   }
-  return startingPid(data) === null ? { release: () => undefined, handOver: () => undefined } : null;
+  return startingPid(data) === null ? { release: () => undefined } : null;
 }
 
 /**

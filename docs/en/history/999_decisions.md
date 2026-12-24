@@ -233,6 +233,7 @@ The discussion record runs in AiAkiv from evt_4ff1b51bab1344809dbfeeb6bf6194dd t
 - The direction is several agents and people working together. Several AI chats on the same computer discuss in one work, writing in turns. Only the person starts a discussion and sets how many rounds it may take. An AI cannot raise that number. One leading conversation, the one the person talked to, gives turns to 1 to 4 members. The discussion is shown on the Chat Summary screen (`aic.chat-summary`) instead of a log (rawdev 2026-12-23, [turn-taking.md](../design/turn-taking.md)).
 - Every question the AI has for the person is left in AIC, and a question does not break off the conversation. There is one place for questions, in the core (rawdev 2026-12-23, [questions.md](../design/questions.md)).
 - There is a setting that passes the cursor when an AI asks, without the person clicking [Done]. It is off at first (rawdev 2026-12-23, [cursor.md](../design/cursor.md) section 6 item 8).
+- There is no desktop icon and no AIC manager window. AIC starts by itself when an AI chat uses it, and one AIC serves all chats and works, while an icon needs its own code for every operating system. The screen is opened by asking the AI or with `aic open`, and `aic stop` turns AIC off (rawdev 2026-12-25 "take it all out", [new-chat.md](../design/new-chat.md)).
 
 ### 4.1 Implementation structure
 

@@ -11108,7 +11108,7 @@ async function startDiscussion() {
 
 const TURN_APPS = { claude: 'Claude', chatgpt: 'ChatGPT' };
 
-/** 이 컴퓨터의 AI 앱(start-app.md). 찾는 데 시간이 걸려 창을 열 때 한 번만 읽고, 목록은 기다리지 않는다. 앱을 열 수 없는 코어면 아무것도 보이지 않는다. */
+/** 이 컴퓨터의 AI 앱(new-chat.md). 찾는 데 시간이 걸려 창을 열 때 한 번만 읽고, 목록은 기다리지 않는다. 앱을 열 수 없는 코어면 아무것도 보이지 않는다. */
 async function readTurnApps(o) {
   const out = await api('/api/launch', { waitNote: false }).catch(() => null);
   if (turnOpen !== o || !out?.apps) return;

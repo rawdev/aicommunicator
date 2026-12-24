@@ -1,4 +1,4 @@
-// 화면이 AI 앱의 새 대화를 열 때(start-app.md) 이 컴퓨터에서 하는 일. AI 앱 찾기, AIC 가 등록되었는지 보기, 등록하기다. 코어 안에서 돌므로 명령은
+// 화면이 AI 앱의 새 대화를 열 때(new-chat.md) 이 컴퓨터에서 하는 일. AI 앱 찾기, AIC 가 등록되었는지 보기, 등록하기다. 코어 안에서 돌므로 명령은
 // 모두 기다리지 않게 부르고, 창이 뜨지 않게 부른다. 대화창의 대화 파일은 읽지 않는다.
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';

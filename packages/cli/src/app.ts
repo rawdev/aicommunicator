@@ -32,8 +32,6 @@ export interface AppOptions {
   log?: (line: string) => void;
   /** POST /api/stop(aic stop)을 받았을 때 부른다. 부르는 쪽이 stop() 뒤에 프로세스를 끝낸다. 빼면 그 요청을 받지 않는다. */
   onStopRequest?: () => void;
-  /** POST /api/restart(관리 창의 [다시 켜기])를 받았을 때 부른다. 부르는 쪽이 stop() 뒤에 새 프로세스를 켜고 끝난다. 빼면 그 요청을 받지 않는다. */
-  onRelaunchRequest?: () => void;
   /** aic start에서만 Codex 공유 서버를 함께 관리한다. Codex가 없어도 코어는 켜진다. */
   codexServer?: boolean;
   /** 시험이 바꿔 넣는 WATCHER_SETTLED_MS. */
@@ -231,8 +229,7 @@ export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore
         // AIC_NO_CODEX_WATCH 가 있으면 Codex 대화를 깨우는 명령을 켜지 않는다(시험이 같은 일을 이 프로세스 안에서 한다)
         ...(process.env.AIC_NO_CODEX_WATCH ? {} : { codexWatch }),
         ...(o.onStopRequest ? { requestStop: o.onStopRequest } : {}),
-        ...(o.onRelaunchRequest ? { requestRelaunch: o.onRelaunchRequest } : {}),
-        // AI 앱의 새 대화 열기(start-app.md). 화면을 열지 않는 코어는 AI 앱도 열지 않는다
+        // AI 앱의 새 대화 열기(new-chat.md). 화면을 열지 않는 코어는 AI 앱도 열지 않는다
         launch: launchHooks({ layout: o.layout, data: o.data, port: () => core.server.port, ...(process.env.AIC_NO_BROWSER ? {} : { open: (address: string) => openInBrowser(address) }) }),
         ...(sharedServer ? { ensureCodexServer: () => sharedServer.ensure() } : {}),
         ...(o.coreLog ? { coreLog: o.coreLog } : {}),
@@ -328,7 +325,7 @@ export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore
 }
 
 /** 뒤에서 켜는 코어에 넘길 인자. */
-export function extraArgs(o: StartExtra): string[] {
+function extraArgs(o: StartExtra): string[] {
   return [
     ...(o.db ? ['--db', o.db] : []),
     ...(o.connections ? ['--connections', o.connections] : []),

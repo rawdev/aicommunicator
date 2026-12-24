@@ -8,7 +8,6 @@
 ## 사용 안내
 
 - [AIC 사용 방법](guide/usage_guide.md): 실제로 쓰면서 알게 된 좋은 사용 순서를 작업 종류별로 모은 글입니다.
-- [아이콘으로 AIC 시작하기](guide/start-window.md): 바탕 화면 아이콘으로 AIC 를 켜고, 다시 켜고, 끄는 안내입니다.
 - [여러 AI 대화가 한 작업에서 토론하기](guide/ai-discussion.md): 토론을 시작하고, 도는 동안 의견을 더하고, 질문함에 답하고, 막힐 때 할 일을 적은 안내입니다.
 - 설치와 `aic` 명령 전체는 [packages/cli/README.md](../../packages/cli/README.md)(영어)에 있습니다.
 
@@ -26,6 +25,7 @@
 - [호스트 화면](design/host-screen.md): 화면의 구성, 기다림 상자, 언어, 팁.
 - [AI 도구](design/ai-tools.md): AI 가 쓰는 MCP 도구, 작업 시작, 깨우기.
 - [번갈아 쓰기](design/turn-taking.md): 사람이 시작한 토론에서 여러 AI 대화가 차례로 쓰는 방법과 대화 요약 플러그인.
+- [AI 앱의 새 대화 열기](design/new-chat.md): 토론에 참가할 대화가 모자랄 때 Claude 나 ChatGPT 의 새 대화를 여는 방법.
 - [토론에 전하는 말](design/discussion-context.md): 사람의 처음 말과 앞 토론의 결론을 AIC 가 다음 토론에 전하는 방법.
 - [맡은 일과 저장한 팀](design/discussion-teams.md): 토론의 역할마다 맡은 일을 적고, 팀으로 저장해 다시 쓰는 방법.
 - [받는 대화](design/chat-receiver.md): 사람이 화면에서 보낸 것을 어느 AI 대화가 받는지와, AI 가 스스로 작업에 등록하는 방법.
@@ -34,7 +34,6 @@
 - [외부 연결](design/external-links.md)과 [외부 연결의 인증과 보안](design/external-links-auth.md): 다른
   서비스로 보내고 고치고 관찰하기, OAuth 와 API 키.
 - [플러그인 구조](design/plugin-system.md): manifest, 논리가 도는 곳, 화면의 격리, 설명서.
-- [관리 창과 바탕 화면 아이콘](design/start-app.md): 아이콘을 두 번 눌러 AIC 를 켜고, 작은 창에서 다시 켜고 끄는 방법.
 - [설치와 aic 명령](design/install-and-cli.md): 설치 패키지, 코어 시작, 새 버전과 내린 플러그인 알림.
 - [플러그인 등록 사이트](design/registry.md): 올리기, 버전, 내리기 절차.
 

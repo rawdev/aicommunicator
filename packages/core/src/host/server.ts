@@ -323,9 +323,7 @@ export function startCoreServer(opts: {
   session?: SessionHooks;
   /** 코어를 끄라는 요청(POST /api/stop, aic stop). 켠 쪽이 저장소를 닫은 뒤 끝낸다. 빼면 그 주소가 없다. */
   requestStop?: () => void;
-  /** 코어를 새 프로세스로 다시 켜라는 요청(POST /api/restart, 관리 창의 [다시 켜기]). 뒤에서 켠 코어만 준다. 빼면 그 주소가 없다. */
-  requestRelaunch?: () => void;
-  /** AI 앱 찾기, 등록, 새 대화의 주소 열기(start-app.md). aic 로 켠 코어만 준다. 빼면 앱을 찾거나 열지 못한다. */
+  /** AI 앱 찾기, 등록, 새 대화의 주소 열기(new-chat.md). aic 로 켠 코어만 준다. 빼면 앱을 찾거나 열지 못한다. */
   launch?: LaunchHooks;
   /** aic start를 다시 불렀을 때 공유 서버 연결을 복구한다. */
   ensureCodexServer?: () => Promise<{ status: string; note: string }>;
@@ -1084,16 +1082,11 @@ export function startCoreServer(opts: {
     });
     return receivers.view(documentId, { callers, unknown, auto: autoReceiver(documentId) });
   };
-  // AI 앱의 새 대화 열기와 관리 창(start-app.md)
+  // AI 앱의 새 대화 열기(new-chat.md)
   const launch = new Launch({
     ...(opts.launch ? { hooks: opts.launch } : {}),
     version: opts.version ?? null,
-    restart: opts.requestRelaunch !== undefined,
     hasWork: async (document) => (await engine.storage.listDocuments()).some((d) => d.id === document),
-    busy: () => ({
-      discussion: turns.chats().some((c) => turns.running(c.chat)),
-      writing: [...sessions.values()].some((s) => s.chat?.work && engine.cursors.heldByAi(s.chat.work) !== null),
-    }),
   });
 
   // ---- 토론에 넣을 대화(turn-taking.md 6절) ----
@@ -2493,7 +2486,7 @@ export function startCoreServer(opts: {
       broadcast('settings', 'cursor');
       return json(res, 200, { ok: true, cursorToAi: b.toAi });
     }
-    // AI 앱의 새 대화 열기와 관리 창(start-app.md). 이 컴퓨터의 앱을 찾고 여는 일이라 이 컴퓨터의 사람만 부른다
+    // AI 앱의 새 대화 열기(new-chat.md). 이 컴퓨터의 앱을 찾고 여는 일이라 이 컴퓨터의 사람만 부른다
     if (url.pathname === '/api/launch' || url.pathname.startsWith('/api/launch/')) {
       if (await isAi(participant)) throw new AicError('PERMISSION_DENIED', 'Only the person opens AI apps from AIC', 'person_only');
       if (!localCaller(req, participant)) return localOnly(res);
@@ -2593,16 +2586,6 @@ export function startCoreServer(opts: {
       if (!opts.requestStop) return json(res, 404, { error: 'This core does not stop on request' });
       json(res, 200, { ok: true });
       setImmediate(opts.requestStop);
-      return undefined;
-    }
-    // 새 프로세스로 다시 켜기(start-app.md 3절). 끄기와 같은 사람만 부른다. npm 으로 새로 받은 버전은 새 프로세스여야 쓴다
-    if (url.pathname === '/api/restart') {
-      if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
-      if (!localCaller(req, participant)) return localOnly(res);
-      if (await isAi(participant)) return json(res, 403, { error: 'The person restarts the core' });
-      if (!opts.requestRelaunch) return json(res, 404, { error: 'This core does not restart on request. It was started in a terminal, so stop it there and start it again' });
-      json(res, 200, { ok: true });
-      setImmediate(opts.requestRelaunch);
       return undefined;
     }
     // 새 버전 알림(035 14절). 사람의 화면만 읽는다. 마지막 확인이 하루가 지났으면 다시 확인하고(UpdateNotice.view), 도는 확인이 있으면 끝날
@@ -3552,9 +3535,6 @@ export function startCoreServer(opts: {
     if (req.method === 'GET' && url.pathname === '/lang-en.js') return sendFile(res, path.join(hostUiDir, 'lang-en.js'), HOST_CSP);
     // 휴대폰에서 접속하기 창의 QR 코드를 이 브라우저 안에서 만든다. 바깥 서비스에 주소(사람의 접속 구분자가 든다)를 보내지 않는다
     if (req.method === 'GET' && url.pathname === '/qr.js') return sendFile(res, path.join(hostUiDir, 'qr.js'), HOST_CSP);
-    // 관리 창(start-app.md)
-    const startFile = /^\/(start\.html|start\.js|start-lang-en\.js)$/.exec(url.pathname);
-    if (req.method === 'GET' && startFile) return sendFile(res, path.join(hostUiDir, startFile[1]), HOST_CSP);
     const pluginFile = /^\/plugin\/([^/]+)\/ui\/([\w.-]+)$/.exec(url.pathname);
     if (req.method === 'GET' && pluginFile) {
       const plugin = plugins.get(decodeURIComponent(pluginFile[1]));

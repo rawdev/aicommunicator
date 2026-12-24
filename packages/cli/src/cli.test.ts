@@ -247,6 +247,16 @@ test('AI 에게 처음 할 말(032 25.1절): 화면의 대화창 목록은 aic s
   assert.deepEqual(lines.slice(1), ['  Please start working in AIC. Call start_work of the aic MCP server first.']);
 });
 
+test('없앤 aic app 은 모르는 명령이고 도움말에 없다(2026-12-25)', () => {
+  const run = (...args: string[]) => spawnSync(process.execPath, ['--import', 'tsx', path.join(here, 'aic.ts'), ...args], { cwd: repo, encoding: 'utf8' });
+  for (const args of [['app'], ['app', 'install'], ['app', 'remove']]) {
+    const r = run(...args);
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /Unknown command: app\n/);
+  }
+  assert.doesNotMatch(run('--help').stdout, /aic app\b|manager window/);
+});
+
 test('소스로 켠 aic: start --background, status, bridge 로 describe_document 와 list_plugins, export-sample, stop', { timeout: 120_000 }, async () => {
   const data = tmp();
   const l = layout(here);

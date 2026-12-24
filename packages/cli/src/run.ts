@@ -5,7 +5,7 @@ import path from 'node:path';
 import { assertDataWritable } from '../../core/src/data-folder.ts';
 import { checkDataFolder, dataFolderWarning } from './appdata.ts';
 import type { Layout } from './paths.ts';
-import { alive, ALREADY_STARTING_EXIT, startingPid, type StartLock } from './start-lock.ts';
+import { alive, ALREADY_STARTING_EXIT, startingPid } from './start-lock.ts';
 
 export interface RunInfo {
   pid: number;
@@ -171,22 +171,6 @@ function spawnCore(l: Layout, data: string, port: number, extra: string[]): Chil
   } finally {
     fs.closeSync(log);
   }
-}
-
-/**
- * 뒤에서 켠 코어가 자기 뒤를 이을 프로세스를 켠다(관리 창의 [다시 켜기], start-app.md 3절). 부르는 쪽은 저장소와 포트를 놓은 뒤에 부르고, 켜졌으면
- * 바로 끝난다. lock 을 주면 새 프로세스에 넘겨, 그사이 bridge 가 다른 코어를 켜지 않고 기다리게 한다(start-lock.ts). 답할 때까지 기다리지 않는다. 새 코어가 켜지지 못한 까닭은 그 코어가 core.log 에 적는다. 프로세스를 켜지 못하면 던진다.
- */
-export function startNext(l: Layout, data: string, port: number, extra: string[] = [], lock?: StartLock | null): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const child = spawnCore(l, data, port, extra);
-    if (child.pid !== undefined) lock?.handOver(child.pid);
-    child.once('spawn', () => {
-      child.unref();
-      resolve();
-    });
-    child.once('error', reject);
-  });
 }
 
 /**

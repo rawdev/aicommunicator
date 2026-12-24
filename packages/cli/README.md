@@ -22,8 +22,6 @@ Instead of Claude Desktop you can write `claude-code`, `codex`, or `gemini-cli`.
 
 From then on, you start from the AI chat app. When you open the chat app, AIC starts in the background with it, so there is nothing else to start. Tell the AI something like "Let's make a presentation with AIC", and the AI opens the screen in your browser and starts working. If the screen is already open, it does not open a new one.
 
-You can also start AIC from an icon. Run `aic app install` once, and an AIC icon appears on your desktop (in `~/Applications` on macOS, in the application menu on Linux). Double-click it, and AIC turns on and a small window opens. [Open the AIC screen] opens your works, [Restart] turns AIC off and on again, and [Turn off] stops AIC. Closing the window leaves AIC on. `aic app remove` removes the icon.
-
 If the AI does not start, send the line below. The speech bubble button (AI connection) in the top bar of the screen has the same line.
 
 ```text
@@ -109,8 +107,6 @@ To continue stored history in Terminal 2, use `codex resume --remote ws://127.0.
 | `aic start` | Starts the core and the screen. With `--background` it starts in the background. With `--lan` other computers on your `192.168.x.x` network can connect too (see below) |
 | `aic stop` | Stops a core started in the background. It finishes saving before it ends |
 | `aic open` | Opens the screen in your browser |
-| `aic app` | Opens a small window where you open the screen, restart AIC or turn it off |
-| `aic app install` | Makes an AIC icon that opens that window. `aic app remove` removes it |
 | `aic status` | Shows whether it is running, the address, and the plugin list |
 | `aic setup <chat app>` | Registers the MCP server `aic` in an AI chat app |
 | `aic bridge` | Connects a chat app to the core. The chat app runs this command, and it starts the core in the background if it is not running. It also wakes a Claude Code conversation by itself |

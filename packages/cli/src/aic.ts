@@ -7,12 +7,12 @@ import { checkLink, copyDatabase, describeDsn, isHandoffBundle, openStorage, Plu
 import { openInBrowser } from '../../core/src/host/open-browser.ts';
 import { defaultStorageIn } from '../../core/src/store/storages.ts';
 import { updateLines } from '../../core/src/registry/updates.ts';
-import { checkStartUpdates, extraArgs, lanLines, register, runningCore, screenUrl, startDetached, startGuideLines, startHere } from './app.ts';
+import { checkStartUpdates, lanLines, register, runningCore, screenUrl, startDetached, startGuideLines, startHere } from './app.ts';
 import { runBridge } from './bridge.ts';
 import { ALREADY_STARTING_EXIT, startingPid, takeStartLock } from './start-lock.ts';
 import { DEFAULT_PORT, defaultDataDir, layout, version, type Layout } from './paths.ts';
 import { installCoreLog, noteExitReason } from './core-log.ts';
-import { coreUrl, ensureRunning, logFile, reachable, readKeys, readRun, refuseIfKeyRejected, staleRun, startNext, status, stop, stopLines } from './run.ts';
+import { coreUrl, ensureRunning, logFile, reachable, readKeys, readRun, refuseIfKeyRejected, staleRun, status, stop, stopLines } from './run.ts';
 import { checkDataFolder, dataFolderNote, dataFolderWarning, storageFolderNotes } from './appdata.ts';
 import { CLIENTS, desktopConfigPath, type Client } from './setup.ts';
 import { aiServerHint, aiServerLines, CLIENT_TITLES, findAiServers, localSetupEnv, registerAiServers } from './plugin-mcp.ts';
@@ -37,7 +37,6 @@ import { askCoreForCodexWatch, inspectCodexConnection, queueCodexWake, resolveCo
 import { codexSandboxAccount, codexShellNextSteps, codexThreadId } from '../../core/src/data-folder.ts';
 import { askCoreToEnsureCodexServer } from './codex-server.ts';
 import { chatOf, CODEX_THREAD } from '../../core/src/host/start-guide.ts';
-import { installIcon, openManager, removeIcon, showStartError } from './start-app.ts';
 import {
   advisoryNoticeLines,
   advisoryQuestionLines,
@@ -81,11 +80,6 @@ Usage
                                Start the core and the screen
   aic stop                     Stop a core started in the background
   aic open [--print]           Open the screen in your browser. Starts the core in the background if it is not running
-  aic app                      Open the AIC manager window, where you open the screen, restart AIC or turn it off. Starts
-                               the core in the background if it is not running
-  aic app install              Put an AIC icon on the desktop that runs aic app (Windows: desktop, macOS: ~/Applications,
-                               Linux: the application menu). Running it again only refreshes the icon
-  aic app remove               Remove that icon. It removes only an icon that aic app install made
   aic status [--json]          Show whether the core is running, its address, and the plugin list
   aic usage [--days <N>] [--work <id>] [--json]
                                Show how many characters the AI's tool calls sent and received in the last N days
@@ -385,8 +379,6 @@ async function cmdStart(l: Layout, args: string[]) {
   // 이 프로세스에서 켜는 코어는 확인과 함께 켠다. 코어의 확인은 이 확인이 끝난 뒤에 돌아 그 결과를 쓴다(updates.ts 의 oneAtATime)
   // aic stop 은 요청으로 끈다(POST /api/stop). 저장소를 닫은 뒤 끝난다(Windows 는 신호로 끄면 정리 없이 끝난다)
   let stopNow = () => undefined as void;
-  // 새 프로세스로 다시 켜기(start-app.md 3절). 뒤에서 켠 코어만 받는다. 터미널에서 켠 코어는 그 창이 주인이다
-  let relaunchNow = () => undefined as void;
   const started = await startHere({
     layout: l,
     port,
@@ -396,7 +388,6 @@ async function cmdStart(l: Layout, args: string[]) {
     ...(logPath ? { coreLog: logPath } : {}),
     log: (line) => console.log(line),
     onStopRequest: () => stopNow(),
-    ...(logPath ? { onRelaunchRequest: () => relaunchNow() } : {}),
   }).catch((e: Error) => {
     // 켜지 못한 까닭(포트, 저장소)은 main 의 fail 이 바로 앞 줄에 적는다
     if (logPath) noteExitReason('could not start');
@@ -414,33 +405,12 @@ async function cmdStart(l: Layout, args: string[]) {
     guide(started.info.port);
     console.log('Press Ctrl+C to stop.');
   }
-  // 포트 0 으로 켰으면 실제로 연 포트다. 같은 주소로 돌아와야 열려 있는 화면이 다시 붙는다
-  const runPort = started.info.port;
-  // why 는 기록 파일의 끝날 때 줄(Core stopped)에 적는 까닭이고, again 은 끝나며 새 코어를 켤지다
-  let ending = false;
-  let relaunch = false;
-  const shutdown = (why: string, again = false) => {
-    // 다시 켜는 사이에 끄라고 하면 끈다. 끄는 사이에 다시 켜라고 하면 그대로 끈다
-    if (ending && !again) relaunch = false;
-    if (ending) return;
-    ending = true;
-    relaunch = again;
+  // why 는 기록 파일의 끝날 때 줄(Core stopped)에 적는 까닭이다
+  const shutdown = (why: string) => {
     noteExitReason(why);
-    // 다시 켜는 동안 대화창의 bridge 가 --lan 과 --db 없이 먼저 켜지 않게, 닫기 전에 표시를 얻어 새 프로세스에 넘긴다(start-lock.ts)
-    const next = again ? takeStartLock(data) : null;
-    // 포트와 저장소를 놓은 뒤에 새 코어를 켠다. 닫다가 난 오류는 적어 두고 이어서 켠다. 이 프로세스가 끝나면 어차피 놓는다
-    const closed = started.stop().catch((e: Error) => {
-      if (!relaunch) throw e;
-      console.error(`Could not close the core cleanly before the restart: ${e.message}`);
-    });
-    closed
-      .then(async () => {
-        if (relaunch) await startNext(l, data, runPort, extraArgs(extra), next).catch((e: Error) => console.error(`Could not start the new core: ${e.message}`));
-      })
-      .then(() => process.exit(0));
+    started.stop().then(() => process.exit(0));
   };
   stopNow = () => shutdown('stop request (aic stop)');
-  relaunchNow = () => shutdown('restart request (AIC manager window)', true);
   process.on('SIGINT', () => shutdown('signal SIGINT'));
   process.on('SIGTERM', () => shutdown('signal SIGTERM'));
   process.on('SIGHUP', () => shutdown('signal SIGHUP'));
@@ -473,35 +443,6 @@ async function cmdOpen(l: Layout, args: string[]) {
   const url = screenUrl(info.url, keys.human);
   console.log(`Screen: ${url}`);
   if (!values.print) openBrowser(url);
-}
-
-/** 관리 창과 그 아이콘(start-app.md). */
-async function cmdApp(l: Layout, args: string[]) {
-  const { values, positionals } = parseArgs({ args, options: COMMON, allowPositionals: true });
-  const { port, data } = common(values);
-  const icon = { layout: l, port, data, ...(process.env.AIC_APP_DIR ? { dir: path.resolve(process.env.AIC_APP_DIR) } : {}) };
-  switch (positionals[0]) {
-    case undefined:
-      try {
-        const opened = await openManager(l, port, data);
-        console.log(opened ? 'Opened the AIC manager window.' : 'AIC is running. The manager window was not opened, because AIC_NO_BROWSER is set.');
-      } catch (e) {
-        // 아이콘으로 켜면 이 출력이 보이지 않으므로 화면으로도 알린다
-        const file = showStartError((e as Error).message, data);
-        fail(`${(e as Error).message}\nThe same text is in ${file}`);
-      }
-      return;
-    case 'install':
-      console.log(`The AIC icon is ready: ${await installIcon(icon)}\nDouble-click it to start AIC. If you later move or reinstall Node.js or AIC and the icon does nothing, run aic app install again.`);
-      return;
-    case 'remove': {
-      const file = removeIcon(icon);
-      console.log(file ? `Removed the AIC icon: ${file}` : 'There is no AIC icon to remove.');
-      return;
-    }
-    default:
-      fail(`Unknown command: aic app ${positionals[0]}. Use aic app, aic app install or aic app remove.`, 2);
-  }
 }
 
 async function cmdStatus(args: string[]) {
@@ -1335,8 +1276,6 @@ async function main() {
       return cmdStop(rest);
     case 'open':
       return cmdOpen(l, rest);
-    case 'app':
-      return cmdApp(l, rest);
     case 'status':
       return cmdStatus(rest);
     case 'usage':
