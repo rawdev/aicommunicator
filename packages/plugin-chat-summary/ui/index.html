@@ -64,6 +64,20 @@
   .newer { color: var(--ask); font-weight: 600; }
   .say { border-top: 1px solid var(--line); padding: 9px 6px; }
   .mark { color: var(--good); font-weight: 600; }
+  /* 글에 붙인 그림. 배경이 없는 SVG 는 어두운 화면에서 읽을 수 없어 늘 흰 종이에 놓는다 */
+  .pics { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
+  .pic { display: block; max-width: 100%; padding: 0; border: 0; background: transparent; text-align: left; cursor: zoom-in; }
+  .pic img, .big img { display: block; background: #fff; color-scheme: light; }
+  .pic img { width: 100%; border: 1px solid var(--line); border-radius: 6px; }
+  .pic .meta { display: block; margin-top: 2px; }
+  .big { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; background: #17191c; color: #f2f3f5; }
+  .big > div:first-child { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 8px 12px; }
+  .big .name { min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
+  .big .btn { flex: none; border-color: #7b828b; }
+  .big .btn:hover { background: #33383e; }
+  .big .sheet { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; display: flex; padding: 0 12px 12px; }
+  .big .sheet:focus-visible { outline: 2px solid #7b828b; outline-offset: -2px; }
+  .big img { margin: auto; flex: none; cursor: grab; }
   .conflict { border: 1px solid var(--bad); border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; background: var(--panel); }
 
   .pickable [data-target] { cursor: pointer; }
@@ -202,6 +216,9 @@ const KO = {
   'Tell the AI about this': '이것에 대해 AI 에게 말하기',
   'Send': '보내기',
   '{n} selected': '{n}개 고름',
+  'Open the picture larger: {title}': '그림 크게 보기: {title}',
+  'This picture could not be shown: {title}': '그림을 표시하지 못했습니다: {title}',
+  'Close': '닫기',
   'Could not send it to the AI': 'AI 에게 보내지 못했습니다',
   'Sent to the AI (selection {id})': 'AI 에게 보냈습니다(선택 {id})',
   '{who} (AI)': '{who} (AI)',
@@ -319,7 +336,9 @@ const textsCount = (x, all) => Math.max(TEXTS_FIRST, all.findIndex((s) => s.id =
 function placeOf(id) {
   for (const x of topicsOf()) {
     if (x.id === id || x.summary?.id === id) return { id: x.id, fold: null };
-    if (x.says.some((s) => s.id === id)) return { id, fold: freshOf(x).some((s) => s.id === id) ? null : `says-${x.id}` };
+    // 그림은 그것을 붙인 글로 본다
+    const say = x.says.find((s) => s.id === id || (s.pictures ?? []).some((p) => p.id === id));
+    if (say) return { id: say.id, fold: freshOf(x).includes(say) ? null : `says-${x.id}` };
   }
   return null;
 }
@@ -529,6 +548,7 @@ quickSaidEl.addEventListener('keydown', (ev) => {
 });
 quickSendEl.addEventListener('click', sendPicked);
 document.addEventListener('keydown', (ev) => {
+  if (big) { if (ev.key === 'Escape') closePicture(); return; }
   if (ev.key === 'Escape' && !['INPUT', 'TEXTAREA'].includes(ev.target?.tagName)) clearPicked();
 });
 
@@ -644,6 +664,96 @@ function discussView(closable) {
     el('div', { class: 'meta' }, t('AIC shows the AI chats that are open. You pick which one leads and which ones take part.')));
 }
 
+// ---- 글에 붙인 그림 ----
+// AI 가 쓴 SVG 다. <img> 로만 보인다. 그 안의 스크립트는 돌지 않고 바깥 것을 불러오지도 않는다. 화면의 글로(innerHTML) 넣지 않는다
+
+/** 논리의 svgUri 와 같다 */
+const svgUri = (svg) => `data:image/svg+xml;charset=utf-8,${svg.replace(/[%#<>"'&\u0000-\u001f\u007f]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`)}`;
+// 글 아래에서 그림의 가장 큰 높이(픽셀). 넘으면 폭을 줄인다. 두 장이면 넓은 창에서 나란히 놓여 견주기 쉽게 더 작게 둔다. 자세히는 크게 열어서 본다
+const PIC_HEIGHT = { one: 440, two: 310 };
+// 그림은 바뀌지 않으므로 한 번 만든 <img> 를 다시 쓴다. 다시 그릴 때마다 만들면 깜박이고 글이 밀린다. id → { svg, node }
+const pictureEls = new Map();
+let big = null;               // 크게 연 그림. { id, box, fit }
+/** 글 아래에서 그림의 폭. 표시만 한 작은 그림은 제 크기의 네 배(적어도 240)까지만 키운다. */
+const pictureWidth = (p, height) => Math.ceil(Math.min((height * p.width) / p.height, Math.max(240, p.width * 4)));
+function pictureNode(p) {
+  const had = pictureEls.get(p.id);
+  if (had?.svg === p.svg) return had.node;
+  const img = el('img', { src: svgUri(p.svg), alt: p.title, draggable: 'false' });
+  const made = { svg: p.svg, node: img };
+  img.addEventListener('error', () => {
+    made.node = el('span', {}, t('This picture could not be shown: {title}', { title: p.title }));
+    img.replaceWith(made.node);
+  });
+  img.style.aspectRatio = `${p.width} / ${p.height}`;
+  pictureEls.set(p.id, made);
+  return img;
+}
+function pictureView(p, _i, all) {
+  const img = pictureNode(p);
+  const b = el('button', { type: 'button', class: 'pic', 'data-field': p.id, 'aria-label': t('Open the picture larger: {title}', { title: p.title }), on: { click: () => openPicture(p) } },
+    img, el('span', { class: 'meta' }, p.title));
+  const width = pictureWidth(p, all.length > 1 ? PIC_HEIGHT.two : PIC_HEIGHT.one);
+  img.style.maxWidth = `${width}px`;
+  // 아주 긴 그림이어도 제목이 한 글자씩 접히지 않게 한다
+  b.style.width = `${Math.max(width, 200)}px`;
+  return b;
+}
+/**
+ * 크게 볼 때의 배율. 창에 맞춘다. 맞추면 제 크기의 0.7 배보다 작아지는 그림(좁은 창, 아주 긴 그림)은 글자를 읽게 제 크기(짧은 변 600, 긴 변 8000
+ * 픽셀까지)로 두고 끌어서 본다
+ */
+function pictureScale(p, w, h) {
+  const fit = Math.min(w / p.width, h / p.height);
+  return fit >= 0.7 ? fit : Math.max(fit, Math.min(1, 600 / Math.min(p.width, p.height), 8000 / Math.max(p.width, p.height)));
+}
+/** 그림을 연 동안 뒤의 화면은 스크롤되지 않고 Tab 으로 닿지도 않는다. */
+function holdBehind(on) {
+  document.documentElement.style.overflow = on ? 'hidden' : '';
+  for (const x of document.body.children) x.inert = on;
+}
+function openPicture(p) {
+  closePicture();
+  const img = el('img', { src: svgUri(p.svg), alt: p.title, draggable: 'false' });
+  const close = btn(t('Close'), closePicture);
+  const sheet = el('div', { class: 'sheet', tabindex: '0' }, img);
+  const box = el('div', { class: 'big', role: 'dialog', 'aria-modal': 'true', 'aria-label': p.title }, el('div', {}, el('span', { class: 'name' }, p.title), close), sheet);
+  // 마우스로도 끌어서 본다(손가락은 브라우저가 한다). 끌다가 그림 밖에서 놓은 것은 밖을 누른 것이 아니다
+  let at = null;
+  let dragged = false;
+  sheet.addEventListener('pointerdown', (ev) => { at = ev.pointerType === 'mouse' && ev.button === 0 ? { x: ev.clientX, y: ev.clientY } : null; dragged = false; });
+  sheet.addEventListener('pointermove', (ev) => {
+    if (!at || !(ev.buttons & 1)) return;
+    sheet.scrollLeft += at.x - ev.clientX;
+    sheet.scrollTop += at.y - ev.clientY;
+    dragged ||= at.x !== ev.clientX || at.y !== ev.clientY;
+    at = { x: ev.clientX, y: ev.clientY };
+  });
+  box.addEventListener('click', (ev) => { if (ev.target === sheet && !dragged) closePicture(); });
+  holdBehind(true);
+  document.body.append(box);
+  big = { id: p.id, box };
+  const fit = () => {
+    const k = pictureScale(p, Math.max(50, sheet.clientWidth - 24), Math.max(50, sheet.clientHeight - 12));
+    img.style.width = `${Math.round(p.width * k)}px`;
+    img.style.height = `${Math.round(p.height * k)}px`;
+  };
+  fit();
+  big.fit = fit;
+  window.addEventListener('resize', fit);
+  // 화살표와 PageDown 이 바로 그림을 움직이게 한다
+  sheet.focus({ preventScroll: true });
+}
+function closePicture() {
+  if (!big) return;
+  const { id, box, fit } = big;
+  big = null;
+  window.removeEventListener('resize', fit);
+  box.remove();
+  holdBehind(false);
+  stage.querySelector(`[data-field="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+}
+
 /** 고르거나 가리킬 수 있는 record 하나의 칸이 갖는 것. */
 const target = (id, cls) => ({
   class: `${cls}${picked.includes(id) ? ' picked' : ''}${focused.has(id) ? ' focus' : ''}${shownNow.has(id) ? ' ai-show' : ''}`,
@@ -681,7 +791,8 @@ function topicView(x) {
     const mark = y.mark ? marks[y.mark] : isLate(x, y) ? t('Written after the discussion was closed') : null;
     return el('div', target(y.id, 'say'),
       el('div', { class: 'meta' }, byLine(y), mark ? el('span', { class: 'mark' }, `. ${mark}`) : null),
-      el('div', { class: 'text' }, y.text));
+      el('div', { class: 'text' }, y.text),
+      y.pictures?.length ? el('div', { class: 'pics' }, y.pictures.map(pictureView)) : null);
   };
   return el('article', target(x.id, 'topic'),
     el('h2', {}, x.title),

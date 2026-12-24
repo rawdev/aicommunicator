@@ -6,7 +6,7 @@ import { z } from 'zod';
 import type { OperationRequest, OperationStep, ParticipantId, WaitingTurn } from '@aic/protocol';
 import type { Activity } from '../activity/activity.ts';
 import { Tips } from '../activity/tips.ts';
-import { ConceptScreens, READ_IMAGE_SIDE } from '../concept/concept.ts';
+import { ConceptScreens, READ_IMAGE_SIDE, type ContentItem } from '../concept/concept.ts';
 import { LOCAL_ONLY, LOCAL_ONLY_TEXT, onThisComputer, withoutFolderPath } from '../auth/participants.ts';
 import { listedParticipant } from '../auth/work-access.ts';
 import { appKind, appName, type RequestConnection } from '../cursor/cursor.ts';
@@ -38,6 +38,7 @@ import { talkViews } from '../talks/view.ts';
 import { cursorWait, turnRequest, Turns, TURN_ROUNDS_MAX, type TurnFacts } from '../turns/turns.ts';
 import type { PluginManager } from '../registry/manager.ts';
 import { updateLines, type UpdateResult } from '../registry/updates.ts';
+import { TurnPictures } from './turn-pictures.ts';
 import { toolCallRecord, toolCallWireOf, type ToolUsageRecorder } from './tool-usage.ts';
 import { TOOL_GUIDE, toolGuideLine } from './tool-guide.ts';
 import { BRIEF_NOTES, cursorPassedNote, editingChangedNote, editingIn, JOIN_NOTES, JOIN_REFUSALS, type JoinedWhy, leadingJson, NOTES, NoteGate, situationsIn, startNext } from './notes.ts';
@@ -192,6 +193,9 @@ type ReplyContent = { type: 'text'; text: string } | { type: 'image'; data: stri
 class ContentAnswer {
   constructor(readonly content: ReplyContent[]) {}
 }
+
+/** 화면의 내용(글과 그림)을 답의 모양으로 바꾼다. */
+const contentReply = (items: readonly ContentItem[]): ReplyContent[] => items.map((c) => (c.type === 'text' ? c : { type: 'image', data: c.bytes.toString('base64'), mimeType: c.mimeType }));
 
 /** 객체는 들여 쓰지 않은 JSON 한 줄이다. 들여 쓰기는 AI 가 읽는 글자만 늘린다(2026-12-10, rawdev "가능한 줄일 수 있는 것은 모두 줄여"). */
 function reply(o: unknown): { content: ReplyContent[] } {
@@ -552,6 +556,7 @@ export function buildMcpServer(
   const manuals = new Manuals(engine);
   // 그림 읽기(read_image)가 쓴다. 상태가 없어 연결마다 만들어도 된다(고르기만 한 것은 engine 이 지닌다)
   const concepts = new ConceptScreens(engine, reads);
+  const turnPictures = new TurnPictures(concepts);
   // 시작할 작업(032 2.4절 5번)은 코어에 하나다. 서버가 주지 않으면(시험) 이 MCP 서버의 것을 만든다.
   const starts = opts?.starts ?? new WorkStarts(engine);
   const workFiles = opts?.workFiles ?? new WorkFiles(engine, reads);
@@ -1423,7 +1428,7 @@ export function buildMcpServer(
    * 차례가 왔으면 한 번 더 읽는다. 같은 차례에 이미 실었고 화면이 그대로면 한 줄만 준다. 읽지 못해도 read_changes 는 그대로 답한다. 사람의 말과 앞 토론의 결론은
    * 그 앞에 언제나 싣는다(talks/text.ts). 토론의 글을 싣지 못하거나 되풀이하지 않을 때도 그렇고, 그 길이만큼 토론의 글을 줄인다.
    */
-  const turnTexts = async (c: RequestContext, chat: string): Promise<{ text: string; given: boolean } | null> => {
+  const turnTexts = async (c: RequestContext, chat: string): Promise<{ text: string; given: boolean; pictures?: ContentItem[] } | null> => {
     const keyOf = (t: WaitingTurn | null) => t && `${t.exchange}:${t.give}`;
     for (let i = 0; i < 2; i += 1) {
       const held = turns.heldBy(c.documentId, chat);
@@ -1434,14 +1439,17 @@ export function buildMcpServer(
       const context = talk && kept ? `${talkContext(talk, kept.talks, kept.questions)}\n\n` : '';
       const listed = listedOf(c.documentId);
       const reader = { mine: questions.pendingFor(c.documentId, chat, true), others: questions.othersFor(c.documentId, chat) };
-      const read = await reads.readTurn(c, held.posts, Math.max(0, TURN_TEXTS_MAX - context.length), { brief: true, listed, questions: reader }).catch(() => null);
+      // 새 글의 그림은 글을 읽는 동안 함께 그린다(turn-pictures.ts). 이 차례에 이미 주었으면 빈 목록이다
+      const texts = reads.readTurn(c, held.posts, Math.max(0, TURN_TEXTS_MAX - context.length), { brief: true, listed, questions: reader }).catch(() => null);
+      const [read, pictures] = await Promise.all([texts, turnPictures.read(c, key!, held.posts)]);
       if (keyOf(turns.heldBy(c.documentId, chat)) !== key) continue;
       if (!read) return { text: `${context}${TURN_READ.failed}`, given: false };
       const before = turnGiven.get(c.documentId);
       if (before?.key === key && before?.state === read.state) return { text: `${context}${TURN_READ.same(read.base, read.whole)}`, given: true };
       turnGiven.set(c.documentId, { key: key!, state: read.state });
       for (const r of read.reads) for (const revision of [...r.myPending.map((p) => p.revision), ...(r.countedPending ?? [])]) listed.add(revision);
-      return { text: `${context}${read.text}`, given: true };
+      turnPictures.sent(c.documentId, key!);
+      return { text: `${context}${read.text}`, given: true, pictures };
     }
     return turns.heldBy(c.documentId, chat) ? { text: TURN_READ.failed, given: false } : null;
   };
@@ -1476,14 +1484,16 @@ export function buildMcpServer(
         const turn = local ? turns.stateFor(c.documentId, chat, texts?.given) : null;
         // 토론의 글은 Security 절 뒤, turn 줄 앞에 둔다
         const discussion = texts ? `\n\n${texts.text}` : '';
+        // 그림이 있으면 글 뒤에 그림을 이어 싣는다. 없으면 지금까지처럼 글 하나다
+        const answer = (text: string) => (texts?.pictures?.length ? new ContentAnswer([{ type: 'text', text }, ...contentReply(texts.pictures)]) : text);
         const turnLine = turn ? `\n\nturn: ${JSON.stringify(turn)}` : '';
         if (turn && chat) turns.called(c.documentId, chat, Date.now());
         if (!securityShown && SECURITY_SECTION) {
           securityShown = true;
           // 작업 개요가 맨 위에 오는 약속을 지키려고 끝에 붙인다
-          return `${read.text}\n\n${SECURITY_SECTION}\n(These rules are also in the server instructions. Full instructions: read_tool_guide { tools: ["instructions"] }.)${discussion}${turnLine}`;
+          return answer(`${read.text}\n\n${SECURITY_SECTION}\n(These rules are also in the server instructions. Full instructions: read_tool_guide { tools: ["instructions"] }.)${discussion}${turnLine}`);
         }
-        return `${read.text}${discussion}${turnLine}`;
+        return answer(`${read.text}${discussion}${turnLine}`);
       }),
   );
 
@@ -1802,7 +1812,7 @@ export function buildMcpServer(
     async ({ document, revision, instance, size, view, doing, done }) =>
       answered(async () => {
         const items = await concepts.readContent(await ctx(document, { tool: 'read_content', doing, done }), { revision: revision ?? null, instance: instance ?? null, size, view });
-        return new ContentAnswer(items.map((c): ReplyContent => (c.type === 'text' ? c : { type: 'image', data: c.bytes.toString('base64'), mimeType: c.mimeType })));
+        return new ContentAnswer(contentReply(items));
       }),
   );
 

@@ -14,6 +14,8 @@ const html = fs.readFileSync(new URL('../ui/index.html', import.meta.url), 'utf8
 const SCRIPT = html.slice(html.lastIndexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>'));
 
 class FakeNode {}
+/** 마지막에 커서를 받은 칸 */
+let focused: unknown = null;
 class FakeEl extends FakeNode {
   children: unknown[] = [];
   attrs = new Map<string, string>();
@@ -43,7 +45,12 @@ class FakeEl extends FakeNode {
     return m ? (findAll(this, (e) => e.dataset[m[1]] === m[2])[0] ?? null) : null;
   }
   querySelectorAll(tag: string): FakeEl[] { return findAll(this, (e) => e.tag === tag); }
-  focus() {}
+  focus() { focused = this; }
+  /** 크게 연 그림처럼 문서에서 바로 떼는 칸 */
+  remove() { this.removed = true; }
+  removed = false;
+  clientWidth = 1000;
+  clientHeight = 700;
   scrollIntoView() { this.scrolled += 1; }
 }
 const text = (n: unknown): string => (typeof n === 'string' ? n : n instanceof FakeEl ? n.children.map(text).join('') : '');
@@ -92,18 +99,19 @@ async function setup(t: TestContext, opts: { build?: (w: Awaited<ReturnType<type
   const els = new Map<string, FakeEl>();
   const onDocument = new Map<string, (e: unknown) => void>();
   const timers: Array<() => void> = [];
-  const root = { lang: '' };
+  const root = { lang: '', style: {} as Record<string, string> };
+  const body = new FakeEl('body');
   const env = vm.createContext({
     parent, Node: FakeNode, CSS: { escape: (x: string) => x }, setTimeout: (fn: () => void, ms?: number) => { if (!ms) timers.push(fn); return 0; }, clearTimeout: () => {}, console, TextEncoder,
     document: {
-      documentElement: root, activeElement: null, addEventListener: (type: string, fn: (e: unknown) => void) => { onDocument.set(type, fn); },
+      documentElement: root, body, activeElement: null, addEventListener: (type: string, fn: (e: unknown) => void) => { onDocument.set(type, fn); },
       getElementById: (id: string) => {
         if (!els.has(id)) els.set(id, new FakeEl('div'));
         return els.get(id);
       },
       createElement: (tag: string) => new FakeEl(tag),
     },
-    window: { addEventListener: (type: string, fn: (e: unknown) => void) => { if (type === 'message') listener = fn; } },
+    window: { addEventListener: (type: string, fn: (e: unknown) => void) => { if (type === 'message') listener = fn; }, removeEventListener: () => {} },
   });
   vm.runInContext(SCRIPT, env);
   const stage = els.get('stage')!;
@@ -135,7 +143,9 @@ async function setup(t: TestContext, opts: { build?: (w: Awaited<ReturnType<type
   /** 주제의 의견 칸. */
   const field = (id = 'tp1') => findAll(stage, (e) => e.tag === 'textarea' && e.dataset.field === id)[0];
   const type = (value: string, id = 'tp1') => field(id).handlers.get('input')!({ target: Object.assign(field(id), { value }) });
-  return { w, view, field, type, happen, flush, calls, posted, stage, els, root, press, button, box, click, send, settle, of: (m: string) => calls.filter((c) => c.method === m), toast: () => els.get('toast')!.textContent };
+  /** 글쇠 하나. */
+  const key = (name: string) => onDocument.get('keydown')!({ key: name, preventDefault() {}, target: null });
+  return { w, body, key, view, field, type, happen, flush, calls, posted, stage, els, root, press, button, box, click, send, settle, of: (m: string) => calls.filter((c) => c.method === m), toast: () => els.get('toast')!.textContent };
 }
 
 test('위에는 요약과 의견 칸이 보이고 원문은 접혀 있다. 다 그리면 표를 돌려준다', async (t) => {
@@ -452,4 +462,47 @@ test('보기 상태의 한도를 넘는 초안은 먼저 쓴 것부터 뺀다', 
   s.type('나'.repeat(3000), 'tp2');
   await s.settle();
   assert.deepEqual((s.view.value as any).drafts.map((d: string[]) => d[0]), ['tp2']);
+});
+
+test('글의 그림: 글 아래에 img 로만 보이고, 누르면 크게 열리며, Escape 로 닫으면 누른 곳으로 돌아온다', async (t) => {
+  const svg = '<svg viewBox="0 0 800 400"><text x="9">"가입" &amp; #1</text></svg>';
+  const s = await setup(t, { build: async (w) => {
+    await write(w, 'ai', await w.latest(), [step('topic.add', { title: 'Form' }, '$t'), step('topic.say', { topic: '$t', text: 'Two ideas', pictures: [{ title: 'A <b>', svg }, { title: 'Long', svg: '<svg viewBox="0 0 100 9000"><rect/></svg>' }] })], { do: 'ask' });
+  } });
+  await s.press('Original texts (1)');
+  const imgs = findAll(s.stage, (e) => e.tag === 'img');
+  assert.deepEqual(imgs.map((e) => e.getAttribute('alt')), ['A <b>', 'Long']);
+  assert.equal(decodeURIComponent(imgs[0].getAttribute('src')!.replace('data:image/svg+xml;charset=utf-8,', '')), svg.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"'));
+  assert.equal(findAll(s.stage, (e) => ['svg', 'script', 'object', 'iframe', 'embed'].includes(e.tag)).length, 0);
+  // 다시 그려도 같은 img 를 쓴다. 새로 만들면 그림이 깜박이고 글이 밀린다
+  await write(s.w, 'ai', await s.w.latest(), [step('topic.say', { topic: 'tp1', text: 'More' })], { do: 'answer' });
+  s.send({ event: 'change' });
+  await s.settle();
+  assert.ok(findAll(s.stage, (e) => e.tag === 'img').includes(imgs[0]));
+
+  const open = findAll(s.stage, (e) => e.dataset.field === 'pc1')[0];
+  assert.equal(open.getAttribute('aria-label'), 'Open the picture larger: A <b>');
+  open.handlers.get('click')!({});
+  const big = s.body.children.at(-1) as FakeEl;
+  assert.deepEqual([big.getAttribute('role'), big.getAttribute('aria-label')], ['dialog', 'A <b>']);
+  assert.equal((focused as FakeEl).className || (focused as FakeEl).getAttribute('class'), 'sheet', '화살표가 바로 그림을 움직인다');
+  assert.equal(s.root.style.overflow, 'hidden');
+  const shown = findAll(big, (e) => e.tag === 'img')[0].style;
+  assert.deepEqual([shown.width, shown.height], ['976px', '488px'], '창에 맞춘다');
+  s.key('Escape');
+  assert.equal(big.removed, true);
+  assert.equal(s.root.style.overflow, '');
+  assert.equal((focused as FakeEl).dataset.field, 'pc1');
+  // 아주 긴 그림은 긴 변 8000 픽셀까지다
+  findAll(s.stage, (e) => e.dataset.field === 'pc2')[0].handlers.get('click')!({});
+  assert.equal(findAll(s.body.children.at(-1), (e) => e.tag === 'img')[0].style.height, '8000px');
+});
+
+test('AI 가 그림을 가리키면(show) 그 그림을 붙인 글을 펴고 보인다', async (t) => {
+  const s = await setup(t, { build: async (w) => write(w, 'ai', await w.latest(), [step('topic.add', { title: 'Form' }, '$t'), step('topic.say', { topic: '$t', text: 'One idea', pictures: [{ title: 'A', svg: '<svg viewBox="0 0 8 4"><rect/></svg>' }] })], { do: 'ask' }) });
+  assert.equal(findAll(s.stage, (e) => e.tag === 'img').length, 0);
+  s.send({ event: 'show', id: 's1', targets: ['pc1'] });
+  await s.settle();
+  assert.equal(findAll(s.stage, (e) => e.tag === 'img').length, 1);
+  assert.equal(s.box('sy1').scrolled, 1);
 });
