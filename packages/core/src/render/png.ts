@@ -183,7 +183,7 @@ type RenderHead =
   | { fail: 'request' | 'file' | 'read' | 'size' | 'big' | 'draw' | 'bytes'; detail?: string; width?: number; height?: number; svgWidth?: number; svgHeight?: number; bytes?: number };
 
 /** 프로세스 하나에 그림 하나를 맡긴다. 머리와 PNG 바이트를 돌려주고, 프로세스가 답 없이 꺼지면 crashed 다. */
-function renderInChild(req: RenderRequest): Promise<{ head: RenderHead; png: Buffer } | { crashed: string }> {
+function renderInChild(req: RenderRequest, waitMs: number = PNG_RENDER_TIMEOUT_MS): Promise<{ head: RenderHead; png: Buffer } | { crashed: string }> {
   return new Promise((resolve) => {
     const child = takeRenderer();
     hold(child, true);
@@ -198,8 +198,8 @@ function renderInChild(req: RenderRequest): Promise<{ head: RenderHead; png: Buf
     };
     const timer = setTimeout(() => {
       child.kill();
-      finish({ crashed: `Stopped because it did not finish within ${PNG_RENDER_TIMEOUT_MS / 1000} seconds` });
-    }, PNG_RENDER_TIMEOUT_MS);
+      finish({ crashed: `Stopped because it did not finish within ${waitMs / 1000} seconds` });
+    }, waitMs);
     child.stdout.on('data', (c: Buffer) => out.push(c));
     child.stderr.on('data', (c: Buffer) => {
       if (err.length < 2000) err += c.toString('utf8');
@@ -274,8 +274,9 @@ export function checkSvgReferences(svg: string): void {
  * 요청만 거절한다. 부르는 쪽은 저장 작업 밖에서 부른다.
  * files 는 svg 의 파일 자리(svgFileToken)에 넣을 그림 파일이다(SvgFile). 바깥 href 의 검사는 넣기 전의 글로 한다. 넣는 것은 data: 주소뿐이다.
  * maxBytes 는 만든 PNG 의 바이트 한도이고 빼면 AI 가 읽는 그림의 한도(MAX_PNG_BYTES)다. 파일로 저장하는 PNG 는 MAX_SAVED_PNG_BYTES 를 준다.
+ * waitMs 는 그리기를 기다리는 시간이고 빼면 PNG_RENDER_TIMEOUT_MS 다.
  */
-export async function svgToPng(svg: string, size: PngSize, opts: { files?: SvgFile[]; maxBytes?: number } = {}): Promise<Png> {
+export async function svgToPng(svg: string, size: PngSize, opts: { files?: SvgFile[]; maxBytes?: number; waitMs?: number } = {}): Promise<Png> {
   checkSvgReferences(svg);
   const files = opts.files ?? [];
   if (!files.every((f) => SVG_FILE_TOKEN.test(f.token) && path.isAbsolute(f.path))) throw new AicError('PLUGIN_FAILURE', 'The place or path of the picture file to draw does not have the shape the core decided');
@@ -289,7 +290,7 @@ export async function svgToPng(svg: string, size: PngSize, opts: { files?: SvgFi
       sideMax: PNG_SIDE_MAX,
       maxBytes,
       text: TEXT.test(svg),
-    }),
+    }, opts.waitMs),
     maxBytes,
   );
 }

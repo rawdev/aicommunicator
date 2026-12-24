@@ -1,11 +1,12 @@
 // 실제 코어와 실제 호스트 화면으로 대화 요약 화면을 연다. 지어낸 토론(discussion.mjs)을 영어와 한국어, 밝은 화면과 어두운 화면, 넓은 창과 좁은 창으로
-// 보고, 글이 500개인 토론을 그리는 시간을 재고, 토론 준비하기를 누르고, 의견을 남기고, 원문을 펴고, 골라서 AI 에게 보내고, [저장] 의 부탁을 보내고, 저장한 HTML 을 연다. npm test 에는 넣지 않는다.
+// 보고, 글이 500개인 토론을 그리는 시간을 재고, 토론 준비하기를 누르고, 의견을 남기고, 원문을 펴고, 글에 붙은 그림을 크게 열고, 골라서 AI 에게 보내고, [저장] 의 부탁을 보내고, 저장한 HTML 을 연다. npm test 에는 넣지 않는다.
 //   node --import tsx packages/plugin-chat-summary/check/screen.check.mjs
 // 카메라의 check/core.check.mjs 와 같은 틀이다. 코어는 이 프로세스 안에서 메모리 안의 SQLite 와 포트 0 으로 켠다(4320 서버와 data/ 는 쓰지 않는다).
 // Edge 나 Chrome 이 필요하다(AIC_BROWSER). AIC_SHOTS 에 폴더를 주면 화면을 찍어 둔다.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -13,7 +14,8 @@ import { AI_ID, Auth, Engine, HUMAN_ID, openStorage, PluginRunner, Reads } from 
 import { startCoreServer } from '../../core/src/host/server.ts';
 import { ConceptScreens } from '../../core/src/concept/concept.ts';
 import { Generations } from '../../core/src/generation/generation.ts';
-import { discuss, long } from './discussion.mjs';
+import { discuss, long, pictured } from './discussion.mjs';
+import { svgUri } from '../src/pictures.ts';
 
 const pluginDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const shots = process.env.AIC_SHOTS ?? null;
@@ -27,7 +29,7 @@ const runner = await PluginRunner.create();
 const plugin = runner.load(pluginDir);
 const plugins = new Map([[plugin.manifest.id, plugin]]);
 const cores = {};
-for (const [name, language] of [['en', 'en'], ['ko', 'ko'], ['blank', 'ko'], ['long', 'ko']]) {
+for (const [name, language] of [['en', 'en'], ['ko', 'ko'], ['blank', 'ko'], ['long', 'ko'], ['pics', 'ko']]) {
   const storage = await openStorage('sqlite::memory:');
   const auth = new Auth(storage);
   await auth.ensureDefaults();
@@ -38,6 +40,7 @@ for (const [name, language] of [['en', 'en'], ['ko', 'ko'], ['blank', 'ko'], ['l
   const { documentId } = await engine.createDocument({ documentId: '', participant: AI_ID, tool: { name: 'check' } }, { title: language === 'ko' ? '모바일 앱 계획' : 'Mobile app plan', plugin: 'aic.chat-summary' });
   const ai = { documentId, participant: AI_ID, tool: { name: 'check' } };
   if (name === 'long') await long({ engine, storage, documentId, ai: AI_ID, texts: 500 });
+  else if (name === 'pics') await pictured({ engine, storage, documentId, ai: AI_ID });
   else if (name !== 'blank') await discuss({ engine, storage, documentId, ai: AI_ID, human: HUMAN_ID, language, extra: language === 'ko' });
   cores[name] = { storage, server, key, engine, reads, ai, screens: new ConceptScreens(engine, reads), generations: new Generations(engine, reads) };
 }
@@ -174,7 +177,10 @@ async function shot(name) {
 const selection = async (c) => (await c.generations.readAnySelection(c.ai, null)).text;
 
 const results = [];
+/** AIC_ONLY=pictures 이면 그림의 단계만 돈다. */
+let skip = process.env.AIC_ONLY === 'pictures';
 async function step(name, fn) {
+  if (skip) return;
   try {
     await fn();
     results.push(`통과: ${name}`);
@@ -185,7 +191,7 @@ async function step(name, fn) {
 }
 
 try {
-  const { en, ko, blank, long: many } = cores;
+  const { en, ko, blank, long: many, pics } = cores;
   await size(1400, 1000);
   await send('Page.navigate', { url: `${en.server.url}/#key=${en.key}` });
 
@@ -337,6 +343,105 @@ try {
     const all = await drawTime();
     results.push(`  그리는 시간: 접은 때 ${folded.toFixed(1)}ms, 30개 ${first.toFixed(1)}ms, 505개 ${all.toFixed(1)}ms`);
     assert.ok(folded < 100 && first < 100 && all < 500, '그리는 시간');
+  });
+  skip = false;
+  await size(1400, 1000);
+  await send('Page.navigate', { url: `${pics.server.url}/#key=${pics.key}` });
+  const closeNotices = () => main(`[...document.querySelectorAll('button')].filter((b) => b.textContent.trim() === '닫기' && b.offsetParent).forEach((b) => b.click())`);
+  /** 그림이 모두 그려졌고 글의 칸 안에 든다. */
+  const drawn = () => waitFor(() => frame(`(() => { const all = [...document.querySelectorAll('.pic img')]; return all.length === 4 && all.every((i) => i.complete && i.naturalWidth > 0 && i.offsetHeight > 0 && i.getBoundingClientRect().right <= innerWidth); })()`), '그려진 그림 넷');
+  const escape = async () => { for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }); };
+  const seen = (id) => frame(`(document.querySelector('[data-target="${id}"]').scrollIntoView(), true)`);
+  await step('글의 그림: 글 아래에 제목과 함께 보이고, 아주 넓거나 긴 그림도 화면을 밀지 않는다. 어두운 화면에서도 흰 종이 위에 있다', async () => {
+    await shows(/원문 2개/);
+    await closeNotices();
+    // 막 연 호스트의 알림이 화면을 밀어 누른 곳이 어긋날 수 있다. 펴질 때까지 다시 누른다
+    await waitFor(async () => {
+      if (await frame(`Boolean(document.querySelector('.say'))`)) return true;
+      await click(button('원문 2개'));
+      return false;
+    }, '편 원문');
+    await drawn();
+    await fits();
+    await seen('sy1');
+    assert.ok(await frame(`(() => { const [a, b] = ['pc1', 'pc2'].map((id) => document.querySelector('[data-field="' + id + '"]').getBoundingClientRect()); return a.top === b.top && a.right < b.left; })()`), '두 장이 나란히 놓인다');
+    await shot('15-pictures-light');
+    await seen('sy2');
+    await shot('16-pictures-wide-and-long');
+    await setTheme('dark');
+    await seen('sy1');
+    assert.equal(await frame(`getComputedStyle(document.querySelector('.pic img')).backgroundColor`), 'rgb(255, 255, 255)');
+    await shot('17-pictures-dark');
+    await setTheme('light');
+  });
+  await step('그림을 누르면 크게 열리고, 끌어서 끝까지 보며, Escape 와 [닫기]와 바깥 누르기로 닫힌다. 글을 고른 것으로 치지 않는다', async () => {
+    const isOpen = () => frame(`Boolean(document.querySelector('.big'))`);
+    await click(`document.querySelector('[data-field="pc2"]')`);
+    assert.ok(await isOpen());
+    assert.ok(await frame(`(() => { const r = document.querySelector('.big img').getBoundingClientRect(); return r.width > 800 && r.right <= innerWidth && r.bottom <= innerHeight; })()`), '창에 맞게 커진다');
+    await shot('18-picture-open');
+    await escape();
+    assert.equal(await isOpen(), false);
+    assert.equal(await frame(`document.activeElement.dataset.field`), 'pc2');
+    assert.equal(await frame(`document.querySelectorAll('.picked').length`), 0);
+    await click(`document.querySelector('[data-field="pc4"]')`);
+    // 화살표와 Tab 이 뒤의 화면에 닿지 않는다
+    const behind = await frame(`document.scrollingElement.scrollTop`);
+    for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34 });
+    await waitFor(() => frame(`document.querySelector('.big .sheet').scrollTop > 100`), 'PageDown 으로 내려간 그림');
+    assert.equal(await frame(`document.scrollingElement.scrollTop`), behind);
+    for (let i = 0; i < 4; i += 1) {
+      for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+      assert.ok(await frame(`document.activeElement === document.body || Boolean(document.activeElement.closest('.big'))`), 'Tab 이 뒤로 샜다');
+    }
+    assert.ok(await frame(`(() => { const s = document.querySelector('.big .sheet'); s.scrollTop = 1e6; return s.scrollTop > 1000 && document.querySelector('.big img').getBoundingClientRect().bottom <= innerHeight; })()`), '긴 그림의 끝까지 간다');
+    await shot('19-picture-open-long');
+    await click(`document.querySelector('.big .btn')`);
+    assert.equal(await isOpen(), false);
+    await click(`document.querySelector('[data-field="pc3"]')`);
+    await shot('20-picture-open-wide');
+    await click(`document.querySelector('.big .sheet')`);
+    assert.equal(await isOpen(), false, '그림 밖을 누르면 닫힌다');
+  });
+  await step('폭 375: 그림이 칸에 맞게 줄고, 크게 열면 글자를 읽을 수 있다', async () => {
+    await size(375, 800);
+    await closeNotices();
+    await sleep(500);
+    await drawn();
+    await fits();
+    await seen('sy1');
+    await shot('21-pictures-375');
+    await click(`document.querySelector('[data-field="pc1"]')`);
+    assert.ok(await frame(`document.querySelector('.big img').offsetWidth`) >= 780, '좁은 창에서는 그림의 크기대로 열고 끌어서 본다');
+    await shot('22-picture-open-375');
+    for (const [type, x, buttons] of [['mousePressed', 300, 1], ['mouseMoved', 200, 1], ['mouseMoved', 100, 1], ['mouseReleased', 100, 0]]) await send('Input.dispatchMouseEvent', { type, x, y: 400, button: 'left', buttons, clickCount: 1 });
+    assert.equal(await frame(`document.querySelector('.big .sheet').scrollLeft`), 200, '마우스로 끌어서 본다');
+    await escape();
+    await size(1400, 1000);
+  });
+  await step('저장한 HTML 의 그림', async () => {
+    const saved = await pics.screens.saveOutputByAi(pics.ai, null, { format: 'html' });
+    const res = await fetch(`${pics.server.url}/api/documents/${pics.ai.documentId}/outputs/${saved.output}/file`, { headers: { authorization: `Bearer ${pics.key}` } });
+    const file = path.join(tmp, 'pictures.html');
+    fs.writeFileSync(file, await res.text());
+    await send('Page.navigate', { url: pathToFileURL(file).href });
+    await waitFor(() => main(`(document.querySelector('details').open = true, [...document.images].length === 4 && [...document.images].every((i) => i.complete && i.naturalWidth > 0))`), '저장한 파일의 그림');
+    assert.deepEqual(await main(`[...document.images].map((i) => i.offsetWidth).sort((a, b) => a - b)`).then((w) => [w[0] >= 390, w[3] >= 5900]), [true, true], '아주 넓거나 긴 그림도 읽을 크기다');
+    assert.equal(await main(`[...document.querySelectorAll('.pic')].filter((f) => f.scrollWidth > f.clientWidth).length`), 1, '아주 넓은 그림에만 스크롤 막대가 있다');
+    assert.ok(await main(`document.documentElement.scrollWidth <= innerWidth`), '가로로 넘친다');
+    await main(`document.querySelector('figure').scrollIntoView()`);
+    await shot('23-saved-pictures');
+  });
+  await step('검사를 지나지 않은 SVG 라도 img 안에서는 스크립트가 돌지 않고 바깥 주소를 부르지 않는다', async () => {
+    let called = 0;
+    const outside = http.createServer((_q, a) => { called += 1; a.end(); });
+    await new Promise((ready) => { outside.listen(0, '127.0.0.1', ready); });
+    const at = `http://127.0.0.1:${outside.address().port}`;
+    const evil = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 50" onload="top.pwned = 1; fetch('${at}/a')"><script>top.pwned = 1; fetch('${at}/b')</script><style>@import "${at}/c.css"; rect { fill: url(${at}/d#x) }</style><image href="${at}/e.png" width="9" height="9"/><foreignObject width="80" height="50"><img xmlns="http://www.w3.org/1999/xhtml" src="${at}/f.png"/></foreignObject><rect width="80" height="50"/></svg>`;
+    await main(`new Promise((done) => { const i = new Image(); i.onload = i.onerror = done; i.src = ${JSON.stringify(svgUri(evil))}; document.body.prepend(i); })`);
+    await sleep(700);
+    assert.deepEqual([called, await main('typeof window.pwned')], [0, 'undefined']);
+    outside.close();
   });
   assert.equal(problems.length, 0, `브라우저 오류: ${problems.join(' / ')}`);
 } catch (e) {

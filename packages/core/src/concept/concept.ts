@@ -672,8 +672,8 @@ export class ConceptScreens {
    * 그림이 아닌 파일, 그 모드가 그리지 않는 큰 원본만 있는 그림, 합칠 것이 없는 파일은 #aic-missing-file 로 둔다(그리는 프로그램이 건너뛴다).
    * 넣지 못한 키의 수와 줄인 그림으로 넣은 키의 수를 돌려준다. maxBytes 는 svgToPng 의 한도다(빼면 AI 가 읽는 그림의 한도).
    */
-  private async drawPng(ctx: RequestContext, svg: string, assets: OutputFileAsset[], mode: 'draw' | 'drawOriginal', size: PngSize, maxBytes?: number): Promise<{ png: Png; skipped: number; reduced: number }> {
-    if (!assets.length) return { png: await svgToPng(svg, size, { maxBytes }), skipped: 0, reduced: 0 };
+  private async drawPng(ctx: RequestContext, svg: string, assets: OutputFileAsset[], mode: 'draw' | 'drawOriginal', size: PngSize, maxBytes?: number, waitMs?: number): Promise<{ png: Png; skipped: number; reduced: number }> {
+    if (!assets.length) return { png: await svgToPng(svg, size, { maxBytes, waitMs }), skipped: 0, reduced: 0 };
     const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'aic-draw-'));
     try {
       const drawn = await this.files.drawFiles(ctx, assets, mode, dir);
@@ -694,7 +694,7 @@ export class ConceptScreens {
         urls.set(a.key, token);
         files.push({ token, path: f.path, mediaType: dataMediaType(f.mediaType) });
       }
-      return { png: await svgToPng(replaceTokens(svg, urls), size, { files, maxBytes }), skipped, reduced };
+      return { png: await svgToPng(replaceTokens(svg, urls), size, { files, maxBytes, waitMs }), skipped, reduced };
     } finally {
       await fs.promises.rm(dir, { recursive: true, force: true });
     }
@@ -1352,17 +1352,9 @@ export class ConceptScreens {
     return { inst, view, revision, where: `my current state (base revision ${revision})`, overlaid: (await this.reads.selectionState(tx, ctx.participant)).overlaid };
   }
 
-  /**
-   * AI 가 화면이 보이는 것을 플러그인이 정한 모양으로 읽는다(MCP read_content, rawdev 2026-11-25 "read_image 같은 api를 둬야 하지 않아?
-   * read_content 개념이야", "파일을 ai가 직접 읽게 하지말고 플러그인을 통해서 읽게 해줘"). 읽는 규칙과 보기 조건(view)은 read_image 와 같다.
-   * 플러그인의 readContent 가 글, SVG, 작업 파일을 차례대로 담은 parts 를 내고, 코어가 SVG 를 PNG 로 그리고 파일 파트에 그 파일의 줄인 모양을
-   * 붙인다. 파일은 그 인스턴스의 지금 record 가 가리키는 것만 싣는다(fileIdsInState, 출력의 fileAssetRows 와 같은 규칙). 플러그인이 작업의 아무
-   * 파일이나 읽는 통로가 되지 않게 하려는 것이다. 큰 파일의 원본은 싣지 않는다. 글 파일의 글은 "파일 글" 표식으로 감싼다(link/outside.ts).
-   * 한도(READ_CONTENT_LIMITS)를 넘으면 그 파트부터 뒤를 빼고 한 줄로 알린다. 첫 답은 무엇을 읽었는지 적은 한 줄이다.
-   */
-  async readContent(ctx: RequestContext, q: { revision?: string | null; instance?: string | null; size?: unknown; view?: unknown }): Promise<ContentItem[]> {
-    const side = (pngSize({ size: q.size }, { side: READ_IMAGE_SIDE.default }, READ_IMAGE_SIDE) as { side: number }).side;
-    const made = await this.tx(ctx, async (tx) => {
+  /** readContent 의 앞부분. 한 저장 작업에서 플러그인의 답을 받고, 그 답이 실을 파일의 줄과 바깥 표시를 함께 읽는다. 그리는 것은 저장 작업 밖에서 한다. */
+  private contentParts(ctx: RequestContext, q: { revision?: string | null; instance?: string | null; view?: unknown }) {
+    return this.tx(ctx, async (tx) => {
       const { inst, view, revision, where, overlaid } = await this.readTarget(tx, ctx, q);
       const { plugin, removed } = await this.reads.conceptPlugin(tx, inst);
       const screen = `screen ${inst} (${plugin.manifest.id})`;
@@ -1388,6 +1380,38 @@ export class ConceptScreens {
       const relay = await screenRelayMarks(tx, view, inst);
       return { inst, plugin: plugin.manifest.id, removed, where, overlaid, look, hasViews: views.length > 0, parts: answer.parts, assets, used, rows, relay };
     });
+  }
+
+  /**
+   * 어떤 record 들이 가진 그림(토론에서 새 글의 그림, turn-taking.md 9절). 보기 조건 { records } 를 describe 에 적은 플러그인만 답한다. 그 답의 svg 파트를
+   * 앞에서부터 max 장까지 함께 그리고, 나머지는 이름만 돌려준다. 다른 파트는 싣지 않는다. 그리지 못한 그림은 까닭 한 줄이 되고, waitMs 안에 그리지
+   * 못해도 그렇다. 화면이나 플러그인이 답하지 못하면 던진다.
+   */
+  async recordPictures(ctx: RequestContext, instance: RecordId, records: readonly RecordId[], o: { max: number; side: number; waitMs: number }): Promise<{ items: ContentItem[]; drawn: number; left: string[] }> {
+    const made = await this.contentParts(ctx, { instance, view: { records } });
+    const label = (p: { label?: string }) => (p.label !== undefined && made.relay.marks.size ? relayName(oneLine(p.label)) : p.label);
+    const pictures = made.parts.filter((p) => p.type === 'svg');
+    const drawn = pictures.slice(0, o.max);
+    const items = (await Promise.all(drawn.map((p, i) => this.svgPart(ctx, p.svg, made.assets, o.side, i + 1, label(p), o.waitMs)))).flat();
+    const relayLines = items.length ? relayHeadline(made.relay.marks, made.relay.relations, RELAY_WRAPPED.content) : [];
+    return {
+      items: [...(relayLines.length ? [{ type: 'text' as const, text: relayLines.join('\n') }] : []), ...items],
+      drawn: drawn.length,
+      left: pictures.slice(o.max).map((p, i) => oneLine(label(p) ?? `Picture ${o.max + i + 1}`)),
+    };
+  }
+
+  /**
+   * AI 가 화면이 보이는 것을 플러그인이 정한 모양으로 읽는다(MCP read_content, rawdev 2026-11-25 "read_image 같은 api를 둬야 하지 않아?
+   * read_content 개념이야", "파일을 ai가 직접 읽게 하지말고 플러그인을 통해서 읽게 해줘"). 읽는 규칙과 보기 조건(view)은 read_image 와 같다.
+   * 플러그인의 readContent 가 글, SVG, 작업 파일을 차례대로 담은 parts 를 내고, 코어가 SVG 를 PNG 로 그리고 파일 파트에 그 파일의 줄인 모양을
+   * 붙인다. 파일은 그 인스턴스의 지금 record 가 가리키는 것만 싣는다(fileIdsInState, 출력의 fileAssetRows 와 같은 규칙). 플러그인이 작업의 아무
+   * 파일이나 읽는 통로가 되지 않게 하려는 것이다. 큰 파일의 원본은 싣지 않는다. 글 파일의 글은 "파일 글" 표식으로 감싼다(link/outside.ts).
+   * 한도(READ_CONTENT_LIMITS)를 넘으면 그 파트부터 뒤를 빼고 한 줄로 알린다. 첫 답은 무엇을 읽었는지 적은 한 줄이다.
+   */
+  async readContent(ctx: RequestContext, q: { revision?: string | null; instance?: string | null; size?: unknown; view?: unknown }): Promise<ContentItem[]> {
+    const side = (pngSize({ size: q.size }, { side: READ_IMAGE_SIDE.default }, READ_IMAGE_SIDE) as { side: number }).side;
+    const made = await this.contentParts(ctx, q);
     const marked = made.relay.marks.size > 0;
     /** 플러그인이 단 파트의 이름. 화면에 바깥 표시가 있으면 감싼다. */
     const partLabel = (label: string | undefined) => (label === undefined || !marked ? label : relayName(oneLine(label)));
@@ -1470,10 +1494,10 @@ export class ConceptScreens {
   }
 
   /** svg 파트 하나. read_image 와 같이 파일 자리를 줄인 그림으로 채워 그린다. 그리지 못하면 그 까닭을 한 줄로 싣는다. */
-  private async svgPart(ctx: RequestContext, svg: string, assets: OutputFileAsset[], side: number, n: number, label: string | undefined): Promise<ContentItem[]> {
+  private async svgPart(ctx: RequestContext, svg: string, assets: OutputFileAsset[], side: number, n: number, label: string | undefined, waitMs?: number): Promise<ContentItem[]> {
     const head = ConceptScreens.pictureHead(n, null, label !== undefined ? `: ${oneLine(label)}` : '');
     try {
-      const drawn = await this.drawPng(ctx, svg, assets, 'draw', { side });
+      const drawn = await this.drawPng(ctx, svg, assets, 'draw', { side }, undefined, waitMs);
       const png = drawn.png;
       const skipped = drawn.skipped ? `, ${drawn.skipped} work files are not pictures or have nothing to draw, so they were drawn as empty spaces` : '';
       return [

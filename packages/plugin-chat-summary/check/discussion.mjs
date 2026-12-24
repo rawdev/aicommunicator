@@ -102,3 +102,28 @@ export async function long({ engine, storage, documentId, ai, texts, topic = nul
   }
   return { topic: at };
 }
+
+const box = (x, y, w, h, words, fill = '#eef4ff') => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${fill}" stroke="#4a6fa5"/><text x="${x + w / 2}" y="${y + h / 2 + 6}" text-anchor="middle" font-size="18">${words}</text>`;
+/** 화면 확인에 쓰는 그림: 나란히 견주는 두 장(배경이 없다), 아주 넓은 것, 아주 긴 것. */
+export const PICTURES = [
+  { title: '지금의 가입 화면과 칸 열한 개', svg: `<svg viewBox="0 0 800 500" font-family="sans-serif"><text x="40" y="50" font-size="26" font-weight="bold">지금의 가입 화면</text>${[0, 1, 2, 3, 4, 5].map((i) => box(40 + (i % 2) * 370, 80 + Math.floor(i / 2) * 90, 350, 70, `칸 ${i + 1}`)).join('')}<text x="40" y="400" font-size="18">아래로 다섯 칸이 더 있다</text></svg>` },
+  { title: '줄인 가입 화면', svg: `<svg viewBox="0 0 800 500" font-family="sans-serif"><defs><marker id="m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z"/></marker></defs><text x="40" y="50" font-size="26" font-weight="bold">줄인 가입 화면</text>${['이름', '전화번호', '주소', '비밀번호'].map((w, i) => box(40, 80 + i * 90, 350, 70, w, '#eaf7ea')).join('')}<path d="M400 250H520" stroke="#333" stroke-width="3" marker-end="url(#m)"/>${box(540, 215, 200, 70, '주문하기', '#fff3d6')}</svg>` },
+  { title: '아주 넓은 흐름', svg: `<svg viewBox="0 0 6000 200" font-family="sans-serif">${Array.from({ length: 20 }, (_, i) => box(20 + i * 300, 60, 240, 80, `${i + 1}번째 단계`)).join('')}</svg>` },
+  { title: '아주 긴 목록', svg: `<svg viewBox="0 0 400 6000" font-family="sans-serif">${Array.from({ length: 50 }, (_, i) => box(20, 20 + i * 119, 360, 90, `${i + 1}번째 항목`)).join('')}</svg>` },
+];
+/** 그림이 든 토론. 배경이 없는 그림도 어두운 화면에서 읽히는지, 넓고 긴 그림이 화면을 밀지 않는지 본다. */
+export async function pictured({ engine, storage, documentId, ai }) {
+  let n = 0;
+  const apply = async (writer, turn, steps) => {
+    const base = await storage.transaction(documentId, async (tx) => tx.latestRevision());
+    const r = await engine.apply({ documentId, participant: ai, tool: { name: 'check' }, writer, turn }, { requestId: `pic-${(n += 1)}`, base, steps });
+    assert.equal(r.ok, true, JSON.stringify(r));
+  };
+  const control = { kind: 'ai', name: 'Claude Code', app: 'Claude Code' };
+  await apply(control, { do: 'ask' }, [
+    { op: 'topic.add', as: '$t', input: { title: '가입 화면을 어떻게 줄일까' } },
+    { op: 'topic.say', input: { topic: '$t', text: '지금 화면과 줄인 화면을 나란히 그렸습니다. 두 번째 그림에서 빠진 칸이 있으면 말해 주세요.', pictures: PICTURES.slice(0, 2) } },
+    { op: 'summary.set', input: { topic: '$t', conclusion: '아직 결론이 없습니다.' } },
+  ]);
+  await apply({ kind: 'ai', name: '검토', app: 'Codex' }, { do: 'answer' }, [{ op: 'topic.say', input: { topic: 'tp1', text: '전체 흐름과 항목을 모두 그리면 이렇습니다.', pictures: PICTURES.slice(2) } }]);
+}

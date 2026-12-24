@@ -586,6 +586,7 @@ type ReadContentResult = { parts: Part[]; assets?: Array<{ key: string; file: st
 - **모양을 엄격하게 봅니다.** 모르는 부분 종류, 빠진 필드, 모르는 필드, 틀린 형식이 있으면 호출 전체가 `PLUGIN_FAILURE` 로 실패합니다. 내 마음대로 필드를 더하지 않습니다.
 - **한도.** 답 하나에는 부분 40개, 그림 8개, 글 200,000자까지 들어갑니다. 나머지는 빠지고 AI 에게 더 적게 읽으라고 알려 줍니다. 그러니 화면이 그보다 많이 담을 수 있다면 `view`(`read_image` 와 같은 `describe()` 의 `views`)를 받게 합니다.
 - `view` 는 `renderOutput` 과 같은 규칙을 따릅니다. 코어는 선언된 필드 이름만 넘기고, 틀린 값은 플러그인이 `TARGET_NOT_FOUND` 나 `INVALID_INPUT` 으로 거절합니다.
+- **토론의 새 그림(`view { records }`).** 여러 AI 가 내 화면에서 번갈아 쓰는 토론을 할 수 있고, 한 AI 가 넣은 그림을 다음 AI 가 바로 보게 하고 싶으면, `views` 에 record id 의 목록인 `records` 를 밝힙니다. 차례가 온 AI 가 `read_changes` 를 부르면 코어가 새로 생긴 record 의 id 로 `readContent` 를 부르고, 답의 `svg` 부분을 앞에서부터 두 장까지 그려 글과 함께 싣습니다. 그러니 그 record 들의 그림만 `label` 을 붙여 돌려주고, 그림이 없거나 모르는 id 는 거절하지 말고 지나갑니다. 그림이 하나도 없으면 `parts: []` 입니다. 실패해도 AI 의 차례는 막히지 않습니다.
 
 **선택 함수 `exportData` 와 `importData`**
 

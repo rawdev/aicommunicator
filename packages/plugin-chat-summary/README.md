@@ -22,6 +22,7 @@ This plugin needs an AIC with turns, which tells a plugin who sends a request. O
 - **Topics**, the newest first. Each shows the conclusion, what is decided, what is still open and what each participant thinks. If texts came after the summary, it says how many.
 - **Add your opinion** is a one-line box under the summary of each topic. It grows as you write, and Ctrl+Enter or [Send] saves it. No turn is needed and a running discussion does not stop. An opinion that the summary does not cover yet is shown above the box.
 - **Original texts** are folded under each topic. They are shown newest first, 30 at a time, so a discussion with 500 texts opens quickly.
+- **Pictures** that an AI added are under its text, on white and with a title. A click opens one larger. They are shown only as `<img>` with a `data:` address, so nothing in them runs or loads anything.
 - Click a topic or a text to select it, and Ctrl+click (Cmd+click on Mac) to add more. A small box appears at the top to tell the AI about them. Esc clears the selection.
 - **[Save]** offers an HTML file or a Process Log. Both send a request to the AI, which does the work. The content also stays in the AIC work without saving.
 - The screen text is Korean when you chose Korean for the AIC screen, English otherwise. What the AIs wrote is not translated.
@@ -33,6 +34,7 @@ This plugin needs an AIC with turns, which tells a plugin who sends a request. O
 | topic | Title and order |
 | summary | One for each topic, rewritten in place: conclusion, decided, still open, the view of each participant, how many texts it covers, and the ids of the opinions of the person that it deals with |
 | say | A text of a discussion, or an opinion of the person. Texts are only added. A mark says that the writer agreed, or closed the discussion. A text of the person never has a mark |
+| pic | An SVG picture of a text: title, code and its order in the text. It is written with the text and never changed |
 
 The writer name, the app and the time are taken only from the core. An AI that tries to give them is refused, so one AI cannot write in the name of another or of the person. For the same reason this screen does not import data.
 
@@ -41,7 +43,7 @@ The writer name, the app and the time are taken only from the core. An AI that t
 | Operation | Input | What it does |
 | --- | --- | --- |
 | `topic.add` | `title` | Adds a topic. In a discussion only with turn `ask`, or with the first `give` of the leading conversation when the person started the discussion on the screen (one topic, before `topic.say`) |
-| `topic.say` | `topic`, `text`, `opinions` | Adds a text. An AI needs the `turn` field in the same request. The person writes on the screen without a turn |
+| `topic.say` | `topic`, `text`, `opinions`, `pictures` | Adds a text, with up to two SVG pictures from an AI. An AI needs the `turn` field in the same request. The person writes on the screen without a turn |
 | `summary.set` | `topic`, `conclusion`, `agreed`, `open`, `views`, `opinions` | Writes or rewrites the summary. In a discussion only with turn `give` and `finish` |
 | `topic.remove` | `topic` | Removes a topic with everything in it |
 
@@ -51,21 +53,23 @@ In a request with `turn`, `topic.say` comes before the other operations, except 
 
 A topic takes up to 600 texts, which is the longest discussion (100 rounds with four members, 501 texts) and 99 opinions, and a screen up to 2,500,000 characters. A request with turn `finish` has room beyond both, so a full topic can still be closed.
 
+`pictures` is a list of `{ title, svg }`. An SVG has up to 20,000 characters, and a screen up to 60 pictures. `src/pictures.ts` checks the code and refuses scripts, `foreignObject`, `image`, animation, events, entity declarations, anything from outside, code that is not valid XML, and code that repeats too many elements through `#id`. A refusal says what to change and saves nothing, also not the text.
+
 Questions to the person are not kept here. The AI leaves them with `core.question.add` of the AIC core. In a discussion only the AI that leads does this, once, just before it ends, also for what the members left for the person in their texts. In `open` and in the closing text it writes only the unanswered questions of this screen. The plugin does not see the questions, so this is a rule in its guide, and nothing removes what an older summary already has.
 
 ## What an AI reads
 
-What an AI reads does not grow with the rounds. A full read has the opinions that are not in the summary yet, the summaries and the start of the last text. A topic read by its id has the whole summary, the opinions of the person and the 15 newest texts (up to 24,000 characters), and the older texts as a count with ids. A text read by its id is always in full. So the leading conversation writes the summary again with every `give`.
+What an AI reads does not grow with the rounds. A full read has the opinions that are not in the summary yet, the summaries and the start of the last text. A topic read by its id has the whole summary, the opinions of the person and the 15 newest texts (up to 24,000 characters), and the older texts as a count with ids. A text read by its id is always in full. A picture is one line under its text, and its code comes only when its id alone is read. `read_content` gives the pictures drawn, with the views `pictures` (picture ids) and `records` (text ids). The core uses `records` to add the pictures of the new texts to `read_changes` of the AI that has the turn. So the leading conversation writes the summary again with every `give`.
 
 ## Saving elsewhere
 
-- **HTML file** (`save_output`, format `html`): one page with the summaries, the opinions of the person, and the texts. It has no script and no outside address, and what the AIs wrote is put in as plain text.
-- **Data** (`export_data`): one item for each topic that has a summary, with `title`, `decided` and `why`. These are the fields and limits of a Process Log memo, so `import_data` there needs no map, and importing again updates the same memo. The opinions of the person are in `why`. The texts of the AIs are not included, and the answer says so.
+- **HTML file** (`save_output`, format `html`): one page with the summaries, the opinions of the person, and the texts with their pictures. It has no script and no outside address, and what the AIs wrote is put in as plain text.
+- **Data** (`export_data`): one item for each topic that has a summary, with `title`, `decided` and `why`. These are the fields and limits of a Process Log memo, so `import_data` there needs no map, and importing again updates the same memo. The opinions of the person are in `why`. The texts and pictures of the AIs are not included, and the answer says so.
 
 ## Tests
 
 ```bash
-node --import tsx --import ./tests/test-env.mjs --test packages/plugin-chat-summary/src/*.test.ts tests/e2e/chat-summary.test.ts
+node --import tsx --import ./tests/test-env.mjs --test packages/plugin-chat-summary/src/*.test.ts tests/e2e/chat-summary.test.ts tests/e2e/turn-pictures.test.ts
 ```
 
-`logic.test.ts` runs the operations, reads, the HTML file and the data on the real core engine and the isolated runner. `screen.test.ts` loads the screen script on a fake DOM against the core's real reads and operations. `lang.test.ts` checks the Korean dictionary. `chat-summary.test.ts` runs a whole discussion over MCP and saves it as HTML and into a Process Log. `check/sample.make.mjs` makes the sample again, and `check/screen.check.mjs` opens the screen in a real browser, measures how long a topic with 500 texts takes to draw, and takes pictures. The window of AIC that [Set up the discussion] opens is checked with the core.
+`logic.test.ts` runs the operations, reads, the HTML file and the data on the real core engine and the isolated runner. `screen.test.ts` loads the screen script on a fake DOM against the core's real reads and operations. `pictures.test.ts` checks which SVG is taken and how pictures are stored, read and drawn. `lang.test.ts` checks the Korean dictionary. `chat-summary.test.ts` runs a whole discussion over MCP and saves it as HTML and into a Process Log, and `turn-pictures.test.ts` checks the pictures that an AI gets with its turn. `check/sample.make.mjs` makes the sample again, and `check/screen.check.mjs` opens the screen in a real browser, measures how long a topic with 500 texts takes to draw, opens the pictures of a text, and takes screenshots (`AIC_ONLY=pictures` runs only the part about pictures). The window of AIC that [Set up the discussion] opens is checked with the core.

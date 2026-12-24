@@ -584,6 +584,7 @@ type ReadContentResult = { parts: Part[]; assets?: Array<{ key: string; file: st
 - **Strict shape.** An unknown part type, a missing field, an unknown field or a wrong type makes the whole call fail with `PLUGIN_FAILURE`. Do not add fields of your own.
 - **Limits.** One answer carries at most 40 parts, 8 pictures and 200,000 characters of text. The rest is left out and the AI is told to read less, so accept `view` (the same `views` of `describe()` as for `read_image`) if your screen can hold more than that.
 - `view` follows the same rules as for `renderOutput`: the core passes only declared field names, and you reject wrong values with `TARGET_NOT_FOUND` or `INVALID_INPUT`.
+- **New pictures in a discussion (`view { records }`).** If several AIs can write in turns on your screen and the next AI should see at once the pictures another AI added, declare `records`, a list of record ids, in `views`. When the AI that has the turn calls `read_changes`, the core calls `readContent` with the ids of the new records, draws the first two `svg` parts of the answer and sends them with the text. So return only the pictures of those records, each with a `label`, and pass over ids that have no picture or that you do not know instead of refusing them. With no picture at all, return `parts: []`. A failure never blocks the turn of the AI.
 
 **Optional functions `exportData` and `importData`**
 
