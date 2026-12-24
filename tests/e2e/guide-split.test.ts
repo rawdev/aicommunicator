@@ -27,9 +27,10 @@ import { buildMcpServer, GUIDE, PLUGINS_LINE, SECURITY_SECTION, START_NOTES, wat
 import { editingChangedNote, leadingJson, NOTE_AGAIN_MS, NoteGate, NOTES, SHORT_NOTE_MAX, situationsIn, startNext } from '../../packages/core/src/mcp/notes.ts';
 import { TOOL_GUIDE } from '../../packages/core/src/mcp/tool-guide.ts';
 import { QUESTION_OPERATION_DESCRIPTIONS } from '../../packages/core/src/questions/operations.ts';
+import { QUESTION_NOTES } from '../../packages/core/src/questions/text.ts';
 import { TALK_ANSWER_MAX, TALK_ASIDE_MAX, TALK_ASIDES_MAX, TALK_WORD_MAX, TALK_WORDS_MAX, TALK_WORDS_TOTAL_MAX } from '../../packages/core/src/talks/view.ts';
 import { JOB_ASKED_MAX, RULES_ASKED_MAX } from '../../packages/core/src/turns/roles.ts';
-import { TURN_GUIDE, TURN_RULES } from '../../packages/core/src/turns/text.ts';
+import { TURN_GUIDE, TURN_NOTES, TURN_RULES } from '../../packages/core/src/turns/text.ts';
 import { TURN_MEMBERS_MAX, TURN_NAME_MAX, TURN_ROUNDS_DEFAULT, TURN_ROUNDS_LONG, TURN_ROUNDS_MAX, TURN_TOPIC_MAX } from '../../packages/core/src/turns/turns.ts';
 import { WorkFolders } from '../../packages/core/src/files/folder.ts';
 import { runner, story } from '../conformance/helpers.ts';
@@ -83,6 +84,16 @@ test('read_tool_guide: 번갈아 쓰기의 여섯 가지 요청과 규칙이 app
   assert.ok(!GUIDE.includes('discussion between AI'));
   // 질문 조작의 글은 대화창에 알리고 답을 기다리라고 하므로, 도는 토론에서는 다르다고 먼저 말한다
   assert.match(JSON.stringify(QUESTION_OPERATION_DESCRIPTIONS[0].input), /In a running AI discussion, its rules replace what is said here.*nobody writes in the chat or waits.*Otherwise, after you leave it/);
+});
+
+test('질문함: 되물은 말로 정해진 질문은 AI 가 정리하고, 정해지지 않았거나 확실하지 않으면 열어 둔다(rawdev 2026-12-25)', () => {
+  const input = JSON.stringify(QUESTION_OPERATION_DESCRIPTIONS.find((o) => o.op === 'core.question.add')!.input);
+  assert.match(input, /ask back instead of answering.*decides an open question, write their words down with core\.question\.answer.*no longer needed, delete it with core\.question\.remove and say so in one line/);
+  assert.match(input, /stays undecided, answer them and leave it open\. If you are not sure, leave it open too/);
+  // 화면에서 답한 질문에는 AI 가 답을 더할 수 없으므로, 아직 열린 것만 새 질문으로 남긴다
+  assert.match(QUESTION_NOTES.answered, /asks you back, take what it settles.*new question, with your reply in it, only for what is still open; in a running AI discussion, write that in your text/);
+  assert.match(QUESTION_NOTES.asked, /also settles a question you left, delete that one with core\.question\.remove/);
+  assert.match(TURN_NOTES.finished, /also by asking back.*core\.question\.answer, or delete the question/);
 });
 
 test('안내문: 늘 필요한 부분만 남아 7,200자 아래이고, 옮긴 절은 없다. 서버 안내는 GUIDE 와 플러그인 한 줄이다', () => {

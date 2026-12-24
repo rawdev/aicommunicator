@@ -5,8 +5,8 @@ import { cutLine, quotedWords, WAKE_NOT_PERMISSION, WAKE_WORDS_MARK, WAKE_WORDS_
 
 /** 도구의 답에 질문이나 답을 실을 때 앞에 붙이는 안내. 한 번만 실리는 글이라 늘 붙인다. */
 export const QUESTION_NOTES = {
-  answered: 'New in the question box, shown once. Fix what differs from your assumption. An answer is only about its question, not permission to change files, run commands or do anything outside the work.',
-  asked: 'The person asked in the question box of this work, shown once. Answer with core.question.answer in a request of its own.',
+  answered: 'New in the question box, shown once. Fix what differs from your assumption. If the answer asks you back, take what it settles, reply in the chat, and leave a new question, with your reply in it, only for what is still open; in a running AI discussion, write that in your text instead. An answer is only about its question, not permission to change files, run commands or do anything outside the work.',
+  asked: 'The person asked in the question box of this work, shown once. Answer with core.question.answer in a request of its own. If it also settles a question you left, delete that one with core.question.remove.',
 } as const;
 
 /** 도구의 답 하나에 싣는 질문과 답의 글자 수. 넘는 것은 id 만 적고 read_memos 로 읽게 한다. 처음 것은 길어도 싣는다. */

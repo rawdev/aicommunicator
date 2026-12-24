@@ -189,7 +189,7 @@ export const TURN_NOTES = {
   gave: (watch: string | null) =>
     `The members have the turn. ${watch ? `AIC cannot wake you now, so ${background(watch)}. ` : ''}End your reply with one short line and do not check for answers; AIC wakes you once when all of them have answered. Keep one round for the final confirmation.`,
   answered: 'Your answer is saved and the turn went back. End your reply with one short line; AIC wakes you when it is your turn again.',
-  finished: 'The discussion is closed. Tell your user the result in the chat: what is decided, what is still open, and each question they have not answered with the assumption used for it.',
+  finished: 'The discussion is closed. Tell your user the result in the chat: what is decided, what is still open, and each question they have not answered with the assumption used for it. When their reply in the chat settles one, also by asking back, write their words down with core.question.answer, or delete the question if it is no longer needed.',
   /** 저장하는 사이에 토론이 끝났거나 차례가 없어졌다. */
   kept: (reason: TurnEndReason | null) => `Your text is saved, but the turn did not move because ${reason ? ENDED[reason] : 'your turn was over before it was saved'}. Do not send it again. Tell your user.`,
   /** 글은 저장했지만 turns.json 에 적지 못했다. */

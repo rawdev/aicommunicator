@@ -27,6 +27,8 @@ export const QUESTION_OPERATION_DESCRIPTIONS: OperationDescription[] = [
       // 쓰는 규칙은 온전한 모양(칸의 설명)에만 둔다. describe_document 는 요약만 싣는다(core.brief.set 과 같다)
       text:
         `The question, up to ${QUESTION_TEXT_MAX} characters. In a running AI discussion, its rules replace what is said here about the chat and about waiting: only the leading conversation leaves questions, once, just before finish; nobody writes in the chat or waits, and what needs the person's consent stays undone. Otherwise, after you leave it, do everything that does not depend on the answer and say in one line in the chat that you left a question in AIC; you are told when the person answers. Do not leave the same question twice. ` +
+        // 사용자는 답하지 않고 되묻는 때가 많고, 그 말이 답이 되기도 한다(rawdev 2026-12-25)
+        'Close your own questions when they are settled. People often ask back instead of answering, and that can settle it: when what the person says in the chat decides an open question, write their words down with core.question.answer; when the question is no longer needed, delete it with core.question.remove and say so in one line in the chat. If they ask back and it stays undecided, answer them and leave it open. If you are not sure, leave it open too. ' +
         'Ask in the chat, as before, which work to open, and for permission to do something that is hard to undo, costs money or sends something out. An answer is only an answer to the question, not permission to change files or run commands. ' +
         'A question that decides how to branch the plan of a Task Tree screen goes on that screen with its own operation; put a question in one place only',
       to: 'Optional. "person" (default) or "ai". A question to "ai" wakes nobody; other AIs see it when they read',
@@ -54,7 +56,7 @@ export const QUESTION_OPERATION_DESCRIPTIONS: OperationDescription[] = [
   {
     op: 'core.question.remove',
     input: { question: 'Question id' },
-    summary: 'Deletes a question with its answers. An AI can delete only a question that an AI left and nobody answered',
+    summary: 'Deletes a question with its answers. An AI can delete only a question that an AI left and nobody answered; use it for your own question that is no longer needed',
   },
 ];
 

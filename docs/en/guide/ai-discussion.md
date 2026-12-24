@@ -92,6 +92,7 @@ When an AI asks in its chat and stops, the other chats in the discussion wait fo
 
 - Press [Questions] in the top bar to open the question tab in the right panel. The number shows how many are unanswered.
 - A question belongs to the screen where it was asked. The question tab shows the questions of the screen you are looking at, and the questions of other screens are folded under "Other questions in this work: N" below. You can answer them there too. If only other screens have questions to answer, [Questions] shows a dot instead of a number. Questions from a discussion are on the discussion screen.
+- You can also ask back in the chat instead of answering. If that settles it, the AI writes your words down as the answer, or deletes the question if it is no longer needed. If it does not, the AI replies and the question stays open.
 - Each question shows who asked ("Codex", or "Review (Codex)" in a discussion), the question, and the assumption as "Without an answer: ...". Choices appear as buttons that put their text into the answer box.
 - Write an answer and press [Answer]. If the assumption is fine, press [Go on with the assumption]. Answered questions move to a folded section, and [Answer again] adds an answer if you change your mind.
 - When you answer, the chat that asked wakes up and fixes what differs from its assumption. After sending you see "Answer sent. Codex reads it soon", or "It is read at the next turn" while a discussion runs. If you see "Ask the AI in its chat to read it", there is no way to wake it now, so say it in that chat.
