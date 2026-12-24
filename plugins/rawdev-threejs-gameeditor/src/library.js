@@ -1,3 +1,4 @@
+import {t} from './lang.js'
 import {clone as cloneRig} from 'three/addons/utils/SkeletonUtils.js'
 import {components,regionMap} from './detail.js'
 import * as T from 'three'
@@ -25,14 +26,14 @@ export function inspectRoot(root){
   return [...mats].filter(([k,v])=>v&&k.length<=120&&!k.startsWith('$')).map(([key])=>key)
  })
  const box=new T.Box3().setFromObject(copy)
- if(box.isEmpty())throw Error('빈 모델입니다.')
+ if(box.isEmpty())throw Error(t('빈 모델입니다.'))
  const motion=root.rigInfo?{motion:{...root.rigInfo,clips:root.animations.map((c,i)=>({name:c.name||'Clip '+(i+1),duration:+c.duration.toFixed(6)}))}}:{}
  return {...motion,components:components(copy),slots:slots[0].filter(key=>slots.every(l=>l.includes(key))),levels,bounds:[...box.min.toArray(),...box.max.toArray()].map(n=>+n.toFixed(5))}
 }
 export function resolveRows(objects,library){
  const byId=new Map(library.map(a=>[a.id,a]))
  function asset(id){
-  if(!byId.has(id))throw Error('누락된 에셋 · '+id)
+  if(!byId.has(id))throw Error(t('누락된 에셋 · ')+id)
   return byId.get(id)
  }
  const source=a=>({file:a.file,index:a.index,nodePath:a.nodePath,hash:a.hash})
@@ -76,10 +77,10 @@ export function filesFor(rows){
 export async function decodeImage(bytes){
  const u=new Uint8Array(bytes),s=String.fromCharCode(...u.slice(0,12))
  const format=s.startsWith('\x89PNG\r\n\x1a\n')?'png':s.startsWith('\xff\xd8\xff')?'jpg':s.startsWith('RIFF')&&s.slice(8)==='WEBP'?'webp':null
- if(!format)throw Error('PNG, JPEG, WebP 또는 정적 GLB를 선택하세요.')
+ if(!format)throw Error(t('PNG, JPEG, WebP 또는 정적 GLB를 선택하세요.'))
  const bitmap=await createImageBitmap(new Blob([bytes],{type:'image/'+(format==='jpg'?'jpeg':format)}),{colorSpaceConversion:'none',imageOrientation:'from-image'})
  const size=[bitmap.width,bitmap.height]
- if(size.some(n=>n>16384)){bitmap.close();throw Error('최대 이미지 크기는 16384px입니다.')}
+ if(size.some(n=>n>16384)){bitmap.close();throw Error(t('최대 이미지 크기는 16384px입니다.'))}
  return {bitmap,format,size}
 }
 function pattern(a){
@@ -113,7 +114,7 @@ export function paintObject(obj,row,files){
    const key=JSON.stringify([a.id,channel,m.repeat])
    if(!textures.has(key)){
     const image=a.file?files.get(a.file)?.bitmap:pattern(a)
-    if(!image)throw Error('텍스처 누락 · '+row.id)
+    if(!image)throw Error(t('텍스처 누락 · ')+row.id)
     const tex=new T.Texture(image)
     // ImageBitmap ignores flipY. Reverse V for non-glTF geometry using the UV transform.
     tex.flipY=false
@@ -143,5 +144,5 @@ export function paintObject(obj,row,files){
   if(!glb&&row.kind!=='tree'&&original!==m.material)original.dispose()
  })
  obj.releasePaint=()=>{for(const m of created)m.dispose();for(const tex of textures.values())tex.dispose()}
- if(found.size!==row.paint.length)throw Error('재질 슬롯 누락 · '+row.id)
+ if(found.size!==row.paint.length)throw Error(t('재질 슬롯 누락 · ')+row.id)
 }

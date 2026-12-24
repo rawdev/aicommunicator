@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {korean,t} from './lang.js'
 import {featureMesh,measure,releaseMap} from './map-geometry.js'
 
 const $=id=>document.getElementById(id)
@@ -36,12 +37,12 @@ export function createMapEditor({scene,stage,notify,report,exit,focus,render}){
  }
  function guidance(){
   const row=current(),n=points.length
-  if(dirty)return ['장면이 바뀌었어요. 대상을 다시 선택하세요.','수정할 대상을 다시 선택하세요']
-  if(row)return [row.locked?'잠긴 대상입니다. 수정하려면 먼저 잠금 해제를 요청하세요.':'선택한 대상의 변경 내용을 위에 적고 AI에게 보내세요.',row.locked?'예) 이 항목의 잠금을 풀어줘':row.kind==='path'?'예) 이 길의 폭을 3m로 넓혀줘':row.kind==='terrain'?'예) 이 지형의 높이를 2m로 바꿔줘':'선택한 대상을 어떻게 바꿀까요?']
-  if(mode==='pick')return [three()?'드래그로 회전하고 수정할 대상을 누르세요.':'대상을 누르거나 경로·영역을 선택하세요.','예) 이 길 옆에 나무를 심어줘']
+  if(dirty)return [t('장면이 바뀌었어요. 대상을 다시 선택하세요.'),t('수정할 대상을 다시 선택하세요')]
+  if(row)return [row.locked?t('잠긴 대상입니다. 수정하려면 먼저 잠금 해제를 요청하세요.'):t('선택한 대상의 변경 내용을 위에 적고 AI에게 보내세요.'),row.locked?t('예) 이 항목의 잠금을 풀어줘'):row.kind==='path'?t('예) 이 길의 폭을 3m로 넓혀줘'):row.kind==='terrain'?t('예) 이 지형의 높이를 2m로 바꿔줘'):t('선택한 대상을 어떻게 바꿀까요?')]
+  if(mode==='pick')return [three()?t('드래그로 회전하고 수정할 대상을 누르세요.'):t('대상을 누르거나 경로·영역을 선택하세요.'),t('예) 이 길 옆에 나무를 심어줘')]
   const required={point:1,path:2,area:3}[mode]
-  const example={point:'예) 여기에 소나무 한 그루를 심어줘',path:'예) 이 경로에 폭 2m의 흙길을 만들어줘',area:'예) 이 영역에 높이 1m의 지형을 만들어줘'}[mode]
-  const next=n>=required?'위에 원하는 변경을 적고 AI에게 보내세요.':mode==='point'?'지도에 한 곳을 찍으세요.':mode==='path'?(n?'끝점이나 꺾이는 곳을 한 번 더 찍으세요.':'길을 시작할 위치를 찍으세요.'):'외곽을 따라 '+(3-n)+'곳'+(n?' 더':'')+' 찍으세요. 끝은 자동으로 연결됩니다.'
+  const example={point:t('예) 여기에 소나무 한 그루를 심어줘'),path:t('예) 이 경로에 폭 2m의 흙길을 만들어줘'),area:t('예) 이 영역에 높이 1m의 지형을 만들어줘')}[mode]
+  const next=n>=required?t('위에 원하는 변경을 적고 AI에게 보내세요.'):mode==='point'?t('지도에 한 곳을 찍으세요.'):mode==='path'?(n?t('끝점이나 꺾이는 곳을 한 번 더 찍으세요.'):t('길을 시작할 위치를 찍으세요.')):(korean?'외곽을 따라 '+(3-n)+'곳'+(n?' 더':'')+' 찍으세요. 끝은 자동으로 연결됩니다.':'Mark '+(3-n)+(n?' more':'')+' point'+(3-n>1?'s':'')+' along the edge. The last point joins the first.')
   return [next,n>=required?example:next]
  }
  function selection(){
@@ -50,11 +51,11 @@ export function createMapEditor({scene,stage,notify,report,exit,focus,render}){
   const area=row?row.kind!=='path':mode==='area'
   return {
    placeholder:guidance()[1],
-   title:row?row.name+(row.locked?' 🔒':''):points.length?names[mode]+' · '+points.length:'맵 전체',
+   title:row?row.name+(row.locked?' 🔒':''):points.length?t(names[mode])+' · '+points.length:t('맵 전체'),
    detail:row?.position?row.id+'  ·  XYZ '+rounded(row.position).join(', ')+' m':
     detail.length?(row?row.id+'  ·  ':'')+(detail.length===1?'XZ '+detail[0].join(', ')+' m':describe(detail,area))+
-    (row?'  ·  높이 '+row.height+' m'+(row.width?'  ·  폭 '+row.width+' m':''):'  ·  저장 전'):
-    '객체 '+objects.length+'개  ·  맵 레코드 '+maps.length+'개',
+    (row?(korean?'  ·  높이 ':'  ·  Height ')+row.height+' m'+(row.width?(korean?'  ·  폭 ':'  ·  Width ')+row.width+' m':''):(korean?'  ·  저장 전':'  ·  not saved')):
+    (korean?'객체 '+objects.length+'개  ·  맵 레코드 '+maps.length+'개':'Objects '+objects.length+'  ·  Map records '+maps.length),
    valid:!dirty&&(mode==='pick'||points.length>=({point:1,path:2,area:3})[mode])
   }
  }
@@ -191,11 +192,11 @@ export function createMapEditor({scene,stage,notify,report,exit,focus,render}){
   mode='pick';selected=id;points=[];dirty=false;update()
  }
  function addPoint(p){
-  if(points.length>=64){notify('최대 64개 지점을 지정할 수 있습니다.');return}
+  if(points.length>=64){notify(t('최대 64개 지점을 지정할 수 있습니다.'));return}
   const q=rounded(p)
   if(mode==='point')points=[]
   if(points.some(a=>distance(a,q)===0))return
-  if(q.some(n=>Math.abs(n)>100000)){notify('맵 좌표가 허용 범위를 벗어났습니다.');return}
+  if(q.some(n=>Math.abs(n)>100000)){notify(t('맵 좌표가 허용 범위를 벗어났습니다.'));return}
   selected=null;dirty=false;points.push(q);update()
  }
  function hit(pos){
@@ -257,7 +258,7 @@ export function createMapEditor({scene,stage,notify,report,exit,focus,render}){
     if(current()&&!visible(current()))choose()
     rail();update(false)
    }
-   l.append(c,swatch,title,n);$('layerList').append(l)
+   l.append(c,swatch,t(title),n);$('layerList').append(l)
   }
   for(const m of maps.filter(visible)){
    const b=document.createElement('button');b.textContent=m.name+(m.locked?' 🔒':'')
@@ -265,7 +266,7 @@ export function createMapEditor({scene,stage,notify,report,exit,focus,render}){
    b.onclick=()=>{choose(m.id);fit(true)}
    $('mapIndex').append(b)
   }
-  if(!$('mapIndex').children.length)$('mapIndex').textContent=maps.length?'표시할 항목 없음':'경로나 영역을 찍고 AI에게 생성을 요청하세요.'
+  if(!$('mapIndex').children.length)$('mapIndex').textContent=maps.length?t('표시할 항목 없음'):t('경로나 영역을 찍고 AI에게 생성을 요청하세요.')
  }
  function toggleRail(show){
   $('mapRail').hidden=!show;$('mapLayers').setAttribute('aria-pressed',String(show))
@@ -302,7 +303,7 @@ export function createMapEditor({scene,stage,notify,report,exit,focus,render}){
   releaseMap(geometry)
   for(const m of maps)geometry.add(featureMesh(m))
   if(open()){
-   if(stale){selected=null;points=[];mode='pick';dirty=!!$('said').value.trim();notify('장면이 갱신되어 선택을 초기화했습니다. 새 대상을 선택하세요.')}
+   if(stale){selected=null;points=[];mode='pick';dirty=!!$('said').value.trim();notify(t('장면이 갱신되어 선택을 초기화했습니다. 새 대상을 선택하세요.'))}
    rail();update(false)
   }
   refreshWorld()

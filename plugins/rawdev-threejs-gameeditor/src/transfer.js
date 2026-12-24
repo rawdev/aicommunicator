@@ -1,7 +1,8 @@
+import {t} from './lang.js'
 import {strToU8,strFromU8,zipSync,unzipSync} from 'three/addons/libs/fflate.module.js'
 import {parse,release} from './model.js'
 import {digest,decodeImage,inspectRoot} from './library.js'
-const bad=()=>{throw Error('에셋 ZIP의 경로, 버전, 참조 또는 파일이 올바르지 않습니다.')}
+const bad=()=>{throw Error(t('에셋 ZIP의 경로, 버전, 참조 또는 파일이 올바르지 않습니다.'))}
 const limit=256*1024*1024
 const safeName=(v,fallback)=>String(v||'').trim().replace(/^\$/,'_').slice(0,120)||fallback
 export async function inspectFile(bytes,name,canvas,deep=false){
@@ -33,7 +34,7 @@ export async function inspectFile(bytes,name,canvas,deep=false){
    return included
   }
   scene.children.forEach((o,index)=>walk(o,index,[],[]))
-  if(!records.length)throw Error('불러올 메시가 없습니다.')
+  if(!records.length)throw Error(t('불러올 메시가 없습니다.'))
   return records.reverse().sort((a,b)=>a.index-b.index||a.nodePath.length-b.nodePath.length).map(({o,key,trail,index,nodePath,title})=>{
    const info={kind:'model',hash,index,key:counts.get(key)===1&&!key.startsWith('$')?key:'',name:title,...inspectRoot(o)}
    if(nodePath.length)info.nodePath=nodePath
@@ -71,7 +72,7 @@ export async function packLibrary(library,read){
   entries.push(a)
  }
  out['library.json']=strToU8(JSON.stringify({format:'aic.scene.assets',version:1,entries}))
- if(size+out['library.json'].length>limit||entries.length>200||out['library.json'].length>2*1024*1024)throw Error('에셋 ZIP은 200개, 256 MiB 이내로 구성하세요.')
+ if(size+out['library.json'].length>limit||entries.length>200||out['library.json'].length>2*1024*1024)throw Error(t('에셋 ZIP은 200개, 256 MiB 이내로 구성하세요.'))
  return zipSync(out,{level:4})
 }
 export async function unpackLibrary(bytes){

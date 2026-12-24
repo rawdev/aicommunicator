@@ -1,4 +1,4 @@
-# three.js game editor 0.10.0
+# three.js game editor
 
 This editor lays out game scenes from models and animations made in Blender. The person imports GLB models and skeletal animations, places them in scenes and maps, and reviews them. The AI arranges the scene with AIC operations.
 
@@ -6,7 +6,9 @@ Game logic is not part of this plugin. The AI writes the game code in the projec
 
 ## Screen help and tooltips
 
-Choose **? 사용법** (How to use) at the top to see the steps and a sample request for the current view. On small screens it shows only **?**. Hover over a button or move to it with Tab to see a tooltip. On a touch screen, press and hold the button. Esc closes the help.
+Choose **? How to use** at the top to see the steps and a sample request for the current view. On small screens it shows only **?**. Hover over a button or move to it with Tab to see a tooltip. On a touch screen, press and hold the button. Esc closes the help.
+
+The screen is in Korean when AIC is in Korean, and in English otherwise. This manual uses the English names.
 
 ## Scene view
 
@@ -22,11 +24,11 @@ For the AI: read the selected record IDs and the clicked point in metres, Y up. 
 
 The Files menu holds import and export.
 
-- **GLB 가져오기** (Import GLB) places the roots of a GLB directly in the scene. Use Assets when you want versions.
-- **미리보기 GLB** (Preview GLB) saves the visible scene at the current detail level.
-- **전체 LOD GLB** (GLB with all LODs) saves the same placements with each available detail level under its object. Use it in the storyboard to switch detail during camera moves.
-- **배치 JSON** (Placement JSON) saves placements, maps and library records. It holds references and transforms, not meshes.
-- **장면 패키지 ZIP** (Scene package ZIP) saves the scene for game code. See the next section.
+- **Import GLB** places the roots of a GLB directly in the scene. Use Assets when you want versions.
+- **Preview GLB** saves the visible scene at the current detail level.
+- **GLB with all LODs** saves the same placements with each available detail level under its object. Use it in the storyboard to switch detail during camera moves.
+- **Placement JSON** saves placements, maps and library records. It holds references and transforms, not meshes.
+- **Scene package ZIP** saves the scene for game code. See the next section.
 
 Each export is saved through AIC to the work folder and offered for download. AIC file IDs are local to the work.
 
@@ -80,7 +82,7 @@ The ZIP contains `scene.json` and an `assets/` folder. The folder holds the full
 
 The editor does not simulate physics. It stores physics data on objects, shows it, and writes it into `scene.json`. The game code builds colliders and rigid bodies from that data with a physics library such as Rapier. An object without `physics` is not part of physics.
 
-Ask the AI in the top bar, for example "Make this crate a dynamic box of 5 kg" or "Make the ground static". The AI sets the data with object.edit and removes it with `physics: null`. Choose **충돌 모양** (Collision shapes) to draw the shapes as wireframes over the scene: blue for static, orange for dynamic and purple for kinematic bodies. Convex and mesh shapes are drawn as the model bounding box. When one pine is selected the same button also shows the fixed pine collision reference. The selection sent to the AI includes the physics data of the selected objects.
+Ask the AI in the top bar, for example "Make this crate a dynamic box of 5 kg" or "Make the ground static". The AI sets the data with object.edit and removes it with `physics: null`. Choose **Collision shapes** to draw the shapes as wireframes over the scene: blue for static, orange for dynamic and purple for kinematic bodies. Convex and mesh shapes are drawn as the model bounding box. When one pine is selected the same button also shows the fixed pine collision reference. The selection sent to the AI includes the physics data of the selected objects.
 
 | Field | Values | When missing |
 | --- | --- | --- |
@@ -101,7 +103,7 @@ Ask the AI in the top bar, for example "Make this crate a dynamic box of 5 kg" o
 
 When `size` is missing for a box, sphere or capsule, the scene package computes it from the model bounding box in the object's local space, multiplied by the object's scale. A box gets the full extents. A sphere gets half of the largest extent as its radius. A capsule gets half of the larger of the X and Z extents as its radius and the Y extent as its height, raised to twice the radius if the model is flatter. The bounding box centre is written as `offset` unless an offset was given. The computed values are written into the exported `physics`, so game code never has to guess.
 
-The 사용법 (?) panel of the scene view lists what a person can ask for, including the physics requests above. Physics data covers rigid bodies only. It cannot describe fluids, smoke or fire, cloth, hair, soft bodies, breaking, joints such as ropes, hinges and doors, or vehicle wheels and suspension. When asked for one of these, the AI says it cannot and suggests a Blender animation or an effect in game code. When game code needs physics engine features, the AI reads the physics engine documentation, such as the Rapier JavaScript guide, before writing the code.
+The **How to use** (?) panel of the scene view lists what a person can ask for, including the physics requests above. Physics data covers rigid bodies only. It cannot describe fluids, smoke or fire, cloth, hair, soft bodies, breaking, joints such as ropes, hinges and doors, or vehicle wheels and suspension. When asked for one of these, the AI says it cannot and suggests a Blender animation or an effect in game code. When game code needs physics engine features, the AI reads the physics engine documentation, such as the Rapier JavaScript guide, before writing the code.
 
 ## Asset library
 
@@ -130,8 +132,8 @@ A static GLB can have one top-level group whose direct children are named LOD0, 
 
 Map Editor shows the scene as a 2D plan. Up is -Z, right is +X, and one unit is one metre. Zoom with the wheel or the + and - buttons, and drag to pan. Fit shows the whole map and F fits the selection. Layer toggles only change the view.
 
-1. In **선택** (Pick), choose a placement or a map record. The names under the layer list zoom to a terrain, path or zone. If you return to the scene with a placement selected, it stays selected.
-2. **지점** (Point) marks one place. **경로** (Path) needs two or more points in order. **영역** (Area) needs three or more points along the edge. Do not repeat the first point. Up to 64 points are allowed. ↶ removes the last point. Lengths are horizontal and areas are projected on the ground plane.
+1. In **Pick**, choose a placement or a map record. The names under the layer list zoom to a terrain, path or zone. If you return to the scene with a placement selected, it stays selected.
+2. **Point** marks one place. **Path** needs two or more points in order. **Area** needs three or more points along the edge. Do not repeat the first point. Up to 64 points are allowed. ↶ removes the last point. Lengths are horizontal and areas are projected on the ground plane.
 3. Send a request such as "Make a 2 m dirt path here" or "Raise this area into terrain 1.5 m high". Marks are drafts. The AI makes the change with map.add, map.edit, map.lock and map.remove.
 4. Switch to **3D** to check the result with nearby models. Points are projected on XZ, so ask for heights separately. Terrain and paths show in the scene and go into the scene package. Zones are review marks only.
 5. Placement JSON includes the maps. Preview GLB exports only 3D objects. When the scene revision changes the marks are cleared, so select again.

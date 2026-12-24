@@ -1,4 +1,5 @@
 import {installTips} from './tooltips.js'
+import {korean,setLanguage,t} from './lang.js'
 import {createMapEditor} from './map.js'
 import {createModelReview} from './model-review.js'
 import {uvCanvas} from './detail.js'
@@ -14,18 +15,6 @@ import {updateLOD,disposeCache} from './lod.js'
 import * as T from 'three'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 import {parse,objectFor,transform,exportGlb,release} from './model.js'
-const en={"장면 패키지 ZIP":"Scene package ZIP","LOD 자동":"Auto LOD","GLB 열기":"Open GLB","상자":"Box","나무":"Tree","원기둥":"Cylinder","구":"Sphere","＋ 추가":"＋ Add","미리보기 GLB":"Preview GLB","배치 JSON":"Placement JSON","이동 W":"Move W","회전 E":"Rotate E","크기 R":"Scale R","맞춤 F":"Fit F","위에서":"Top","격자":"Grid","GLB 가져오기":"Import GLB","드래그 · 시점 회전　 우클릭 · 이동　 휠 · 확대　 Shift + 클릭 · 다중 선택":"Drag to orbit · Right drag to pan · Wheel to zoom · Shift-click to select multiple","객체":"Objects","이름":"Name","색상":"Color","고정밀 에셋 키":"High-detail asset key","설계 메모":"Design note","잠금":"Lock","복제":"Duplicate","삭제":"Delete","선택을 AI에 전달":"Send selection to AI","AIC 연결 중…":"Connecting to AIC…","Y ↑　1칸 = 1m":"Y ↑　1 grid step = 1 m","취소":"Cancel","원본 파일을 확인하세요.":"Check the original file.","선택 전달 완료":"Selection sent","잠금 해제":"Unlock","저장 완료 · ":"Saved · ","저장됨 · ":"Saved · ","장면 객체 ":"Objects ","　·　선택 ":" · Selected ","개 선택":" selected","위치 · m":"Position · m","회전 · °":"Rotation · °","크기 · 배율":"Scale","보기 전용 · 편집 화면으로 전환하세요":"View only","편집 준비 완료":"Ready"," 복사":" copy"," 다시 저장":" save again","GLB 읽는 중…":"Loading GLB…","개 객체를 삭제할까요?":" objects to delete?","내 변경 유지":"Keep mine","상대 변경 유지":"Keep theirs","동시 수정 충돌 · ":"Conflict · ","에셋 키 지정됨 · 외부 도구에서 연결 필요":"Key assigned · link in destination","가져온 메시 · 원본 연결 미확인":"Imported mesh · source not verified","대리 도형 · 원본 미지정":"Proxy · no asset assigned","작업을 완료하지 못했습니다.":"Operation failed","AIC 파일 저장 지원을 확인하세요.":"AIC file saving unavailable","장면 전체":"Whole scene","객체 목록":"Objects","파일":"Files","AI에게 보내기 ↑":"Send to AI ↑","어떤 장면을 만들까요?":"What would you like to create?","위 대화창에 원하는 장면을 설명하거나, 에셋에서 GLB를 가져오세요.":"Describe a scene in the top bar, or import a GLB in Assets.","장면 패키지 ZIP에는 scene.json과 참조한 GLB와 텍스처 원본이 들어갑니다.":"The scene package ZIP holds scene.json and the referenced GLB and texture originals.","클릭으로 선택　·　Shift + 클릭으로 추가 선택　·　드래그로 시점 회전　·　휠로 확대":"Click to select · Shift-click to add · Drag to orbit · Scroll to zoom"}
-Object.assign(en,{'맵 에디터':'Map Editor','애니메이션':'Animation','모델 에디터':'Model Editor','모델 에디터에서 보기':'Open in Model Editor','UV 영역':'UV region','표면 선택':'Pick surface','충돌 모양':'Collision shapes','변경 전':'Before','에셋':'Assets','에셋 라이브러리':'Asset library','파일 가져오기':'Import file','새 버전 가져오기':'Reimport','등록':'Register','라이브러리 전체 ZIP 저장':'Save full library ZIP','객체와 에셋을 선택하고 상단에서 AI에게 요청하세요.':'Select an object and asset, then tell the AI what to change.'})
-let korean=true
-const t=s=>korean?s:en[s]||s
-function language(c){
- korean=c.language==='ko'
- if(korean)return
- document.documentElement.lang='en'
- const it=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT)
- while(it.nextNode()){let n=it.currentNode;if(n.parentElement.tagName!=='SCRIPT'&&Object.hasOwn(en,n.data))n.data=en[n.data]}
- $('said').placeholder='Tell the AI what to change';$('search').placeholder='Search name or ID'
-}
 const $=id=>document.getElementById(id)
 function msg(text,bad=false){$('msg').textContent=text;$('msg').className=bad?'bad':''}
 function error(e){msg(e.message||String(e),true)}
@@ -272,7 +261,7 @@ function button(text,fn){let b=document.createElement('button');b.textContent=te
 function shareState(){
  if(mapEditor.open()){
   const s=mapEditor.selection()
-  $('count').textContent='객체 '+objects.length+'  ·  맵 '+mapEditor.rows().length
+  $('count').textContent=(korean?'객체 ':'Objects ')+objects.length+(korean?'  ·  맵 ':'  ·  Map ')+mapEditor.rows().length
   $('target').textContent=s.title;$('target').title=s.detail;$('clear').hidden=false
   $('said').placeholder=s.placeholder
   $('said').disabled=!canEdit||!cap.conceptSelection
@@ -409,22 +398,22 @@ async function inspectImport(previous){
   let steps,files
   const zip=new Uint8Array(bytes)[0]===0x50
   if(zip){
-   if(previous)throw Error('에셋 ZIP은 새로 가져오기를 선택하세요.')
+   if(previous)throw Error(t('에셋 ZIP은 새로 가져오기를 선택하세요.'))
    const unpacked=await unpackLibrary(bytes)
    steps=unpacked.steps;files=unpacked.files
   }else{
    let items=await inspectFile(bytes,fileName,$('previewImage'),true)
    if(previous){
     items=items.filter(a=>a.kind===previous.kind&&(a.kind==='texture'||a.key&&a.key===previous.key))
-    if(items.length!==1)throw Error('같은 원본 ID 또는 고유한 루트 이름이 필요합니다.')
+    if(items.length!==1)throw Error(t('같은 원본 ID 또는 고유한 루트 이름이 필요합니다.'))
     const a=items[0]
-    if(a.hash===previous.hash)throw Error('동일한 파일입니다. 현재 버전을 유지합니다.')
-    if(a.components&&previous.components&&previous.components.some(part=>!a.components.includes(part))&&objects.some(o=>o.model===previous.id&&o.shapes?.some(shape=>!a.components.includes(shape.part))))throw Error('수정한 부품이 없어 새 버전 연결을 보류했습니다.')
-    if(a.slots&&JSON.stringify([...a.slots].sort())!==JSON.stringify([...previous.slots].sort()))throw Error('UV 또는 재질 슬롯이 변경되어 등록을 보류했습니다.')
+    if(a.hash===previous.hash)throw Error(t('동일한 파일입니다. 현재 버전을 유지합니다.'))
+    if(a.components&&previous.components&&previous.components.some(part=>!a.components.includes(part))&&objects.some(o=>o.model===previous.id&&o.shapes?.some(shape=>!a.components.includes(shape.part))))throw Error(t('수정한 부품이 없어 새 버전 연결을 보류했습니다.'))
+    if(a.slots&&JSON.stringify([...a.slots].sort())!==JSON.stringify([...previous.slots].sort()))throw Error(t('UV 또는 재질 슬롯이 변경되어 등록을 보류했습니다.'))
     a.previous=previous.id
    }else{
      items=items.filter(a=>!library.some(b=>a.hash===b.hash&&a.index===b.index&&JSON.stringify(a.nodePath||[])===JSON.stringify(b.nodePath||[])))
-    if(!items.length)throw Error('이미 등록한 파일입니다.')
+    if(!items.length)throw Error(t('이미 등록한 파일입니다.'))
    }
    steps=items.map(a=>({op:'asset.import',input:{...a,file:id}}))
    if(!previous&&items[0].kind==='model'){
@@ -439,7 +428,7 @@ async function inspectImport(previous){
   function chooseBranch(){
    const indices=steps.map((_,i)=>i).filter(i=>!menu.options.length||(menu.value==='all'?!steps[i].input.nodePath:i===Number(menu.value)))
    review={base,files,steps:indices.map(i=>steps[i])}
-   $('details').textContent=[fileName||'Import',Math.ceil(bytes.byteLength/1024)+' KiB',previous?previous.id+' v'+previous.version+' → v'+(previous.version+1):'',previous?.levels?'기존 LOD '+previous.levels.join('/')+' · XYZ '+previous.bounds.slice(0,3).map((v,k)=>(previous.bounds[k+3]-v).toFixed(2)).join(' × ')+' m':'',...indices.map(i=>info[i]),korean?'등록 후에도 현재 장면은 유지됩니다.':'Registration keeps all placements unchanged.'].filter(Boolean).join('\n')
+   $('details').textContent=[fileName||'Import',Math.ceil(bytes.byteLength/1024)+' KiB',previous?previous.id+' v'+previous.version+' → v'+(previous.version+1):'',previous?.levels?(korean?'기존 LOD ':'Current LOD ')+previous.levels.join('/')+' · XYZ '+previous.bounds.slice(0,3).map((v,k)=>(previous.bounds[k+3]-v).toFixed(2)).join(' × ')+' m':'',...indices.map(i=>info[i]),korean?'등록 후에도 현재 장면은 유지됩니다.':'Registration keeps all placements unchanged.'].filter(Boolean).join('\n')
   }
   menu.onchange=chooseBranch;chooseBranch();$('review').hidden=false
  }finally{importing=false;panel()}
@@ -449,7 +438,7 @@ $('reimport').onclick=()=>inspectImport(library.find(a=>a.id===selectedAsset))
 $('commitAsset').onclick=async()=>{
  if(!review||importing||!canEdit)return
  const {base,steps,files}=review
- if(base!==concept.base){cancelReview();throw Error('장면이 변경되었습니다. 파일을 다시 확인하세요.')}
+ if(base!==concept.base){cancelReview();throw Error(t('장면이 변경되었습니다. 파일을 다시 확인하세요.'))}
  const old=new Set(library.map(a=>a.id))
  importing=true;panel()
  try{
@@ -484,7 +473,7 @@ $('assetZip').onclick=async()=>{
 async function assetBytes(file){
  const res=check(await call('readFile',{file,original:true}))
  if(res.blob)return res.blob.arrayBuffer()
- if(res.originalRemoved)throw Error('원본 파일이 제거되었습니다.')
+ if(res.originalRemoved)throw Error(t('원본 파일이 제거되었습니다.'))
  if(!res.dataUrl)throw Error(t('원본 파일을 확인하세요.'))
  return Uint8Array.from(atob(res.dataUrl.split(',')[1]),s=>s.charCodeAt(0)).buffer
 }
@@ -522,7 +511,7 @@ async function refreshScene(){
   for(const [file,model] of assets)if(!needed.has(file)&&!beforeFiles.has(file)){if(model.bitmap)model.bitmap.close();else release(model);assets.delete(file)}
   for(const [file,a] of needed)if(!assets.has(file))try{
    const bytes=await assetBytes(file)
-   if(a.hash&&await digest(bytes)!==a.hash)throw Error(a.id+' · 원본 파일 변경')
+   if(a.hash&&await digest(bytes)!==a.hash)throw Error(a.id+t(' · 원본 파일 변경'))
    assets.set(file,a.type==='model'?await parse(bytes):await decodeImage(bytes))
   }catch(e){failed=true;error(e)}
   for(const o of rows)try{
@@ -615,11 +604,11 @@ async function download(file,format){
  if(!r.cancelled)msg(t('저장 완료 · ')+check(r).fileName)
 }
 async function buildPackage(){
- if(concept.conflicts?.length)throw Error('편집 충돌을 먼저 해결하세요.')
+ if(concept.conflicts?.length)throw Error(t('편집 충돌을 먼저 해결하세요.'))
  const rows=resolveRows(objects,library),files=new Map(),mapSnapshot=mapEditor.rows(),bounds=new Map()
  for(const [file,a] of filesFor(rows)){
   const bytes=await assetBytes(file)
-  if(a.hash&&await digest(bytes)!==a.hash)throw Error(a.id+' · 원본 파일 변경')
+  if(a.hash&&await digest(bytes)!==a.hash)throw Error(a.id+t(' · 원본 파일 변경'))
   files.set(file,bytes)
  }
  // Physics without a size gets it from the model on screen, so measure those objects here.
@@ -652,7 +641,7 @@ const mapEditor=createMapEditor({
  exit(id){
   select(id?[id]:[])
   if(id)fit(false,[id])
-  msg('장면 보기로 돌아왔습니다.')
+  msg(t('장면 보기로 돌아왔습니다.'))
  }
 })
 $('openMap').onclick=()=>{
@@ -662,7 +651,7 @@ $('openMap').onclick=()=>{
  const id=picked.length===1?picked[0]:null
  selectedAsset=null;select([],false)
  mapEditor.enter(id)
- msg('지점이나 범위를 표시하고 상단에서 AI에게 요청하세요.')
+ msg(t('지점이나 범위를 표시하고 상단에서 AI에게 요청하세요.'))
 }
 const studio=createModelReview({
  state:()=>({base:concept?.base,selected:picked,asset:selectedAsset,objects,library,korean}),
@@ -690,4 +679,4 @@ $('openAnimation').onclick=$('openModel').onclick=$('inspectAsset').onclick=e=>{
 }
 installTips(()=>mapEditor.open()?'map':studio.open()?(studio.motion.active()?'animation':'model'):'scene')
 parent.postMessage({aic:1,event:'ready',rendered:true},'*')
-call('capabilities').then(c=>{cap=c;language(c);refresh()}).catch(error)
+call('capabilities').then(c=>{cap=c;setLanguage(c.language);refresh()}).catch(error)
