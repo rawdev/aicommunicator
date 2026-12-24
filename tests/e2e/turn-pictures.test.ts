@@ -149,6 +149,12 @@ test('그림을 읽거나 그리지 못해도 던지지 않고, 준 차례에는
   pictures.sent('doc-1', 'x:1');
   assert.deepEqual(await pictures.read(ctx, 'x:1', posts), []);
   assert.equal((await pictures.read(ctx, 'x:2', posts)).length, 7, '다음 차례에는 다시 준다');
+
+  // 그리지 않은 그림이 아주 많아도 이름은 여덟 개까지다
+  const many = new TurnPictures({ recordPictures: async () => ({ items: one(1), drawn: 2, left: Array.from({ length: 3_000 }, (_, i) => `(pc${i}) "More"`) }) });
+  const names = (await many.read(ctx, 'x:1', [post('p1', ['a'])])).at(-1) as { text: string };
+  assert.match(names.text, /\(pc7\) "More"; and 2992 more\. Only if you need them/);
+  assert.ok(names.text.length < 600, String(names.text.length));
 });
 
 test('그리기를 기다리는 시간을 줄일 수 있고, 넘으면 그 그림만 거절한다', async () => {
