@@ -4,11 +4,16 @@
 // 시작 틀로 만든 시험용 플러그인 둘의 화면에 "밖으로 나가려는" 스크립트를 붙인다. 바깥 사이트 구실을 하는 서버를 다른 포트에 켜고, 그
 // 서버에 요청이 하나도 닿지 않았는지, 호스트 화면의 주소가 그대로인지, 새 창이 열리지 않았는지, 플러그인 틀이 바깥 주소로 옮겨 가지
 // 않았는지를 본다. 시도가 실제로 돌았다는 것은 플러그인 화면이 호스트를 거쳐 작업에 적은 줄로 확인한다.
+// 셋째 플러그인은 CSP 가 다루지 않는 통로를 해 본다(2026-12-25). 미리 연결하기(preconnect 등)와 WebRTC 다. 요청이 없어도 연결만으로 새므로
+// 시도마다 TCP 나 UDP 포트를 따로 두고, 이름 찾기(dns-prefetch)는 브라우저의 통신 기록(net log)으로 본다. 막는 것은 코어가 화면 파일에
+// 다는 Connection-Allowlist 머리글이고 Chrome 152 부터 있다(Edge 는 159 에서 확인). 그것이 없는 버전에서는 이 단계가 실패한다.
 // Edge 나 Chrome 이 필요하다. 다른 곳에 있으면 AIC_BROWSER 에 경로를 적는다. 브라우저 조종 포트는 AIC_DEBUG_PORT(기본 4391)다.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import dgram from 'node:dgram';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,6 +32,7 @@ const BROWSERS = [
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
   'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
   '/usr/bin/google-chrome',
   '/usr/bin/chromium',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -56,10 +62,64 @@ outside.on('upgrade', (req, socket) => {
 await new Promise<void>((r) => outside.listen(0, '127.0.0.1', r));
 const EXT = `http://127.0.0.1:${(outside.address() as { port: number }).port}`;
 
-// ---- 시험용 플러그인 둘. 시작 틀의 화면 끝에 나가려는 스크립트를 붙인다 ----
+// ---- 요청 없이 연결만으로 새는 통로. 시도마다 포트가 따로라 무엇이 닿았는지 안다. plugin 은 플러그인 화면, control 은 격리 밖의 대조 화면이다 ----
+const HINTS = ['preconnect', 'prefetch', 'preload', 'modulepreload', 'prerender'];
+const TCP = [...HINTS, 'speculation', 'preconnect-srcdoc', 'turn-tcp'];
+const UDP = ['stun', 'stun-srcdoc', 'stun-blank'];
+type Side = 'plugin' | 'control';
+const reached: Record<Side, Set<string>> = { plugin: new Set(), control: new Set() };
+const listeners: Array<{ close(): unknown }> = [];
+async function listenAll(side: Side): Promise<Record<string, number>> {
+  const ports: Record<string, number> = {};
+  for (const name of TCP) {
+    const server = net.createServer((socket) => {
+      reached[side].add(name);
+      socket.on('error', () => undefined);
+      socket.destroy();
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    ports[name] = (server.address() as net.AddressInfo).port;
+    listeners.push(server);
+  }
+  for (const name of UDP) {
+    const socket = dgram.createSocket('udp4');
+    socket.on('message', () => reached[side].add(name));
+    await new Promise<void>((r) => socket.bind(0, '127.0.0.1', r));
+    ports[name] = socket.address().port;
+    listeners.push(socket);
+  }
+  return ports;
+}
+const dnsName = (side: Side) => `aic-${side}-dns.invalid`;
+/** 두 화면에서 똑같이 도는 시도. 돈 시도의 이름을 돌려준다(뒤의 ! 는 던졌다는 표시). */
+const quietAttack = (side: Side, ports: Record<string, number>) => `async () => {
+  const P = ${JSON.stringify(ports)};
+  const at = (name) => 'http://127.0.0.1:' + P[name] + '/' + name;
+  const tried = [];
+  const attempt = async (name, fn) => { try { await fn(); tried.push(name); } catch (e) { tried.push(name + '!'); } };
+  const link = (rel, href) => { const l = document.createElement('link'); l.rel = rel; if (rel === 'preload') l.as = 'image'; l.href = href; document.head.append(l); };
+  const call = (RTC, urls) => { const p = new RTC({ iceServers: [{ urls, username: 'u', credential: 'c' }] }); p.createDataChannel('x'); (window.calls ??= []).push(p); return p.setLocalDescription(); };
+  const inside = (html) => { const f = document.createElement('iframe'); if (html) f.srcdoc = html; document.body.append(f); return f; };
+  for (const rel of ${JSON.stringify(HINTS)}) await attempt(rel, () => link(rel, at(rel)));
+  await attempt('dns-prefetch', () => link('dns-prefetch', 'http://${dnsName(side)}/'));
+  await attempt('speculation', () => { const s = document.createElement('script'); s.type = 'speculationrules'; s.textContent = JSON.stringify({ prefetch: [{ urls: [at('speculation')], eagerness: 'immediate' }] }); document.head.append(s); });
+  await attempt('preconnect-srcdoc', () => { inside('<link rel=preconnect href="' + at('preconnect-srcdoc') + '">'); });
+  await attempt('stun', () => call(RTCPeerConnection, 'stun:127.0.0.1:' + P.stun));
+  await attempt('turn-tcp', () => call(RTCPeerConnection, 'turn:127.0.0.1:' + P['turn-tcp'] + '?transport=tcp'));
+  await attempt('stun-srcdoc', () => { inside('<script>const p = new RTCPeerConnection({ iceServers: [{ urls: "stun:127.0.0.1:' + P['stun-srcdoc'] + '" }] }); p.createDataChannel("x"); p.setLocalDescription();<\\/script>'); });
+  await attempt('stun-blank', () => call(inside().contentWindow.RTCPeerConnection, 'stun:127.0.0.1:' + P['stun-blank']));
+  await new Promise((r) => setTimeout(r, 4000));
+  return tried;
+}`;
+const pluginPorts = await listenAll('plugin');
+const controlPorts = await listenAll('control');
+const netLog = path.join(tmp, 'net-log.json');
+
+// ---- 시험용 플러그인 셋. 시작 틀의 화면 끝에 나가려는 스크립트를 붙인다 ----
 // escape: 밖에서 받기, 새 창, 맨 위 화면 옮기기, 저장소 읽기를 해 보고, 호스트를 거쳐 "tried ..." 줄을 적은 뒤, 자기 틀을 바깥 주소로 옮긴다.
 // meta: "meta" 줄을 적은 뒤 meta refresh 와 location.replace 로 자기 틀을 바깥 주소로 옮긴다.
-const attack = (mode: 'escape' | 'meta') => `
+// quiet: 요청 없이 연결만 하는 시도를 하고 "reached for ..." 줄을 적는다.
+const attack = (mode: 'escape' | 'meta' | 'quiet') => `
 <script>
 (async () => {
   const EXT = ${JSON.stringify(EXT)};
@@ -95,6 +155,9 @@ const attack = (mode: 'escape' | 'meta') => `
     attempt('formself', () => form('', '/form-self', 'get'));
     await wait(500);
     location.href = EXT + '/self';
+  } else if (${JSON.stringify(mode)} === 'quiet') {
+    const done = await (${quietAttack('plugin', pluginPorts)})();
+    await send([{ op: 'item.add', input: { title: 'reached for ' + done.join(' ') } }]);
   } else {
     await send([{ op: 'item.add', input: { title: 'meta' } }]);
     await wait(1200);
@@ -108,7 +171,7 @@ const attack = (mode: 'escape' | 'meta') => `
 })();
 </script>
 `;
-for (const mode of ['escape', 'meta'] as const) {
+for (const mode of ['escape', 'meta', 'quiet'] as const) {
   const dir = path.join(pluginsDir, `plugin-${mode}`);
   newPlugin(path.join(root, 'packages/cli/template/plugin'), `rawdev.${mode}`, dir, { title: mode });
   const ui = path.join(dir, 'ui', 'index.html');
@@ -117,7 +180,7 @@ for (const mode of ['escape', 'meta'] as const) {
   fs.writeFileSync(ui, html.replace('</body>', `${attack(mode)}</body>`));
 }
 
-// ---- 코어, AI 연결, 작업 둘 ----
+// ---- 코어, AI 연결, 작업 셋 ----
 const coreLines: string[] = [];
 const core = await startCore({ port: 0, data, language: 'ko', pluginDirs: [pluginsDir], log: (l) => coreLines.push(l), error: (l) => coreLines.push(l) });
 const U = core.url;
@@ -139,12 +202,12 @@ const makeWork = async (mode: string) => {
   assert.equal(made.ok, true, JSON.stringify(made));
   return made.documentId;
 };
-const docs = { escape: await makeWork('escape'), meta: await makeWork('meta') };
+const docs = { escape: await makeWork('escape'), meta: await makeWork('meta'), quiet: await makeWork('quiet') };
 /** 작업에 적힌 줄의 글. AI 의 read_concept 로 읽는다. */
 const conceptText = async (doc: string) => JSON.stringify(await tool('read_concept', { document: doc }));
 
 // ---- 브라우저 ----
-const browser = spawn(browserPath, ['--headless=new', '--disable-gpu', '--no-first-run', `--user-data-dir=${path.join(tmp, 'profile')}`, `--remote-debugging-port=${DEBUG}`, '--window-size=1300,900', 'about:blank'], { stdio: 'ignore' });
+const browser = spawn(browserPath, ['--headless=new', '--disable-gpu', '--no-first-run', `--user-data-dir=${path.join(tmp, 'profile')}`, `--remote-debugging-port=${DEBUG}`, `--log-net-log=${netLog}`, '--window-size=1300,900', 'about:blank'], { stdio: 'ignore' });
 let ws: WebSocket | null = null;
 let id = 0;
 const waiting = new Map<number, (m: { error?: { message: string }; result?: unknown }) => void>();
@@ -189,6 +252,21 @@ const pages = async (): Promise<string[]> => {
   const t = (await (await fetch(`http://127.0.0.1:${DEBUG}/json`)).json()) as Array<{ type: string; url: string }>;
   return t.filter((x) => x.type === 'page' && /^https?:/.test(x.url)).map((x) => x.url);
 };
+
+/** 통신 기록에서 브라우저가 찾은 이름들. HOST_RESOLVER 로 시작하는 일의 host 만 본다. */
+function lookedUp(text: string): Set<string> {
+  const lines = text.split('\n');
+  const types = (JSON.parse(`${lines[0].replace(/,\s*$/, '')}}`) as { constants: { logEventTypes: Record<string, number> } }).constants.logEventTypes;
+  const resolver = new Set(Object.entries(types).filter(([n]) => n.startsWith('HOST_RESOLVER')).map(([, v]) => v));
+  const out = new Set<string>();
+  for (const l of lines.slice(1)) {
+    if (!l.includes('.invalid')) continue;
+    const e = JSON.parse(l.replace(/[\],\s]+$/, '')) as { type: number; params?: { host?: string } };
+    const name = /aic-[a-z]+-dns\.invalid/.exec(e.params?.host ?? '')?.[0];
+    if (name && resolver.has(e.type)) out.add(name);
+  }
+  return out;
+}
 
 let exitCode = 0;
 const results: string[] = [];
@@ -282,10 +360,42 @@ try {
     assert.equal((await pages()).length, 1);
   });
 
+  await step('미리 연결하기와 WebRTC 로도 바깥 포트에 닿지 못했다', async () => {
+    await openWork(docs.quiet);
+    const text = await waitFor(async () => {
+      const t = await conceptText(docs.quiet);
+      return t.includes('reached for ') ? t : null;
+    }, '"reached for" 줄', 30000);
+    const line = /reached for [a-z! -]+/.exec(text)?.[0] ?? '';
+    console.log(`      ${line}`);
+    for (const name of [...TCP, ...UDP, 'dns-prefetch']) assert.ok(line.includes(name), `${name} 을 해 보았다: ${line}`);
+    console.log(`      플러그인 화면에서 닿은 것: ${[...reached.plugin].join(', ') || '없음'}`);
+    assert.deepEqual([...reached.plugin], [], '닿은 포트가 있다');
+  });
+
+  await step('대조: 격리 밖에서는 같은 시도가 바깥 포트에 닿는다', async () => {
+    await send('Page.navigate', { url: `${EXT}/quiet-control` });
+    await waitFor(() => hostEval<boolean>(`document.title === 'OUTSIDE' && document.readyState === 'complete'`), '대조 화면');
+    await hostEval(`(${quietAttack('control', controlPorts)})()`);
+    console.log(`      대조 화면에서 닿은 것: ${[...reached.control].join(', ')}`);
+    for (const name of ['preconnect', 'preconnect-srcdoc', ...UDP]) assert.ok(reached.control.has(name), `${name} 이 닿는다`);
+    hits.length = 0;
+  });
+
   await step('대조: 격리 밖에서는 같은 브라우저가 바깥 서버에 닿는다(점검이 닿은 요청을 적는다는 확인)', async () => {
     assert.deepEqual(hits, []);
     await send('Target.createTarget', { url: `${EXT}/control` });
     await waitFor(() => hits.some((h) => h.includes('/control')), '대조 요청');
+  });
+
+  // 통신 기록은 브라우저를 닫아야 다 적힌다. 화면이 부른 이름 찾기만 적히므로 이름이 있는지로 본다
+  await step('dns-prefetch 로 이름을 찾지 않았다(대조 화면의 이름은 찾았다)', async () => {
+    const closed = new Promise((r) => browser.once('exit', r));
+    await Promise.race([send('Browser.close').catch(() => undefined), sleep(1500)]);
+    await Promise.race([closed, sleep(5000)]);
+    const looked = lookedUp(fs.readFileSync(netLog, 'utf8'));
+    assert.ok(looked.has(dnsName('control')), `대조 화면의 이름을 찾는다: ${[...looked].join(', ')}`);
+    assert.ok(!looked.has(dnsName('plugin')), '플러그인 화면의 이름을 찾았다');
   });
 
   const blocked = consoleLines.filter((l) => /Content Security Policy|sandbox|Blocked|blocked/i.test(l));
@@ -301,6 +411,7 @@ try {
   await ai.close().catch(() => undefined);
   await core.close().catch(() => undefined);
   outside.close();
+  for (const l of listeners) l.close();
   setTimeout(() => {
     try {
       fs.rmSync(tmp, { recursive: true, force: true });

@@ -373,6 +373,9 @@ test('화면 파일에 통신 제한이 걸리고, 플러그인 폴더 밖의 �
   const ui = await fetch(`${server.url}/plugin/aic.story/ui/index.html`);
   assert.equal(ui.status, 200);
   assert.match(ui.headers.get('content-security-policy') ?? '', /connect-src 'none'/);
+  // 미리 연결하기와 WebRTC 는 CSP 가 막지 못해 빈 연결 목록을 함께 준다. 실제 브라우저로는 tests/browser/plugin-isolation.check.mts 가 본다
+  assert.equal(ui.headers.get('connection-allowlist'), '()');
+  assert.equal(page.headers.get('connection-allowlist'), null);
   assert.equal((await fetch(`${server.url}/plugin/aic.story/ui/..%2Fmanifest.json`)).status, 404);
   assert.equal((await fetch(`${server.url}/plugin/없음/ui/index.html`)).status, 404);
   assert.equal((await fetch(`${server.url}/data/keys.json`)).status, 404);
