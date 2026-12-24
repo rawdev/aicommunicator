@@ -6,6 +6,10 @@ import { TALK_HIDDEN } from '../talks/view.ts';
 export const JOB_MAX = 400;
 export const JOB_ASKED_MAX = 200;
 export const TEAM_RULES_MAX = 600;
+/** AI 가 요청에 적는 공통 규칙. */
+export const RULES_ASKED_MAX = 300;
+/** 사용자가 대화를 부른 말. */
+export const CHAT_ASKED_MAX = 60;
 export const TEAM_NAME_MAX = 40;
 
 const good = (v: unknown, max: number): v is string => typeof v === 'string' && v.trim() !== '' && [...v].length <= max && !TALK_HIDDEN.test(v);
@@ -17,7 +21,10 @@ export function savedText(v: unknown, max: number): RoleText | undefined {
 }
 
 /** 파일에 적힌 팀 이름. */
-export const savedName = (v: unknown): string | undefined => (good(v, TEAM_NAME_MAX) && !v.includes('\n') ? v : undefined);
+export const savedName = (v: unknown): string | undefined => savedLine(v, TEAM_NAME_MAX);
+
+/** 파일에 적힌 한 줄의 글. */
+export const savedLine = (v: unknown, max: number): string | undefined => (good(v, max) && !v.includes('\n') ? v : undefined);
 
 /** 파일을 읽지 못한 까닭. JSON 의 오류에는 파일의 글이 섞이므로 log 에 그대로 적지 않는다. */
 export const readError = (e: unknown): string => (e instanceof SyntaxError ? 'it is not JSON' : (e as Error).message);

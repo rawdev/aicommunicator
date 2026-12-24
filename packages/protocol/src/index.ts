@@ -581,13 +581,14 @@ export interface TalkTeamsRead {
  * 적어 둔 것(TurnMemberView.job, 앞 토론의 TurnPart.job)과 글이 같으면 그 by 를 지키고, 아니면 person 이다. 사람이 고치지 않은 AI 의 글이면 창이 by: 'ai' 를 함께 보내고, 그러면
  * 늘 AI 의 것이다.
  * - jobs: 역할마다 맡은 일. name 은 역할 이름이고 job 은 400자까지다. 들지 않았거나 빈 글인 역할은 맡은 일이 없다. 없거나 뺀 역할이 있으면 turn_job_role 로 거절한다.
- * - rules: 공통 규칙. 600자까지다. 빼거나 비우면 없다.
+ * - rules: 공통 규칙. 600자까지다. 빼거나 비우면 없다. 고치지 않은 AI 의 글이면 창이 rulesBy: 'ai' 를 함께 보낸다.
  * - team: 불러온 저장한 팀의 이름. 이름표일 뿐이다. open 에서 이것이 있으면 일과 규칙은 모두 person 이다. 앞 토론의 것을 불러왔으면 넣지 않는다.
  * setup 을 빼면 start 는 AI 가 요청한 그대로이고 open 은 맡은 일이 없는 토론이다.
  */
 export interface TurnSetup {
   jobs: Array<{ name: string; job: string; by?: 'ai' }>;
   rules?: string;
+  rulesBy?: 'ai';
   team?: string;
 }
 
@@ -639,11 +640,41 @@ export interface TurnPost {
 }
 
 /**
+ * 토론을 요청(ask)하거나 시작을 기다리는 요청을 고칠(change) 때 AI 가 넣는 설정. ask 에서 빠진 칸은 기본값이고, change 에서 빠진 칸은 그대로 둔다. 칸 하나라도 있어야 change 다.
+ * 요청한 대화만 고칠 수 있고, 시작은 사람만 누른다.
+ */
+export interface TurnSettings {
+  /** 역할 이름 모두. ask 에서는 team 을 준 첫 요청에만 없을 수 있다. change 에서는 새 목록 전체다. 남은 이름의 대화, 줄의 코드, 맡은 일은 그대로이고, 사람이 뺀 역할은 여기에 이름이 있을 때만 돌아온다. */
+  members?: string[];
+  /** 첫 차례를 받을 역할. 없으면 모두다. */
+  to?: string[];
+  /** 1부터 10까지나 100. 100은 사용자가 그렇게 말했을 때만이다. 없으면 저장한 팀의 횟수이고, 팀도 없으면 5다. */
+  rounds?: number;
+  after?: string;
+  /** 사용자의 말. change 에서는 앞의 말 뒤에 더한다. after 를 바꾸지 않으면 있던 말의 번호(TalkChoice 의 removed)는 그대로다. */
+  words?: string[];
+  /** change 에서는 새 목록 전체다. */
+  leavesOut?: Array<{ what: string; why: string }>;
+  /** 저장한 팀. members 는 그 팀의 역할 가운데 일부여도 된다. 팀에 없는 이름은 jobs 에 맡은 일이 있을 때만 받는다. */
+  team?: string;
+  /** 맡은 일. 이름을 적은 역할의 것만 바꾼다. 빈 글이면 맡은 일이 없다. 팀과 함께 주면 이번 토론에서만 팀의 것을 대신하고 AI 의 것(by: ai)이 된다. */
+  jobs?: Array<{ name: string; job: string }>;
+  /** 공통 규칙. 300자까지. 빈 글이면 규칙이 없다. 팀과 함께 줄 때는 jobs 와 같다. */
+  rules?: string;
+  /**
+   * 사용자가 역할에 맡기라고 말한 대화. name 은 역할이고 chat 은 사용자가 부른 말 그대로다(앱의 이름, 화면의 이름과 번호, 대화창의 제목이나 작업의 이름. 한 줄, 60자까지). 코어가 열린
+   * 대화에서 찾아 넣는다. 찾았는지는 AI 에게 알리지 않는다. 알리면 제목을 짐작해 맞혀 볼 수 있다. 사람의 화면만 결과를 본다(TurnMemberView 의 asked).
+   */
+  chats?: Array<{ name: string; chat: string }>;
+}
+
+/**
  * apply_operation 의 turn 칸(turn-taking.md 3절). 번갈아 쓰기의 신호이고 OperationRequest 에는 넣지 않는다. 요청의 같음 검사와 저장에 들지
  * 않게 하려는 것이다.
  */
 export type TurnRequest =
-  | { do: 'ask'; topic: string; /** team 을 준 첫 요청에만 없을 수 있다. */ members?: string[]; to?: string[]; rounds?: number; after?: string; words?: string[]; leavesOut?: Array<{ what: string; why: string }>; team?: string; jobs?: Array<{ name: string; job: string }> }
+  | ({ do: 'ask'; topic: string } & TurnSettings)
+  | ({ do: 'change'; topic?: string } & TurnSettings)
   | { do: 'join'; as: string }
   | { do: 'give'; to: string[] }
   | { do: 'answer'; agree?: boolean }
@@ -683,13 +714,25 @@ export interface TurnsView {
   waiting: string[];
   /** 남은 참가자가 모두 들어왔고 진행 대화까지 모두 깨울 수 있어 [시작] 을 누를 수 있는가. */
   startable: boolean;
+  /** 첫 차례를 일부만 받는 토론이면 그 참가자의 이름. 모두 함께 받으면 이 칸이 없다. */
+  first?: string[];
+  /** 요청한 AI 가 시작 전에 요청을 고친 횟수. 0 부터다. 값이 그대로인 요청도 넣는다. 늘었으면 화면은 닫힌 창을 다시 열고, 무엇이 바뀌었는지는 앞서 그린 것과 견주어 적는다. */
+  changes: number;
+  /**
+   * 고친 칸마다 마지막으로 고친 때의 changes. 값이 그대로여도 요청에 적힌 칸은 든다. 사람이 창에서 고른 것은 코어가 모르므로, 화면이 이것으로 그 칸에 고른 것을 버린다. 열쇠는 도구의
+   * 칸 이름(rounds, rules, after, words, leaves_out 등)과 job:<역할>, chat:<역할>, 새 여는 글의 text 다. 한 번도 고치지 않았으면 이 칸이 없다.
+   */
+  touched?: Record<string, number>;
   /** 이 토론에 전하는 것. 시작 전에는 AI 가 요청한 것이고 시작한 뒤에는 사람이 정한 것이다. 맥락을 전하기 전의 코어가 시작한 토론이면 null 이다. */
   talk: TurnTalkView | null;
   /** 모두가 지킬 규칙. 없으면 이 칸이 없다. */
   rules?: RoleText;
   /** 불러온 저장한 팀의 이름. 이름표일 뿐이고 그 팀이 지금도 있는지는 모른다. 없으면 이 칸이 없다. */
   team?: string;
-  /** 화면에 보인 참가자의 표. [시작] 이 그대로 돌려주고, 그사이 바뀌었으면 거절한다. */
+  /**
+   * 창에 보인 설정 모두(주제, 횟수, 첫 차례, 역할과 그 대화, 부른 말, 맡은 일, 규칙, 팀, 전하는 말)와 changes 의 표. [시작] 과 assign 이 그린 때의 것을 그대로 돌려주고, 그사이 하나라도
+   * 바뀌었으면 turn_changed 로 거절한다. 사람이 보지 못한 것으로 시작하지 않게 한다.
+   */
   seen: string;
 }
 
@@ -715,9 +758,15 @@ export interface TurnMemberView extends TurnPartyView {
   joined: boolean;
   /**
    * 어떻게 들어왔는가(chat-receiver.md 3절). line 은 사람이 붙여 넣은 줄이나 화면의 목록에서 고른 것, self 는 AI 가 빈 역할을 스스로 맡은 것, before 는
-   * 앞 토론에서 그 역할을 맡은 대화를 AIC 가 미리 넣은 것이다(turn-taking.md 6절). 아직 들어오지 않았으면 null 이다.
+   * 앞 토론에서 그 역할을 맡은 대화를 AIC 가 미리 넣은 것이다(turn-taking.md 6절). asked 는 사용자가 부른 말(asked 칸)로 AIC 가 찾아 넣은 것이다. before 와 asked 의
+   * 대화는 사람이 다른 역할로 옮길 수 있다. 아직 들어오지 않았으면 null 이다.
    */
-  joinedBy: 'line' | 'self' | 'before' | null;
+  joinedBy: 'line' | 'self' | 'before' | 'asked' | null;
+  /**
+   * 사용자가 이 역할의 대화를 부른 말. AI 가 옮겨 적은 글이다. 시작을 기다리는 동안만 있고, 사람이 대화를 고르거나 줄을 붙여 넣으면 없어진다. joined 가 false 인데 이 칸이 있으면 맞는 열린 대화가
+   * 없거나 여럿이라 비워 둔 것이다.
+   */
+  asked?: string;
   /** 답한 횟수와 남은 횟수. */
   answers: number;
   left: number;

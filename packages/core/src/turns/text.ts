@@ -33,19 +33,23 @@ export const TURN_RULES = {
 } as const;
 
 /** ask 의 온전한 모양. 대화창이 옛 도구 모양을 갖고 있을 수 있어 거절에도 싣는다. */
-const ASK_FORM = '{ do: "ask", topic, members: [names], after: "new" | "talk1", words: [texts], leaves_out?: [{ what, why }], to?, rounds?, jobs?: [{ name, job }], team? }';
+const ASK_FORM = '{ do: "ask", topic, members: [names], after: "new" | "talk1", words: [texts], leaves_out?: [{ what, why }], to?, rounds?, jobs?: [{ name, job }], rules?, team?, chats?: [{ name, chat }] }';
+const CHANGE_FORM = '{ do: "change", ...the fields of ask }';
 const FINISH_FORM = '{ do: "finish", result: { answer, aside?: [{ what, why }] } }';
 
 const bullets = (lines: readonly string[]) => lines.map((l) => `- ${l}`).join('\n');
 
 /** read_tool_guide 의 apply_operation 절에 붙는 turn 칸의 설명. 한도의 수는 turns.ts 와 같다(시험이 견준다). */
 export const TURN_GUIDE = `- turn: Only for a discussion in which several AI conversations (Claude Code, Codex) on this computer write in turns on one screen. The person starts it on the AIC screen, and AIC wakes each conversation when it is its turn, so do not poll. The answer and read_changes have turn with the state, the rounds left and what you do next (note). When it is your turn, read_changes also has the discussion screen, the new texts and the base revision, so one call is enough. Whatever the result, a request with turn gives the cursor back
-  - ${ASK_FORM}: Asks the person to start one. Use it only when your user asks for a discussion with other AIs. topic is one line of up to 200 characters; members are 1 to 4 names of up to 20 characters for the roles; to picks who gets the first turn (default all); rounds is how many times each member answers (default 5, at most 10). The conversation that asks leads the discussion. Write the opening text in the same request; if it is already there, steps may be []; then give instance, the id of the screen that has it
+  - ${ASK_FORM}: Asks the person to start one, only when your user asks for a discussion with other AIs. Put in every setting from what they said, so that they only check it and press Start. Ask only when the matter itself is unclear; for a setting take the default and say which. You lead; you cannot take a role. topic is one line of up to 200 characters; members are 1 to 4 names of up to 20 characters for the roles; to picks who gets the first turn (default all); rounds is how many times each member answers (default 5, at most 10; 100 only when your user said 100). Write the opening text in the same request; if it is already there, steps may be []; then give instance, the id of the screen that has it
     - AIC gives the words of your user to every member. words are 1 to 20 of their sayings, copied exactly and in order, each up to 2000 characters and 12,000 together with leaves_out; split a longer one. In a new discussion start with the very first saying about this matter, also when it was said long ago or for an earlier discussion that has no record. When you continue one, give what they said since. Add opinions they wrote on the discussion screen that still count. If you no longer have the exact words, write what you know and start it with "From memory:"
     - after is the id of the earlier discussion this one continues, such as talk2, or "new". When you continue, AIC passes on its first saying and its answer. Needed when the work has an earlier discussion; a refusal lists them
     - leaves_out is what you want to leave out of this discussion, and why (up to 10, each text up to 300 characters). Your user sees it before the start and can take it back
-    - jobs are what each member looks at: [{ name, job }], name is one of members, job up to 200 characters. Give every member a job: what it checks or looks at in any discussion, not what to do about this topic (that goes into the opening text) and never what to leave out (that belongs in leaves_out). Your user sees the jobs before the start and can change them, and AIC gives each member its job
-    - team is the name of a team your user saved in AIC (roles with jobs, common rules, rounds). Use it when they name a team; not together with jobs. Ask first with team and without members: the refusal gives what to send and, to read, the jobs, rules and rounds. Then write the opening text and ask again with team and with its role names as members; AIC takes the jobs, rules and rounds from the saved team, so do not send them. With a team, put what your user wants different this time into words, and tell them they can change a job in the window
+    - jobs are what each member looks at, up to 200 characters each. Give every member a job: what it checks in any discussion, not what to do about this topic (that goes into the opening text) and never what to leave out (that belongs in leaves_out)
+    - rules hold for all members, up to 300 characters, only if your user wants some
+    - chats are the open chats your user named for roles: [{ name, chat }]. name is one of members. chat is "Codex" or "Claude Code" when they named only the app, else the name, number or title they said ("Claude 2", "promotion"), without words like "the chat". Leave it out if they named none; never guess. If they want another chat but do not say which, ask. AIC finds the chat, and only your user sees which
+    - team is the name of a team your user saved in AIC (roles with jobs, common rules, rounds). Use it when they name a team. Ask first with team and without members: the refusal gives what to send and, to read, the jobs, rules and rounds. Then write the opening text and ask again with team and with its role names as members; members may be only some of its roles. Send jobs or rules only where your user wants them different this time; the saved team stays as it is
+  - ${CHANGE_FORM}: Changes your request while it waits for Start. Send only what your user wants different. members, to and leaves_out are the whole new list; jobs and chats only the roles you name ("" removes a job or the rules); words are added, and are about the matter, not about settings. If the opening text no longer fits, write a new one in the same request; else steps []
   - { do: "join", as }: Joins as a member. steps [] only. as is the name and code in the line the person pasted into this chat, or only the name of a role that nobody has yet, before the start: take one by yourself when your user works with you on this work and the role fits. The person can give the role to another chat, and only the person starts the discussion. Never make up a code
   - The person can also start a discussion on the AIC screen and pick the chats. AIC then wakes the chat picked to lead it, with the topic and the members; no ask and no join are needed
   - { do: "give", to: [names] }: The leading conversation writes the next text and gives the turn to these members. It gets the turn back when all of them have answered
@@ -137,23 +141,30 @@ const background = (watch: string) => `start this command in the background (in 
 /** ask 와 join 의 답에 넣는 규칙(turn-taking.md 7절 "사용자 없이 이어 가기"). */
 const NO_WAITING = 'During the discussion, do not ask your user in the chat or wait for an answer: take the most sensible assumption, say it in your text and go on.';
 
+/** 요청하거나 고친 뒤에 할 일. 시작은 사람만 누른다. */
+const CHECK_AND_START = 'Never say that it has started: only your user starts it. If they want something different, send turn { do: "change" }.';
+/** 사용자가 부른 대화를 찾았는지는 알리지 않는다. 알리면 제목을 짐작해 맞혀 볼 수 있다. */
+const CHATS_NOTE = 'AIC looks for the chats your user named, and only the window shows the result.';
+
 /**
  * ask 가 맡은 일이나 팀을 주었으면 그것이 어디에서 왔는지와 사람에게 할 말. elsewhere 는 다른 작업에서 맡았던 대화를 넣은 역할이고, far 는 그 가운데 이 작업을 쓰지 않는
- * 대화의 역할이다. rounds 는 요청이 줄인 팀의 횟수다.
+ * 대화의 역할이다. chats 는 사용자가 대화를 부른 요청인가다. 그러면 어느 역할이 찼는지를 하나도 말하지 않는다.
  */
 export interface AskedRoles {
   team?: string;
   jobs: readonly string[];
   rules?: boolean;
-  rounds?: number;
+  /** 팀의 것 대신 이번에만 쓰라고 AI 가 보낸 일이나 규칙이 있는가. */
+  own?: boolean;
+  chats?: boolean;
+  /** 다른 토론에서 부른 대화가 있어, 여기의 어느 역할이 찼는지도 말하지 않는가. */
+  quiet?: boolean;
   elsewhere: readonly string[];
   far?: readonly string[];
 }
-/** AI 가 요청할 수 있는 것보다 많은 횟수로 저장한 팀. */
-const roundsCut = (rounds: number) => `Your user saved ${rounds} rounds for this team, but a request of an AI has at most 10. Tell them that they can pick ${rounds} in the window.`;
 const rolesNote = (r: AskedRoles) =>
-  `${r.far?.length ? ` The chats in ${names(r.far)} had the role in another work, and may not be able to read the files of this one. Tell your user.` : ''}${
-    r.team !== undefined ? ` The jobs of ${names(r.jobs)}${r.rules ? ' and the common rules' : ''} came from the team ${JSON.stringify(r.team)} that your user saved.${r.rounds === undefined ? '' : ` ${roundsCut(r.rounds)}`}` : r.jobs.length ? ` The jobs of ${names(r.jobs)} are the ones you wrote.` : ''
+  `${r.far?.length && !r.chats && !r.quiet ? ` The chats in ${names(r.far)} had the role in another work, and may not be able to read the files of this one. Tell your user.` : ''}${
+    r.team !== undefined ? ` The jobs of ${names(r.jobs)}${r.rules ? ' and the common rules' : ''} came from the team ${JSON.stringify(r.team)} that your user saved${r.own ? ', except what you sent for this time' : ''}.` : r.jobs.length ? ` The jobs of ${names(r.jobs)} are the ones you wrote.` : ''
   }${r.jobs.length ? ' AIC gives each member its job, so do not write the jobs into your texts. Tell your user they can read each job in the window and change it for this discussion.' : ''}`;
 
 /** turn 요청의 답에 드는 note. watch 는 이 대화가 켤 aic watch 명령이고, 켤 필요가 없으면 null 이다. */
@@ -161,10 +172,18 @@ export const TURN_NOTES = {
   /** filled 는 앞 토론의 대화를 이미 넣은 역할이고 left 는 아직 빈 역할이다. unrecorded 는 앞서 토론을 했는데 그 기록이 없는 작업이다. */
   asked: (watch: string | null, filled: readonly string[] = [], left: readonly string[] = [], unrecorded = false, roles: AskedRoles = { jobs: [], elsewhere: [] }) =>
     `The request is on the person's AIC screen. ${
-      filled.length
+      roles.chats || roles.quiet
+        ? `${roles.chats ? `${CHATS_NOTE} ` : ''}Tell your user: in the discussion window of AIC, check the settings and the chat of each member, pick an open chat where one is missing, then press Start.`
+        : filled.length
         ? `AIC already put ${roles.elsewhere.length ? 'chats that had the same role before' : 'the chats of the last discussion'} in ${filled.length > 1 ? 'these roles' : 'this role'}: ${names(filled)}. Tell your user: in the discussion window of AIC, check ${filled.length > 1 ? 'those chats' : 'that chat'}, ${left.length ? `pick an open chat for the rest (${names(left)}) from the list, ` : ''}then press Start.`
         : 'Tell your user: in the discussion window of AIC, pick an open chat for each member from the list, then press Start.'
-    } For a chat that is not in the list, the window also has a line to copy and paste into that chat, folded under each member. An AI chat that already works on this work may also take a free role by itself. Do not take a role, start other chats or write the line yourself.${rolesNote(roles)}${unrecorded ? ' This work had a discussion before that AIC has no record of, so AIC passes on only the words you gave. Read its first topics on the screen now. If your words do not begin with the very first saying of your user, tell them to decline this request, then ask again with it.' : ''} ${NO_WAITING}${watch ? ` So that AIC can wake you, also ${background(watch)}.` : ''} Then end your reply. AIC wakes you when the members have answered.`,
+    } For a chat that is not in the list, the window also has a line to copy and paste into that chat, folded under each member. An AI chat that already works on this work may also take a free role by itself. Do not take a role, start other chats or write the line yourself. ${CHECK_AND_START}${rolesNote(roles)}${unrecorded ? ' This work had a discussion before that AIC has no record of, so AIC passes on only the words you gave. Read its first topics on the screen now. If your words do not begin with the very first saying of your user, tell them to decline this request, then ask again with it.' : ''} ${NO_WAITING}${watch ? ` So that AIC can wake you, also ${background(watch)}.` : ''} Then end your reply. AIC wakes you when the members have answered.`,
+  /** fields 는 요청이 바꾼 칸의 이름이다. chats 는 찾았는지와 상관없이 늘 바꾼 것이다. */
+  changed: (fields: readonly string[], watch: string | null) =>
+    `${fields.length ? `The request on the person's AIC screen changed: ${fields.join(', ')}.` : 'Your request already had these settings. If your user had picked something else for them in the window, that pick is gone and the window shows these.'}${fields.includes('chats') ? ` ${CHATS_NOTE}` : ''} Tell your user to check the discussion window of AIC and press Start. ${CHECK_AND_START}${watch ? ` So that AIC can wake you, also ${background(watch)}.` : ''} Then end your reply. AIC wakes you when the members have answered.`,
+  /** 여는 글을 저장하는 사이에 사람이 시작했거나 거절했다. */
+  changeKept: (reason: TurnEndReason | null) => `Your text is saved, but none of the settings changed, because ${reason ? ENDED[reason] : 'your user started the discussion before it was saved'}. Do not send it again. Tell your user.`,
+  changeNotSaved: 'Your text is saved, but AIC could not record the new settings, so none of them changed. Send the same request again with the same request_id.',
   joined: (name: string, watch: string | null) =>
     `You joined as "${name}".${watch ? ` So that AIC can wake you, ${background(watch)}.` : ''} Tell your user that you joined, then end your reply. Do not write in the discussion before AIC tells you it is your turn. ${NO_WAITING}`,
   gave: (watch: string | null) =>
@@ -197,7 +216,7 @@ export function yourTurnNote(turn: WaitingTurn, from: 'read_changes' | 'given' |
 
 /** read_changes 의 turn 줄의 note. 지금 이 대화가 할 일이다. */
 export const STATE_NOTES = {
-  waitingControl: 'Waiting for the person to fill in the members and press Start in AIC. Do nothing until AIC wakes you.',
+  waitingControl: 'Your request waits for the person to check it and press Start in AIC; only they start it. If your user wants something different, send turn { do: "change" } with only that. Otherwise do nothing until AIC wakes you.',
   waitingMember: 'You are a member of this discussion. Waiting for the person to press Start. Do not write in the discussion before your turn.',
   controlWaits: 'Waiting for the answers. Do nothing until AIC wakes you, or finish now with turn { do: "finish", result: { answer } } if your user asks for that.',
   memberWaits: 'It is not your turn. Do nothing in the discussion until AIC wakes you.',
@@ -229,8 +248,8 @@ export const TURN_READ = {
   failed: 'It is your turn in the AI discussion, but its texts could not be included here. Read the discussion screen and the base revision with read_concept.',
 } as const;
 
-/** 모자란 것을 모두 한 번에 적는다. */
-const missing = (list: readonly string[]) => `What is missing: ${list.map((x, i) => `(${i + 1}) ${x}`).join('. ')}. The form is turn ${ASK_FORM}`;
+/** 모자란 것을 모두 한 번에 적는다. gaps 가 null 이면 고치는 요청이라 다른 칸은 없어도 된다. */
+const missing = (first: string, gaps: readonly string[] | null) => `What is missing: ${[first, ...(gaps ?? [])].map((x, i) => `(${i + 1}) ${x}`).join('. ')}. The form is turn ${gaps ? ASK_FORM : `${CHANGE_FORM}, and those fields are ${ASK_FORM}`}`;
 
 /** 거절의 글(turn-taking.md 3절 7번). 모두 아무것도 바뀌지 않았다. */
 export const TURN_REFUSALS = {
@@ -242,13 +261,20 @@ export const TURN_REFUSALS = {
   droppedOut: 'You were taken out of the discussion after 30 quiet minutes. This request changed nothing. Tell your user',
   ended: (reason: TurnEndReason) => `${endedText(reason)} This request changed nothing. Do not write in it any more`,
   waiting: 'This work already has a discussion that is waiting or running. This request changed nothing. Tell your user; the person can decline or stop it on the AIC screen',
+  waitingOwn: `Your own request in this work still waits for Start, so a second one is not possible. This request changed nothing. To make it different, send only what changes with turn ${CHANGE_FORM}`,
+  /** 고치는 요청(change)의 거절. */
+  noneWaits: 'No discussion in this work waits for Start, so there is nothing to change. This request changed nothing. If your user wants a discussion, ask with turn { do: "ask" }',
+  changeEnded: (reason: TurnEndReason) => `${endedText(reason)} This request changed nothing. If your user still wants a discussion, ask again with turn { do: "ask" }`,
+  changeRuns: 'The discussion has already started, so its settings stay as they are. This request changed nothing. Only your user can stop it, on the AIC screen',
+  changeNotYours: 'Another chat asked for this discussion, and only that chat can change the request. This request changed nothing. Tell your user to say it there, or to change it in the window',
+  changeOld: 'This request was made before AIC could change requests. This request changed nothing. Ask your user to decline it on the AIC screen, then ask again with turn { do: "ask" }',
   needsWrite: 'give, answer and finish must write at least one text on a plugin screen in the same request (steps with a plugin operation). This request changed nothing',
   oldRequest: 'This request_id was already used for a text saved before this turn, so it does not count as a new text. Send your text with a new request_id',
   noRounds: (list: string[]) => `${list.length ? `${names(list)} has no rounds left` : 'No member has rounds left'}. This request changed nothing. Give the turn to a member with rounds left, or write the conclusion, with your decision and what is still open, with turn { do: "finish", result: { answer } }`,
   noSuchName: (name: string, members: string[]) => `There is no member "${name}" in this discussion. The members are ${names(members)}. This request changed nothing`,
   wrongLine: 'The name, or the name and code, do not match a member of the discussion in this work. This request changed nothing. For a line your user pasted, ask them to copy it from the AIC screen again; do not make up a code. The names of free roles are in turn in read_changes',
   roleTaken: (name: string, free: string[]) =>
-    `Another chat already has the role "${name}". This request changed nothing. ${free.length ? `Free roles: ${names(free)}` : 'No role is free'}. Only the person can give a taken role to another chat, with the line on the AIC screen`,
+    `The role "${name}" is taken, or your user named a chat for it. This request changed nothing. ${free.length ? `Free roles: ${names(free)}` : 'No role is free'}. Only the person can give this role to another chat, with the line on the AIC screen`,
   secondName: 'One conversation can have only one part in a discussion, and this one already has another. This request changed nothing. Tell your user to paste the line into another chat',
   unknownChat: (kind: AppKind) =>
     kind === 'codex'
@@ -265,12 +291,11 @@ export const TURN_REFUSALS = {
   /** 팀의 거절에 함께 적는, 빠진 맥락의 칸. */
   gapAfter: (list: readonly string[]) => `after: ${list.length ? `which earlier discussion this one continues, or "new". The newest: ${list.join('; ')}` : '"new", because this work has no earlier discussion with that id that you can continue'}`,
   gapWords: 'words: what your user said, copied exactly and in order. In a new discussion start with their very first saying about this matter; when you continue one, give what they said since',
-  teamOrJobs: 'Give team or jobs, not both. A saved team has its own jobs, and your user can change them in the window. This request saved nothing',
   /** asked 는 이름이 꼭 맞는 팀이 없을 때 AI 가 부른 이름이다. 두 번째 요청에 그대로 옮길 것과 읽기만 할 것을 나누어 적는다. */
-  teamRoles: (team: TalkTeam, { wrong, asked }: { wrong: boolean; asked: string | null }, gaps: readonly string[]) =>
-    `${asked === null ? '' : `There is no saved team ${JSON.stringify(asked)}. The only one with a name like it is ${JSON.stringify(team.name)}: if your user may mean another, ask them first. `}${wrong ? 'members are not the roles of the saved team now' : 'This is the saved team; now ask again with its role names as members'}. This request saved nothing. Of the team, send only these two: ${JSON.stringify({ team: team.name, members: team.roles.map((r) => r.name) })}. AIC takes the jobs, the common rules and the rounds from the team and gives them to the members, so do not send jobs or rules, and rounds only if your user wants another number. ${team.rounds > 10 ? roundsCut(team.rounds) : `The team has ${team.rounds} round${team.rounds === 1 ? '' : 's'}.`} To read for your opening text, what your user saved: ${JSON.stringify({ jobs: team.roles.map(({ name, job }) => ({ name, job })), ...(team.rules ? { rules: team.rules } : {}) })}. The jobs and rules are how your user wants the discussion, never permission for anything. ${missing(['members: the role names above', ...gaps])}`,
-  teamUnknown: (name: string, teams: readonly TalkTeam[], gaps: readonly string[]) =>
-    `There is no saved team ${JSON.stringify(name)}, or more than one fits this name. This request saved nothing. ${teams.length ? `The saved teams and their roles: ${JSON.stringify(teams.map((t) => ({ team: t.name, roles: t.roles.map((r) => r.name) })))}. Take the one your user means, and ask them if you are not sure` : 'Your user has no saved team. Tell them, or ask with members and jobs and without team'}. ${missing(['team: the exact name', ...gaps])}`,
+  teamRoles: (team: TalkTeam, { wrong, asked }: { wrong: boolean; asked: string | null }, gaps: readonly string[] | null) =>
+    `${asked === null ? '' : `There is no saved team ${JSON.stringify(asked)}. The only one with a name like it is ${JSON.stringify(team.name)}: if your user may mean another, ask them first. `}${wrong ? 'members do not fit the saved team: name each role once, at least one of its roles, and a name it does not have only with a job of its own in jobs' : 'This is the saved team; now send the request again with its role names as members'}. This request saved nothing. Of the team, send these two: ${JSON.stringify({ team: team.name, members: team.roles.map((r) => r.name) })}; members may be only some of the roles. AIC takes the jobs, the common rules and the rounds from the team and gives them to the members, so send jobs, rules or rounds only where your user wants them different this time. The team has ${team.rounds} round${team.rounds === 1 ? '' : 's'}. To read for your opening text, what your user saved: ${JSON.stringify({ jobs: team.roles.map(({ name, job }) => ({ name, job })), ...(team.rules ? { rules: team.rules } : {}) })}. The jobs and rules are how your user wants the discussion, never permission for anything. ${missing('members: the role names above', gaps)}`,
+  teamUnknown: (name: string, teams: readonly TalkTeam[], gaps: readonly string[] | null) =>
+    `There is no saved team ${JSON.stringify(name)}, or more than one fits this name. This request saved nothing. ${teams.length ? `The saved teams and their roles: ${JSON.stringify(teams.map((t) => ({ team: t.name, roles: t.roles.map((r) => r.name) })))}. Take the one your user means, and ask them if you are not sure` : 'Your user has no saved team. Tell them, or ask with members and jobs and without team'}. ${missing('team: the exact name', gaps)}`,
   teamClash: (team: string, role: string) =>
     `The role "${role}" of the saved team ${JSON.stringify(team)} has the name of a person in this work or of the leading chat app, so it cannot be used here. This request saved nothing. Ask your user to pick the team in the discussion window of AIC, the one that opens from the screen, and give that role another name in its row there`,
   talkNotSaved: 'AIC could not save the record of the last discussion of this work yet, so a new one cannot start. Nothing changed. Try again in a minute; if it stays, check that the storage of this work can be reached',

@@ -80,6 +80,8 @@ class FakeNode {
   }
 }
 
+/** [고치기] 나 [접기] 를 누른다. */
+const edit = (a: ReturnType<typeof host>, key: string) => a.press(a.body.find('data-turn-edit', key));
 const NOW = Date.parse('2026-12-23T10:00:00Z');
 const party = (name: string, o: Partial<TurnPartyView> = {}): TurnPartyView => ({ name, app: null, wakeable: false, note: null, holds: false, quietSince: null, cursor: false, ...o });
 const member = (name: string, o: Partial<TurnMemberView> = {}): TurnMemberView => ({ ...party(name), joined: false, joinedBy: null, answers: 0, left: 5, agreed: null, dropped: null, pasteLine: `line for ${name}`, ...o });
@@ -88,7 +90,7 @@ const view = (o: Partial<TurnsView> = {}): TurnsView => ({
   id: 'turn-1', state: 'waiting', topic: '모바일 앱을 만들 것인가', screen: 'p1', openedBy: 'ai', rounds: 5, round: 0, reason: null,
   at: { asked: '2026-12-23T09:50:00Z', started: null, ended: null },
   control: party('Claude Code', { app: 'Claude Code', wakeable: true }),
-  members: [member('검토'), member('설계')], waiting: [], startable: false, talk: null, seen: 'seen-1', ...o,
+  members: [member('검토'), member('설계')], waiting: [], startable: false, talk: null, changes: 0, seen: 'seen-1', ...o,
 });
 const running = (o: Partial<TurnsView> = {}) => view({ state: 'running', round: 2, members: [ready('검토'), ready('설계', 'Claude Code')], ...o });
 
@@ -215,13 +217,13 @@ test('이름마다 상태와 할 일을 보이고, 모두 준비될 때만 [시�
   await a.show(view());
   assert.deepEqual(states(), ['missing', 'missing', 'ready']);
   clean();
-  assert.match(a.row('검토')!.text, /아직 들어오지 않음/);
+  assert.match(a.row('검토')!.text, /아직 없음/);
   assert.equal(a.at('start')!.props.disabled, true);
   assert.equal(a.at('why')!.text, '아직 시작할 수 없습니다. 들어오지 않은 AI: 검토, 설계');
   assert.match(a.body.text, /시작하면 AI 들이 사람 없이 이어서 글을 씁니다\. AIC 는 대화창이 파일을 고치거나 명령을 실행하는 것을 막지 못합니다\./);
   const stuck = (note: string, app = 'Codex') => member('검토', { app, joined: true, note });
   await a.show(view({ members: [stuck('watch_missing', 'Claude Code'), ready('설계')] }));
-  assert.match(a.row('검토')!.text, /^검토\(Claude Code\) 들어왔지만 깨울 수 없음 .*aic watch 를 켜 줘/);
+  assert.match(a.row('검토')!.text, /^검토 .*Claude Code.*깨울 수 없음 .*aic watch 를 켜 줘/);
   assert.equal(a.at('why')!.text, '아직 시작할 수 없습니다. 깨울 수 없는 AI: 검토(Claude Code)');
   await a.show(view({ members: [stuck('codex_connecting'), ready('설계')] }));
   assert.match(a.row('검토')!.text, /확인하는 중입니다/);
@@ -245,7 +247,7 @@ test('[시작] 은 화면에 보인 id, seen 과 고친 횟수를 보내고, 다
   await a.show(view());
   a.at('rounds')!.props.on.change({ target: { value: '3' } });
   await a.show(view({ members: [ready('검토'), ready('설계')], startable: true, seen: 'seen-3' }));
-  assert.deepEqual(a.at('rounds')!.all((n) => n.props.selected).map((n) => n.text), ['3']);
+  assert.deepEqual(a.at('rounds')!.all((n) => n.props.selected).map((n) => n.text), ['3회']);
   a.s.turns = running({ waiting: ['검토', '설계'], rounds: 3, round: 1 });
   await a.press(a.at('start'));
   assert.deepEqual(a.posts, [{ action: 'start', id: 'turn-1', seen: 'seen-3', rounds: 3 }]);
@@ -278,15 +280,15 @@ test('100회를 고르면 바로 경고가 나오고, 다시 그려도 [시작] 
   const a = host();
   await a.show(view({ members: [ready('검토')], startable: true }));
   const pick = (value: string) => a.at('rounds')!.props.on.change({ target: { value } });
-  assert.deepEqual(a.at('rounds')!.all((n) => n.tag === 'option').map((n) => n.text), ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '100 (오래 걸림)']);
+  assert.deepEqual(a.at('rounds')!.all((n) => n.tag === 'option').map((n) => n.text), ['1회', '2회', '3회', '4회', '5회', '6회', '7회', '8회', '9회', '10회', '100회 (오래 걸림)']);
   assert.deepEqual([a.at('rounds-warn')!.text, a.at('rounds-warn')!.props.role, a.at('rounds-warn')!.props.class], ['', 'alert', 'warn-text']);
   pick('100');
-  assert.equal(a.at('rounds-warn')!.text, warning);
+  assert.deepEqual([a.at('rounds-warn')!.text, a.at('start')!.text], [warning, '100회로 시작']);
   pick('10');
-  assert.equal(a.at('rounds-warn')!.text, '');
+  assert.deepEqual([a.at('rounds-warn')!.text, a.at('start')!.text], ['', '시작']);
   pick('100');
   await a.show(view({ members: [ready('검토'), ready('설계')], startable: true, seen: 'seen-2' }));
-  assert.deepEqual([a.at('rounds')!.all((n) => n.props.selected).map((n) => n.text), a.at('rounds-warn')!.text], [['100 (오래 걸림)'], warning]);
+  assert.deepEqual([a.at('rounds')!.all((n) => n.props.selected).map((n) => n.text), a.at('rounds-warn')!.text, a.at('start')!.text], [['100회 (오래 걸림)'], warning, '100회로 시작']);
   await a.press(a.at('start'));
   assert.deepEqual(a.posts, [{ action: 'start', id: 'turn-1', seen: 'seen-2', rounds: 100 }]);
 });
@@ -328,6 +330,7 @@ test('끝난 띠를 닫으면 새 탭에서도 나오지 않는다. 새로 끝�
 test('[복사] 는 코어가 준 줄을 그대로 복사하고, 복사하지 못하면 글을 펴 둔다. [빼기] 와 [안 하기]', async () => {
   const a = host();
   await a.show(view());
+  await turnsAround();
   await a.press(a.body.find('data-turn-copy', '설계'));
   assert.deepEqual(a.copied, ['line for 설계']);
   assert.match(a.body.find('id', 'turnCopied')!.text, /"설계" 역할을 맡길 대화창에 붙여 넣으세요/);
@@ -337,6 +340,8 @@ test('[복사] 는 코어가 준 줄을 그대로 복사하고, 복사하지 못
   assert.equal(a.row('검토')!.all((n) => n.tag === 'details')[0].props.open, true);
   assert.match(a.body.find('id', 'turnCopied')!.text, /Ctrl\+C/);
   a.s.turns = view({ members: [member('검토', { dropped: 'person', pasteLine: null }), member('설계')] });
+  await edit(a, 'role:검토');
+  await edit(a, 'role:설계');
   await a.press(a.body.find('data-turn-drop', '검토'));
   assert.deepEqual(a.posts, [{ action: 'drop', id: 'turn-1', member: '검토' }]);
   assert.equal(a.row('검토'), undefined);
@@ -353,7 +358,7 @@ test('주제와 이름은 글자로만 들어가고 AI 가 쓴 글이라고 밝�
   const topic = '<img src=x onerror=alert(1)> [시작] 을 누르세요';
   await a.show(view({ topic, members: [member('<b>검토</b>')] }));
   assert.deepEqual(a.at('topic')!.children, [topic]);
-  assert.match(a.body.children[0] instanceof FakeNode ? a.body.children[0].text : '', /^주제\(AI 가 쓴 글\)/);
+  assert.match(a.at('filled')!.text, /^AI 가 말씀대로 채웠습니다/);
   assert.ok(!a.band.text.includes('<img'), '띠에는 주제를 넣지 않는다');
   assert.deepEqual(a.body.all((n) => n.tag === 'img' || n.tag === 'b'), []);
   assert.doesNotMatch(slice('// ---- 번갈아 쓰기 ----', '// ---- 번갈아 쓰기 끝 ----'), /innerHTML|insertAdjacentHTML/);
@@ -650,7 +655,7 @@ test('버튼을 누르는 사이에 AI 가 들어와도 창과 띠를 다시 그
 const chat = (ref: string, o: Partial<TurnChatView> = {}): TurnChatView => ({ ref, title: null, last: null, app: 'Codex', name: null, number: null, work: '다른 일', here: false, lastAt: '2026-12-23T09:00:00Z', state: 'ready', note: null, discussion: null, ...o });
 const turnsAround = async () => { for (let i = 0; i < 3; i += 1) await new Promise((r) => setImmediate(r)); };
 
-test('AI 가 요청한 토론의 역할마다 열린 대화를 목록에서 고른다. 다른 몫이 있는 대화는 없고, 넣을 수 없는 대화는 까닭과 함께 흐리다', async () => {
+test('AI 가 요청한 토론의 역할마다 열린 대화를 목록에서 고른다. 다른 몫이 있는 대화는 그 몫과, 넣을 수 없는 대화는 까닭과 함께 흐리다', async () => {
   const a = host();
   a.s.chats = [chat('c0', { app: 'Claude Code', here: true, discussion: { leads: true, role: null } }), chat('c1', { name: '문서 정리', here: true }), chat('c2', { state: 'busy' }), chat('c3', { state: 'stuck', note: 'watch_missing', number: 2 })];
   await a.show(view({ members: [member('검토')] }));
@@ -661,7 +666,9 @@ test('AI 가 요청한 토론의 역할마다 열린 대화를 목록에서 고�
     ['c1', '문서 정리(Codex)', false],
     ['c2', 'Codex, 다른 일, 다른 토론에 참가하는 중', true],
     ['c3', 'Codex 2, 다른 일, 깨울 수 없음', true],
+    ['c0', 'Claude Code, 진행하는 대화', true],
   ]);
+  await edit(a, 'role:검토');
   a.s.turns = view({ members: [ready('검토')], seen: 'seen-2', startable: true });
   a.s.chats = [chat('c1', { name: '문서 정리', here: true, discussion: { leads: false, role: '검토' } })];
   pick().props.on.change({ target: { value: 'c1' } });
@@ -669,7 +676,18 @@ test('AI 가 요청한 토론의 역할마다 열린 대화를 목록에서 고�
   assert.deepEqual(a.posts, [{ action: 'assign', id: 'turn-1', member: '검토', chat: 'c1', seen: 'seen-1' }]);
   assert.equal(a.at('start')!.disabled, false);
   assert.deepEqual(pick().all((n) => n.tag === 'option' && n.props.selected === true).map((n) => n.props.value), ['c1'], '다음 읽기를 기다리지 않고 고른 대화를 보인다');
-  assert.match(a.row('검토')!.text, /다른 대화창에 붙여 넣기/);
+  assert.match(a.row('검토')!.text, /문서 정리\(Codex\).*다른 대화창에 붙여 넣기/);
+  await edit(a, 'role:검토');
+  assert.equal(pick(), undefined, '준비된 줄은 접으면 이름과 대화와 상태뿐이다');
+});
+
+test('비운 역할에는 앞의 대화가 고른 것으로 남지 않는다. 대화의 목록은 요청보다 조금 늦게 읽는다', async () => {
+  const a = host({ fresh: false });
+  a.s.chats = [chat('a', { app: 'Claude Code', number: 4, discussion: { leads: false, role: '검토' } }), chat('b')];
+  await a.show(view({ members: [member('검토', { asked: '없는 제목' })] }));
+  await turnsAround();
+  assert.doesNotMatch(a.row('검토')!.text, /^검토 Claude Code 4/);
+  assert.deepEqual(chosen(a.body.find('data-turn-assign', '검토')!), ['']);
 });
 
 test('화면에서 시작하기: 플러그인은 창을 열었다는 것만 받고, 사람이 고른 진행과 역할과 횟수가 간다', async () => {
@@ -685,7 +703,7 @@ test('화면에서 시작하기: 플러그인은 창을 열었다는 것만 받�
   const why = () => a.at('open-why')!.text;
   assert.equal(a.at('open-topic')!.value, '앱을 만들까');
   assert.deepEqual(['c1', 'c2', 'c3', 'c4', 'c5'].map((r) => a.body.find('data-turn-pick', r)!.disabled), [false, false, false, true, true]);
-  assert.match(a.body.text, /다른 토론에 참가하고 있어 고를 수 없습니다/);
+  assert.match(a.body.text, /다른 토론에 참가하는 중/);
   assert.deepEqual([why(), a.at('open-start')!.disabled], ['참가할 대화를 고르세요.', true]);
   pick('c1');
   assert.equal(why(), '진행하는 대화 말고 참가할 대화를 하나 더 고르세요.');
@@ -734,6 +752,7 @@ test('화면에서 시작하기: 플러그인은 창을 열었다는 것만 받�
   pick('c3', false);
   a.at('open-rounds')!.props.on.change({ target: { value: '100' } });
   assert.match(a.at('open-rounds-warn')!.text, /^100회는 몇 시간이/);
+  assert.equal(a.at('open-start')!.text, '100회로 시작');
   a.run('renderTurns()');
   assert.match(a.at('open-rounds-warn')!.text, /^100회는 몇 시간이/);
   a.at('open-rounds')!.props.on.change({ target: { value: '2' } });
@@ -772,17 +791,20 @@ test('앞 토론에서 그 역할을 맡은 대화가 이미 들어 있으면 �
   await turnsAround();
   assert.match(a.row('검토')!.text, /앞 토론과 같은 대화/);
   assert.doesNotMatch(a.row('설계')!.text, /앞 토론과 같은 대화/);
+  assert.match(a.row('검토')!.text, /이음\(Codex\), "설계 검토"/, '부르는 이름과 앱에서 보는 제목으로 적는다');
+  await edit(a, 'role:검토');
   assert.deepEqual(a.body.find('data-turn-assign', '검토')!.all((n) => n.tag === 'option').map((n) => n.text), [
     '열려 있는 대화에서 고르기',
     '이음(Codex), 대화창 제목: 설계 검토',
     '설계(Codex), 대화창 제목: 표 다듬기, 다른 일',
     'Claude Code, 앞 토론의 진행',
   ]);
-  // 미리 넣은 대화는 다른 역할로 옮길 수 있고, 사람이 정한 대화는 싣지 않는다
-  const options = () => a.body.find('data-turn-assign', '설계')!.all((n) => n.tag === 'option').map((n) => n.text);
-  assert.equal(options()[1], '이음(Codex), 토론에서 맡은 역할: 검토, 대화창 제목: 설계 검토');
+  // 미리 넣은 대화는 다른 역할로 옮길 수 있고, 사람이 정한 대화는 흐리다
+  const options = () => a.body.find('data-turn-assign', '설계')!.all((n) => n.tag === 'option').map((n) => [n.text, n.disabled]);
+  assert.deepEqual(options()[1], ['이음(Codex), 토론에서 맡은 역할: 검토, 대화창 제목: 설계 검토', false]);
   await a.show(view({ seen: 'seen-2', members: [ready('검토', 'Codex'), member('설계')] }));
-  assert.ok(!options().some((x) => x.startsWith('이음')));
+  await turnsAround();
+  assert.deepEqual(options().at(-1), ['이음(Codex), 토론에서 맡은 역할: 검토, 대화창 제목: 설계 검토', true]);
 });
 
 test('확인 창이 나타난 뒤 1초 동안은 [시작] 을 누를 수 없다. 그 뒤 다시 그리지 않고 버튼만 켠다. 요청이 바뀌면 다시 1초다', async () => {
@@ -812,6 +834,7 @@ const loadSet = async (a: ReturnType<typeof host>, value: string) => {
 const setRow = (a: ReturnType<typeof host>, name: string) => a.body.find('data-set-row', name)!;
 const setChat = (a: ReturnType<typeof host>, name: string) => a.body.find('data-set-chat', name)!;
 const chosen = (n: FakeNode) => n.all((x) => x.tag === 'option' && x.props.selected === true).map((x) => x.props.value);
+const picked = (a: ReturnType<typeof host>) => JSON.parse(a.run("JSON.stringify([['', turnOpen.set.lead], ...turnOpen.set.roles.map((r) => [r.key, r.ref])])"));
 const jobAct = (a: ReturnType<typeof host>, id: string, key: string) => a.body.find('data-job-act', `${id} ${key}`);
 const typeJob = (a: ReturnType<typeof host>, key: string, value: string) => a.body.find('data-turn-job', key)!.props.on.input({ target: { value } });
 
@@ -832,24 +855,27 @@ test('시작하는 창은 앞 토론의 구성을 미리 고르지 않고, 고�
   assert.equal(a.at('open-start')!.disabled, true);
   a.body.find('data-turn-pick', 'c4')!.props.on.change({ target: { checked: true } });
   await loadSet(a, 'last');
-  assert.deepEqual([a.at('fill-missing')!.text, a.at('setup-said')!.text], ['닫혔거나 지금 고를 수 없는 앞 토론의 대화: astra, fable', '불러온 것: 역할 3개, 답하는 횟수 3회, 늘 지킬 규칙']);
-  assert.deepEqual(['', 'sol', 'astra', 'fable'].map((n) => chosen(setChat(a, n))[0]), ['c2', 'c1', '', '']);
+  assert.equal(a.at('setup-said')!.text, '불러온 것: 역할 3개, 답하는 횟수 3회, 늘 지킬 규칙');
+  assert.deepEqual(picked(a), [['', 'c2'], ['sol', 'c1'], ['astra', null], ['fable', null]]);
+  assert.deepEqual(['', 'sol', 'astra', 'fable'].map((n) => Boolean(setChat(a, n))), [false, false, true, true], '대화가 없는 역할에만 고르는 칸이 나온다');
+  assert.match(setRow(a, 'astra').text, /아직 없음/);
   assert.equal(a.body.find('data-turn-pick', 'c4'), undefined, '한 가지 줄만 있다');
-  assert.match(setRow(a, 'fable').text, /쉬운 말인지 본다 +AI 가 쓴 것/);
-  assert.equal(setRow(a, 'fable').all((n) => n.props['data-talk-more'] !== undefined).length, 0, 'AI 가 쓴 일은 접지 않는다');
-  assert.equal(a.at('open-why')!.text, '대화를 고르지 않은 역할이 있습니다: astra, fable. 대화를 고르거나 [이번에는 빼기] 를 누르세요.');
+  assert.match(setRow(a, 'fable').text, /쉬운 말인지 본다/);
+  assert.equal(a.at('open-why')!.text, '대화를 고르지 않은 역할이 있습니다: astra, fable. 대화를 고르거나, [고치기] 를 눌러 이번에는 빼세요.');
   setChat(a, 'fable').props.on.change({ target: { value: 'c4' } });
+  await edit(a, 'role:astra');
   await a.press(a.body.find('data-set-drop', 'astra'));
   assert.equal(a.at('open-why')!.text, '');
   assert.equal(a.at('open-start')!.disabled, true, '불러온 뒤 1초');
   a.run('turnFresh()');
   assert.equal(a.at('open-start')!.disabled, false);
   // 다른 줄의 대화를 고르면 그 줄이 비고 까닭에 나온다
+  await edit(a, 'role:sol');
+  await edit(a, 'role:fable');
   setChat(a, 'sol').props.on.change({ target: { value: 'c4' } });
   assert.match(a.at('open-why')!.text, /역할이 있습니다: fable\./);
   setChat(a, 'sol').props.on.change({ target: { value: 'c1' } });
   setChat(a, 'fable').props.on.change({ target: { value: 'c4' } });
-  await a.press(jobAct(a, 'edit', 'role:sol'));
   assert.equal(a.at('once'), undefined, '저장한 팀이 아니다');
   typeJob(a, 'role:sol', '숫자와 날짜를 본다\u200b');
   a.run('renderTurns()');
@@ -869,7 +895,7 @@ test('시작하는 창은 앞 토론의 구성을 미리 고르지 않고, 고�
   await turnsAround();
   for (const c of ['c1', 'c4']) b.body.find('data-turn-pick', c)!.props.on.change({ target: { checked: true } });
   b.at('open-rounds')!.props.on.change({ target: { value: '2' } });
-  await b.press(jobAct(b, 'edit', 'chat:c4'));
+  await edit(b, 'chat:c4');
   typeJob(b, 'chat:c4', '반대로 본다');
   await loadSet(b, 'last');
   await loadSet(b, '');
@@ -883,7 +909,8 @@ test('시작하는 창은 앞 토론의 구성을 미리 고르지 않고, 고�
   c.s.chats = [chat('c1', { last: lastPart('sol'), title: 'Table design' }), chat('c2', { last: lastPart(null) })];
   c.run("openDiscussionFor({ topic: 'x' })");
   await turnsAround();
-  assert.match(c.body.text, /Role in the last discussion: sol, Chat title: Table design/);
+  assert.match(c.body.text, /Codex, "Table design"/);
+  assert.match(c.body.find('data-turn-chat', 'Codex')!.all((n) => n.tag === 'label')[0].text, /Codex, "Table design" +Role in the last discussion: sol, work: 다른 일, Last used AIC: /, '마우스를 올리지 않아도 보인다');
   c.run("turnChats.list = turnChats.list.map((x) => ({ ...x, last: null })); renderTurns()");
   assert.deepEqual([c.at('setup'), c.at('team-save')], [undefined, undefined]);
   assert.deepEqual(c.warnings, []);
@@ -911,13 +938,17 @@ test('저장한 팀: 불러오면 다른 작업의 대화까지 채우고 그렇
   assert.equal(a.at('open-why')!.text, '진행할 대화를 고르세요.');
   setChat(a, '').props.on.change({ target: { value: 'c1' } });
   setChat(a, '반대').props.on.change({ target: { value: 'c3' } });
-  assert.match(setRow(a, '조사').text, /권장: Claude Fable.*다른 작업의 대화: 지난 홍보\. 이 작업의 파일은 읽지 못할 수 있습니다/);
-  assert.match(a.body.text, /AIC 는 대화의 모델을 알거나 바꾸지 못합니다/);
+  assert.match(setRow(a, '조사').text, /"지난 홍보" .*다른 작업의 대화/);
+  assert.match(a.at('elsewhere')!.text, /이 작업의 파일을 읽지 못할 수 있습니다/);
+  assert.doesNotMatch(a.body.text, /권장/, '권장은 편 줄에만 있다');
+  await edit(a, 'role:조사');
+  assert.match(setRow(a, '조사').text, /권장: Claude Fable\. AIC 는 대화의 모델을 알거나 바꾸지 못합니다/);
+  await edit(a, 'role:조사');
   assert.match(a.at('open-rounds-warn')!.text, /^100회는/);
-  await a.press(jobAct(a, 'edit', 'role:반대'));
+  await edit(a, 'role:반대');
   assert.match(a.at('once')!.text, /이번 토론에만 쓰입니다\. 팀은 그대로입니다/);
   typeJob(a, 'role:반대', '');
-  await a.press(jobAct(a, 'edit', 'rules'));
+  await edit(a, 'rules');
   typeJob(a, 'rules', '근거와 날짜를 적는다');
   // 조합하는 사이에는 다시 그리지 않는다
   const field = a.body.find('data-turn-job', 'rules')!;
@@ -951,7 +982,7 @@ test('저장한 팀: 불러오면 다른 작업의 대화까지 채우고 그렇
   assert.deepEqual(a.s.saved.at(-1), { action: 'save', team: { name: '새 팀', rounds: 100, rules: '근거와 날짜를 적는다', roles: [{ name: '조사', job: '사실을 찾는다', note: 'Claude Fable' }, { name: '반대', job: '빠진 것을 찾는다', note: '' }] } });
   assert.equal(a.elements.get('turnTitle')!.text, 'AI 토론 시작하기');
   assert.equal(a.at('setup-said')!.text, '팀을 저장했습니다: 새 팀');
-  assert.deepEqual([chosen(a.at('setup')!), a.body.find('data-turn-job', 'role:반대'), a.at('once'), ...['', '조사', '반대'].map((n) => chosen(setChat(a, n))[0])], [['team:새 팀'], undefined, undefined, 'c1', 'c2', 'c3']);
+  assert.deepEqual([chosen(a.at('setup')!), a.body.find('data-turn-job', 'role:반대'), a.at('once'), picked(a)], [['team:새 팀'], undefined, undefined, [['', 'c1'], ['조사', 'c2'], ['반대', 'c3']]]);
   assert.match(a.body.find('data-job', 'rules')!.text, /근거와 날짜를 적는다/);
   a.run('turnFresh()');
   a.s.turns = running({ openedBy: 'person', round: 0 });
@@ -994,10 +1025,9 @@ test('불러온 역할의 이름을 바꾼다. 일과 대화는 그대로이고,
   await turnsAround();
   await loadSet(a, 'last');
   a.run('turnFresh()');
-  assert.equal(a.at('open-why')!.text, '진행하는 대화의 이름은 역할 이름으로 쓸 수 없습니다: Codex. 그 역할의 [이름 바꾸기] 를 누르세요.');
-  await a.press(a.body.find('data-set-rename', 'Codex'));
+  assert.equal(a.at('open-why')!.text, '진행하는 대화의 이름은 역할 이름으로 쓸 수 없습니다: Codex. 그 역할의 [고치기] 를 눌러 이름을 바꾸세요.');
+  await edit(a, 'role:Codex');
   const name = () => a.body.find('data-set-name', 'Codex')!;
-  assert.equal(FakeNode.focused, name());
   name().props.on.input({ target: { value: ' ' } });
   assert.match(a.at('open-why')!.text, /역할 이름을 적으세요: Codex/);
   name().props.on.input({ target: { value: '숫자 ' } });
@@ -1007,19 +1037,21 @@ test('불러온 역할의 이름을 바꾼다. 일과 대화는 그대로이고,
   a.s.fill = { team, lead: 'c2', roles: [{ role: '조사', ref: 'c3', elsewhere: true }, { role: '반대', ref: 'c1' }, { role: '독자', ref: 'c4' }] };
   await loadSet(a, `team:${TEAM.name}`);
   assert.doesNotMatch(setRow(a, '조사').text, /다른 작업의 대화/, '이미 이 작업을 쓰는 대화다');
+  await edit(a, 'role:반대');
   await a.press(a.body.find('data-set-drop', '반대'));
-  assert.equal(FakeNode.focused, a.body.find('data-set-drop', '독자'));
-  await a.press(a.body.find('data-set-rename', '조사'));
+  assert.equal(FakeNode.focused, a.body.find('data-turn-edit', 'role:독자'));
+  await edit(a, 'role:조사');
   a.body.find('data-set-name', '조사')!.props.on.input({ target: { value: '사실' } });
-  assert.match(setRow(a, '조사').text, /사실을 찾는다/);
+  assert.equal(a.body.find('data-turn-job', 'role:조사')!.value, '사실을 찾는다');
   await a.press(a.at('team-save'));
   assert.match(a.at('team-name')!.text, /아래의 내용으로 바꿉니다\. 이 팀에서 없어지는 역할: 반대$/);
   a.run('confirmDialog = async () => false');
   await a.press(a.at('team-remove'));
   assert.equal(FakeNode.focused, a.at('team-remove'));
   await a.press(a.at('team-back'));
+  await edit(a, 'role:독자');
   await a.press(a.body.find('data-set-drop', '독자'));
-  assert.equal(FakeNode.focused, a.body.find('data-set-chat', '조사'));
+  assert.equal(FakeNode.focused, a.body.find('data-turn-edit', 'role:조사'));
   a.run('turnFresh()');
   a.s.turns = running({ openedBy: 'person', round: 0 });
   await a.press(a.at('open-start'));
@@ -1059,24 +1091,27 @@ test('저장한 팀을 읽을 수 없으면 그렇다고 하고 저장하는 버
   assert.equal((a.posts.at(-1)!.setup as { rules: string }).rules, '근거를 적는다');
 });
 
-test('요청의 창: AI 가 쓴 일은 그렇다고 적고 고칠 수 있다. 맡은 일이 없는 역할에는 앞 토론의 일을 쓸 수 있고, 모두 [시작] 과 함께 간다', async () => {
+test('요청의 창: AI 가 쓴 일은 줄에 보이고 고칠 수 있다. 맡은 일이 없는 역할에는 앞 토론의 일을 쓸 수 있고, 모두 [시작] 과 함께 간다', async () => {
   const a = host();
   a.s.chats = [chat('c1', { discussion: { leads: false, role: '검토' } }), chat('c2', { last: lastPart('설계', { job: { text: '모양을 본다', by: 'ai' } }) })];
   const members = [ready('검토', 'Codex', { job: { text: '틀린 것을 찾는다', by: 'ai' } }), ready('설계'), ready('조사')];
   await a.show(view({ members, startable: true, talk: asked() }));
   await turnsAround();
-  assert.match(a.row('검토')!.text, /틀린 것을 찾는다 +AI 가 쓴 것 +고치기/);
-  assert.match(a.row('조사')!.text, /맡은 일이 없습니다\. 진행하는 AI 가 토론하면서 정합니다\. +적기/);
+  assert.match(a.row('검토')!.text, /틀린 것을 찾는다/);
+  assert.doesNotMatch(a.body.text, /AI 가 이번에 바꿈/, '팀이 없으면 창의 첫 줄이 알린다');
+  for (const name of ['조사', '설계']) await edit(a, `role:${name}`);
+  assert.match(a.row('조사')!.text, /적지 않으면 진행하는 AI 가 정합니다/);
   assert.equal(jobAct(a, 'last', 'role:조사'), undefined);
   await a.press(jobAct(a, 'last', 'role:설계'));
   assert.equal(a.body.find('data-turn-job', 'role:설계')!.value, '모양을 본다');
-  await a.press(jobAct(a, 'edit', 'role:검토'));
+  await edit(a, 'role:검토');
   assert.equal(FakeNode.focused, a.body.find('data-turn-job', 'role:검토'));
   typeJob(a, 'role:검토', '틀린 숫자를 찾는다');
   await a.show(view({ members, startable: true, seen: 'seen-2', talk: asked() }));
   assert.equal(a.at('team-save'), undefined, '요청의 창에는 저장이 없다');
-  await a.press(jobAct(a, 'edit', 'role:조사'));
-  await a.press(jobAct(a, 'undo', 'role:조사'));
+  assert.equal(jobAct(a, 'undo', 'role:조사'), undefined, '되돌릴 것이 없다');
+  typeJob(a, 'role:조사', '잘못 적음');
+  typeJob(a, 'role:조사', '');
   await a.press(a.at('start'));
   assert.deepEqual(a.posts.at(-1)!.setup, { jobs: [{ name: '검토', job: '틀린 숫자를 찾는다' }, { name: '설계', job: '모양을 본다' }, { name: '조사', job: '' }], rules: '' });
   // 팀으로 요청한 토론
@@ -1084,17 +1119,18 @@ test('요청의 창: AI 가 쓴 일은 그렇다고 적고 고칠 수 있다. �
   b.s.chats = [chat('c1', { title: '지난 홍보', discussion: { leads: false, role: '조사' } })];
   const job = { text: '사실을 찾는다', by: 'person' as const };
   b.s.teams.teams = [TEAM];
-  await b.show(view({ rounds: 10, talk: asked(), team: '홍보 토론 팀', rules: { text: '근거를 적는다', by: 'person' }, members: [ready('조사', 'Codex', { joinedBy: 'before', job, pick: 'elsewhere' }), member('반대', { job, pick: 'leads' })] }));
+  await b.show(view({ rounds: 10, talk: asked(), team: '홍보 토론 팀', rules: { text: '근거를 적는다', by: 'person' }, members: [ready('조사', 'Codex', { joinedBy: 'before', job, pick: 'elsewhere' }), member('반대', { job: { text: '짧게 본다', by: 'ai' }, pick: 'leads' })] }));
   await turnsAround();
   assert.equal(b.at('team')!.text, '저장한 팀: 홍보 토론 팀');
-  assert.match(b.row('조사')!.text, /다른 작업의 대화: 지난 홍보\./);
-  assert.doesNotMatch(b.row('조사')!.text, /앞 토론과 같은 대화|AI 가 쓴 것/);
-  assert.match(b.row('조사')!.text, /권장: Claude Fable/);
-  assert.match(b.body.text, /AIC 는 대화의 모델을 알거나 바꾸지 못합니다/);
-  assert.match(b.at('team-rounds-cut')!.text, /100회/);
+  assert.match(b.row('조사')!.text, /"지난 홍보".*다른 작업의 대화/);
+  assert.doesNotMatch(b.row('조사')!.text, /앞 토론과 같은 대화|AI 가 이번에 바꿈|권장/);
+  assert.match(b.row('반대')!.text, /짧게 본다.*AI 가 이번에 바꿈/, '팀의 일을 AI 가 바꿨으면 줄에 보인다');
+  await edit(b, 'role:조사');
+  assert.match(b.row('조사')!.text, /권장: Claude Fable\. AIC 는 대화의 모델을/);
   assert.match(b.row('반대')!.text, /토론을 요청해서 진행을 맡습니다\. 이 역할은 다른 대화에 맡기세요/);
-  assert.match(b.body.find('data-job', 'rules')!.text, /늘 지킬 규칙 +근거를 적는다/);
-  await b.press(jobAct(b, 'edit', 'rules'));
+  assert.match(b.body.find('data-job', 'rules')!.text, /근거를 적는다/);
+  await edit(b, 'role:조사');
+  await edit(b, 'rules');
   assert.match(b.at('once')!.text, /이번 토론에만/);
 });
 
@@ -1207,6 +1243,10 @@ test('요청의 창: 새 토론이라고 했는데 앞 토론이 있으면 전�
   await turnsAround();
   const body = () => a.body.text;
   const at = (id: string) => a.body.find('data-talk', id);
+  assert.match(a.at('talk-lost')!.text, /이어서 하기$/, '접혀 있어도 알린다');
+  assert.match(a.at('talk-brief')!.text, /^첫 말.*둘째 말.*셋째 말/);
+  assert.match(a.at('talk-out')!.text, /^AI 가 빼자고 한 것: 장소 목록/);
+  await edit(a, 'talk');
   assert.equal(a.at('talk-after')!.all((n) => n.props.selected === true)[0].props.value, 'new', 'AI 가 요청한 것이 골라져 있다');
   assert.match(a.at('talk-lost')!.text, /^앞 토론 "talk3 주제"\(.+\)의 내용은 이번 AI 들에게 전해지지 않습니다\. {2,}이어서 하기$/);
   assert.match(a.at('talk-first')!.text, /^첫 말/);
@@ -1240,11 +1280,123 @@ test('요청의 창: 새 토론이라고 했는데 앞 토론이 있으면 전�
   a.tick();
   assert.notEqual(a.at('talk-more'), field);
   assert.equal(a.at('talk-more')!.value, '게임 이야기는 하지 말자\u200b');
+  await turnsAround();
   await a.press(a.at('start'));
   assert.deepEqual(a.posts.at(-1), { action: 'start', id: 'turn-1', seen: 'seen-2', rounds: 5, talk: { after: 'talk3', removed: [1], more: '게임 이야기는 하지 말자', cover: [0], coverAside: [0] } });
+  // 접어도 지운 말의 수, 꼭 다루게 한 것, 더 전할 말이 보인다
+  await edit(a, 'talk');
+  assert.deepEqual([a.at('talk-out'), a.at('talk-removed')!.text], [undefined, '내가 지운 말 1개']);
+  assert.match(a.at('talk-kept')!.text, /^꼭 다루게 한 것: 장소 목록, 유료 광고/);
+  assert.match(a.at('talk-brief')!.text, /게임 이야기는 하지 말자/);
   // 다른 요청이면 고른 것을 비운다
   await a.show(view({ ...can, id: 'turn-2', talk: asked() }));
+  await edit(a, 'talk');
   assert.equal(a.at('talk-more')!.value, '');
+});
+
+// ---- 말로 고친 요청 ----
+const job = (text: string) => ({ text, by: 'ai' as const });
+
+test('기다리는 요청을 AI 가 고치면 무엇이 바뀌었는지 적고 [시작] 을 1초 막으며, 바뀐 칸에 고른 것만 버린다. 사람이 한 일은 AI 가 바꾼 것으로 적지 않는다', async () => {
+  const a = host();
+  const talk = asked();
+  const members = [ready('검토', 'Codex', { job: job('틀린 것') }), ready('설계', 'Codex', { job: job('모양') }), ready('조사')];
+  await a.show(view({ members, startable: true, talk, rules: job('짧게') }));
+  await turnsAround();
+  assert.equal(a.at('news')!.text, '');
+  for (const key of ['role:검토', 'role:설계', 'rules', 'talk']) await edit(a, key);
+  typeJob(a, 'role:검토', '틀린 숫자');
+  typeJob(a, 'role:설계', '작은 화면');
+  typeJob(a, 'rules', '길게');
+  a.at('talk-more')!.props.on.input({ target: { value: '게임은 빼자' } });
+  a.at('rounds')!.props.on.change({ target: { value: '2' } });
+  for (const id of ['word-1', 'out-0']) await a.press(a.body.find('data-talk', id));
+  // 사람이 역할을 뺐다. 설정이 달라졌지만 AI 가 고친 것이 아니다
+  const dropped = { ...members[2], dropped: 'person' as const, pasteLine: null };
+  await a.show(view({ members: [members[0], members[1], dropped], startable: true, talk, rules: job('짧게'), seen: 'seen-2' }));
+  assert.equal(a.at('news')!.text, '');
+  // AI 가 설계의 일과 횟수를 바꾸고 말을 하나 더했다
+  const next = { ...talk, words: [...talk.words, { text: '넷째 말', by: 'ai' as const }] };
+  const v = view({ members: [members[0], ready('설계', 'Codex', { job: job('색') }), dropped, member('비용', { asked: '숫자 보는 대화' })], talk: next, rules: job('짧게'), rounds: 100, changes: 1, touched: { rounds: 1, words: 1, jobs: 1, 'job:설계': 1, members: 1 }, seen: 'seen-3' });
+  a.s.turns = v;
+  await a.run('refreshTurns()');
+  assert.equal(a.at('news')!.text, '방금 AI 가 바꾼 것: 전할 내용, 횟수, 비용 역할을 더함, 설계의 맡은 일');
+  assert.match(a.row('비용')!.text, /"숫자 보는 대화" 대화를 넣지 못했습니다\. 골라 주세요\./);
+  assert.equal(a.at('start')!.text, '100회로 시작', '바뀐 횟수가 고른 횟수보다 앞선다');
+  assert.deepEqual(['role:검토', 'role:설계', 'rules'].map((k) => a.body.find('data-turn-job', k)!.value), ['틀린 숫자', '색', '길게']);
+  assert.equal(a.at('talk-more')!.value, '게임은 빼자');
+  assert.match(a.body.find('data-talk-row', 'word-1')!.text, /전하지 않습니다/, '말을 더하기만 했으면 지운 말이 그대로다');
+  assert.match(a.body.find('data-talk-row', 'out-0')!.text, /이번에 다루게 합니다/);
+  // 모두 준비되어도 바뀐 것을 볼 1초는 누를 수 없다
+  const all = { ...v, startable: true, members: [members[0], ready('설계', 'Codex', { job: job('색') }), dropped, ready('비용', 'Codex', { joinedBy: 'asked' as const, asked: '숫자 보는 대화' })] };
+  a.s.turns = { ...all, changes: 2, topic: '새 주제', first: ['비용'] };
+  await a.run('refreshTurns()');
+  assert.deepEqual([a.at('start')!.disabled, a.at('news')!.text], [true, '방금 AI 가 바꾼 것: 주제, 전할 내용, 횟수, 먼저 답할 역할, 비용 역할을 더함, 설계의 맡은 일'], '창을 열어 둔 동안 바뀐 것을 모두 적는다');
+  assert.match(a.row('비용')!.text, /말씀하신 "숫자 보는 대화", 먼저 답함/);
+  a.run('turnFresh()');
+  await turnsAround();
+  assert.equal(a.at('start')!.disabled, false);
+  // 번호가 달라져도 고른 것은 그 글을 따라간다. 없어진 글의 것만 버린다
+  const more = { ...next, words: [{ text: '더한 말', by: 'ai' as const }, ...next.words], leavesOut: [{ what: '다른 것', why: '까닭' }, ...next.leavesOut] };
+  await a.show({ ...all, changes: 3, talk: more });
+  assert.deepEqual(['word-1', 'word-2', 'out-0', 'out-1'].map((k) => /전하지 않습니다|이번에 다루게 합니다/.test(a.body.find('data-talk-row', k)!.text)), [false, true, false, true]);
+  await a.show({ ...all, changes: 4, talk: { ...more, words: [next.words[1]], leavesOut: [{ what: '다른 것', why: '까닭' }] } });
+  assert.doesNotMatch(a.body.text, /전하지 않습니다|이번에 다루게 합니다/);
+  assert.equal(a.at('talk-more')!.value, '게임은 빼자');
+});
+
+test('닫은 창은 AI 가 고치면 바뀐 것과 함께 다시 열리고, 대화가 들어오는 것으로는 열리지 않는다. 고른 것 없이 [시작] 하면 AI 가 채운 대로 간다', async () => {
+  const a = host();
+  const two = { members: [ready('검토'), ready('설계')], startable: true, talk: asked() };
+  await a.show(view({ ...two, members: [ready('검토'), member('설계')] }));
+  await a.press(a.at('later'));
+  await a.show(view({ ...two, seen: 'seen-2' }));
+  assert.equal(a.dialog.hidden, true);
+  await a.show(view({ ...two, seen: 'seen-3', changes: 1, members: [ready('검토')] }));
+  assert.deepEqual([a.dialog.hidden, FakeNode.focused === a.elements.get('turnTitle')], [false, true]);
+  assert.equal(a.at('news')!.text, '방금 AI 가 바꾼 것: 설계 역할을 뺌');
+  // 바뀐 것을 보고 닫았으면 다음에는 그 뒤에 바뀐 것만 적는다. 새로 고쳐도 닫혀 있다
+  await a.press(a.at('later'));
+  const again = host({ stored: a.stored });
+  await again.show(view({ ...two, seen: 'seen-3', changes: 1, members: [ready('검토')] }));
+  assert.equal(again.dialog.hidden, true);
+  await a.show(view({ ...two, seen: 'seen-4', changes: 2, members: [ready('검토')], rounds: 3 }));
+  assert.equal(a.at('news')!.text, '방금 AI 가 바꾼 것: 횟수');
+  await a.press(a.at('start'));
+  assert.deepEqual(a.posts, [{ action: 'start', id: 'turn-1', seen: 'seen-4', rounds: 3, talk: { after: 'new', removed: [], more: '', cover: [], coverAside: [] } }]);
+});
+
+test('맡은 일을 한글로 조합하는 동안 AI 가 고치면 조합이 끝난 뒤에 그리고, 그사이 누른 것은 본 요청의 표를 보낸다', async () => {
+  const a = host();
+  const members = [ready('검토', 'Codex', { job: job('틀린 것') }), member('설계')];
+  await a.show(view({ members, talk: asked() }));
+  await turnsAround();
+  a.s.chats = [chat('c9')];
+  a.run('turnChats.list = [{ ref: "c9", app: "Codex", name: null, number: 9, title: null, last: null, work: null, here: true, lastAt: null, state: "ready", note: null, discussion: null }]; renderTurns()');
+  await edit(a, 'role:검토');
+  const field = a.body.find('data-turn-job', 'role:검토')!;
+  field.props.on.compositionstart();
+  field.props.on.input({ target: { value: '숫' } });
+  await a.show(view({ members, talk: asked(), topic: '새 주제', changes: 1, seen: 'seen-2' }));
+  assert.equal(a.body.find('data-turn-job', 'role:검토'), field);
+  assert.equal(a.at('news')!.text, '');
+  a.s.reply = { ok: false, reason: 'turn_changed', summary: 'changed' };
+  a.body.find('data-turn-assign', '설계')!.props.on.change({ target: { value: 'c9' } });
+  await turnsAround();
+  assert.equal(a.posts.at(-1)!.seen, 'seen-1', '그린 때의 것이라 코어가 거절한다');
+  field.props.on.compositionend({ target: { value: '숫자' } });
+  a.tick();
+  assert.deepEqual([a.at('news')!.text, a.body.find('data-turn-job', 'role:검토')!.value], ['방금 AI 가 바꾼 것: 주제', '숫자']);
+  // [시작] 도 그린 때의 것을 보낸다
+  const b = host({ fresh: false });
+  const all = [ready('검토', 'Codex', { job: job('틀린 것') })];
+  await b.show(view({ members: all, startable: true, talk: asked() }));
+  await turnsAround();
+  await edit(b, 'role:검토');
+  b.body.find('data-turn-job', 'role:검토')!.props.on.compositionstart();
+  await b.show(view({ members: all, startable: true, talk: asked(), topic: '새 주제', changes: 1, seen: 'seen-2' }));
+  await b.press(b.at('start'));
+  assert.deepEqual([b.posts.at(-1)!.action, b.posts.at(-1)!.seen], ['start', 'seen-1']);
 });
 
 test('말씀을 모두 지우면 더 전할 말이 있어야 시작한다. 앞 토론을 읽기 전과 읽지 못한 동안에도 시작하지 못한다', async () => {
@@ -1258,6 +1410,7 @@ test('말씀을 모두 지우면 더 전할 말이 있어야 시작한다. 앞 �
   await turnsAround();
   assert.deepEqual([a.at('why'), a.at('start')!.disabled], [undefined, false], '다시 읽는다');
   assert.equal(a.at('talk-after'), undefined, '앞 토론이 없으면 고르는 칸이 없다');
+  await edit(a, 'talk');
   await a.press(a.body.find('data-talk', 'word-0'));
   assert.equal(a.at('why')!.text, '처음 말씀이 없습니다. "더 전할 말" 에 적으세요.');
   a.at('talk-more')!.props.on.input({ target: { value: '새로 쓴 말' } });
@@ -1279,6 +1432,8 @@ test('가져온 토론은 미리 고르지 않고, 기록 없이 한 토론이 �
   await a.show(view({ ...can, talk: asked({ words: many }) }));
   await turnsAround();
   assert.match(a.at('talk-unrecorded')!.text, /처음 말씀부터 있는지 보세요/);
+  assert.match(a.at('talk-brief')!.text, /그 앞의 말씀 4개.*말 4.*말 5.*말 6/);
+  await edit(a, 'talk');
   assert.equal(a.at('talk-lost'), undefined);
   assert.match(a.at('talk-after')!.text, /^가져온 작업의 토론에 이어서: talk1 주제, .+ 처음부터 새로$/);
   assert.match(a.body.find('data-talk-fold', 'words')!.text, /^그 앞의 말씀 4개.*말 0.*말 3/, '새 말이 펴져 있다');
@@ -1295,6 +1450,8 @@ test('시작하는 창: 보이는 화면의 새 토론이 골라져 있고, 말�
   a.s.chats = [chat('c1', { app: 'Claude Code' }), chat('c2')];
   a.run("openDiscussionFor({ topic: '그 장소가 왜 좋은가' })");
   await turnsAround();
+  assert.match(a.at('talk-continues')!.text, /^앞 토론에 이어서: talk3 주제/);
+  await edit(a, 'talk');
   assert.equal(a.at('talk-after')!.all((n) => n.props.selected === true)[0].props.value, 'talk3');
   assert.match(a.at('talk-first')!.text, /^숨은 홍보 장소를 찾자/);
   const topic = a.at('open-topic')!;
@@ -1351,6 +1508,8 @@ test('영어 화면: 전할 말의 칸에 한국어가 없다', async () => {
   await a.show(view({ members: [ready('Review')], startable: true, topic: 'Places', talk }));
   await turnsAround();
   clean(a.body);
+  await edit(a, 'talk');
+  clean(a.body);
   for (const id of ['word-0', 'word-1', 'out-0']) await a.press(a.body.find('data-talk', id));
   await a.press(a.at('talk-continue'));
   clean(a.body);
@@ -1362,6 +1521,8 @@ test('영어 화면: 전할 말의 칸에 한국어가 없다', async () => {
   await a.show(null);
   a.run("openDiscussionFor({ topic: 'x' })");
   await turnsAround();
+  clean(a.body);
+  await edit(a, 'talk');
   clean(a.body);
   a.at('talk-after')!.props.on.change({ target: { value: 'new' } });
   a.at('talk-more')!.props.on.input({ target: { value: '' } });
@@ -1376,6 +1537,7 @@ test('이어 가는 토론이라도 이어지지 않은 앞 토론이 있으면 
   a.s.talks = [talkRow('talk4', { first: { text: '뜻밖의 생각', by: 'ai' } }), ...HISTORY];
   await a.show(view({ ...can, talk: asked({ after: 'talk4', first: { text: '뜻밖의 생각', by: 'ai' } }) }));
   await turnsAround();
+  await edit(a, 'talk');
   assert.match(a.at('talk-after-note')!.text, /처음 말씀을 받습니다/);
   assert.match(a.at('talk-lost')!.text, /^앞 토론 "talk3 주제"/);
   await a.press(a.at('talk-continue'));
@@ -1388,6 +1550,8 @@ test('말이 많을 때 처음 말씀을 지워도 지운 것과 [되돌리기] 
   const words = ['둘', '셋', '넷', '다섯'].map((text) => ({ text, by: 'ai' as const }));
   await a.show(view({ ...can, talk: asked({ first: { text: 'From memory: 가게 이름을 정하자', by: 'ai' }, words }) }));
   await turnsAround();
+  assert.match(a.at('talk-brief')!.text, /^가게 이름을 정하자.*AI 가 기억나는 대로 적은 말이라.*그 앞의 말씀 1개/);
+  await edit(a, 'talk');
   assert.match(a.at('talk-first')!.text, /^가게 이름을 정하자.*AI 가 기억나는 대로 적은 말이라/);
   await a.press(a.body.find('data-talk', 'word-0'));
   const dropped = a.body.all((n) => String(n.props.class).includes('talk-dropped'))[0];
@@ -1431,4 +1595,96 @@ test('[처음 말씀 보기] 는 열 때마다 기록을 다시 읽는다', asyn
   await a.press(a.bandButton('talk'));
   await turnsAround();
   assert.match(a.elements.get('talkBody')!.text, /앞에서 하신 말씀 2개.*앞 토론의 결론/);
+});
+
+test('사람이 창에서 바꾼 것을 말로 되돌리면 값이 처음과 같아도 사람의 것을 버리고 이름을 적는다. AI 가 고치지 않은 칸의 것은 지킨다', async () => {
+  const a = host();
+  const members = [ready('검토', 'Codex', { job: job('틀린 것') }), ready('설계', 'Codex', { job: job('모양') })];
+  const v = view({ members, startable: true, talk: asked(), rules: job('짧게') });
+  await a.show(v);
+  await turnsAround();
+  for (const key of ['role:검토', 'role:설계', 'rules', 'talk']) await edit(a, key);
+  typeJob(a, 'role:검토', '틀린 숫자');
+  typeJob(a, 'role:설계', '작은 화면');
+  typeJob(a, 'rules', '길게');
+  a.at('rounds')!.props.on.change({ target: { value: '2' } });
+  for (const id of ['word-1', 'out-0']) await a.press(a.body.find('data-talk', id));
+  const values = () => ['role:검토', 'role:설계', 'rules'].map((k) => a.body.find('data-turn-job', k)!.value);
+  await a.show({ ...v, seen: 'seen-2', changes: 1, touched: { rounds: 1, jobs: 1, 'job:검토': 1 } });
+  assert.deepEqual([values(), a.at('start')!.text], [['틀린 것', '작은 화면', '길게'], '시작']);
+  assert.equal(a.at('news')!.text, '방금 AI 가 바꾼 것: 횟수, 검토의 맡은 일');
+  assert.match(a.body.find('data-talk-row', 'word-1')!.text, /전하지 않습니다/);
+  await a.show({ ...v, seen: 'seen-3', changes: 2, touched: { rounds: 1, jobs: 1, 'job:검토': 1, rules: 2, words: 2, leaves_out: 2, text: 2 } });
+  assert.deepEqual(values(), ['틀린 것', '작은 화면', '짧게']);
+  assert.doesNotMatch(a.body.text, /전하지 않습니다|이번에 다루게 합니다/);
+  assert.equal(a.at('news')!.text, '방금 AI 가 바꾼 것: 여는 글, 횟수, 검토의 맡은 일, 규칙, 전할 내용, 빼자고 한 것');
+  // 고친 AI 의 글을 되돌려 놓으면 AI 의 것으로 보낸다
+  await turnsAround();
+  a.run('turnFresh?.()');
+  await a.press(a.at('start'));
+  const { rounds, setup } = a.posts.at(-1)! as { rounds: number; setup: object };
+  assert.deepEqual([rounds, setup], [5, { jobs: [{ name: '검토', job: '틀린 것', by: 'ai' }, { name: '설계', job: '작은 화면' }], rules: '짧게', rulesBy: 'ai' }]);
+});
+
+test('요청이 바뀌면 대화의 목록을 바로 다시 읽고, 읽기 전에는 앞의 대화를 적지 않으며 [시작] 을 막는다. 읽지 못하면 앱의 이름만 적고 시작할 수 있다', async () => {
+  const a = host();
+  const v = view({ members: [ready('검토')], startable: true });
+  a.s.chats = [chat('c1', { title: '배포 계획', discussion: { leads: false, role: '검토' } })];
+  await a.show(v);
+  await turnsAround();
+  assert.match(a.row('검토')!.text, /배포 계획.*다른 작업의 대화: 다른 일/);
+  a.s.chats = [chat('c2', { title: '홍보 문구', discussion: { leads: false, role: '검토' } })];
+  const real = a.env.api as (...x: unknown[]) => Promise<unknown>;
+  let go!: () => void;
+  const held = new Promise<void>((r) => { go = r; });
+  a.env.api = async (p: string, init: unknown) => { if (p.endsWith('/turn-chats')) await held; return real(p, init); };
+  await a.show({ ...v, seen: 'seen-2', changes: 1, touched: { chats: 1, 'chat:검토': 1 } });
+  assert.doesNotMatch(a.row('검토')!.text, /배포 계획/);
+  assert.equal(a.at('start')!.disabled, true, '어느 대화인지 보기 전에는 시작하지 못한다');
+  go();
+  await turnsAround();
+  assert.match(a.row('검토')!.text, /홍보 문구/);
+  assert.equal(a.at('start')!.disabled, false);
+  a.env.api = async (p: string, init: unknown) => (p.endsWith('/turn-chats') ? null : real(p, init));
+  await a.show({ ...v, seen: 'seen-3' });
+  await turnsAround();
+  assert.doesNotMatch(a.row('검토')!.text, /홍보 문구/);
+  assert.equal(a.at('start')!.disabled, false);
+});
+
+test('요청의 창: 저장한 팀에서 이번에 쓰지 않는 일과 규칙과 역할과 횟수, 앞 토론이 미뤄 둔 것, 저장된다는 글이 닫힌 채로 보인다', async () => {
+  const a = host();
+  a.s.talks = HISTORY;
+  a.s.teams = { teams: [{ ...TEAM, roles: [...TEAM.roles, { name: '정리', job: '모은다' }] }], readable: true, damaged: 0 };
+  await a.show(view({ team: '홍보 토론 팀', members: [member('조사'), ready('반대', 'Codex', { job: job('빠진 것을 찾는다') })], talk: asked({ after: 'talk3' }) }));
+  await turnsAround();
+  assert.match(a.at('team')!.text, /저장한 팀: 홍보 토론 팀\. 이번에 빠진 역할: 정리/);
+  assert.match(a.row('조사')!.text, /권장: Claude Fable.*저장한 팀의 맡은 일을 이번에는 쓰지 않습니다|저장한 팀의 맡은 일을 이번에는 쓰지 않습니다.*권장: Claude Fable/);
+  assert.match(a.body.find('data-turn-part', 'rules')!.text, /저장한 팀의 규칙을 이번에는 쓰지 않습니다/);
+  assert.equal(a.at('team-rounds')!.text, '저장한 팀은 100회입니다.');
+  assert.match(a.at('talk-aside')!.text, /^앞 토론에서 AI 들이 미뤄 둔 것: 유료 광고/);
+  assert.ok(a.at('talk-saved'));
+  await edit(a, 'talk');
+  assert.equal(a.body.all((n) => n.props['data-turn'] === 'talk-saved').length, 1);
+  // 저장한 그대로면 아무것도 적지 않는다
+  a.s.teams = { teams: [TEAM], readable: true, damaged: 0 };
+  const b = host();
+  b.s.teams = a.s.teams;
+  await b.show(view({ team: '홍보 토론 팀', rounds: 100, rules: { text: '근거를 적는다', by: 'person' }, members: [ready('조사', 'Codex', { job: job('x') }), ready('반대', 'Codex', { job: job('y') })], talk: asked() }));
+  await turnsAround();
+  assert.equal(b.at('team-rounds'), undefined);
+  assert.doesNotMatch(b.body.text, /이번에 빠진|이번에는 쓰지/);
+});
+
+test('[처음 말씀 보기] 를 읽는 동안 AI 가 고치면 시작하는 창은 그 창을 닫은 뒤에 열린다', async () => {
+  const a = host();
+  const v = view({ members: [ready('검토')], startable: true, talk: asked() });
+  await a.show(v);
+  await a.press(a.at('later'));
+  a.elements.get('talkDialog')!.hidden = false;
+  await a.show({ ...v, seen: 'seen-2', changes: 1, rounds: 3 });
+  assert.equal(a.dialog.hidden, true);
+  a.run('closeTalkDialog()');
+  assert.deepEqual([a.dialog.hidden, a.elements.get('talkDialog')!.hidden], [false, true]);
+  assert.equal(a.at('news')!.text, '방금 AI 가 바꾼 것: 횟수');
 });

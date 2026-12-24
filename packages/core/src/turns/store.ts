@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { RevisionId, RoleText, TurnAnswer, TurnEndReason, TurnPost, TurnRequest, TurnTalkView } from '@aic/protocol';
-import { JOB_MAX, keepGood, readError, savedName, savedText, TEAM_RULES_MAX } from './roles.ts';
+import { CHAT_ASKED_MAX, JOB_MAX, keepGood, readError, savedLine, savedName, savedText, TEAM_RULES_MAX } from './roles.ts';
 
 /** 대화 하나가 쥔 차례. 답하거나 토론이 끝나거나 빠질 때까지 남는다. 때는 모두 ms 다. */
 export interface HeldTurn {
@@ -52,13 +52,17 @@ export interface TurnMember extends TurnParty {
   pick?: 'elsewhere' | 'leads';
   /** 맡은 일. 시작하기 전에는 요청한 것이고 시작한 뒤에는 사람이 창에서 본 것이다. */
   job?: RoleText;
+  /** 사용자가 이 역할의 대화를 부른 말. 사람이 대화를 정하면 없앤다. AIC 가 찾아 넣었으면 before 도 있다. */
+  asked?: string;
 }
 
 /** 받아들인 요청 하나. saved 는 엔진에 글을 저장한 요청인가다. */
 export interface TurnRecord {
   chat: string;
   id: string;
-  do: TurnRequest['do'];
+  /** 고친 요청(change)은 ask 로 적고 change 를 따로 둔다. 옛 코어는 모르는 do 가 든 토론을 버린다. */
+  do: Exclude<TurnRequest['do'], 'change'>;
+  change?: true;
   saved: boolean;
   answer: TurnAnswer;
 }
@@ -97,6 +101,10 @@ export interface Exchange {
   /** 모두가 지킬 규칙과 불러온 팀의 이름. 맡은 일과 함께 이 토론이 따로 지닌 것이라 팀을 고쳐도 바뀌지 않는다. 틀렸으면 그것만 버린다. */
   rules?: RoleText;
   team?: string;
+  /** 요청한 AI 가 시작 전에 설정을 고친 횟수. 나중에 생겨 옛 파일에는 없다. */
+  changes?: number;
+  /** 고친 칸마다 마지막으로 고친 때의 changes(protocol 의 TurnsView). */
+  touched?: Record<string, number>;
   control: TurnParty;
   members: TurnMember[];
   /** 대화마다 받아들인 마지막 몇 개. 다시 온 요청에 같은 답을 준다. */
@@ -138,8 +146,8 @@ export class FileTurnStore implements TurnStore {
       if (raw.format !== TURNS_FORMAT || !Array.isArray(raw.exchanges)) throw new Error('unknown format');
       const all = raw.exchanges.filter(isExchange);
       for (const e of all) {
-        keepGood(e, { rules: (v) => savedText(v, TEAM_RULES_MAX), team: savedName });
-        for (const m of e.members) keepGood(m, { job: (v) => savedText(v, JOB_MAX), pick: (v) => (v === 'elsewhere' || v === 'leads' ? v : undefined) });
+        keepGood(e, { rules: (v) => savedText(v, TEAM_RULES_MAX), team: savedName, changes: (v) => (Number.isSafeInteger(v) && (v as number) > 0 ? v : undefined), touched: (v) => (isRow(v) && Object.values(v).every(Number.isSafeInteger) ? v : undefined) });
+        for (const m of e.members) keepGood(m, { job: (v) => savedText(v, JOB_MAX), pick: (v) => (v === 'elsewhere' || v === 'leads' ? v : undefined), asked: (v) => savedLine(v, CHAT_ASKED_MAX) });
       }
       if (all.length < raw.exchanges.length) this.log(`turns.json: ignored ${raw.exchanges.length - all.length} damaged discussion(s)`);
       return all;
@@ -202,6 +210,6 @@ const isExchangeRow = shaped({
   talk: maybe(isTalk),
   control: shaped(PARTY),
   members: listOf(shaped({ ...PARTY, code: isText, answers: isNumber, agree: orNull(isFlag), answeredGive: isNumber, dropped: oneOf('person', 'quiet', null), joinedBy: oneOf('line', 'self', null, undefined), before: oneOf(true, undefined) })),
-  requests: listOf(shaped({ chat: isText, id: isText, do: oneOf('ask', 'join', 'give', 'answer', 'finish'), saved: isFlag, answer: isRow })),
+  requests: listOf(shaped({ chat: isText, id: isText, do: oneOf('ask', 'join', 'give', 'answer', 'finish'), change: oneOf(true, undefined), saved: isFlag, answer: isRow })),
 });
 const isExchange = (v: unknown): v is Exchange => isExchangeRow(v);

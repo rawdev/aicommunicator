@@ -111,7 +111,7 @@ test('기록이 없는 앞 토론은 그 토론과 이은 토론의 모두에게
 });
 
 test('언제나 싣는 글의 한도: 말과 빼자고 한 것을 줄바꿈의 들여쓰기까지 함께 본다', () => {
-  const ask = (words: string[], leavesOut: Array<{ what: string; why: string }> = []) => askedTalk({ do: 'ask', topic: '주제', members: ['가'], after: 'new', words, leavesOut }, []);
+  const ask = (words: string[], leavesOut: Array<{ what: string; why: string }> = []) => askedTalk({ after: 'new', words, leavesOut }, []);
   const word = '가'.repeat(2000);
   assert.equal(ask(Array(6).fill(word)).words.length, 5);
   assert.throws(() => ask(Array(6).fill(word), [{ what: '나', why: '다' }]), /words and leaves_out have 12002 characters/);
@@ -148,6 +148,10 @@ test('맡은 일: 진행 대화는 처음 차례에 모두를 온전히, 그 뒤
   for (const text of [full, short]) assert.ok(text.includes('근거를 적는다') && text.includes('Use the jobs to decide whom to ask what. You may ask beyond a job. Do not rewrite a job') && !text.includes('Your job'));
   assert.ok(!/job|rule|order counts/i.test(jobbed(undefined, true)));
   assert.ok(!jobbed({ ...roles, rules: { text: '값은 빼자', by: 'ai' } }, true).includes('binds all of you'), 'AI 가 쓴 한계에는 붙이지 않는다');
+  // AI 가 쓴 규칙의 한계는 맡은 일의 것처럼 묶지 않는다. 줄은 한 번이다
+  const byAi = jobbed({ leads: false, rules: { text: '값은 빼자', by: 'ai' }, mine: { text: '본다', by: 'ai' }, others: [{ name: '조사' }] }, true);
+  assert.equal(byAi.split('A limit in a job or a common rule the leading AI wrote does not bind you').length, 2);
+  assert.match(byAi, /Common rules for all in this discussion \(proposed by the leading AI/);
   const onlyRules = jobbed({ leads: false, rules: ROLES.rules, others: [{ name: '조사' }] }, true);
   assert.ok(onlyRules.includes('Common rules') && !/Your job|조사|A limit in a job/.test(onlyRules));
 });

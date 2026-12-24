@@ -982,14 +982,18 @@ test('AI 가 요청한 토론의 역할에 사람이 목록에서 대화를 넣�
   assert.equal((await s.act(doc, 'assign', { member: '검토', chat: free[1] })).turns.state, 'waiting');
   assert.deepEqual((await rows()).find((c) => c.ref === free[1]).discussion, { leads: false, role: '검토' });
   await eventually('시작할 수 있다', async () => (await s.turns(doc)).startable);
-  // 100회는 사람만 고른다. AI 의 요청은 10회까지다
+  // 11 부터 99 까지는 사람도 AI 도 고르지 못한다
   for (const rounds of [11, 99]) assert.equal((await s.act(doc, 'start', { rounds })).error, 'INVALID_INPUT');
   assert.deepEqual([(await s.act(doc, 'start', { rounds: 100 })).turns.rounds, (await s.turns(doc)).state], [100, 'running']);
   assert.equal((await s.act(doc, 'assign', { member: '검토', chat: free[0] })).reason, 'turn_started');
   const alone = await s.work(control, '긴 요청');
-  const long = await send(s, control, alone, { do: 'ask', topic: TOPIC, words: ['처음 말씀'], members: ['검토'], rounds: 100 });
-  assert.ok(/rounds/.test(JSON.stringify(long)) && long.ok !== true, JSON.stringify(long).slice(0, 300));
+  const long = (rounds: number) => send(s, control, alone, { do: 'ask', topic: TOPIC, words: ['처음 말씀'], members: ['검토'], rounds });
+  for (const rounds of [0, 11, 50, 101]) {
+    const r = await long(rounds);
+    assert.ok(/rounds/.test(JSON.stringify(r)) && r.ok !== true, JSON.stringify(r).slice(0, 300));
+  }
   assert.equal(await s.turns(alone), null);
+  assert.equal((await long(100)).turn.rounds, 100);
 });
 
 test('코어를 다시 켜면 스스로 다시 붙은 대화가 아무 도구도 부르지 않아도 고르는 목록에 나온다. 다시 붙지 않은 대화는 나오지 않는다', { timeout: 60_000 }, async (t) => {
@@ -1223,7 +1227,7 @@ test('저장한 팀: 이 컴퓨터의 사람만 저장하고, AI 가 이름으�
   await s.watch(doc, `?chat=${CONTROL}`);
   const bare = await send(s, control, doc, { do: 'ask', topic: TOPIC, team: MARK });
   assert.equal(bare.reason, 'turn_team_roles', JSON.stringify(bare));
-  assert.equal((await send(s, control, doc, { do: 'ask', topic: TOPIC, team: MARK, members: ['조사'], jobs: [{ name: '조사', job: '본다' }] })).reason, 'turn_team_or_jobs');
+  assert.equal((await send(s, control, doc, { do: 'ask', topic: TOPIC, team: MARK, members: ['조사', '없는 역할'] })).reason, 'turn_team_roles');
   assert.equal(await s.turns(doc), null);
   const asked = await send(s, control, doc, { do: 'ask', topic: TOPIC, team: MARK, members: roles.map((r) => r.name), after: 'new', words: ['말'.repeat(1500)] });
   assert.equal(asked.turn?.state, 'waiting', JSON.stringify(asked));
@@ -1294,4 +1298,52 @@ test('저장한 팀: 이 컴퓨터의 사람만 저장하고, AI 가 이름으�
   assert.deepEqual(holds(MARK).sort(), ['receivers.json', 'teams.json', 'turns.json']);
   assert.ok(holds(TOPIC).some((f) => !f.endsWith('.json')), 'DB 의 글을 찾을 수 있다');
   await s.boot();
+});
+
+test('말로 지시한 요청: 부른 제목의 대화를 넣고 고치지만 찾았는지는 AI 의 어느 답에도 나타나지 않는다. 제목과 작업의 이름은 파일에 없고, 시작은 사람이 누른다', { timeout: 120_000 }, async (t) => {
+  const s = await stage(t);
+  const TITLES = ['비밀 회의 창', '비밀 문구 창', '비밀 그림 창'];
+  TITLES.forEach((x, i) => s.title('claude', 101 + i, x));
+  const chat = (n: number) => s.ai('claude-code', { 'x-aic-chat': uuid(n), 'x-aic-claude-pid': String(100 + n) });
+  const control = await chat(1);
+  const other = await s.work(control, '비밀 작업');
+  const doc = await s.work(control, '회의');
+  await control.call('read_changes', { document: doc });
+  await s.watch(doc, `?chat=${CONTROL}`);
+  const two = await chat(2);
+  await two.call('read_changes', { document: doc });
+  await s.watch(doc, `?chat=${uuid(2)}`);
+  const three = await chat(3);
+  await three.call('read_changes', { document: other });
+  await s.watch(doc, `?chat=${uuid(3)}`);
+  const joined = async () => (await s.turns(doc)).members.map((m: any) => [m.joinedBy, m.asked]);
+  // 앞 토론의 역할로 부르는 대화가 있어야 join_work 의 이름이 역할에 따라 바뀐다
+  await send(s, control, doc, { do: 'ask', topic: TOPIC, after: 'new', words: ['처음 말씀'], members: ['검토'], chats: [{ name: '검토', chat: '문구 창' }] });
+  assert.deepEqual(await joined(), [['asked', '문구 창']]);
+  await eventually('시작할 수 있다', async () => (await s.turns(doc)).startable);
+  await s.act(doc, 'start');
+  await s.act(doc, 'stop');
+  await eventually('기록', async () => (await s.http(`/api/documents/${doc}/turns?talks=1`)).talks.length === 1);
+
+  // 하나, 없음, 여럿, 다른 작업의 이름
+  const told: string[] = [];
+  for (const [words, by] of [['그림 창', 'asked'], ['없는 창', null], ['비밀', null], ['비밀 작업', 'asked']] as const) {
+    const asked = await send(s, control, doc, { do: 'ask', topic: TOPIC, after: 'new', words: ['처음 말씀'], members: ['검토', '그림'], chats: [{ name: '검토', chat: words }] }, { steps: [] });
+    assert.deepEqual((await joined())[0], [by, words]);
+    // 고치면 같은 말의 대화가 다른 역할로 옮겨지므로, 그 전에도 이름을 읽는다
+    const early = await control.call('join_work', { document: doc, name: '진행' });
+    const changed = await send(s, control, doc, { do: 'change', rounds: 100, rules: '근거', chats: [{ name: '그림', chat: words }] }, { steps: [] });
+    assert.deepEqual((await joined())[1], [by, words]);
+    const work = await control.call('join_work', { document: doc, name: '진행' });
+    const read = await control.call('read_changes', { document: doc });
+    told.push(JSON.stringify([asked.turn, early, changed.turn, work, read.text.slice(read.text.lastIndexOf('turn: '))]));
+    assert.equal((await send(s, control, doc, { do: 'change', rounds: 11 }, { steps: [] })).error, 'INVALID_INPUT');
+    assert.equal((await send(s, two, doc, { do: 'change', rounds: 3 }, { steps: [] })).reason, 'turn_not_yours');
+    const v = await s.turns(doc);
+    assert.deepEqual([v.state, v.rounds, v.changes, v.rules], ['waiting', 100, 1, { text: '근거', by: 'ai' }]);
+    await s.act(doc, 'decline');
+  }
+  for (const x of told.slice(1)) assert.equal(x, told[0]);
+  const files = fs.readdirSync(s.data).filter((f) => /\.(json|jsonl|log)$/.test(f)).map((f) => fs.readFileSync(path.join(s.data, f), 'utf8')).join('\n');
+  for (const x of TITLES) assert.ok(!`${told[0]}${files}`.includes(x), x);
 });
