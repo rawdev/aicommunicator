@@ -31,3 +31,13 @@ Run every command with PowerShell in the repository folder. The repository can b
    1. The person puts in a few important ones first, and lets the AI fill in the rest.
 
 To attach a plugin, tell the AI something like "attach the tree plugin". If you do not know which plugins exist, ask "tell me which plugins I can use".
+
+## 2. Using two or more AIs
+
+Even without a discussion, when several AI chats use one work, each thing you send from the screen goes to one chat only. The "Goes to" button in the top bar shows which chat, and you can press it to choose one yourself.
+
+- If you do not choose (automatic), AIC picks the leading chat of a discussion, then a chat that said it will receive, then the chat that used this work most recently, and skips a chat that cannot receive. A chat you chose is never skipped.
+- Another AI still reads it if you say "Read what I sent from the screen" in its chat.
+- Your answer to an AI's question goes to the AI that asked. To say something to all AIs in a discussion, write it in the opinion box of Chat Summary.
+
+The details are in section 8 of [A discussion between several AI chats in one work](ai-discussion.md).
