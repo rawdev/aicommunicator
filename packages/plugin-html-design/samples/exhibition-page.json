@@ -4,7 +4,7 @@
   "plugins": [
     {
       "package": "aic.html-design",
-      "version": "0.10.1",
+      "version": "0.10.2",
       "title": "HTML Design"
     }
   ],
@@ -29,7 +29,7 @@
           "before": null,
           "after": {
             "package": "aic.html-design",
-            "version": "0.10.1",
+            "version": "0.10.2",
             "digest": "c04b13d1cb39c1a54aa748295fd03ce5d496e64c693e7afe7f541e3171d7e9b6",
             "dataVersion": 1,
             "active": true

@@ -4,7 +4,7 @@
   "plugins": [
     {
       "package": "aic.html-slides",
-      "version": "0.9.1",
+      "version": "0.9.2",
       "title": "HTML Slides"
     }
   ],
@@ -29,7 +29,7 @@
           "before": null,
           "after": {
             "package": "aic.html-slides",
-            "version": "0.9.1",
+            "version": "0.9.2",
             "digest": "feb437fa12baabb98c1072eb1d05388a845cf891eac4e5e8240d79e925535838",
             "dataVersion": 1,
             "active": true
