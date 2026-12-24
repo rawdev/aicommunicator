@@ -149,7 +149,7 @@ yourname-checklist/
 
 ## 6. 화면
 
-### 6.1 iframe 과 CSP
+### 6.1 iframe, CSP, Connection-Allowlist
 
 화면은 `sandbox="allow-scripts"` 만 준 iframe 안에서 돌고, 코어는 화면 파일에 아래 CSP 를 붙여 내준다(`packages/core/src/host/server.ts` 의 `PLUGIN_CSP`).
 
@@ -159,9 +159,12 @@ default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-s
 
 `media-src blob:` 은 화면이 호스트에게 받은 작업 폴더의 파일(`readFile` 의 `blob`)로 스스로 만든 `blob:` 주소를 `<video>` 와 `<audio>` 에 거는 것만 연다([작업 폴더](work-folder.md) 9절 1번). 바깥 주소의 동영상과 소리는 여전히 막힌다.
 
-호스트 화면 자신은 `frame-src 'self'` 라 틀 안에 자기 주소만 띄운다(`HOST_CSP`). sandbox 만으로는 바깥 통신이 모두 막히지 않으므로 sandbox, CSP, 호스트의 메시지 검사를 함께 둔다([011 2.1절](../history/011_first_loop_detail_design.md)).
+코어는 화면 파일에 `Connection-Allowlist: ()` 도 함께 보낸다(`PLUGIN_CONNECTIONS`, 2026-12-25). Chrome 159 와 Edge 159 에서 sandbox 와 CSP 는 미리 연결하기(`preconnect`, `prerender`), 이름 찾기(`dns-prefetch`), WebRTC(UDP 의 STUN, TCP 의 TURN)를 막지 못했고, 화면 안의 `srcdoc` 틀에서도 같았다. 빈 목록은 그 틀까지 이것들을 모두 막고 `data:` 와 `blob:` 은 그대로 둔다.
 
-- **막힌 것.** 바깥에서 받기(fetch, XMLHttpRequest, 그림, sendBeacon, 스크립트, 스타일, 틀 안의 틀, WebSocket), 새 창과 맨 위 화면 옮기기, 자기 틀을 바깥 주소로 옮기기, localStorage, 쿠키, 호스트 화면의 DOM 읽기다. Edge 로 실제로 돌려 바깥 서버에 요청이 하나도 닿지 않는 것을 확인했다(`tests/browser/plugin-isolation.check.mts`). Firefox 와 Safari 에서는 확인하지 않았다.
+호스트 화면 자신은 `frame-src 'self'` 라 틀 안에 자기 주소만 띄운다(`HOST_CSP`). sandbox 만으로는 바깥 통신이 모두 막히지 않으므로 sandbox, CSP, `Connection-Allowlist`, 호스트의 메시지 검사를 함께 둔다([011 2.1절](../history/011_first_loop_detail_design.md)).
+
+- **막힌 것.** 바깥에서 받기(fetch, XMLHttpRequest, 그림, sendBeacon, 스크립트, 스타일, 틀 안의 틀, WebSocket), 미리 연결하기와 이름 찾기와 WebRTC(`Connection-Allowlist` 를 아는 브라우저에서만), 새 창과 맨 위 화면 옮기기, 자기 틀을 바깥 주소로 옮기기, localStorage, 쿠키, 호스트 화면의 DOM 읽기다. Edge 로 실제로 돌려 바깥 서버에 요청도 연결도 하나도 닿지 않는 것을 확인했다(`tests/browser/plugin-isolation.check.mts`). Firefox 와 Safari 에서는 확인하지 않았다.
+- **브라우저에 따라 열려 있는 것.** `Connection-Allowlist` 는 Chrome 에 152 부터 있고 Edge 는 159 에서 확인했다. 모르는 브라우저는 이 머리글을 넘기므로 미리 연결하기, 이름 찾기, WebRTC 가 열려 있다. 지침서는 만드는 사람에게 쓰지 말라고 하고, 플러그인을 검토하는 AI 에게는 찾아보라고 한다.
 - **막지 못하는 것.** 플러그인은 자기 화면 영역에 무엇이든 그릴 수 있다. 묶음에 넣어 온 글과 그림으로 광고를 보일 수 있고, 비밀번호를 적으라는 가짜 칸을 그릴 수도 있다.
 - **광고는 허용한다.** 플러그인의 소스 공개를 이끌고 있어 광고가 싫은 사람은 대체품을 만들기 쉽기 때문이다. 사람을 속이는 화면과 AI 에게 명령을 시키는 글은 등록 사이트가 내리는 까닭이 된다([036 23절](../history/036_plugin_registry_design.md), [registry.md](registry.md)).
 - 화면은 내려받기, 새 창, `alert` 같은 대화 상자를 쓰지 못한다. 사람에게 파일을 줄 때는 7절의 `saveOutput` 이나 `downloadFile` 만 쓴다. AIC 가 그 파일을 작업 폴더에 넣고, 폴더가 없으면 먼저 정하게 한다. 플러그인이 스스로 내려받기 링크를 만들지 않는다(rawdev 2026-12-03, [작업 폴더](work-folder.md) 12절 31번, 15절 12번).

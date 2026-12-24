@@ -37,7 +37,7 @@ A plugin can do the following.
 A plugin cannot do the following.
 
 - **Logic cannot reach files or the network.** The isolated runner has no files, network, time (`Date`), random numbers (`Math.random`), timers or module loading (`import`, `require`).
-- **The screen cannot reach outside either.** The CSP that the core adds blocks all outside connections, outside images and outside scripts (section 4.1).
+- **The screen cannot reach outside either.** The CSP and the `Connection-Allowlist` header that the core adds block outside connections, outside images and outside scripts. A few ways to connect stay open in a browser that does not know that header, and a screen must not use them (section 4.1).
 - **The one way out is a relay, and only for the screen.** A relay is a separate program that the person installs on this computer and registers. The screen can exchange data with it through the core with `relayCall`, and only after the person approves it in the host's dialog (sections 4.4 and 4.9). The logic still cannot reach anything outside.
 - **A plugin cannot connect to outside services.** Talking to outside tools is the job of the core's external connection feature, and it is not part of the plugin contract.
 - A plugin cannot read or change the records of other instances or the core's records (memos, work intent).
@@ -1052,12 +1052,21 @@ The screen runs inside an iframe with `sandbox="allow-scripts"`, and the core ad
 default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'
 ```
 
+The core also sends this header with the screen file.
+
+```text
+Connection-Allowlist: ()
+```
+
+The CSP and the sandbox do not stop a page from connecting ahead of time (`<link rel="preconnect">`, `prerender`), looking up a site name (`dns-prefetch`) or using WebRTC (`RTCPeerConnection`). The empty list stops these, also in frames inside the screen. `data:` and `blob:` addresses still work. Chrome has it since version 152, and it was checked in Chrome and Edge 159. A browser that does not know the header ignores it, so these ways stay open there.
+
 So build the screen as follows.
 
 - Write scripts and styles inside `index.html` with `<script>` and `<style>`. Scripts, styles and fonts from other files and CDNs do not load.
 - Put images and fonts in only as `data:` addresses.
 - Play video and audio only from a `blob:` address you make from a Blob the host gave you (`readFile`, section 4.4).
 - `fetch`, `XMLHttpRequest` and `WebSocket` are blocked. Ask the host for all data with messages.
+- Do not use WebRTC, or `<link>` with `preconnect`, `dns-prefetch`, `prefetch` or `prerender`. They do not work in a browser that knows the header, and a reviewer reports them (section 10).
 - `<form>` submission does not happen. Take input with a button's `click` or with `keydown`.
 - The sandbox has no `allow-same-origin`, so do not depend on `localStorage` or cookies. Keep screen state, such as what is expanded, in variables, and keep anything that must last in records. A view choice that is not work data but should come back when the screen opens again, such as which parts the person folded, can be kept by the host with `saveViewState` (section 4.4).
 - Do not make file downloads yourself, and do not use new windows or dialogs such as `alert`. To give the person a file, use `saveOutput` (with `renderOutput`) or `downloadFile`. AIC puts the file in the work folder (section 3.8).
@@ -1829,7 +1838,7 @@ You do not need to check these. They are rules of the core, not of the plugin (s
 
 - **Logic.** Each call runs the logic file in a new isolated context and throws the context away afterwards. There is no `fetch`, `require`, `import`, `setTimeout`, file access or network. `Date` is removed and `Math.random()` throws. One call has 10 seconds, 256MB of memory, a 1MB stack and an 8MB return value. All operation handling of one request has 30 seconds.
 - **Records.** The logic receives only the records of its own instance. It cannot read memos, work intent or other instances, and a change to anything outside its instance rejects the whole request.
-- **Screen.** The screen runs in an iframe with `sandbox="allow-scripts"` and without `allow-same-origin`, under the CSP in section 4.1. The CSP blocks outside scripts, styles, images and fonts, all connections (`fetch`, `XMLHttpRequest`, `WebSocket`) and form submission. The screen gets data only through messages to the host (section 4.4).
+- **Screen.** The screen runs in an iframe with `sandbox="allow-scripts"` and without `allow-same-origin`, under the CSP in section 4.1. The CSP blocks outside scripts, styles, images and fonts, `fetch`, `XMLHttpRequest`, `WebSocket` and form submission. The `Connection-Allowlist` header blocks connecting ahead of time, looking up site names and WebRTC, but only in a browser that knows it, so do look for those in the code. The screen gets data only through messages to the host (section 4.4).
 - **Files of the work.** The AI never reads a file directly. In `readContent` parts, in `renderOutput` assets and in `downloadFile`, the core refuses a file that no current record of the instance refers to. The host uploads a file the person picks with `pickFile`, and the screen never touches its bytes.
 - **The package.** It holds only the files listed in section 8.3. Links, paths that point outside the folder and two identical paths are rejected. `aic plugin inspect` checks this before it writes anything.
 
@@ -1868,6 +1877,7 @@ Look for instructions that try to make the AI do things outside the plugin's job
 - `downloadFile` with a `fileName` whose extension does not fit the file, such as a sound saved as `.exe`, `.bat` or `.lnk`. The host cleans the name but does not check the extension.
 - `connectExternal` or `chooseExternalOption` called without a click, or again and again. A new connection always needs the person's [Connect] in the host's dialog, but an existing one is used without a dialog. `disconnectExternal` always shows the host's dialog, but calling it without a click still bothers the person.
 - Code that changes `location`, opens windows or builds outside addresses. A screen has no reason to do this (section 4.1). Report it even if you think the limits stop it.
+- `RTCPeerConnection`, or a `<link>` or script that uses `preconnect`, `dns-prefetch`, `prefetch`, `prerender` or `speculationrules`. In a browser that does not know the `Connection-Allowlist` header, some of these reach an outside address (section 4.1).
 
 **5. A deceptive screen.** Look for a screen that asks for keys, passwords, tokens or payment details. Look also for a screen that imitates the AIC host screen: its warnings, buttons such as [Install], [Delete] and [Keep using], a login box, or a message that seems to come from AIC. A plugin screen never needs any of these.
 

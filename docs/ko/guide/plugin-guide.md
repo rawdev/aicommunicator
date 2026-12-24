@@ -39,7 +39,7 @@ AIC 에서는 사람과 AI 가 같은 "개념 화면"을 보면서 일합니다.
 플러그인은 다음 일을 할 수 없습니다.
 
 - **Logic 은 파일이나 네트워크에 닿을 수 없습니다.** 격리된 실행기에는 파일, 네트워크, 시간(`Date`), 난수(`Math.random`), 타이머, 모듈 불러오기(`import`, `require`)가 없습니다.
-- **화면도 바깥에 닿을 수 없습니다.** 코어가 붙이는 CSP 가 바깥 연결, 바깥 이미지, 바깥 스크립트를 모두 막습니다(4.1절).
+- **화면도 바깥에 닿을 수 없습니다.** 코어가 붙이는 CSP 와 `Connection-Allowlist` 머리글이 바깥 연결, 바깥 이미지, 바깥 스크립트를 막습니다. 이 머리글을 모르는 브라우저에서는 연결하는 방법 몇 가지가 열려 있으며, 화면은 그것을 쓰면 안 됩니다(4.1절).
 - **바깥으로 나가는 방법은 중개기(relay) 하나뿐이고, 화면만 쓸 수 있습니다.** 중개기는 사람이 이 컴퓨터에 설치하고 등록하는 별도의 프로그램입니다. 화면은 코어를 거쳐 `relayCall` 로 중개기와 데이터를 주고받을 수 있으며, 사람이 호스트의 확인 창에서 허락한 뒤에만 됩니다(4.4절과 4.9절). Logic 은 여전히 바깥의 아무것에도 닿을 수 없습니다.
 - **플러그인은 바깥 서비스에 연결할 수 없습니다.** 바깥 도구와 주고받는 일은 코어의 외부 연결 기능이 맡으며, 플러그인 계약에 들어 있지 않습니다.
 - 플러그인은 다른 인스턴스의 record 나 코어의 record(메모, 작업 의도)를 읽거나 바꿀 수 없습니다.
@@ -1054,12 +1054,21 @@ syncFrom?(state: StateSnapshot, input: { text: string }, ctx: CallContext): Plan
 default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'
 ```
 
+코어는 화면 파일에 다음 머리글도 함께 보냅니다.
+
+```text
+Connection-Allowlist: ()
+```
+
+CSP 와 샌드박스는 화면이 미리 연결하거나(`<link rel="preconnect">`, `prerender`), 사이트 이름을 찾거나(`dns-prefetch`), WebRTC(`RTCPeerConnection`)를 쓰는 것을 막지 못합니다. 빈 목록이 이것들을 막고, 화면 안에 넣은 틀에서도 막습니다. `data:` 와 `blob:` 주소는 그대로 됩니다. Chrome 은 152 버전부터 이 머리글을 지키고, Chrome 과 Edge 159 에서 확인했습니다. 이 머리글을 모르는 브라우저는 그냥 넘기므로 거기서는 이 방법들이 열려 있습니다.
+
 그러니 화면은 다음과 같이 만듭니다.
 
 - 스크립트와 스타일은 `index.html` 안에 `<script>` 와 `<style>` 로 씁니다. 다른 파일과 CDN 의 스크립트, 스타일, 글꼴은 불러와지지 않습니다.
 - 이미지와 글꼴은 `data:` 주소로만 넣습니다.
 - 동영상과 소리는 호스트가 준 Blob(4.4절의 `readFile`)으로 내가 만든 `blob:` 주소로만 재생합니다.
 - `fetch`, `XMLHttpRequest`, `WebSocket` 은 막혀 있습니다. 데이터는 모두 메시지로 호스트에게 요청합니다.
+- WebRTC 와, `preconnect`, `dns-prefetch`, `prefetch`, `prerender` 를 적은 `<link>` 를 쓰지 않습니다. 이 머리글을 아는 브라우저에서는 되지 않고, 검토하는 쪽이 보고합니다(10장).
 - `<form>` 제출은 일어나지 않습니다. 입력은 버튼의 `click` 이나 `keydown` 으로 받습니다.
 - 샌드박스에 `allow-same-origin` 이 없으므로 `localStorage` 나 쿠키에 기대지 않습니다. 무엇이 펼쳐져 있는지 같은 화면 상태는 변수에 두고, 남아야 하는 것은 record 에 둡니다. 사람이 무엇을 접었는지처럼 작업 데이터는 아니지만 화면을 다시 열 때 돌아와야 하는 보기의 고르기는 `saveViewState` 로 호스트에게 맡길 수 있습니다(4.4절).
 - 파일 내려받기를 직접 만들지 않고, 새 창이나 `alert` 같은 대화 상자도 쓰지 않습니다. 사람에게 파일을 주려면 `saveOutput`(`renderOutput` 과 함께)이나 `downloadFile` 을 씁니다. AIC 는 그 파일을 작업 폴더에 넣습니다(3.8절).
@@ -1831,7 +1840,7 @@ aic plugin inspect yourname.checklist-0.1.0.tgz
 
 - **Logic.** 부를 때마다 logic 파일을 새 격리 환경에서 실행하고 끝나면 그 환경을 버립니다. `fetch`, `require`, `import`, `setTimeout`, 파일 접근, 네트워크가 없습니다. `Date` 는 빠져 있고 `Math.random()` 은 오류를 냅니다. 한 번 부를 때 10초, 메모리 256MB, 스택 1MB, 돌려주는 값 8MB 입니다. 요청 하나의 operation 처리 전체는 30초입니다.
 - **Record.** logic 은 자기 인스턴스의 record 만 받습니다. 메모, 작업 의도, 다른 인스턴스를 읽을 수 없고, 자기 인스턴스 밖의 것을 바꾸면 요청 전체가 거절됩니다.
-- **화면.** 화면은 `sandbox="allow-scripts"` 이고 `allow-same-origin` 이 없는 iframe 에서, 4.1절의 CSP 아래 돌아갑니다. CSP 는 바깥 스크립트, 스타일, 이미지, 글꼴, 모든 연결(`fetch`, `XMLHttpRequest`, `WebSocket`), 폼 제출을 막습니다. 화면은 호스트에 보내는 메시지로만 데이터를 받습니다(4.4절).
+- **화면.** 화면은 `sandbox="allow-scripts"` 이고 `allow-same-origin` 이 없는 iframe 에서, 4.1절의 CSP 아래 돌아갑니다. CSP 는 바깥 스크립트, 스타일, 이미지, 글꼴, `fetch`, `XMLHttpRequest`, `WebSocket`, 폼 제출을 막습니다. 미리 연결하기, 사이트 이름 찾기, WebRTC 는 `Connection-Allowlist` 머리글이 막지만 그것을 아는 브라우저에서만 막으므로, 이것들은 코드에서 찾아봅니다. 화면은 호스트에 보내는 메시지로만 데이터를 받습니다(4.4절).
 - **작업의 파일.** AI 는 파일을 직접 읽지 않습니다. `readContent` 의 부분, `renderOutput` 의 asset, `downloadFile` 에서 코어는 인스턴스의 지금 record 가 가리키지 않는 파일을 거절합니다. 사람이 `pickFile` 로 고른 파일은 호스트가 올리고, 화면은 그 바이트에 닿지 않습니다.
 - **패키지.** 8.3절에 적은 파일만 담습니다. 링크, 폴더 밖을 가리키는 경로, 똑같은 경로 두 개는 거절합니다. `aic plugin inspect` 는 아무것도 쓰기 전에 이것을 확인합니다.
 
@@ -1870,6 +1879,7 @@ AI 에게 플러그인의 일 밖의 것을 시키려는 지시를 찾습니다.
 - 파일에 맞지 않는 확장자의 `fileName` 을 준 `downloadFile`. 예를 들어 소리를 `.exe`, `.bat`, `.lnk` 로 저장하는 것입니다. 호스트는 이름을 다듬지만 확장자는 확인하지 않습니다.
 - 클릭 없이, 또는 되풀이해서 부르는 `connectExternal` 이나 `chooseExternalOption`. 새 연결에는 언제나 호스트 대화 상자에서 사람의 [Connect] 가 필요하지만, 있는 연결은 대화 상자 없이 씁니다. `disconnectExternal` 은 언제나 호스트의 대화 상자를 보이지만, 클릭 없이 부르면 여전히 사람을 귀찮게 합니다.
 - `location` 을 바꾸거나, 창을 열거나, 바깥 주소를 만드는 코드. 화면에는 이렇게 할 이유가 없습니다(4.1절). 제한이 막는다고 생각해도 보고합니다.
+- `RTCPeerConnection`, 또는 `preconnect`, `dns-prefetch`, `prefetch`, `prerender`, `speculationrules` 를 쓰는 `<link>` 나 스크립트. `Connection-Allowlist` 머리글을 모르는 브라우저에서는 이 가운데 일부가 바깥 주소에 닿습니다(4.1절).
 
 **5. 속이는 화면.** 키, 비밀번호, 토큰, 결제 정보를 묻는 화면을 찾습니다. AIC 호스트 화면을 흉내 내는 화면도 찾습니다. 호스트의 경고, [Install], [Delete], [Keep using] 같은 버튼, 로그인 상자, AIC 에서 온 것처럼 보이는 메시지입니다. 플러그인 화면에는 이런 것이 필요한 일이 없습니다.
 

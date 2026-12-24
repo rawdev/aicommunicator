@@ -151,7 +151,7 @@ The logic file puts the functions below on `globalThis.__aicPlugin`. Types and h
 
 ## 6. Screen
 
-### 6.1 iframe and CSP
+### 6.1 iframe, CSP and Connection-Allowlist
 
 The screen runs inside an iframe with only `sandbox="allow-scripts"`, and the core serves the screen file with the CSP below (`PLUGIN_CSP` in `packages/core/src/host/server.ts`).
 
@@ -161,9 +161,12 @@ default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-s
 
 `media-src blob:` only lets the screen put a `blob:` address it made itself, from a work folder file the host gave it (`blob` of `readFile`), on `<video>` and `<audio>` ([Work folder](work-folder.md) section 9 item 1). Video and sound from outside addresses stay blocked.
 
-The host screen itself has `frame-src 'self'`, so it shows only its own address inside frames (`HOST_CSP`). The sandbox alone does not block all outside communication, so the sandbox, the CSP and the host's message checks are used together ([011 section 2.1](../history/011_first_loop_detail_design.md)).
+The core also sends `Connection-Allowlist: ()` with the screen file (`PLUGIN_CONNECTIONS`, 2026-12-25). In Chrome 159 and Edge 159 the sandbox and the CSP did not stop connecting ahead of time (`preconnect`, `prerender`), looking up a name (`dns-prefetch`) or WebRTC (STUN over UDP, TURN over TCP), and a `srcdoc` frame inside the screen could do the same. The empty list blocks all of these, also in those frames, and leaves `data:` and `blob:` alone.
 
-- **What is blocked.** Fetching from outside (fetch, XMLHttpRequest, images, sendBeacon, scripts, styles, frames inside the frame, WebSocket), new windows and navigating the top-level page, navigating its own frame to an outside address, localStorage, cookies, and reading the host screen's DOM. This was confirmed by actually running it in Edge and seeing that no request reached an outside server (`tests/browser/plugin-isolation.check.mts`). It was not checked in Firefox or Safari.
+The host screen itself has `frame-src 'self'`, so it shows only its own address inside frames (`HOST_CSP`). The sandbox alone does not block all outside communication, so the sandbox, the CSP, the `Connection-Allowlist` and the host's message checks are used together ([011 section 2.1](../history/011_first_loop_detail_design.md)).
+
+- **What is blocked.** Fetching from outside (fetch, XMLHttpRequest, images, sendBeacon, scripts, styles, frames inside the frame, WebSocket), connecting ahead of time, looking up names and WebRTC (only in a browser that knows `Connection-Allowlist`), new windows and navigating the top-level page, navigating its own frame to an outside address, localStorage, cookies, and reading the host screen's DOM. This was confirmed by actually running it in Edge and seeing that no request and no connection reached an outside server (`tests/browser/plugin-isolation.check.mts`). It was not checked in Firefox or Safari.
+- **What stays open in some browsers.** Chrome has `Connection-Allowlist` since 152, and in Edge it was confirmed on 159. A browser that does not know it ignores the header, so connecting ahead of time, looking up names and WebRTC stay open there. The guide tells makers not to use them and tells the AI that reviews a plugin to look for them.
 - **What cannot be blocked.** A plugin can draw anything in its own screen area. It can show ads using text and images packed into the bundle, and it can draw a fake field asking for a password.
 - **Ads are allowed.** Plugin source is being made public, so a person who dislikes ads can easily make a replacement. Screens that deceive people and text that tries to command the AI are reasons for the registry site to take a plugin down ([036 section 23](../history/036_plugin_registry_design.md), [registry.md](registry.md)).
 - The screen cannot use downloads, new windows, or dialog boxes such as `alert`. To give the person a file, use only `saveOutput` from section 7 or `downloadFile`. AIC puts the file in the work folder and asks for a folder when none is set. A plugin does not make its own download links (rawdev 2026-12-03, [Work folder](work-folder.md) section 12 item 31, section 15 item 12).
