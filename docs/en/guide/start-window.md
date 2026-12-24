@@ -37,6 +37,8 @@ How to let several AI chats discuss is in [A discussion between several AI chats
 | What you see | What to do |
 | --- | --- |
 | Nothing appears when you double-click the icon | You may have changed to a new version of Node or installed AIC again somewhere else. Run `aic app install` again in a command window |
+| The AIC picture is on many "Console Window Host" rows in Task Manager | These are not AICs. They belong to other programs, and an icon made earlier causes this. Run `aic app install` again in a command window, then close and open Task Manager |
+| Windows says it cannot find a shortcut when you press the icon | This happens after the data folder was moved or deleted. Run `aic app install` again in a command window |
 | A notice that an older AIC is running | Turn it off with `aic stop` and press the icon again |
 | A browser page says AIC could not start | Read the reason on that page (the port, the Node version and so on) |
 | "AIC did not start within 30 seconds" | Double-click the icon to start it. If that does not work either, paste the last part of `core.log` in the data folder into an AI chat and ask for help |

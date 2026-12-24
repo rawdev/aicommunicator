@@ -15,7 +15,7 @@ When the person double-clicks the AIC icon on the desktop, AIC starts and the ma
 
 | Operating system | Icon | What it runs |
 | --- | --- | --- |
-| Windows | `AIC.lnk` on the desktop | `conhost.exe --headless <node> <aic.js> app` |
+| Windows | `AIC.lnk` on the desktop | `AIC.lnk` in the data folder, which runs `conhost.exe --headless <node> <aic.js> app` (item 10) |
 | macOS | `~/Applications/AIC.app` | A small launch script, with the PATH of the shell that made the icon |
 | Linux | `~/.local/share/applications/aic.desktop` | One `Exec` line |
 
@@ -25,6 +25,18 @@ When the person double-clicks the AIC icon on the desktop, AIC starts and the ma
 7. **What the icon contains.** The full paths of node and aic.js. `--port` and `--data` are added only when they differ from the defaults. A data folder set with `AIC_HOME` or `XDG_DATA_HOME` is added too, because the icon does not get the variables of the shell. It never contains a connection ID. aic run through npx is in a folder that may soon be removed, so it does not make an icon and points to `npm i -g aicommunicator`. The picture is the same as the favicon of the screen. On Windows and Linux it is `aic.ico` or `aic.png` in the data folder.
 8. **When it cannot start.** Started from the icon there is no console, so errors would not be seen. So an error such as a port in use, a refused connection ID or an old Node version is written to `start-app-error.html` in the data folder and opened in the browser. If the data folder cannot be written, the temporary folder is used. Connection IDs are left out. This page appears only after aic.js runs. If the node or aic.js written in the icon is gone (the version folder of Node changed, or AIC was installed again elsewhere), double-clicking shows nothing. Run `aic app install` again then. The command also says this when it makes the icon.
 9. **Closing the window leaves AIC on.** [Turn off] in the manager window stops it (section 2).
+10. **On Windows, the icon is two shortcuts (2026-12-24).** When a shortcut on the desktop or in the Start menu points to a program, Windows shows that program with the picture of the shortcut, no matter who started it. The first icon pointed straight to `conhost.exe`, so Task Manager showed the AIC picture on dozens of "Console Window Host" rows that Claude, Codex and npx had started. It looked as if many AICs were running, but they belonged to other programs. So the shortcut on the desktop points to a shortcut in the data folder, and that one runs conhost. Windows does not look in the data folder, so the picture does not go to other programs.
+    - When the shell saves a shortcut that points to a shortcut, it copies the contents of the second one. So the shortcut is made to point to an empty file that differs only in its extension (`AIC.lnq`), then the name is changed and the `AllowLinkToLink` flag of the shortcut file format (MS-SHLLINK) is turned on. Without the flag, the shell does not start it.
+    - If the name could not be changed, or if the data folder is under AppData, the icon points straight to conhost. A file under AppData may go to a copy that only one app sees ([installation and the aic command](install-and-cli.md) section 3.1), and the desktop would not find it. Task Manager then shows the picture as before.
+    - An icon made earlier changes when `aic app install` is run again. `aic app remove` removes both. After the data folder is moved or deleted, make the icon again.
+
+| Other ways that were looked at | Why they are not used |
+| --- | --- |
+| Point straight to node | A console window appears, and on a computer without a Node shortcut in the Start menu, every node gets the AIC picture |
+| Write an app ID (AppUserModelID) in the shortcut | The whole program gets that ID, so the picture still goes to it |
+| Point to a `.cmd` file | A console window appears for a moment in the taskbar |
+| Use a `.url` file | It starts, but the file name of the icon changes, so the old icon would have to be removed and a new one placed |
+| Make and include a small program | It is not signed, so security software or a company policy may block it, and it goes against item 1, no new program |
 
 ## 2. The manager window
 
@@ -77,6 +89,8 @@ The manager window does not use this. "If you need more chats" in the window tha
 
 ## 6. What was checked and what was not
 
+- Which shortcut Windows takes the picture from was checked by asking a part of the shell that Task Manager also contains (`StartMenuCacheAndAppResolver`, 2026-12-24, Windows 11 22631). For `conhost.exe` the answer was the old AIC icon on the desktop. For a test program it was the shortcut when that pointed straight to the program, and "none" with the new shape. On the screen of Task Manager too, only the test program of the old shape had the AIC picture, and the one of the new shape did not. The answer changes a few seconds after a shortcut is placed.
+- An automatic test opens the new icon through the shell and checks that the command starts and gets its arguments. Windows 10 was not tried.
 - On Windows 11 (22631), an icon made in a temporary folder was run. No console window appeared and the core started (2026-12-23).
 - Opening the screen, restarting and turning off were checked in the manager window with a temporary core started from the source and Edge without a visible window (2026-12-24, Windows). The restarted core had a new process number and kept the port and `--db`. When its port was taken, the reason was in `core.log`.
 - Two things were not seen on a real screen: [Restart] starting a new version after it was installed with npm, and that no console window appears during a restart.
