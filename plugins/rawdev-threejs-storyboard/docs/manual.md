@@ -66,9 +66,7 @@ A mannequin has these joints: `hips`, `spine`, `chest`, `neck`, `head`, and on e
 - **List**: Characters, Props, Poses, Clips, and Shapes made by code. Open a character to see its joints. Click a pose or a clip to look at it by itself.
 - **Link mark**: a small chain on a cut or on a row of the list. It means the AI connected this thing to something on another screen of the same work, such as a paragraph of the script. Click it to read the text there.
 
-### Bring in reference images from a linked 2D storyboard
-
-From the development workspace, run `node --import tsx plugins/rawdev-threejs-storyboard/tools/link-reference-images.mts --data <local-aic-data> --document <work-id> --from <2d-screen-id> --to <3d-screen-id>` to preview the import. Add `--apply` to save the anchors. Both screens must be in the same work. The command follows the existing links from 2D shots to 3D cuts, including shared image frames. It keeps each source image's offset within the linked group of cuts, reuses the image files, and preserves cuts that already have reference starts. Use `--overrides <local-json-file>` to provide exact initial image starts by 3D cut ID. Each value is a list of `{ "t": 0, "file": "file-1" }` entries in cut-local seconds. Overlaps and missing images are reported so you can fix them before applying. Generated videos are outside this import.
+### When you change the order or length of cuts
 
 Images follow their cut when its order changes. Shortening a cut preserves starts beyond its end and marks them in the panel. Splitting a cut keeps its image at the split and repositions the later starts. For a moving camera, split at a key or within a linear or stepped segment after the incoming transition. Removing a cut removes its image starts. Use the work's undo to restore the cut and its starts.
 
