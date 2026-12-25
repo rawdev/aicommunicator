@@ -431,6 +431,34 @@ test('AI 가 MCP 로 화면 하나와 여럿을 지우고 되살린다. 내용�
   }
 });
 
+test('플러그인을 이 컴퓨터에서 뺀 화면도 지운다: AI 의 변경이 아직 공통에 없어도 사람과 AI 가 지우고, 내용은 남으며, 그 뒤 다른 화면을 고칠 수 있다(2026-12-25)', async () => {
+  const bare = new Engine(storage, runner, new Map([[story.manifest.id, story]]));
+  const request = async (doc: string) => ({ requestId: rid(), base: await latestOf(doc) });
+  const ways: Array<[string, (doc: string) => Promise<{ ok: boolean }>]> = [
+    ['사람이 하나', async (doc) => bare.setInstanceActive(human(doc), { ...(await request(doc)), instance: 'p2', active: false })],
+    ['사람이 여럿', async (doc) => bare.deactivateInstances(human(doc), { ...(await request(doc)), instances: ['p2'] })],
+    ['AI', async (doc) => bare.deactivateInstances(ai(doc), { ...(await request(doc)), instances: ['p2'] })],
+  ];
+  for (const [who, remove] of ways) {
+    const doc = await work(`플러그인 없는 화면 ${who}`);
+    assert.equal(await addInstance(doc, { package: contentFixture.manifest.id, title: '쪽지' }), 'p2');
+    const note = await engine.apply(ai(doc), { ...(await request(doc)), instance: 'p2', steps: [{ op: 'note.add', input: { text: 'AI 의 쪽지' } }] });
+    assert.equal(note.ok, true, JSON.stringify(note));
+    const edit = async () => bare.apply(human(doc), { ...(await request(doc)), steps: [{ op: 'node.add', input: { name: '영희', kind: 'character' } }] });
+    // 지우기 전에는 AI 의 변경을 들일 플러그인이 없어 사람의 요청이 거절된다
+    const blocked = await edit();
+    assert.deepEqual([blocked.ok, !blocked.ok && blocked.error], [false, 'INCOMPATIBLE_VERSION'], who);
+    const out = await remove(doc);
+    assert.equal(out.ok, true, `${who}: ${JSON.stringify(out)}`);
+    assert.equal((await instanceContent(doc, 'p2')).active, false, who);
+    assert.deepEqual((await ownedBy(doc, 'p2')).map((r) => (r.content as { text: string }).text), ['처음 쪽지', 'AI 의 쪽지'], who);
+    const after = await edit();
+    assert.equal(after.ok, true, `${who}: ${JSON.stringify(after)}`);
+    // 플러그인이 있는 코어에서는 되살아난다
+    assert.equal((await setActive(doc, 'p2', true)).ok, true, who);
+  }
+});
+
 test('AI 의 remove_instance 도 사람과 같은 까닭으로 거절하고 아무것도 바꾸지 않는다: 남은 화면, 지금 고치는 화면, 기준 뒤의 사람 변경, 끝나지 않은 생성. close_generations 면 닫고 지운다', async () => {
   const doc = await work('AI 의 거절');
   const client = await connect();

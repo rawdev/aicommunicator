@@ -1798,7 +1798,7 @@ export class Engine {
       const rev = await this.history.appendCommonRevision(tx, { kind: 'instance', participant: ctx.participant, tool: ctx.tool, requestId: req.requestId, cause, summary, changes }, []);
       const out = await this.success(ctx, tx, req.base, rev, { changes, ids: {}, created: [], summary, notices: [] }, merged);
       return { ...out, instance: req.instance };
-    });
+    }, undefined, { leaving: req.active ? [] : [req.instance] });
   }
 
   /**
@@ -1937,7 +1937,7 @@ export class Engine {
       const rev = await this.history.appendCommonRevision(tx, { kind: 'instance', participant: ctx.participant, tool: ctx.tool, requestId: req.requestId, cause, summary, changes }, []);
       const out = await this.success(ctx, tx, req.base, rev, { changes, ids: {}, created: [], summary, notices: [] }, merged);
       return { ...out, instances: req.instances };
-    });
+    }, undefined, { leaving: req.instances });
   }
 
   /**
@@ -1990,7 +1990,7 @@ export class Engine {
     for (const b of await tx.branches()) {
       if (b.participant === COMMON || (await tx.participant(b.participant))?.kind !== 'human') continue;
       const merged = await this.merge.mergeUpTo(tx, b.participant, (await tx.latestRevision())!);
-      await this.checkMergedPlugins(tx, plugin, merged);
+      await this.checkMergedPlugins(tx, plugin, merged, leaving);
       return;
     }
   }
@@ -2183,13 +2183,14 @@ export class Engine {
    * 1번부터 6번까지. 어디서든 거절되면 저장 작업을 버린다. 응답에 revision 이 없는 사건(begin_generation)도 같은 순서를
    * 지난다. notify 가 없으면 저장이 끝난 뒤 응답의 revision 을 알린다. merge 가 false 면 다른 참여자의 변경을 합치지 않고, 이 요청의 기준도 합치기에 쓴
    * 기준으로 적지 않는다(질문함). 적으면 같은 참여자의 다른 대화가 그보다 앞선 기준으로 쓴 글이 base_regressed 로 거절된다.
+   * leaving 은 이 요청이 지울 화면이다. 그 화면의 플러그인은 없어도 된다(checkMergedPlugins).
    */
   async event<T extends { ok: true }>(
     ctx: RequestContext,
     req: { requestId: string; base: RevisionId } & object,
     work: (tx: DocTx, plugin: PluginGetter, merged: MergeResult) => Promise<T>,
     notify?: (out: T) => void,
-    opts: { merge?: boolean } = {},
+    opts: { merge?: boolean; leaving?: readonly RecordId[] } = {},
   ): Promise<T | OperationFail> {
     const merging = opts.merge !== false;
     const hash = createHash('sha256').update(canonicalJson(req)).digest('hex');
@@ -2214,7 +2215,7 @@ export class Engine {
           ? { applied: [], conflicts: [], notices: [], records: [] }
           : await this.merge.mergeUpTo(tx, ctx.participant, req.base);
         // 합치기가 플러그인 record 를 들였으면 그 검증에는 그 인스턴스의 플러그인이 있어야 한다(029 4.1절).
-        await this.checkMergedPlugins(tx, plugin, merged);
+        await this.checkMergedPlugins(tx, plugin, merged, new Set(opts.leaving));
         // 4, 5, 6.
         const out = await work(tx, plugin, merged);
         await tx.saveRequest(ctx.participant, req.requestId, hash, out, merging ? req.base : 'h0');
@@ -2231,12 +2232,15 @@ export class Engine {
     }
   }
 
-  /** 합치기가 들인 플러그인 record 의 인스턴스마다 그 플러그인을 불러올 수 있어야 한다. 낮은 코드는 들이지 않는다. */
-  async checkMergedPlugins(tx: DocTx, plugin: PluginGetter, merged: MergeResult): Promise<void> {
+  /**
+   * 합치기가 들인 플러그인 record 의 인스턴스마다 그 플러그인을 불러올 수 있어야 한다. 낮은 코드는 들이지 않는다. leaving(이번에 지우는 화면)은
+   * 보지 않는다. 플러그인을 이 컴퓨터에서 뺀 화면도 지울 수 있어야 하고, 되살릴 때 checkRestorable 이 플러그인을 본다(2026-12-25).
+   */
+  async checkMergedPlugins(tx: DocTx, plugin: PluginGetter, merged: MergeResult, leaving: ReadonlySet<RecordId> = new Set()): Promise<void> {
     if (!merged.mergeRevision) return;
     const owners = new Set<RecordId>();
     for (const c of await tx.changesOf(merged.mergeRevision)) if (!isCoreRecord(c) && c.type !== 'instance' && c.owner) owners.add(c.owner);
-    for (const owner of owners) await plugin(owner, 'check');
+    for (const owner of owners) if (!leaving.has(owner)) await plugin(owner, 'check');
   }
 
   async failure(ctx: RequestContext, e: unknown): Promise<OperationFail> {
