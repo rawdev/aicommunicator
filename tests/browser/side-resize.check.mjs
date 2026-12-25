@@ -264,8 +264,10 @@ try {
     await send('Page.reload');
     await waitFor(() => hostEval(`!window.__beforeReload`), '다시 연 화면', 15000);
     await opening();
-    assert.equal(await hostEval(`sideClosed()`), false, '연 칸은 연 채 다시 열린다');
-    assert.equal(await sideW(), 360, '다시 열면 메모함 탭이다');
+    assert.equal(await hostEval(`sideClosed()`), true, '열어 두었어도 다시 열면 숨은 채다');
+    await hostEval(`document.getElementById('sideMemo').click(), true`);
+    await waitFor(async () => !(await hostEval(`sideClosed()`)), '칸이 열림');
+    assert.equal(await sideW(), 360, '메모함 탭의 고른 너비');
     await tab('tabArtifact');
     assert.equal(await sideW(), 580);
     await hostEval(`document.querySelector('#switchMenu [data-view="p2"]').click(), true`);
@@ -339,7 +341,6 @@ try {
   await step('좁은 창(390px)이 되면 칸이 접히고, 열면 플러그인 화면 위에 겹치며 손잡이가 없고, 칸은 탭과 상관없이 창 너비를 쓴다', async () => {
     await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
     await waitFor(() => hostEval(`sideClosed()`), '좁아지면 칸이 접힘');
-    assert.equal(await hostEval(`localStorage.getItem('aic.sidePanel.closed')`), '0', '접어도 넓은 창의 기억은 그대로다');
     await hostEval(`document.getElementById('sideMemo').click(), true`);
     await waitFor(async () => !(await hostEval(`sideClosed()`)), '칸이 열림');
     assert.equal(await hostEval(`getComputedStyle(document.getElementById('sideGrip')).display`), 'none', '너비 손잡이');

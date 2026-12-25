@@ -55,7 +55,6 @@ function panels(narrow: boolean, stored: Record<string, string> = {}) {
     },
     localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, String(v)) },
     t: (s: string) => s,
-    SIDE_KEY: slice("const SIDE_KEY = '", "';").slice("const SIDE_KEY = '".length),
     switchWrap: el(),
     instanceToggle: el(),
     side: el(),
@@ -106,8 +105,10 @@ test('index.html 의 좁은 창 CSS 와 host.js 의 너비는 같은 800px 이�
   assert.match(HTML, /#main \{ flex: 1; min-height: 0; display: flex; position: relative; \}/);
 });
 
-test('넓은 창: 기억한 대로 시작하고, 여닫으면 기억한다(지금까지와 같다)', () => {
+test('넓은 창: 목록은 기억한 대로, 오른쪽 칸은 옛 기억이 있어도 늘 접힌 채 시작하고 여닫은 것을 기억하지 않는다', () => {
   const p = panels(false, { 'aic.instancePanel.collapsed': '0', 'aic.sidePanel.closed': '0' });
+  assert.equal(p.sideClosed(), true, '옛 버전이 연 채로 기억했어도 접힌 채다');
+  p.toggleSide('memo');
   assert.equal(p.narrowScreen(), false);
   assert.equal(p.listOpen(), true);
   assert.equal(p.sideClosed(), false);
@@ -120,7 +121,7 @@ test('넓은 창: 기억한 대로 시작하고, 여닫으면 기억한다(지�
   assert.equal(p.sideClosed(), false);
   p.toggleSide('memo');
   assert.equal(p.sideClosed(), true);
-  assert.equal(p.store.get('aic.sidePanel.closed'), '1');
+  assert.equal(p.store.get('aic.sidePanel.closed'), '0', '쓰지 않는다');
   assert.equal(p.listOpen(), true);
   // 처음 쓰는 브라우저는 목록이 보이고 오른쪽 칸은 접혀 있다
   const fresh = panels(false);
@@ -151,8 +152,9 @@ test('좁은 창: 기억과 상관없이 두 칸이 접힌 채 시작하고, 하
   assert.deepEqual(Object.fromEntries(p.store), stored, '좁은 창에서 열고 닫은 것은 기억하지 않는다');
 });
 
-test('창 너비가 바뀌면: 좁아지면 두 칸을 접고, 넓어지면 기억한 대로 돌아온다', () => {
-  const p = panels(false, { 'aic.instancePanel.collapsed': '0', 'aic.sidePanel.closed': '0' });
+test('창 너비가 바뀌면: 좁아지면 두 칸을 접고, 넓어지면 넓은 창에서의 상태로 돌아온다', () => {
+  const p = panels(false, { 'aic.instancePanel.collapsed': '0' });
+  p.toggleSide('memo');
   assert.deepEqual([p.listOpen(), p.sideClosed()], [true, false]);
   p.resize(true);
   assert.deepEqual([p.listOpen(), p.sideClosed()], [false, true], '좁아짐');

@@ -62,7 +62,7 @@ switch between them. AIC comes with these official plugins:
 | Table & Chart (`aic.table`) | Tables the AI makes from your data, and bar, line, area, pie, scatter and bubble charts drawn from them. You point at cells, rows, bars and series, several together, and the AI sorts and filters when you ask. For large data the screen shows a part the AI chooses. Saves CSV, SVG and PNG files. |
 | Markdown (`aic.markdown`) | A Markdown document drawn as a page, with tables, colored code, Mermaid diagrams and math. You select a heading, a paragraph, a table cell, code lines or a box in a diagram and tell the AI what to change. Saves as a .md file or as one HTML file. |
 | Log (`aic.log`) | A saved log file, or lines the AI adds at the end. The AI reads the first lines and sets the format, so each line shows its time and level and errors stand out. |
-| Note (`aic.note`) | One page of text, headings, math, tables, charts and pictures that the AI writes and corrects like a teacher. You accept or dismiss each correction. Draw on it with the pen; your drawings and the AI's are kept in two layers you can show or hide. Saves as one HTML page or PNG. |
+| Note (`aic.note`) | One page of text, headings, math, tables, charts and pictures that the AI writes and corrects like a teacher. You accept or dismiss each correction. Draw on it with the pen; your drawings and the AI's are kept in two layers you can show or hide. Tell the AI you will read it on a phone, and it makes the note in phone width. Saves as one HTML page or PNG. |
 | Camera (`aic.camera`) | Photos you take with your phone on the AIC screen. Select one or more and send them to the AI, which can use them in other screens, for example as a picture in a note. |
 | AI Discussion (`aic.discussion`) | Two to five AI chats discuss a topic in turns, and you read the summary (the conclusion, what is decided and what is still open) and add your opinion. It also keeps the summary of a single AI chat. They can also make something together, such as code, a document or an AIC screen: one makes a part, another checks it. Saves as one HTML page or as memos in a Process Log. |
 
@@ -103,6 +103,10 @@ Viewer keeps and shows snippets, but AIC is not a coding tool), or when you cann
 
 - AIC runs on your computer. Its screen opens in your browser at http://127.0.0.1:4320 by default, and the AI
   connects to the MCP server `aic` at the same address.
+- By default only your computer can connect. To open the screen on your phone, press the phone button in the top bar,
+  turn on [Allow connections from your phone] and scan the QR code. `aic lan on` and `aic lan off` do the same in a
+  terminal. It works on a home network with `192.168.x.x` addresses. Turn it on only on a network you trust, because
+  the connection is not encrypted. It is off again after you stop AIC and start it.
 - By default, your works are saved in one file on your computer (`aic.sqlite`). There is no automatic backup, so
   save a copy from the screen when it matters. You can also export one work to a file to give it to someone. If you
   want, you can keep works in PostgreSQL, MySQL or SQL Server instead.
