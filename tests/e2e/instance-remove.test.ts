@@ -448,8 +448,12 @@ test('플러그인을 이 컴퓨터에서 뺀 화면도 지운다: AI 의 변경
     // 지우기 전에는 AI 의 변경을 들일 플러그인이 없어 사람의 요청이 거절된다
     const blocked = await edit();
     assert.deepEqual([blocked.ok, !blocked.ok && blocked.error], [false, 'INCOMPATIBLE_VERSION'], who);
+    // "열리지 않는 작업" 에는 지우기 전에만 나온다
+    const unopenable = async () => (await bare.unopenableInstances()).filter((u) => u.document === doc).map((u) => u.instance);
+    assert.deepEqual(await unopenable(), ['p2'], who);
     const out = await remove(doc);
     assert.equal(out.ok, true, `${who}: ${JSON.stringify(out)}`);
+    assert.deepEqual(await unopenable(), [], who);
     assert.equal((await instanceContent(doc, 'p2')).active, false, who);
     assert.deepEqual((await ownedBy(doc, 'p2')).map((r) => (r.content as { text: string }).text), ['처음 쪽지', 'AI 의 쪽지'], who);
     const after = await edit();

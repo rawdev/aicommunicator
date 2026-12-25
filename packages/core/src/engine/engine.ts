@@ -951,8 +951,8 @@ export class Engine {
         for (const r of instanceRecords(await this.history.commonState(tx))) {
           const c = r.content as InstanceContent;
           const n = this.instanceNotice(c);
-          // 보관 작업으로 옮긴 화면은 이 작업에서 열지 않는다(032 43.4절 2번)
-          if (n.unopenable && n.notice && !c.movedTo) out.push({ document: d.id, documentTitle: d.title, instance: r.id, title: this.instanceTitle(c), notice: n.notice });
+          // 지운 화면과 보관 작업으로 옮긴 화면(032 43.4절 2번)은 이 작업에서 열지 않는다. screenPlugins 와 같은 조건이다
+          if (n.unopenable && n.notice && c.active !== false && !c.movedTo) out.push({ document: d.id, documentTitle: d.title, instance: r.id, title: this.instanceTitle(c), notice: n.notice });
         }
       });
     }

@@ -190,7 +190,7 @@ test('다른 컴퓨터는 이 컴퓨터의 등록 사이트에 적힌 것과 곳
   const listedCommand = `aic plugin install ${INDEX} --version ${V}`;
   const listedNote = `Plugin rawdev.listed ${V} comes from the index file ${INDEX}, not from the registry site this computer uses, so it was not downloaded automatically. Check that place, then install it with: ${listedCommand}`;
   const companyNote = `Plugin acme.private 1.2.0 comes from the registry site ${COMPANY}, not from the registry site this computer uses, so it was not downloaded automatically. Check that place, then install it with: aic plugin install acme.private@1.2.0 --registry ${COMPANY}`;
-  const fileNote = 'Plugin rawdev.filed 0.1.0 was installed from a file on another computer (C:/plugins/filed.aicplugin), so it cannot be downloaded. To use its screens, get that package file and install it with aic plugin install <file>';
+  const fileNote = 'Plugin rawdev.filed 0.1.0 is not on this computer. It was installed from a file (C:/plugins/filed.aicplugin), so AIC cannot download it. To use its screens, get that package file and install it with aic plugin install <file>';
   const unavailable = (id: string, v: string) => `Could not download plugin ${id} ${v}, so its screens cannot be used`;
   const asked: string[] = [];
   const lines: string[] = [];
@@ -309,12 +309,10 @@ test('저장소의 목록에 있어도 작업에 남은 화면이 쓰지 않는 
     assert.deepEqual(asked.sort(), ['acme.live 1.0.0', 'acme.private 1.0.0'], '지운 화면과 작업 목록에 없는 작업만 쓰는 플러그인은 받으려 하지 않는다');
     assert.deepEqual(triedLines(lines), ['Could not download plugin acme.live 1.0.0', 'Could not download plugin acme.private 1.0.0']);
     assert.ok(!lines.some((l) => l.includes('gone.json')), '작업 목록에 없는 작업의 플러그인은 곳과 명령도 알리지 않는다');
-    // 지운 화면만 쓰는 test.away 도 곳과 명령을 알리지 않는다. 다만 그 지운 화면의 인스턴스 알림(열리지 않는 작업의 줄)은 이 컴퓨터의 등록
-    // 사이트의 id 가 아니라 적힌 곳의 명령이다
-    assert.ok(!lines.some((l) => l.includes('away.json') && !l.startsWith('Work that does not open: ')), lines.join('\n'));
-    const awayHint = 'The storage records that test.away 1.0.0 comes from the index file https://example.test/away.json';
+    // 지운 화면만 쓰는 test.away 도 곳과 명령을 알리지 않는다. 열리지 않는 작업의 줄에도 지운 화면은 없다(rawdev 2026-12-25)
     await a.worksChecked;
-    assert.ok(lines.some((l) => l.startsWith('Work that does not open: ') && l.includes(awayHint)), lines.join('\n'));
+    assert.ok(!lines.some((l) => l.includes('away.json')), lines.join('\n'));
+    assert.deepEqual(lines.filter((l) => l.startsWith('Work that does not open: ')).map((l) => /Plugin (\S+) is not/.exec(l)?.[1]).sort(), ['acme.live', 'acme.private']);
     // acme.private 는 둘째 저장소의 남은 화면이 쓴다. 기본 저장소에는 지운 화면만 있으므로 알리지 않는다
     assert.deepEqual(await storageNotes(a), [unavailable('acme.live')]);
     assert.deepEqual(await storageNotes(a, 'extra'), [unavailable('acme.private')]);

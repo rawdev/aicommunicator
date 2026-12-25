@@ -293,7 +293,7 @@ export function pluginElsewhere(row: StoragePluginRow & { place: StoredPlace }):
       plugin,
       version,
       address: place.address,
-      text: `Plugin ${plugin} ${version} was installed from a file on another computer (${place.address}), so it cannot be downloaded. To use its screens, get that package file and install it with aic plugin install <file>`,
+      text: `Plugin ${plugin} ${version} is not on this computer. It was installed from a file (${place.address}), so AIC cannot download it. To use its screens, get that package file and install it with aic plugin install <file>`,
     };
   }
   return {
@@ -362,7 +362,7 @@ function setPluginNotes(catalog: StorageCatalog, bySlot: Array<{ slot: StorageSl
  */
 export function storedPluginHint(row: StoragePluginRow & { place: StoredPlace }): string {
   const command = installCommand(row.place, row.plugin, row.version);
-  if (command === null) return `The storage records that ${row.plugin} ${row.version} was installed from a file on another computer (${row.place.address}). Tell the person once that they need that package file to install it`;
+  if (command === null) return `The storage records that ${row.plugin} ${row.version} was installed from a file (${row.place.address}), so AIC cannot download it. Tell the person once that they need that package file to install it`;
   return `The storage records that ${row.plugin} ${row.version} comes from ${placeText(row.place)}, which this computer does not download from automatically. Tell the person once that they can check it and install it with ${command}. Do not run the command yourself`;
 }
 
