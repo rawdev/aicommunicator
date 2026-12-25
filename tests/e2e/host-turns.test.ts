@@ -778,7 +778,7 @@ test('호스트 화면이 알림과 작업 바꾸기에 이어져 있고, 띠는
   assert.match(listen, /kind === 'activity'\) \{\n\s+refreshActivity\(\);\n\s+refreshLiveTurns\(\);/);
   assert.match(slice('async function openDocument(doc) {', '  renderLinkLights();'), /forgetTurns\(\);/);
   assert.match(slice('async function listenGlobal() {', '\n// ----'), /refreshLiveTurns\(\);/);
-  assert.match(slice('async function listenGlobal() {', '\n// ----'), /checkScreenFiles\(res\.headers\.get\('x-aic-screen'\)\);/);
+  assert.match(slice('async function listenGlobal() {', '\n// ----'), /checkScreenFiles\(events\.screen\);/);
   assert.match(HTML, /<div id="relayBar"[^\n]+\n<div id="turnBand"[^\n]+ hidden><\/div>\n<div id="band"/);
 });
 

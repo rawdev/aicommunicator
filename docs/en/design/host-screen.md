@@ -25,6 +25,8 @@ From top to bottom:
    - The main screen is the first screen (`#home`, new work and open work, section 2.2) if no work is open, the plugin iframe for a concept plugin, the default screen drawn by the host (`#linkView`) for an external link, and the blocked screen (`#blockedView`) for a plugin the registry site has blocked.
 4. The screen name "Concept screen" is kept only for screen readers (`h1.sr-only`).
 
+**Notices come over a web socket (2026-12-25).** A screen keeps two event connections open all the time: the one of the work and the one that belongs to no work. A browser opens at most six HTTP connections to one address, so with `text/event-stream` alone no request got an answer from the fourth AIC tab on. Web sockets do not count toward that limit. The screen opens `/api/events/socket` and sends the connection ID and the address to listen to as its first text. What it receives after that is the same as in `text/event-stream`. If the web socket does not open, the screen uses the earlier way. But once a screen has had an answer over a web socket, it reconnects only over web sockets. If several tabs changed over while the core was off or blocked for long, they would use up the six connections again. The core handles both with the same code, so an open connection still means that the person's screen is open. Closing the connections of hidden tabs was not chosen, because the core would take that screen as closed and let go of the cursor and the relay. When the page is left (`pagehide`) it closes both, and it opens them again when the person comes back with the back button. The code is `packages/core/src/host/socket-events.ts` and `openEvents` in host.js.
+
 ### 2.1 The top bar
 
 It is one thin row. From the left:

@@ -90,6 +90,8 @@ async function shot(name) {
   const r = await send('Page.captureScreenshot', { format: 'png' });
   fs.writeFileSync(path.join(shots, `screen-news-${name}.png`), Buffer.from(r.data, 'base64'));
 }
+const sockets = new Set();
+let joined = 0;
 const WIDE = { width: 1300, height: 900, deviceScaleFactor: 1, mobile: false };
 const NARROW = { width: 375, height: 812, deviceScaleFactor: 2, mobile: true };
 const size = (s) => send('Emulation.setDeviceMetricsOverride', s);
@@ -119,9 +121,13 @@ try {
       waiting.get(m.id)?.(m);
       waiting.delete(m.id);
     }
+    // 코어가 알림 연결에 처음 답한 글(status)을 받은 횟수
+    if (m.method === 'Network.webSocketCreated' && m.params.url.endsWith('/api/events/socket')) sockets.add(m.params.requestId);
+    if (m.method === 'Network.webSocketFrameReceived' && sockets.has(m.params.requestId) && m.params.response.payloadData.startsWith('{"status":200')) joined += 1;
     if (m.method === 'Runtime.exceptionThrown') problems.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
   };
   await send('Runtime.enable');
+  await send('Network.enable');
   await send('Page.enable');
   await size(WIDE);
   await scheme('light');
@@ -132,13 +138,15 @@ try {
     await waitFor(() => hostEval(`document.getElementById('home')?.getClientRects().length > 0`), '처음 화면', 20000);
     await sleep(500);
   };
-  /** 화면이 새로 켠 코어에 알림 연결을 다시 이을 때까지 기다린다. */
-  const listening = () => waitFor(() => core.url && hostEval(`performance.getEntriesByType('resource').filter((e) => e.name.endsWith('/api/events')).length`), '다시 이음', 20000);
+  /** 화면이 새로 켠 코어에 알림 연결을 다시 이을 때까지 기다린다. before 는 다시 켜기 전의 횟수다. */
+  const listening = (before) => waitFor(() => joined > before, '다시 이음', 20000);
 
   await step('같은 화면의 AIC 를 다시 켜면 아무 말도 하지 않는다', async () => {
     await open(core.keys.human);
+    const before = joined;
+    assert.ok(before > 0, '처음에 이은 알림 연결');
     await again(ui);
-    await listening();
+    await listening(before);
     await sleep(4000);
     assert.equal(await text('#screenNews'), '');
   });

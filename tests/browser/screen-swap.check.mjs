@@ -1,6 +1,7 @@
 // 작업을 바꾸거나 화면을 떠났다 다시 열 때를 실제 브라우저로 본다. npm test 에는 넣지 않는다.
 //   node --import tsx tests/browser/screen-swap.check.mjs
-// 앞 작업의 플러그인 화면이 올라오는 동안 다른 작업을 열어도 새 작업의 화면이 나오고, 같은 탭에서 여러 번 떠났다 다시 열어도 멈추지 않는다.
+// 앞 작업의 플러그인 화면이 올라오는 동안 다른 작업을 열어도 새 작업의 화면이 나오고, 같은 탭에서 여러 번 떠났다 다시 열어도, 탭을 여럿 열어도 멈추지
+// 않는다.
 // 임시 데이터 폴더와 포트 0 으로 코어를 이 프로세스에 켠다. Edge 나 Chrome 이 필요하다(AIC_BROWSER).
 import '../test-env.mjs';
 import assert from 'node:assert/strict';
@@ -112,6 +113,19 @@ try {
       await shown(to);
       const urls = (await send('Target.getTargets')).targetInfos.filter((x) => x.type === 'iframe').map((x) => x.url);
       assert.ok(urls.length > 0 && urls.every((u) => u.includes(name)), `${i + 1}번째: ${urls.map((u) => new URL(u).pathname).join(', ')}`);
+    }
+  });
+
+  await step('탭을 여덟 개 더 열어 두어도 모두 화면이 나온다', async () => {
+    const tabs = [];
+    try {
+      for (let i = 0; i < 8; i++) {
+        tabs.push((await send('Target.createTarget', { url: screen })).targetId);
+        // 저마다 플러그인 화면(iframe)이 하나씩 있다. 이 탭의 것까지 하나 많다
+        await waitFor(async () => (await send('Target.getTargets')).targetInfos.filter((x) => x.type === 'iframe').length >= i + 2, `${i + 1}번째 탭`, 6000);
+      }
+    } finally {
+      for (const targetId of tabs) await send('Target.closeTarget', { targetId });
     }
   });
 

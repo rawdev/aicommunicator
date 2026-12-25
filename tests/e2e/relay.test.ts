@@ -708,7 +708,7 @@ test('호스트 화면: 띠 읽기가 실패해도 다음 알림은 다시 읽�
   b.asked[3].answer('중개기 늦은 답');
   await stuck;
   assert.equal(b.shown(), '중개기 다시 이음');
-  assert.match(slice('async function listen(doc) {', '      const reader = res.body.getReader();'), /refreshRelayBar\(true\);/);
+  assert.match(slice('async function listen(doc) {', "      let buf = '';"), /refreshRelayBar\(true\);/);
 });
 
 test('호스트 화면: 주 화면의 capabilities 는 relay true, 보기는 false 이고 보기의 relayCall 은 던진다. 조작은 relay 표시를 그대로 넘긴다. relay 알림은 띠를 다시 읽는다', () => {

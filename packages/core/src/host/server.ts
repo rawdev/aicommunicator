@@ -72,6 +72,7 @@ import { CursorSetting } from '../settings/cursor.ts';
 import { isLanguage, LANGUAGES, LanguageSetting, type Language } from '../settings/language.ts';
 import { FolderListError, listFolders } from '../store/folders.ts';
 import type { PickFolder } from './pick-folder.ts';
+import { acceptEventSockets } from './socket-events.ts';
 import { CHAT_HEADER, chatOf, CODEX_THREAD, CODEX_THREAD_HEADER, codexThreadOf, newAiConnection, PID_HEADER, startGuideView, WAKE_ENDED, WAKE_HEADER, WAKE_INBOX, type AiConnection, type InboxState, type SessionHooks } from './start-guide.ts';
 import { StorageUnavailableError } from '../store/routing.ts';
 import { checkHandoff, exportHandoffWork, importHandoff, type HandoffDeps } from './handoff.ts';
@@ -3566,7 +3567,7 @@ export function startCoreServer(opts: {
     return typeof tag === 'string' && SCREEN_REQUEST.test(tag) ? screenRequests.run({ tag, participant }, answer) : answer();
   };
 
-  const server = http.createServer((req, res) => {
+  const serve = (req: http.IncomingMessage, res: http.ServerResponse) => {
     handler(req, res).catch((thrown) => {
       // 읽기에서 DB 를 기다리다 넘은 것과 열지 못한 저장소의 작업도 다른 오류처럼 응답에 코드로 적는다. 저장소 화면의 거절은 글 그대로다.
       const e =
@@ -3586,7 +3587,9 @@ export function startCoreServer(opts: {
       if (!res.headersSent) json(res, 500, { error: 'Internal core error' });
       else res.end();
     });
-  });
+  };
+  const server = http.createServer(serve);
+  acceptEventSockets(server, (req) => checkLocalRequest({ origin: req.headers.origin, host: req.headers.host }, port, lan), serve);
   // 플러그인 호출은 주 스레드를 막는다(한 호출 10초, 요청 하나는 20초 가까이). Node 의 기본값대로 쉬는 연결을 5초 뒤에 닫으면, 막힘이 풀리는
   // 순간 그 사이 쉬던 연결이 닫히면서 그 위에 이미 보낸 AI 의 요청이 ECONNRESET 으로 끊긴다(2026-12-16 실제로 재현). 막히는 시간보다 길게 둔다.
   // 헤더 시간 한도는 이 값보다 길어야 한다.
@@ -3595,8 +3598,13 @@ export function startCoreServer(opts: {
 
   // 요청을 한 번도 보내지 않은 소켓. 브라우저가 미리 붙여 두는 소켓이 그렇다. Node 는 닫을 때 이런 소켓을 쉬는 연결로 보지 않아
   // 헤더 시간 한도(60초)가 지날 때까지 닫기가 끝나지 않는다. 닫을 때 이 소켓만 끊는다.
+  // 웹소켓으로 온 알림 연결(socket-events.ts)도 request 가 없어 여기 남고, 닫을 때 함께 끊긴다.
   const silent = new Set<Socket>();
+  // socket-events.ts 는 읽던 소켓을 되돌려 connection 을 다시 알리기도 한다(오래된 Node 의 h2c)
+  const met = new WeakSet<Socket>();
   server.on('connection', (socket) => {
+    if (met.has(socket)) return;
+    met.add(socket);
     // lan 이면 0.0.0.0 에서 받으므로, 이 컴퓨터와 192.168.0.0/16 밖에서 온 연결은 요청을 읽기 전에 끊는다(install-and-cli.md 12절 2번)
     if (lan && !lanPeerAllowed(socket.remoteAddress)) {
       socket.destroy();

@@ -2717,7 +2717,98 @@ window.addEventListener('message', async (e) => {
   if (frame === asked) post(reply);
 });
 
-// EventSource 는 머리글을 붙이지 못한다. 키가 주소에 남지 않도록 fetch 로 읽는다.
+// EventSource 는 머리글을 붙이지 못한다. 접속 구분자가 주소에 남지 않도록 웹소켓의 첫 글이나 fetch 의 머리글로 보낸다.
+
+// 웹소켓을 전하지 않고 답도 하지 않는 중간 서버가 있으면 이만큼 기다린 뒤 fetch 로 연다. 플러그인 호출이 코어를 막는 시간(요청 하나에 20초 가까이)보다 길어야
+// 한다. 짧으면 막힌 동안 여러 탭이 fetch 로 옮겨 가 연결 여섯 개를 다시 다 쓴다
+const SOCKET_WAIT_MS = 35000;
+let socketsWork = false; // 이 화면에서 웹소켓으로 답을 받은 적이 있다. 그 뒤로 열리지 않는 것은 코어가 꺼진 것이라 fetch 로 옮기지 않고 다시 잇는다
+
+/**
+ * 알림 연결을 연다. 웹소켓으로 열고, 열리지 않으면 fetch 로 연다. 브라우저는 한 주소에 HTTP 연결을 여섯 개까지만 여는데 화면 하나가 알림 연결 둘을 계속 쥐어,
+ * fetch 로만 이으면 AIC 탭 넷째부터 어떤 요청도 답을 받지 못한다. 웹소켓은 그 한도에 들지 않는다(코어의 socket-events.ts). screen 은 화면 파일의
+ * 지문이고, read 는 다음 글을 주며 연결이 끝나면 null 을 주고 끊기면 fetch 의 것처럼 오류를 낸다.
+ */
+async function openEvents(path, signal) {
+  const opened = await openEventSocket(path, signal);
+  if (opened) return opened;
+  if (socketsWork) throw new Error('the event socket did not open');
+  const res = await fetch(path, { headers: { authorization: `Bearer ${key}` }, signal });
+  if (!res.ok) throw new Error(String(res.status));
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  return {
+    screen: res.headers.get('x-aic-screen'),
+    read: async () => {
+      const { done, value } = await reader.read();
+      return done ? null : dec.decode(value, { stream: true });
+    },
+  };
+}
+
+/** 웹소켓으로 연 알림 연결. 열리지 않으면 null, 코어가 거절하면 fetch 처럼 오류다. */
+function openEventSocket(path, signal) {
+  return new Promise((resolve, reject) => {
+    let ws;
+    try {
+      ws = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/api/events/socket`);
+    } catch {
+      return resolve(null);
+    }
+    const texts = [];
+    let next = null; // 다음 글을 기다리는 read 의 [resolve, reject]
+    let cut = null; // 코어가 닫지 않았는데 끊겼을 때의 오류
+    let first = true;
+    let over = false;
+    const end = () => {
+      if (over) return;
+      over = true;
+      clearTimeout(waiting);
+      signal.removeEventListener('abort', stop);
+      resolve(null);
+      if (cut) next?.[1](cut);
+      else next?.[0](null);
+    };
+    const waiting = setTimeout(() => {
+      end();
+      ws.close();
+    }, SOCKET_WAIT_MS);
+    const stop = () => {
+      reject(new DOMException('aborted', 'AbortError'));
+      ws.close();
+      end();
+    };
+    if (signal.aborted) return stop();
+    signal.addEventListener('abort', stop);
+    ws.onopen = () => ws.send(JSON.stringify({ key, path }));
+    ws.onclose = (e) => {
+      if (!e.wasClean) cut = new Error('the event socket was cut');
+      end();
+    };
+    ws.onmessage = (e) => {
+      if (over) return;
+      if (first) {
+        first = false;
+        clearTimeout(waiting);
+        const { status, screen } = JSON.parse(e.data);
+        if (status !== 200) return reject(new Error(String(status)));
+        socketsWork = true;
+        const read = (give, fail) => {
+          if (texts.length) give(texts.shift());
+          else if (cut) fail(cut);
+          else if (over) give(null);
+          else next = [give, fail];
+        };
+        return resolve({ screen: screen ?? null, read: () => new Promise(read) });
+      }
+      if (!next) return texts.push(e.data);
+      const [give] = next;
+      next = null;
+      give(e.data);
+    };
+  });
+}
+
 async function listen(doc) {
   stream?.abort();
   const ctl = new AbortController();
@@ -2725,11 +2816,7 @@ async function listen(doc) {
   let delay = 500;
   while (!ctl.signal.aborted) {
     try {
-      const res = await fetch(`/api/documents/${encodeURIComponent(doc)}/events`, {
-        headers: { authorization: `Bearer ${key}` },
-        signal: ctl.signal,
-      });
-      if (!res.ok) throw new Error(String(res.status));
+      const events = await openEvents(`/api/documents/${encodeURIComponent(doc)}/events`, ctl.signal);
       delay = 500;
       // 끊긴 뒤에는 놓친 알림이 있을 수 있으니 전체를 다시 읽는다. revision 이 늘지 않은 결과물과 선택, 옮기기 제안, 외부 연결의 상태도 다시 읽는다.
       post({ event: 'change', rev: latestRev });
@@ -2752,13 +2839,11 @@ async function listen(doc) {
       refreshShowings();
       // 끊긴 사이 놓친 호출의 끝이 있을 수 있으니 외부 연결 표시는 비우고 다시 읽는다
       refreshLinkLights(true);
-      const reader = res.body.getReader();
-      const dec = new TextDecoder();
       let buf = '';
       for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
+        const more = await events.read();
+        if (more === null) break;
+        buf += more;
         let cut;
         while ((cut = buf.indexOf('\n\n')) >= 0) {
           const block = buf.slice(0, cut);
@@ -9340,10 +9425,9 @@ async function listenGlobal() {
   let delay = 500;
   while (!ctl.signal.aborted) {
     try {
-      const res = await fetch('/api/events', { headers: { authorization: `Bearer ${key}` }, signal: ctl.signal });
-      if (!res.ok) throw new Error(String(res.status));
+      const events = await openEvents('/api/events', ctl.signal);
       delay = 500;
-      checkScreenFiles(res.headers.get('x-aic-screen'));
+      checkScreenFiles(events.screen);
       refreshStart();
       refreshStorages();
       refreshGuide();
@@ -9355,13 +9439,11 @@ async function listenGlobal() {
       refreshUpdates();
       // 사용 통계 버튼(registry.md 6절). 켜졌는지를 버튼에 보인다
       refreshStats();
-      const reader = res.body.getReader();
-      const dec = new TextDecoder();
       let buf = '';
       for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
+        const more = await events.read();
+        if (more === null) break;
+        buf += more;
         let cut;
         while ((cut = buf.indexOf('\n\n')) >= 0) {
           const block = buf.slice(0, cut);
