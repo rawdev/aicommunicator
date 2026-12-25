@@ -7,6 +7,10 @@
   box-shadow: 0 1px 3px rgba(31, 35, 40, .12), 0 8px 24px rgba(31, 35, 40, .08); border-radius: 4px; word-wrap: break-word;
 }
 .sheet.export .note { box-shadow: none; border: 1px solid #d8dee4; }
+/* In a picture and in a note 400 px wide, the border does not take room from the text, so that lines are as wide as on the screen */
+.sheet.export.exact .note, .sheet.w400.export .note { border: 0; box-shadow: inset 0 0 0 1px #d8dee4; }
+/* A line break kept from the screen (lines.js). It is not part of the text that is copied or searched */
+.sheet .ln::before { content: "\A"; white-space: pre; }
 .note .nt-title { font-size: 30px; line-height: 1.25; margin: 0 0 20px; font-weight: 700; }
 .note .nb { position: relative; margin: 0 0 14px; }
 .note h1.nb { font-size: 26px; line-height: 1.3; margin: 26px 0 12px; font-weight: 700; }
@@ -36,6 +40,28 @@
 .note .pic-note { display: inline-block; border: 1px dashed #d0d7de; border-radius: 6px; padding: 10px 14px; color: #59636e; font-size: 14px; }
 .note .nb-divider hr { border: 0; height: 1px; background: #d0d7de; margin: 22px 0; }
 
+/* A note 400 px wide, for a phone. Its font comes with the screen and with the saved files, and is measured without rounding to pixels,
+   so that lines break at the same words on every device: the drawings are kept by position. */
+.sheet.w400 { width: 400px; }
+/* The cards of a saved 400 px note go under it, so that the file stays as wide as a phone. On the screen they open at the bottom */
+.sheet.w400.with-margin { width: 400px; }
+.sheet.w400 .margin { position: static; width: auto; padding: 12px 0 0; }
+.sheet.w400 .margin .card { position: static; width: auto; margin: 0 0 8px; }
+.sheet.w400 .note { width: 400px; padding: 20px 16px 28px; font-family: Pretendard, -apple-system, "Segoe UI", "Noto Sans", "Noto Sans KR", "Malgun Gothic", Helvetica, Arial, sans-serif; text-rendering: geometricPrecision; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+.sheet.w400 .note .katex { font-family: KaTeX_Main, Pretendard, math, Times New Roman, serif; text-rendering: geometricPrecision; }
+/* Korean words inside a formula. The fonts of KaTeX do not have them */
+.sheet.w400 .note .katex :is(.hangul_fallback, .cjk_fallback) { font-family: Pretendard, sans-serif; }
+/* Tables, charts and formulas that are too wide are made smaller to fit (fit.js) */
+.sheet.w400 .note th, .sheet.w400 .note td { padding: 5px 8px; word-break: keep-all; } /* Korean words stay whole, or a column can become one letter wide */
+.sheet.w400 .note th.rn { padding: 5px; }
+.sheet.w400 .note .tw-fit { overflow: hidden; }
+.sheet.w400 .note .tw-fit > table { margin: 0; transform-origin: 0 0; }
+.sheet.w400 .note .tw-tight th, .sheet.w400 .note .tw-tight td { overflow-wrap: anywhere; min-width: 3em; }
+.sheet.w400 .note .tw-tight th.rn { min-width: 0; }
+.sheet.w400 .note .ct { margin: 0 8px 4px; font-size: 15px; line-height: 1.4; font-weight: 700; text-align: center; }
+.sheet.w400 .note .mk-block > .mk-n { left: -15px; }
+.sheet.w400 .note code { font-family: KaTeX_Typewriter, Pretendard, ui-monospace, Consolas, monospace; }
+
 /* Corrections on the page */
 .note .mk-n { display: inline-block; min-width: 16px; height: 16px; margin: 0 1px 0 2px; padding: 0 3px; box-sizing: border-box; border-radius: 8px; background: #d9480f; color: #fff; font: 600 10.5px/16px system-ui, sans-serif; text-align: center; vertical-align: super; cursor: pointer; }
 .note .mk-replace, .note .mk-delete { color: #c92a2a; text-decoration: line-through; text-decoration-color: #c92a2a; text-decoration-thickness: 2px; }
@@ -63,6 +89,23 @@
 .note .mk-block > .mk-n { position: absolute; left: -30px; top: 2px; }
 .note .mk-preview { margin: -6px 0 16px; padding: 6px 10px; border-left: 3px solid #2f9e44; background: #ebfbee; border-radius: 0 4px 4px 0; }
 .note .mk-preview .mk-new { background: none; margin: 0; }
+.sheet.w400 .note .mk-n { font-family: Pretendard, system-ui, sans-serif; }
+
+/* Closed corrections, shown only when the person switches them on. They mark the place without moving any text */
+.note .mk-c { position: relative; }
+.note .mk-n.closed { position: absolute; left: -5px; top: -11px; z-index: 1; margin: 0; background: #868e96; }
+.note .mk-n.closed.accepted { background: #2b8a3e; }
+.note span.mk-was, .note .katex .nmk.mk-was { border-bottom: 2px dotted #868e96; }
+.note td.mk-was, .note tr.mk-was > td, .note .mb.mk-was { background: #f1f3f5; }
+.note .nb-chart .mk-was { stroke: #868e96; stroke-width: 2px; }
+.note .mk-was-block { outline: 2px dotted #adb5bd; outline-offset: 4px; border-radius: 4px; }
+.note .mk-was-block > .mk-c { position: absolute; left: -25px; top: 13px; }
+.sheet.w400 .note .mk-was-block > .mk-c { left: -10px; }
+.note .mk-ns .mk-c { display: inline-block; width: 20px; }
+.note svg.mk-ink.closed { opacity: .4; }
+/* Numbers at the right end of a block, for corrections whose place has none. Used where the cards are not in the margin */
+.note .mk-side { position: absolute; right: -14px; top: 0; display: flex; flex-direction: column; gap: 6px; }
+.note .mk-side .mk-n { position: static; display: block; margin: 0; }
 
 /* Cards in the margin */
 .margin { position: absolute; left: 820px; top: 0; width: 260px; }
@@ -73,6 +116,7 @@
 .margin .card.k-replace, .margin .card.k-delete { border-left-color: #e03131; }
 .margin .card.k-insert { border-left-color: #2f9e44; }
 .margin .card.lost { border-left-color: #868e96; background: #f8f9fa; }
+.margin .card.closed { border-left-color: #868e96; background: #f8f9fa; }
 .margin .cd-head { display: flex; align-items: center; gap: 6px; font-weight: 600; margin-bottom: 3px; }
 .margin .cd-n { display: inline-block; min-width: 18px; height: 18px; border-radius: 9px; background: #d9480f; color: #fff; text-align: center; font-size: 11px; line-height: 18px; padding: 0 4px; box-sizing: border-box; }
 .margin .cd-kind { color: #59636e; font-size: 12px; text-transform: uppercase; letter-spacing: .03em; }

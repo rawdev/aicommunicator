@@ -54,6 +54,29 @@ export function strokeBox(noteEl, st) {
   return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
 }
 
+/**
+ * 노트 안의 점(px)에서 가장 가까운 선의 id. reach(px)보다 멀면 null. 손가락은 가는 선을 바로 누르기 어려워 이것으로 고른다. 선은 보이는 것만 준다.
+ */
+export function strokeNear(noteEl, strokes, [x, y], reach) {
+  const boxes = new Map(blockEls(noteEl).map((be) => [be.dataset.block, blockBox(be)]));
+  let best = null;
+  let bestD = reach;
+  for (const st of strokes) {
+    const b = boxes.get(st.block);
+    if (!b || !Array.isArray(st.points)) continue;
+    const pts = st.points.map((p) => [p[0] + b.x - x, p[1] + b.y - y]);
+    if (st.closed) pts.push(pts[0]);
+    pts.forEach((q, i) => {
+      const p = pts[Math.max(0, i - 1)];
+      const [dx, dy] = [q[0] - p[0], q[1] - p[1]];
+      const k = Math.min(1, Math.max(0, -(p[0] * dx + p[1] * dy) / (dx * dx + dy * dy || 1)));
+      const d = Math.hypot(p[0] + dx * k, p[1] + dy * k) - (Number(st.width) || 3) / 2;
+      if (d <= bestD) { best = st.id; bestD = d; }
+    });
+  }
+  return best;
+}
+
 function svgEl(tag, attrs) {
   const n = document.createElementNS(NS, tag);
   for (const [k, v] of Object.entries(attrs)) if (v !== null && v !== undefined) n.setAttribute(k, String(v));

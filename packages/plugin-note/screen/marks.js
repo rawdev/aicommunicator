@@ -1,5 +1,6 @@
 // 첨삭을 그린 노트 위에 칠하고 오른쪽 여백에 카드로 보인다. 화면과 저장(HTML, PNG)이 같은 것을 쓴다. 위치를 잃은 첨삭(note.js 의
-// noteAnchorState)은 본문에 칠하지 않고 카드에만 그 까닭을 적는다. 닫힌 첨삭(받아들임, 버림)은 칠하지 않는다.
+// noteAnchorState)은 본문에 칠하지 않고 카드에만 그 까닭을 적는다. 닫힌 첨삭(받아들임, 버림)은 사람이 켰을 때만 보인다(0.3.0). 이미 끝난
+// 고침이라 본문에는 새 글이나 지우는 줄을 다시 그리지 않고, 있던 곳에 점선과 작은 표시만 둔다. 줄이 나뉘는 곳은 달라지지 않는다.
 import { noteInline } from '../src/inline.js';
 import { cellEl, columnEls, inlineHtml, mathHtml, rowEl, valueEls, wrapRange } from './render.js';
 import { el, esc } from './dom.js';
@@ -15,30 +16,39 @@ export const KIND_LABEL = {
   ink: () => t('Drawing'),
 };
 
-/** 열린 첨삭에 1부터 번호를 준다. 본문의 작은 번호와 카드의 번호가 같다. */
-export function numberMarks(marks, blocks = []) {
-  // 읽는 차례대로 번호를 준다: 블록의 차례, 블록 안에서는 글자 위치나 행, 같으면 단 차례
+/** 읽는 차례: 블록의 차례, 블록 안에서는 글자 위치나 행, 같으면 단 차례. */
+export function readingOrder(marks, blocks = []) {
   const at = new Map(blocks.map((b, i) => [b.id, i]));
   const key = (m) => m.anchor?.from ?? m.anchor?.row ?? -1;
-  const open = marks.map((m, i) => ({ m, i })).filter((x) => x.m.state === 'open');
-  open.sort((x, y) => (at.get(x.m.block) ?? 1e9) - (at.get(y.m.block) ?? 1e9) || key(x.m) - key(y.m) || x.i - y.i);
-  const n = new Map();
-  open.forEach((x, k) => n.set(x.m.id, k + 1));
-  return n;
+  const list = marks.map((m, i) => ({ m, i }));
+  list.sort((x, y) => (at.get(x.m.block) ?? 1e9) - (at.get(y.m.block) ?? 1e9) || key(x.m) - key(y.m) || x.i - y.i);
+  return list.map((x) => x.m);
 }
 
-/** 수식 블록마다 칠할 부분. render.js 의 blockHtml 이 \htmlClass 로 감싼다. */
+/** 열린 첨삭에 읽는 차례대로 1부터 번호를 준다. 본문의 작은 번호와 카드의 번호가 같다. */
+export function numberMarks(marks, blocks = []) {
+  return new Map(readingOrder(marks.filter((m) => m.state === 'open'), blocks).map((m, k) => [m.id, k + 1]));
+}
+
+/** 보일 첨삭. 열린 것이고, closed 면 닫힌 것도 든다. 노트를 칠하고 카드를 만드는 곳은 모두 이 목록만 받는다. */
+export const shownMarks = (marks, closed = false) => marks.filter((m) => m.state === 'open' || closed);
+
+/** 보일 첨삭(shownMarks)에서 수식 블록마다 칠할 부분. render.js 의 blockHtml 이 \htmlClass 로 감싼다. */
 export function mathParts(marks) {
   const out = new Map();
   for (const m of marks) {
-    if (m.state !== 'open' || m.lost || m.anchor?.at !== 'math') continue;
+    if (m.lost || m.anchor?.at !== 'math') continue;
     if (!out.has(m.block)) out.set(m.block, []);
     out.get(m.block).push({ id: m.id, from: m.anchor.from, to: m.anchor.to });
   }
   return out;
 }
 
-const badge = (m, n) => el('sup', { class: 'mk-n', 'data-mark': m.id, title: `${KIND_LABEL[m.kind]?.() ?? m.kind} ${n}` }, String(n));
+const stateLabel = (m) => (m.state === 'accepted' ? t('Accepted') : t('Dismissed'));
+/** 본문의 작은 번호. 닫힌 첨삭은 번호 대신 받아들임(\u2713)이나 버림(\u00d7)이고, 글을 밀지 않게 겹쳐 놓는다. */
+const badge = (m, n) => (m.state === 'open'
+  ? el('sup', { class: 'mk-n', 'data-mark': m.id, title: `${KIND_LABEL[m.kind]?.() ?? m.kind} ${n}` }, String(n))
+  : el('span', { class: 'mk-c' }, el('span', { class: `mk-n closed ${m.state}`, 'data-mark': m.id, title: `${KIND_LABEL[m.kind]?.() ?? m.kind}, ${stateLabel(m)}` }, m.state === 'accepted' ? '\u2713' : '\u00d7')));
 const newText = (text) => {
   const ins = document.createElement('ins');
   ins.className = 'mk-new';
@@ -47,15 +57,30 @@ const newText = (text) => {
 };
 
 /**
- * 첨삭을 본문에 칠한다. noteEl 은 그린 노트, marks 는 화면의 첨삭 목록(lost 칸이 있다), n 은 번호다.
+ * 첨삭을 본문에 칠한다. noteEl 은 그린 노트, marks 는 보일 첨삭(shownMarks, lost 칸이 있다), n 은 번호다. side 면 본문에 번호가 없는 것(위치를
+ * 잃은 것, 차트의 값)의 번호를 그 블록의 오른쪽 끝에 둔다. 카드가 여백에 없는 화면에서 번호를 눌러 카드를 열기 때문이다.
  * 돌려주는 것: 첨삭 id 에서 그 자리의 요소들로(카드와 손글씨의 자리를 잴 때 쓴다).
  */
-export function paintMarks(noteEl, marks, n) {
+export function paintMarks(noteEl, marks, n, side = false) {
   const at = new Map();
+  const beside = (blockEl, m) => {
+    let ns = blockEl.querySelector(':scope > .mk-side');
+    if (!ns) { ns = el('span', { class: 'mk-side' }); blockEl.append(ns); }
+    ns.append(badge(m, n.get(m.id)));
+  };
   for (const m of marks) {
-    if (m.state !== 'open' || m.lost) continue;
     const blockEl = noteEl.querySelector(`[data-block="${CSS.escape(m.block)}"]`);
     if (!blockEl) continue;
+    if (m.lost) {
+      if (side) beside(blockEl, m);
+      continue;
+    }
+    if (m.state !== 'open') {
+      const els = paintClosed(blockEl, m);
+      if (els.length) at.set(m.id, els);
+      if (side && m.anchor?.at === 'value') beside(blockEl, m);
+      continue;
+    }
     const a = m.anchor ?? {};
     const cls = `mk mk-${m.kind}`;
     let els = [];
@@ -109,6 +134,7 @@ export function paintMarks(noteEl, marks, n) {
     } else if (a.at === 'value') {
       els = valueEls(blockEl, a.row, a.column);
       for (const e of els) e.classList.add('mk', `mk-${m.kind}`);
+      if (side) beside(blockEl, m);
     } else {
       // 블록 전체
       blockEl.classList.add('mk-block', `mk-${m.kind}`);
@@ -129,6 +155,39 @@ export function paintMarks(noteEl, marks, n) {
     if (els.length) at.set(m.id, els);
   }
   return at;
+}
+
+/** 닫힌 첨삭이 붙었던 곳. 고침은 이미 끝났으므로 있던 곳만 알리고, 글을 더하거나 밀지 않는다. */
+function paintClosed(blockEl, m) {
+  const a = m.anchor ?? {};
+  const cls = 'mk mk-was';
+  if (a.at === 'text') {
+    const els = wrapRange(blockEl, a.from, a.to, () => el('span', { class: cls, 'data-mark': m.id }));
+    els[els.length - 1]?.after(badge(m));
+    return els;
+  }
+  let els = [];
+  let host = null;
+  if (a.at === 'math') {
+    els = [...blockEl.querySelectorAll(`.nmk-${CSS.escape(m.id)}`)];
+    const mb = blockEl.querySelector('.mb') ?? blockEl;
+    if (!els.length) els = [mb];
+    host = mb.querySelector(':scope > .mk-ns');
+    if (!host) { host = el('span', { class: 'mk-ns' }); mb.append(host); }
+  } else if (a.at === 'cell') {
+    els = [cellEl(blockEl, a.row, a.column)].filter(Boolean);
+    host = els[0];
+  } else if (a.at === 'row') {
+    els = [rowEl(blockEl, a.row)].filter(Boolean);
+    host = els[0]?.querySelector('th.rn');
+  } else if (a.at === 'value') els = valueEls(blockEl, a.row, a.column);
+  else {
+    els = [blockEl];
+    host = blockEl;
+  }
+  for (const e of els) e.classList.add('mk', a.at === 'block' ? 'mk-was-block' : 'mk-was');
+  host?.append(badge(m));
+  return els;
 }
 
 /**
@@ -160,13 +219,13 @@ export function drawInk(noteEl, marks, at) {
   for (const old of noteEl.querySelectorAll('svg.mk-ink')) old.remove();
   const ns = 'http://www.w3.org/2000/svg';
   for (const m of marks) {
-    if (m.kind !== 'ink' || m.state !== 'open' || m.lost || !Array.isArray(m.strokes)) continue;
+    if (m.kind !== 'ink' || m.lost || !Array.isArray(m.strokes)) continue;
     const els = at.get(m.id);
     const box = els ? boxOf(els, noteEl) : null;
     if (!box) continue;
     const pad = 24;
     const svg = document.createElementNS(ns, 'svg');
-    svg.setAttribute('class', 'mk-ink');
+    svg.setAttribute('class', m.state === 'open' ? 'mk-ink' : 'mk-ink closed');
     svg.setAttribute('data-mark', m.id);
     const w = Math.max(1, box.w);
     const h = Math.max(1, box.h);
@@ -182,12 +241,12 @@ export function drawInk(noteEl, marks, at) {
   }
 }
 
-/** 카드 하나의 글들. */
+/** 카드 하나의 글들. 여백의 카드와 아래에서 올라오는 카드 창이 같이 쓴다. */
 function cardBody(m, n, blockOf) {
   const a = m.anchor ?? {};
   const kids = [];
   const head = el('div', { class: 'cd-head' }, n ? el('span', { class: 'cd-n' }, String(n)) : null, el('span', { class: 'cd-kind' }, KIND_LABEL[m.kind]?.() ?? m.kind));
-  if (m.state !== 'open') head.append(el('span', { class: `cd-state ${m.state}` }, m.state === 'accepted' ? t('Accepted') : t('Dismissed')));
+  if (m.state !== 'open') head.append(el('span', { class: `cd-state ${m.state}` }, stateLabel(m)));
   kids.push(head);
   const where = a.at === 'cell' ? t('Row {row}, {column}', { row: a.row, column: a.column }) : a.at === 'row' ? t('Row {row}', { row: a.row }) : a.at === 'value' ? t('Chart value: row {row}, {column}', { row: a.row, column: a.column }) : '';
   if (where) kids.push(el('div', { class: 'cd-where' }, where));
@@ -205,31 +264,30 @@ function cardBody(m, n, blockOf) {
   }
   if (m.kind === 'replace' || m.kind === 'insert') kids.push(shown('cd-new', m.text ?? ''));
   if (m.comment) kids.push(el('div', { class: 'cd-comment' }, m.comment));
-  if (m.lost) kids.push(el('div', { class: 'cd-lost' }, t('Lost its place: the note changed there.')));
+  if (m.lost) kids.push(el('div', { class: 'cd-lost' }, m.state === 'open' ? t('Lost its place: the note changed there.') : t('The note there has changed since, so its place is not marked.')));
   return kids;
 }
 
+/** 카드 하나. actions 가 있으면(화면) 열린 첨삭에 받아들이기와 버리기 버튼을 단다. 저장 파일은 actions 없이 부른다. */
+export function cardEl(m, n, blockOf, actions = null) {
+  const card = el('div', { class: `card k-${m.kind}${m.lost ? ' lost' : ''}${m.state === 'open' ? '' : ' closed'}`, 'data-mark': m.id }, ...cardBody(m, n.get(m.id), blockOf));
+  if (actions && !actions.readOnly && m.state === 'open') {
+    const row = el('div', { class: 'cd-acts' });
+    if (!m.lost) row.append(el('button', { type: 'button', class: 'ok', 'data-act': 'accept', title: t('Accept this correction') }, t('Accept')));
+    row.append(el('button', { type: 'button', 'data-act': 'dismiss', title: t('Dismiss this correction') }, t('Dismiss')));
+    card.append(row);
+  }
+  return card;
+}
+
 /**
- * 오른쪽 여백의 카드들. tops 는 첨삭 id 에서 그 자리의 위쪽(px)으로, 위치를 잃은 것은 그 블록의 위쪽이다. 카드는 서로 겹치지 않게 아래로 민다.
- * actions 가 있으면(화면) 받아들이기와 버리기 버튼을 단다. 저장 파일은 actions 없이 부른다.
+ * 오른쪽 여백의 카드들. marks 는 보일 첨삭을 읽는 차례로 늘어놓은 것이다(readingOrder). tops 는 첨삭 id 에서 그 자리의 위쪽(px)으로, 위치를 잃은
+ * 것은 그 블록의 위쪽이다. 카드는 서로 겹치지 않게 아래로 민다. 너비 400 노트의 저장 파일은 CSS 가 카드를 노트 아래에 차례로 놓는다.
  */
 export function buildCards(margin, marks, n, tops, blockOf, actions = null) {
-  margin.replaceChildren();
-  const open = marks.filter((m) => m.state === 'open');
-  const cards = [];
-  for (const m of open) {
-    const card = el('div', { class: `card k-${m.kind}${m.lost ? ' lost' : ''}`, 'data-mark': m.id }, ...cardBody(m, n.get(m.id), blockOf));
-    if (actions) {
-      const row = el('div', { class: 'cd-acts' });
-      if (!m.lost) row.append(el('button', { type: 'button', class: 'ok', 'data-act': 'accept', title: t('Accept this correction') }, t('Accept')));
-      row.append(el('button', { type: 'button', 'data-act': 'dismiss', title: t('Dismiss this correction') }, t('Dismiss')));
-      if (!actions.readOnly) card.append(row);
-    }
-    cards.push({ card, top: tops.get(m.id) ?? 0, n: n.get(m.id) ?? 0 });
-  }
   // 카드는 번호(읽는 차례) 순서로 둔다. 자리를 잃은 첨삭은 블록의 위쪽을 쓰므로 위치로 늘어놓으면 차례가 어긋난다
-  cards.sort((x, y) => x.n - y.n || x.top - y.top);
-  for (const c of cards) margin.append(c.card);
+  const cards = marks.map((m) => ({ card: cardEl(m, n, blockOf, actions), top: tops.get(m.id) ?? 0 }));
+  margin.replaceChildren(...cards.map((c) => c.card));
   let bottom = 0;
   for (const c of cards) {
     const top = Math.max(c.top, bottom);

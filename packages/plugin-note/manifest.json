@@ -1,6 +1,6 @@
 {
   "id": "aic.note",
-  "version": "0.2.0",
+  "version": "0.3.1",
   "dataVersion": 1,
   "title": "Note",
   "license": "MIT",
@@ -23,7 +23,7 @@
       "file": "samples/short-report.json"
     }
   ],
-  "about": "A one-page note that the AI writes: text, headings, math, tables, charts and pictures in one page. The AI corrects the note like a teacher, in color on the page and as cards in the margin, and you accept or dismiss each correction. Select a few words, part of a formula, a table cell or a bar of a chart and tell the AI what to change. Draw on the note with the pen, by finger on a phone or with the mouse: your drawings and the AI's drawings are kept in two layers that you can show or hide. Save the note as one HTML page that opens on its own (and fits in another page) or as a PNG picture.",
+  "about": "A one-page note that the AI writes: text, headings, math, tables, charts and pictures in one page. The AI corrects the note like a teacher, in color on the page and as cards next to it, and you accept or dismiss each correction. Select a few words, part of a formula, a table cell or a bar of a chart and tell the AI what to change. A note can be made 400 px wide to read on a phone: zoom with two fingers, press a number to see its correction, and hold a word to select it. Draw on the note with the pen, by finger on a phone or with the mouse: your drawings and the AI's drawings are kept in two layers that you can show or hide. Save the note as one HTML page that opens on its own (and fits in another page) or as a PNG picture.",
   "requires": {
     "os": "any",
     "external": []
