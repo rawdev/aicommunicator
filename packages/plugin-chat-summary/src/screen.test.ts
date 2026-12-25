@@ -328,6 +328,16 @@ test('함께 작업: AIC 가 적은 사실이 글 아래에 따로 작게 보이
     await more.press(`Original texts (${7 + next.length})`);
     assert.deepEqual(lines(more).filter((x) => x.startsWith(passed)), says);
   }
+  // 앞 작업이 끝맺는 글 없이 멈췄으면 다음 작업의 첫 글(사실 없음) 앞의 변경은 견주지 않고, 함께 확인하는 사이에 바뀐 것은 견준다
+  const present = 'Checked the present state: no problems';
+  for (const [next, says] of [
+    [[{ change: 4 }, {}, { check: 'ok', of: 0 }], [present]],
+    [[{ change: 1, check: 'ok', of: 0 }, { check: 'ok', of: 0 }], Array(2).fill(`${present}. It changed again after this`)],
+  ] as Array<[Array<Record<string, unknown>>, string[]]>) {
+    const more = await setup(t, { build: (w) => joint({ engine: w.engine, storage: w.storage, documentId: w.documentId, ai: w.ai.participant, next }) });
+    await more.press(`Original texts (${7 + next.length})`);
+    assert.deepEqual(lines(more).filter((x) => x.startsWith(present)), says);
+  }
   // 바뀐 것이 없을 때의 확인. 끝맺은 앞 작업의 변경 3 은 견주지 않는다
   for (const [language, says] of [['en', ['The present state could not be checked', 'Checked the present state: problems found', 'Checked the present state: no problems']], ['ko', ['지금 상태: 확인하지 못함', '지금 상태 확인: 문제 있음', '지금 상태 확인: 문제 없음']]] as const) {
     const now = await setup(t, { caps: { language }, build: (w) => joint({ engine: w.engine, storage: w.storage, documentId: w.documentId, ai: w.ai.participant, next: [{ check: 'ok', of: 0 }, { check: 'problems', of: 0 }, { check: 'not_checked', of: 0 }] }) });

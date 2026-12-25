@@ -795,16 +795,18 @@ const fill = (text: string, vals: Record<string, string | number>) => text.repla
 /**
  * 확인한 뒤에 다시 바뀐 글의 id. 작업마다 번호가 1부터라 번호끼리 견주지 않는다. 확인은 차례를 시작할 때의 변경을 보므로 그 글이나 뒤의 글에 변경이 있으면
  * 다시 바뀐 것이다. 빠진 AI 가 고치다 만 변경은 글이 없어, 뒤의 확인이 더 큰 번호를 보았는지로 안다. 여럿이 함께 확인하는 사이에 바뀌었으면 먼저 온 답에
- * 변경이 있으므로, 같은 작업에서 바로 앞의 변경이 더 큰 번호인지도 본다. 끝맺는 글 앞의 것은 앞 작업의 변경이다.
+ * 변경이 있으므로, 바로 앞에 이어진 같은 번호의 확인들에 더 큰 변경이 있는지도 본다. 멈춘 작업에는 끝맺는 글이 없어, 그보다 앞의 변경은 앞 작업의 것일 수 있다.
  */
 function changedAgain(says: Rec<SayContent>[]): string[] {
   const out: string[] = [];
   const before = new Map<string, number>();
-  let near = 0;
+  let near = { of: -1, change: 0 };
   for (const r of says) {
-    before.set(r.id, near);
-    if (r.content.mark === 'agreed' || r.content.mark === 'finish') near = 0;
-    else near = r.content.made?.change ?? near;
+    if (isPerson(r.content)) continue;
+    const { change = 0, of = -1 } = r.content.made ?? {};
+    if (near.of !== of) near = { of, change: 0 };
+    before.set(r.id, near.change);
+    near = r.content.mark === 'agreed' || r.content.mark === 'finish' ? { of: -1, change: 0 } : { of, change: Math.max(near.change, change) };
   }
   let changed = false;
   let top = 0;

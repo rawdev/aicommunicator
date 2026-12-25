@@ -512,6 +512,12 @@ test('함께 작업: 같은 주제의 다음 작업이 1부터 다시 고쳤거�
   // 바뀐 것이 없을 때의 확인은 지금 상태를 본 것이다
   assert.deepEqual(await again({ check: 'ok', of: 0 }, { check: 'problems', of: 0 }, { check: 'not_checked', of: 0 }), ['Checked the present state: no problems', 'Checked the present state: problems found', 'The present state could not be checked']);
   assert.deepEqual(await again({ check: 'ok', of: 0 }, { change: 1 }), [`Checked the present state: no problems${later}`, 'Change 1']);
+  // 멈춘 앞 작업에는 끝맺는 글이 없다. 다음 작업은 진행하는 대화의 글(사실 없음)로 시작하고, 그 앞의 변경은 새 작업의 확인을 지난 것으로 만들지 않는다
+  const now = 'Checked the present state: no problems';
+  assert.deepEqual(await again({ change: 3 }, {}, { check: 'ok', of: 0 }), ['Change 3', now]);
+  assert.deepEqual(await again({ change: 1, check: 'problems', of: 0 }, {}, { check: 'ok', of: 0 }), ['Change 1', `Checked the present state: problems found${later}`, now]);
+  assert.deepEqual(await again({ change: 3 }, {}, { check: 'ok', of: 1 }), ['Change 3', 'Checked change 1: no problems'], '새 작업의 변경 1 은 빠진 AI 의 것이라 글이 없다');
+  assert.deepEqual(await again({ change: 1, check: 'ok', of: 0 }, { check: 'ok', of: 0 }), ['Change 1', now + later, now + later], '함께 지금 상태를 보는 사이에 바뀌었다');
   // 끝맺은 앞 작업의 변경은 다음 작업의 확인을 지난 것으로 만들지 않는다
   const w = await setup(t);
   const tp = await opened(w);

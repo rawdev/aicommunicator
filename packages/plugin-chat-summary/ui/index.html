@@ -802,10 +802,10 @@ function madeOf(x, y) {
   const list = [...(m.files ?? []), ...(m.screens ?? []).map((title) => t('screen "{title}"', { title }))].join(', ');
   const all = m.more ? t('{list} and {more} more', { list, more: m.more }) : list;
   const at = x.says.indexOf(y);
-  // 바로 앞의 변경이나, 앞 작업을 끝맺은 글까지만 거슬러 본다
-  const near = x.says.slice(0, at).findLast((s) => s.made?.change !== undefined || s.mark === 'agreed' || s.mark === 'finish');
-  const before = near && near.mark !== 'agreed' && near.mark !== 'finish' ? near.made.change : 0;
-  const again = before > m.of || x.says.slice(at).some((s) => s.made?.change !== undefined || (s.made?.of ?? 0) > m.of);
+  // 바로 앞에 이어진 같은 번호의 확인들까지만 거슬러 본다. 그보다 앞은 멈춘 앞 작업의 변경일 수 있다
+  const near = x.says.slice(0, at).filter((s) => !isPerson(s));
+  const from = near.findLastIndex((s) => s.made?.of !== m.of || s.mark === 'agreed' || s.mark === 'finish') + 1;
+  const again = near.slice(from).some((s) => (s.made?.change ?? 0) > m.of) || x.says.slice(at).some((s) => s.made?.change !== undefined || (s.made?.of ?? 0) > m.of);
   const checks = m.of === 0 ? { ok: t('Checked the present state: no problems'), problems: t('Checked the present state: problems found'), not_checked: t('The present state could not be checked') } : { ok: t('Checked change {n}: no problems', { n: m.of }), problems: t('Checked change {n}: problems found', { n: m.of }), not_checked: t('Change {n}: could not be checked', { n: m.of }) };
   return [
     ...(m.change !== undefined ? [`${m.person ? t('Change {n}, made by the person', { n: m.change }) : t('Change {n}', { n: m.change })}${all ? `: ${all}` : ''}`] : []),
