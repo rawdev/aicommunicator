@@ -177,6 +177,21 @@ export interface PlanFile {
   fileName: string;
 }
 
+/**
+ * 함께 작업(joint-work.md)의 글에 코어가 붙이는 사실. AI 가 조작 입력으로 줄 수 없다. change 는 이 글이 넘기는 변경의 번호이고, files 와 screens 는 그 변경에서 바뀐 것(10개까지, 나머지
+ * 파일의 수는 more)이다. check 는 확인의 결과, of 는 확인한 변경의 번호다. 종료 코드는 AI 가 적은 값이다.
+ */
+export interface TurnMade {
+  change?: number;
+  files?: string[];
+  more?: number;
+  screens?: string[];
+  person?: true;
+  check?: 'ok' | 'problems' | 'not_checked';
+  of?: number;
+  ran?: Array<{ command: string; exit: number }>;
+}
+
 export interface CallContext {
   tempNames: string[];
   stepIndex: number;
@@ -195,7 +210,7 @@ export interface CallContext {
    * 받아들인다는 표시, agreed 는 이 finish 가 모두의 합의로 끝나는가다. opening 은 사람이 AIC 의 화면에서 시작한 토론에서 진행 대화가 여는 글을 쓰는 첫 give
    * 에만 있다. 그 요청은 토론의 주제를 새로 만들 수 있다.
    */
-  turn?: { do: 'ask' | 'give' | 'answer' | 'finish'; agree?: boolean; agreed?: boolean; opening?: true };
+  turn?: { do: 'ask' | 'give' | 'answer' | 'finish'; agree?: boolean; agreed?: boolean; opening?: true; made?: TurnMade };
   /** 이 요청의 마지막 플러그인 조작이다. plan 에만 오고 옛 코어에는 없다. 뒤에 올 조작을 모르는 플러그인이 요청에 빠진 것이 있는지 여기서 본다. */
   lastStep?: true;
   /** 이 요청을 처리하는 때(ISO). 플러그인에는 시계가 없다. */

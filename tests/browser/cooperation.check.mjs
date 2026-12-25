@@ -288,7 +288,7 @@ try {
     await waitFor(async () => (await turns(doc)).state === 'running', '시작');
     assert.equal((await turns(doc)).rounds, 4);
     await woke(doc, mark, ['숫자 차례']);
-    assert.match(await band(), /^AI 토론 1\/4회 답을 기다리는 AI: 숫자\(Claude Code\) 처음 말씀 보기 멈추기$/);
+    assert.match(await band(), /^AI 토론 1\/4회 답을 기다리는 AI: 숫자\(Claude Code\) 토론을 시작했습니다\. 참가자들이 먼저 답하고, 모두 답하면 진행하는 대화가 이어받습니다\. 몇 분 걸릴 수 있으니 그대로 두어도 됩니다\. 처음 말씀 보기 멈추기$/);
     await shot('02-시작한-뒤');
   });
 
@@ -312,7 +312,7 @@ try {
     const asked = good(await askPerson(chats[2], doc, r.base, { text: '가입 화면을 고칠 사람이 이번 달에 있나요?', assumed: '한 명이 두 주 동안 할 수 있는 것으로 쓴다', options: ['있다', '없다'] }));
     assert.equal(asked.revision, r.base, '물어도 기준은 그대로다');
     await waitFor(async () => (await button()) === '1', '[질문] 의 수');
-    await waitFor(async () => /답을 기다리는 AI: 검토\(Claude Code\) 질문 1개 처음 말씀 보기 멈추기$/.test(await band()), '띠의 [질문 1개]');
+    await waitFor(async () => /답을 기다리는 AI: 검토\(Claude Code\) (?:토론을 시작했습니다\. 참가자들이 먼저 답하고, 모두 답하면 진행하는 대화가 이어받습니다\. 몇 분 걸릴 수 있으니 그대로 두어도 됩니다\. )?질문 1개 처음 말씀 보기 멈추기$/.test(await band()), '띠의 [질문 1개]');
     assert.deepEqual([(await turns(doc)).state, (await turns(doc)).waiting], ['running', ['검토']]);
     await sleep(500);
     await shot('03-질문의-수');

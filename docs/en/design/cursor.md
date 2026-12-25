@@ -187,6 +187,7 @@ The session number is long and meaningless, so it is not shown. After the core s
 2. The text is `Tell your user now, in the chat, that another AI conversation, <label>, is editing this work and holds the cursor, and that they can press [Force take back] on the screen if you should go on now. This request changed nothing. Wait until it finishes, or until the person has taken the cursor back, then send again. Memos can be used even now`. Telling the person comes first, as in section 6 item 3 (rawdev 2026-12-10).
 3. If the cursor is empty, the conversation that writes first takes it. If a person holds it, it becomes a request as in section 6 item 3.
 4. `done` gives it back only when the holding conversation writes it (section 8 item 4).
+5. For a screen write of a conversation in a running AI joint work, the core first looks at the turn and the task of that conversation, before the order in section 5. This is the same when the cursor is off, and for adding, renaming and deleting screens, which need no cursor ([AI joint work](joint-work.md) section 8).
 
 ### 12.5 When the cursor is released
 

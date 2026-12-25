@@ -453,6 +453,8 @@ export interface TalkAside {
 export interface TalkResult {
   answer: string;
   aside?: TalkAside[];
+  /** 함께 작업에서 확인하지 못한 채 끝낸 것. 진행 대화의 말이다(joint-work.md). 1000자. */
+  unchecked?: string;
 }
 
 /** 토론 하나에 전하는 것. after 는 이어 가는 앞 토론의 기록이고, 새로 시작하면 null 이다. first 는 처음 말씀, words 는 이번 토론에서 하신 말씀이다(first 는 들지 않는다). */
@@ -479,6 +481,8 @@ export interface TalkContent {
   leavesOut: TalkAside[];
   ended: TurnEndReason;
   result?: TalkResult;
+  /** 함께 작업이었으면 바뀐 횟수와 끝난 상태. 토론이면 이 칸이 없다. */
+  made?: { changes: number; outcome: TurnOutcome };
   unrecorded?: true;
   startedAt: string;
   endedAt: string;
@@ -631,6 +635,28 @@ export interface WaitingTurn {
    * 깨우는 글에 싣는다. AI 가 적은 주제는 싣지 않는다.
    */
   opening?: { topic: string; members: string[] };
+  /** 함께 작업에만 있다. 사람이 시작하며 허락한 폴더와 명령, 이 차례의 일(진행 대화면 없다), 마지막 변경의 번호와 그것을 만든 쪽의 이름이다. AI 의 글은 없다. */
+  make?: { folder?: string; commands?: string[]; task?: TurnTask; change: number; by?: string };
+}
+
+/**
+ * 함께 작업의 설정(joint-work.md). 토론에 이것이 있으면 AI 들이 글만 쓰지 않고 번갈아 만들고 확인한다. 빈 값이면 이 작업의 화면만 고친다. folder 는 고칠 수 있는 폴더 하나이고,
+ * commands 는 그 폴더에서 실행할 수 있는 명령이다. AIC 는 명령을 실행하지 않는다.
+ */
+export interface TurnMake {
+  folder?: string;
+  commands?: string[];
+}
+/** 함께 작업에서 받은 차례의 일. make 는 한 대화에만 준다. */
+export type TurnTask = 'make' | 'check';
+export type TurnCheck = 'ok' | 'problems' | 'not_checked';
+/** 끝난 상태. checked: 마지막 변경까지 다른 AI 가 확인했다. open: 확인하지 못한 것이 있다. unchanged: 바뀐 것이 없다. */
+export type TurnOutcome = 'checked' | 'open' | 'unchanged';
+/** 함께 작업의 글에 함께 적는 것. 파일과 화면이 바뀌었는지는 AIC 가 직접 견주고, 종료 코드는 AI 의 말이다. */
+export interface TurnReport {
+  changed?: string[];
+  ran?: Array<{ command: string; exit: number }>;
+  check?: TurnCheck;
 }
 
 /** 토론의 글 하나가 있는 곳. instance 는 화면이고 records 는 그 요청이 만든 record 다. */
@@ -666,6 +692,8 @@ export interface TurnSettings {
    * 대화에서 찾아 넣는다. 찾았는지는 AI 에게 알리지 않는다. 알리면 제목을 짐작해 맞혀 볼 수 있다. 사람의 화면만 결과를 본다(TurnMemberView 의 asked).
    */
   chats?: Array<{ name: string; chat: string }>;
+  /** 함께 작업으로 요청한다. change 에서는 통째로 바꾸고, null 이면 다시 토론이 된다. 저장한 팀에는 들지 않는다. */
+  make?: TurnMake | null;
 }
 
 /**
@@ -676,9 +704,9 @@ export type TurnRequest =
   | ({ do: 'ask'; topic: string } & TurnSettings)
   | ({ do: 'change'; topic?: string } & TurnSettings)
   | { do: 'join'; as: string }
-  | { do: 'give'; to: string[] }
-  | { do: 'answer'; agree?: boolean }
-  | { do: 'finish'; result?: { answer: string; aside?: Array<{ what: string; why: string }> } };
+  | ({ do: 'give'; to: string[]; task?: TurnTask } & TurnReport)
+  | ({ do: 'answer'; agree?: boolean } & TurnReport)
+  | ({ do: 'finish'; result?: { answer: string; aside?: Array<{ what: string; why: string }>; unchecked?: string } } & TurnReport);
 
 /** 토론이 끝난 까닭(turn-taking.md 7절). */
 export type TurnEndReason = 'agreed' | 'finished' | 'stopped' | 'no_answer' | 'declined' | 'work_gone';
@@ -730,6 +758,13 @@ export interface TurnsView {
   /** 불러온 저장한 팀의 이름. 이름표일 뿐이고 그 팀이 지금도 있는지는 모른다. 없으면 이 칸이 없다. */
   team?: string;
   /**
+   * 함께 작업에만 있다. git 은 폴더에 git 이 있는가, change 는 지금까지 바뀐 횟수, checked 는 마지막 변경을 다른 AI 가 확인했고 남은 것이 없는가, task 는 지금 차례를 쥔 참가자들의
+   * 일(진행 대화의 차례면 null)이다. outcome 은 끝난 뒤에만 있다. [시작] 은 이것을 보여 준 창만 make: true 를 보내 누를 수 있다.
+   */
+  make?: { folder?: string; git?: boolean; commands?: string[]; change: number; checked: boolean; task: TurnTask | null; outcome?: TurnOutcome };
+  /** 차례를 쥔 대화가 조용한 지 얼마나 지나면 알리고(note) 빼는가(out). ms 다. 옛 코어에는 없다. */
+  quiet?: { note: number; out: number };
+  /**
    * 창에 보인 설정 모두(주제, 횟수, 첫 차례, 역할과 그 대화, 부른 말, 맡은 일, 규칙, 팀, 전하는 말)와 changes 의 표. [시작] 과 assign 이 그린 때의 것을 그대로 돌려주고, 그사이 하나라도
    * 바뀌었으면 turn_changed 로 거절한다. 사람이 보지 못한 것으로 시작하지 않게 한다.
    */
@@ -737,7 +772,10 @@ export interface TurnsView {
 }
 
 /** 원격 사람의 화면이 보는 줄인 모양. 띠와 [멈추기] 에 드는 것만이다. 답은 { ok, turns, limited: true } 다. */
-export type LimitedTurnsView = Pick<TurnsView, 'id' | 'state' | 'screen' | 'round' | 'rounds' | 'reason' | 'waiting'>;
+export type LimitedTurnsView = Pick<TurnsView, 'id' | 'state' | 'screen' | 'round' | 'rounds' | 'reason' | 'waiting'> & {
+  /** 함께 작업이라는 표시와 끝난 상태. 폴더, 명령, 파일 이름, 바뀐 횟수는 원격 사람에게 주지 않는다. */
+  joint?: { outcome?: TurnOutcome };
+};
 
 /**
  * 토론의 대화 하나. app 은 대화창의 이름이고 아직 들어오지 않았으면 null 이다. wakeable 은 지금 깨울 수 있는가, note 는 깨울 수 없는 까닭이다
@@ -752,6 +790,8 @@ export interface TurnPartyView {
   holds: boolean;
   quietSince: string | null;
   cursor: boolean;
+  /** 함께 작업에서 이 대화의 창이 닫힌 것으로 보인다. 다시 열면 이어 간다. */
+  closed?: true;
 }
 
 export interface TurnMemberView extends TurnPartyView {

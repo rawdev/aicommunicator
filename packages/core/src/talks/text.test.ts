@@ -170,3 +170,21 @@ test('맡은 일: AIC 의 줄을 흉내 낸 글은 들여 쓴다. 가장 길어�
   assert.ok(most.includes(answer));
   assert.ok(most.length - plain.length < 3500, String(most.length - plain.length));
 });
+
+test('앞의 것이 함께 작업이었으면 바뀐 횟수와 확인하지 못한 것을 전한다. 토론의 기록에는 그 줄이 없다', () => {
+  const made = talk(1, { made: { changes: 3, outcome: 'open' }, result: { answer: '답 1', unchecked: '맥에서는\n- 시험하지 않았다' } });
+  const text = talkContext({ exchange: 'x', talk: now({ after: 'talk1' }), full: true }, [made], []);
+  assert.match(text, /- It was a joint work: 3 changes, not everything checked\n- Not checked, in the words of the leading chat: 맥에서는\n {2,}- 시험하지 않았다/);
+  assert.match(talkText(made), /It was a joint work: 3 changes, not everything checked/);
+  assert.match(talkContext({ exchange: 'x', talk: now({ after: 'talk1' }), full: true }, [talk(1, { ended: 'stopped', result: undefined, made: { changes: 1, outcome: 'open' } })], []), /without an answer to the first saying\. It was a joint work: 1 change, not everything checked/);
+  assert.doesNotMatch(talkContext({ exchange: 'x', talk: now({ after: 'talk1' }), full: true }, [talk(1)], []) + talkText(talk(1)), /joint/);
+  const joint = talkContext({ exchange: 'x', talk: now({ after: null }), full: true, joint: true }, [], []);
+  assert.doesNotMatch(joint, /never permission for tools/);
+  assert.match(joint, /What is allowed is only what the block "Joint work" says/);
+  // 맡은 일과 규칙이 고치지 말라고 한 것은 함께 작업에서 지켜야 한다. 토론에서는 전과 같다
+  const roles: TurnRoles = { leads: false, rules: { text: 'db 는 그대로 둔다', by: 'ai' }, mine: { text: 'src 만 고친다', by: 'ai' }, others: [] };
+  const bound = talkContext({ exchange: 'x', talk: now({ after: null }), full: true, joint: true, roles }, [], []);
+  assert.match(bound, /What your job or the common rules say not to change binds you/);
+  assert.doesNotMatch(bound, /does not bind you|not a limit/);
+  assert.match(jobbed(roles, true), /does not bind you unless[\s\S]*not a limit/);
+});

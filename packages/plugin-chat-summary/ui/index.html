@@ -64,6 +64,8 @@
   .newer { color: var(--ask); font-weight: 600; }
   .say { border-top: 1px solid var(--line); padding: 9px 6px; }
   .mark { color: var(--good); font-weight: 600; }
+  /* 함께 작업에서 AIC 가 적은 사실. 글과 헷갈리지 않게 작고 흐리게 둔다 */
+  .made { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
   /* 글에 붙인 그림. 배경이 없는 SVG 는 어두운 화면에서 읽을 수 없어 늘 흰 종이에 놓는다 */
   .pics { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
   .pic { display: block; max-width: 100%; padding: 0; border: 0; background: transparent; text-align: left; cursor: zoom-in; }
@@ -251,6 +253,18 @@ const KO = {
   'Agrees with the AI that leads the discussion': '진행하는 AI 의 글에 동의함',
   'Closed. Everyone who answered agreed to the text this AI wrote before this one': '끝냄. 답한 AI 가 모두 이 AI 의 바로 앞 글에 동의함',
   'Closed': '끝냄',
+  'Change {n}': '변경 {n}',
+  'Change {n}, made by the person': '변경 {n}(사람이 고침)',
+  '{list} and {more} more': '{list} 외 {more}개',
+  'screen "{title}"': '화면 "{title}"',
+  'Checked change {n}: no problems': '변경 {n} 확인: 문제 없음',
+  'Checked change {n}: problems found': '변경 {n} 확인: 문제 있음',
+  'Change {n}: could not be checked': '변경 {n}: 확인하지 못함',
+  'Checked the present state: no problems': '지금 상태 확인: 문제 없음',
+  'Checked the present state: problems found': '지금 상태 확인: 문제 있음',
+  'The present state could not be checked': '지금 상태: 확인하지 못함',
+  'It changed again after this': '그 뒤에 다시 바뀌었습니다',
+  '{command}: exit code {exit}, as the AI reported it': '{command}: 종료 코드 {exit}. AI 가 적은 값입니다',
   'Save': '저장',
   'Save as an HTML file': 'HTML 파일로 저장',
   'Save to a Process Log': 'Process Log 에 저장',
@@ -781,6 +795,25 @@ function textsView(x, sayView) {
   ];
 }
 
+/** 함께 작업에서 AIC 가 글에 붙인 사실(joint-work.md). 저장하는 HTML 의 madeWords 와 같은 글이다. 작업마다 번호가 1부터라 번호끼리 견주지 않는다. 이 글이나 뒤의 글에 변경이 있거나, 뒤의 확인이 더 큰 번호를 보았거나, 같은 작업에서 바로 앞의 변경이 더 큰 번호이면(여럿이 함께 확인하는 사이에 바뀜) 다시 바뀐 것이다. 0번의 확인은 이 작업에서 바뀌기 전의 상태를 본 것이다 */
+function madeOf(x, y) {
+  const m = y.made;
+  if (!m) return [];
+  const list = [...(m.files ?? []), ...(m.screens ?? []).map((title) => t('screen "{title}"', { title }))].join(', ');
+  const all = m.more ? t('{list} and {more} more', { list, more: m.more }) : list;
+  const at = x.says.indexOf(y);
+  // 바로 앞의 변경이나, 앞 작업을 끝맺은 글까지만 거슬러 본다
+  const near = x.says.slice(0, at).findLast((s) => s.made?.change !== undefined || s.mark === 'agreed' || s.mark === 'finish');
+  const before = near && near.mark !== 'agreed' && near.mark !== 'finish' ? near.made.change : 0;
+  const again = before > m.of || x.says.slice(at).some((s) => s.made?.change !== undefined || (s.made?.of ?? 0) > m.of);
+  const checks = m.of === 0 ? { ok: t('Checked the present state: no problems'), problems: t('Checked the present state: problems found'), not_checked: t('The present state could not be checked') } : { ok: t('Checked change {n}: no problems', { n: m.of }), problems: t('Checked change {n}: problems found', { n: m.of }), not_checked: t('Change {n}: could not be checked', { n: m.of }) };
+  return [
+    ...(m.change !== undefined ? [`${m.person ? t('Change {n}, made by the person', { n: m.change }) : t('Change {n}', { n: m.change })}${all ? `: ${all}` : ''}`] : []),
+    ...(m.check !== undefined && m.of !== undefined ? [`${checks[m.check]}${again ? `. ${t('It changed again after this')}` : ''}`] : []),
+    ...(m.ran ?? []).map((r) => t('{command}: exit code {exit}, as the AI reported it', r)),
+  ].map((line) => el('div', { class: 'made' }, line));
+}
+
 function topicView(x) {
   const s = x.summary;
   const items = (name, xs) => (xs.length ? el('div', {}, el('h3', {}, name), el('ul', {}, xs.map((i) => el('li', { class: 'text' }, i)))) : null);
@@ -792,6 +825,7 @@ function topicView(x) {
     return el('div', target(y.id, 'say'),
       el('div', { class: 'meta' }, byLine(y), mark ? el('span', { class: 'mark' }, `. ${mark}`) : null),
       el('div', { class: 'text' }, y.text),
+      madeOf(x, y),
       y.pictures?.length ? el('div', { class: 'pics' }, y.pictures.map(pictureView)) : null);
   };
   return el('article', target(x.id, 'topic'),

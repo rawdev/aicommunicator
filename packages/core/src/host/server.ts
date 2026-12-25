@@ -72,6 +72,7 @@ import { CursorSetting } from '../settings/cursor.ts';
 import { isLanguage, LANGUAGES, LanguageSetting, type Language } from '../settings/language.ts';
 import { FolderListError, listFolders } from '../store/folders.ts';
 import type { PickFolder } from './pick-folder.ts';
+import { acceptEventSockets } from './socket-events.ts';
 import { CHAT_HEADER, chatOf, CODEX_THREAD, CODEX_THREAD_HEADER, codexThreadOf, newAiConnection, PID_HEADER, startGuideView, WAKE_ENDED, WAKE_HEADER, WAKE_INBOX, type AiConnection, type InboxState, type SessionHooks } from './start-guide.ts';
 import { StorageUnavailableError } from '../store/routing.ts';
 import { checkHandoff, exportHandoffWork, importHandoff, type HandoffDeps } from './handoff.ts';
@@ -829,6 +830,11 @@ export function startCoreServer(opts: {
     const s = session ? sessions.get(engine.cursors.sessionNow(session)) : undefined;
     const chat = s?.local && s.chat ? turnChatOf(s.chat) : null;
     return chat ? turns.cursorWaits(documentId, chat) : null;
+  };
+  engine.jointGate = (documentId, session, want) => {
+    const s = session ? sessions.get(engine.cursors.sessionNow(session)) : undefined;
+    const chat = s?.local && s.chat ? turnChatOf(s.chat) : null;
+    return chat ? turns.gate(documentId, chat, want) : null;
   };
   turns.connected = (chat) => chat.startsWith('claude:') && chatOpen(chat.slice('claude:'.length));
   /** 그 토론에 든 Codex 대화의 watcher 를 켜고(이미 켜져 있으면 그대로다) 볼 작업을 다시 읽게 한다. 끝난 토론이면 다시 읽게만 한다. aic bridge 도 다시 읽는다. */
@@ -3156,7 +3162,7 @@ export function startCoreServer(opts: {
         // 여러 AI 대화의 번갈아 쓰기(turn-taking.md 6절, 9절). GET 은 { turns } 이고 토론이 없으면 null 이다.
         // POST { action: start | decline | stop | drop | assign, id, rounds?, member?, chat?, seen? }. id 와 seen 은 GET 이 준 것이다. 모두 바뀐 뒤의 turns 를
         // 답한다. POST { action: open, instance, topic, lead, members: [{ ref, name }], rounds? } 는 사람이 고른 대화들로 바로 시작한다. lead, ref, chat 은
-        // turn-chats 가 준 ref 다. start 와 open 의 talk 는 사람이 창에서 정한 맥락이고(protocol 의 TalkChoice), setup 은 창에 보인 맡은 일과 규칙이다(TurnSetup).
+        // turn-chats 가 준 ref 다. start 의 make: true 는 함께 작업의 폴더와 명령을 보여 준 창이라는 표시다. start 와 open 의 talk 는 사람이 창에서 정한 맥락이고(protocol 의 TalkChoice), setup 은 창에 보인 맡은 일과 규칙이다(TurnSetup).
         // GET ?talks=1 은 끝난 토론의 기록까지 준다(TalksRead). 이 컴퓨터의 사람만이다
         // 사람만 읽고 누른다. AI 의 요청은 apply_operation 의 turn 이고, AI 가 스스로 시작하지 못하게 한다. 원격 사람은 줄인 모양(limited: true)을
         // 읽고 멈추기만 한다
@@ -3169,7 +3175,7 @@ export function startCoreServer(opts: {
         }
         if (req.method === 'GET') return view();
         if (req.method !== 'POST') return json(res, 405, { error: 'GET or POST' });
-        const b = (await body(req)) as { action?: unknown; talk?: unknown; setup?: unknown; id?: unknown; rounds?: unknown; member?: unknown; seen?: unknown; chat?: unknown; instance?: unknown; topic?: unknown; lead?: unknown; members?: unknown };
+        const b = (await body(req)) as { action?: unknown; talk?: unknown; setup?: unknown; id?: unknown; rounds?: unknown; member?: unknown; seen?: unknown; chat?: unknown; instance?: unknown; topic?: unknown; lead?: unknown; members?: unknown; make?: unknown };
         if (ctx.local === false && b.action !== 'stop') return localOnly(res);
         const goodRounds = () => {
           const rounds = personRounds(b.rounds);
@@ -3229,7 +3235,7 @@ export function startCoreServer(opts: {
           const choice = talkChoice(b.talk);
           const setup = turnSetup(b.setup);
           const now = await engine.storage.transaction(ctx.documentId, async (tx) => ({ latest: (await tx.latestRevision())!, talks: choice ? await talkViews(tx) : [] }), { readOnly: true });
-          turns.start(ctx.documentId, { id: b.id, seen: b.seen, ...now, ...rounds, ...(choice ? { choice } : {}), ...(setup ? { setup } : {}) });
+          turns.start(ctx.documentId, { id: b.id, seen: b.seen, ...now, ...rounds, ...(choice ? { choice } : {}), ...(setup ? { setup } : {}), make: b.make === true });
           usedTeam();
         } else if (b.action === 'decline') turns.decline(ctx.documentId, b.id);
         else if (b.action === 'stop') turns.stop(ctx.documentId, b.id);
@@ -3561,7 +3567,7 @@ export function startCoreServer(opts: {
     return typeof tag === 'string' && SCREEN_REQUEST.test(tag) ? screenRequests.run({ tag, participant }, answer) : answer();
   };
 
-  const server = http.createServer((req, res) => {
+  const serve = (req: http.IncomingMessage, res: http.ServerResponse) => {
     handler(req, res).catch((thrown) => {
       // 읽기에서 DB 를 기다리다 넘은 것과 열지 못한 저장소의 작업도 다른 오류처럼 응답에 코드로 적는다. 저장소 화면의 거절은 글 그대로다.
       const e =
@@ -3581,7 +3587,9 @@ export function startCoreServer(opts: {
       if (!res.headersSent) json(res, 500, { error: 'Internal core error' });
       else res.end();
     });
-  });
+  };
+  const server = http.createServer(serve);
+  acceptEventSockets(server, (req) => checkLocalRequest({ origin: req.headers.origin, host: req.headers.host }, port, lan), serve);
   // 플러그인 호출은 주 스레드를 막는다(한 호출 10초, 요청 하나는 20초 가까이). Node 의 기본값대로 쉬는 연결을 5초 뒤에 닫으면, 막힘이 풀리는
   // 순간 그 사이 쉬던 연결이 닫히면서 그 위에 이미 보낸 AI 의 요청이 ECONNRESET 으로 끊긴다(2026-12-16 실제로 재현). 막히는 시간보다 길게 둔다.
   // 헤더 시간 한도는 이 값보다 길어야 한다.
@@ -3590,8 +3598,13 @@ export function startCoreServer(opts: {
 
   // 요청을 한 번도 보내지 않은 소켓. 브라우저가 미리 붙여 두는 소켓이 그렇다. Node 는 닫을 때 이런 소켓을 쉬는 연결로 보지 않아
   // 헤더 시간 한도(60초)가 지날 때까지 닫기가 끝나지 않는다. 닫을 때 이 소켓만 끊는다.
+  // 웹소켓으로 온 알림 연결(socket-events.ts)도 request 가 없어 여기 남고, 닫을 때 함께 끊긴다.
   const silent = new Set<Socket>();
+  // socket-events.ts 는 읽던 소켓을 되돌려 connection 을 다시 알리기도 한다(오래된 Node 의 h2c)
+  const met = new WeakSet<Socket>();
   server.on('connection', (socket) => {
+    if (met.has(socket)) return;
+    met.add(socket);
     // lan 이면 0.0.0.0 에서 받으므로, 이 컴퓨터와 192.168.0.0/16 밖에서 온 연결은 요청을 읽기 전에 끊는다(install-and-cli.md 12절 2번)
     if (lan && !lanPeerAllowed(socket.remoteAddress)) {
       socket.destroy();

@@ -32,6 +32,8 @@ import { isQuestionOp } from '../questions/operations.ts';
 import { mixedQuestions } from '../questions/questions.ts';
 import { QUESTION_NOTE_MAX, QUESTION_NOTES } from '../questions/text.ts';
 import { questionText } from '../questions/view.ts';
+import { screenChanges } from '../turns/joint.ts';
+import { JOINT_GUIDE } from '../turns/joint-text.ts';
 import { LIST_IN_DISCUSSION, START_IN_DISCUSSION, START_NO_SCREEN, TURN_READ } from '../turns/text.ts';
 import { talkContext } from '../talks/text.ts';
 import { talkViews } from '../talks/view.ts';
@@ -105,6 +107,9 @@ export const PLUGINS_LINE = 'Read the available plugins with list_plugins when y
 /** read_tool_guide 에서 서버 안내를 주는 절의 이름과 목록의 한 줄. 서버 안내를 넘기지 않는 대화창이 읽는다(rawdev 2026-12-19). */
 export const INSTRUCTIONS_SECTION = 'instructions';
 const INSTRUCTIONS_LINE = 'The server instructions (the rules for working with AIC), for a chat app that did not pass them on.';
+/** 함께 작업의 절(joint-work.md). 도구가 아니라 turn 칸의 한 쓰임이라 따로 둔다. 토론만 하는 대화가 읽는 글을 늘리지 않는다. */
+export const JOINT_SECTION = 'joint_work';
+const JOINT_LINE = 'How several AI chats make something together in turns: files in one folder, or screens of the work.';
 
 /** start_work 가 읽는 새 버전 알림. UpdateNotice 의 view 와 cached 만 쓴다. */
 export interface UpdateView {
@@ -366,7 +371,7 @@ export const START_NOTES = {
     'ai_servers: if you do not have those tools, tell the person once, with the command and that they restart the chat app after running it, and do not run the command yourself. Until then, work with the tools you have and say what you cannot do.',
   // 여러 대화가 번갈아 쓰는 것은 깨울 수 있는 두 앱만 한다(turn-taking.md 7절). 어느 화면인지는 플러그인의 이름 대신 list_plugins 로 찾게 한다
   discussion:
-    'Several AI chats can discuss one topic in turns on a screen. Only when the person asks for that, find the discussion screen in list_plugins and call read_tool_guide { tools: ["apply_operation"] } for its turn field.',
+    'Several AI chats can discuss one topic in turns on a screen. Only when the person asks for that, find the discussion screen in list_plugins and call read_tool_guide { tools: ["apply_operation"] } for its turn field. They can also make something together (section joint_work of read_tool_guide).',
 } as const;
 /**
  * start_work 의 open_on_screen.note(rawdev 2026-12-07). Codex 에서 "aic 시작" 뒤 AI 가 아무 작업도 읽지 않아 그 대화의 watch 가 따라갈 작업이 없었고,
@@ -1438,7 +1443,9 @@ export function buildMcpServer(
       const key = keyOf(held);
       const talk = turns.talkFor(c.documentId, chat);
       const kept = talk && (await reads.readTalks(c).catch(() => ({ talks: [], questions: [] })));
-      const context = talk && kept ? `${talkContext(talk, kept.talks, kept.questions)}\n\n` : '';
+      // 함께 작업이면 사람이 허락한 것과 지금까지 바뀐 것이 맨 앞이다. 옛 aic bridge 의 깨우는 글은 파일을 고치지 말라고 하므로 차례마다 싣는다
+      const block = turns.jointFor(c.documentId, chat);
+      const context = `${block ? `${block}\n\n` : ''}${talk && kept ? `${talkContext(talk, kept.talks, kept.questions)}\n\n` : ''}`;
       const listed = listedOf(c.documentId);
       const reader = { mine: questions.pendingFor(c.documentId, chat, true), others: questions.othersFor(c.documentId, chat) };
       // 새 글의 그림은 글을 읽는 동안 함께 그린다(turn-pictures.ts). 이 차례에 이미 주었으면 빈 목록이다
@@ -1453,7 +1460,9 @@ export function buildMcpServer(
       turnPictures.sent(c.documentId, key!);
       return { text: `${context}${read.text}`, given: true, pictures };
     }
-    return turns.heldBy(c.documentId, chat) ? { text: TURN_READ.failed, given: false } : null;
+    if (!turns.heldBy(c.documentId, chat)) return null;
+    const block = turns.jointFor(c.documentId, chat);
+    return { text: `${block ? `${block}\n\n` : ''}${TURN_READ.failed}`, given: false };
   };
 
   registerTool(
@@ -1554,7 +1563,12 @@ export function buildMcpServer(
             jobs: z.array(z.object({ name: z.string(), job: z.string() })).optional(),
             rules: z.string().optional(),
             chats: z.array(z.object({ name: z.string(), chat: z.string() })).optional(),
-            result: z.object({ answer: z.string(), aside: z.array(z.object({ what: z.string(), why: z.string() })).optional() }).optional(),
+            result: z.object({ answer: z.string(), aside: z.array(z.object({ what: z.string(), why: z.string() })).optional(), unchecked: z.string().optional() }).optional(),
+            make: z.strictObject({ folder: z.string().optional(), commands: z.array(z.string()).optional() }).nullable().optional(),
+            task: z.enum(['make', 'check']).optional(),
+            changed: z.array(z.string()).optional(),
+            ran: z.array(z.object({ command: z.string(), exit: z.number().int() })).optional(),
+            check: z.enum(['ok', 'problems', 'not_checked']).optional(),
           })
           .optional()
           .describe('Discussion between AI conversations (see guide)'),
@@ -1645,6 +1659,7 @@ export function buildMcpServer(
                 { readOnly: true },
               ),
             release,
+            screens: (after, screen) => engine.storage.transaction(c.documentId, (tx) => screenChanges(tx, after, screen, (x) => engine.instanceTitle(x)), { readOnly: true }),
           },
         );
         missedCursor(out);
@@ -2437,12 +2452,12 @@ export function buildMcpServer(
     },
     async ({ tools }) =>
       answered(async () => {
-        const known = [...registered, INSTRUCTIONS_SECTION];
-        const lineOf = (name: string) => (name === INSTRUCTIONS_SECTION ? INSTRUCTIONS_LINE : toolGuideLine(name));
+        const known = [...registered, INSTRUCTIONS_SECTION, JOINT_SECTION];
+        const lineOf = (name: string) => (name === INSTRUCTIONS_SECTION ? INSTRUCTIONS_LINE : name === JOINT_SECTION ? JOINT_LINE : toolGuideLine(name));
         if (!tools?.length) return `Sections of read_tool_guide\n${known.map((n) => `- ${n}: ${lineOf(n)}`).join('\n')}`;
         const unknown = tools.filter((n) => !known.includes(n));
         if (unknown.length === tools.length) throw new AicError('INVALID_INPUT', `No section for ${unknown.join(', ')}. The sections are ${known.join(', ')}`);
-        const parts = tools.filter((n) => known.includes(n)).map((n) => `## ${n}\n${n === INSTRUCTIONS_SECTION ? guide : TOOL_GUIDE[n]}`);
+        const parts = tools.filter((n) => known.includes(n)).map((n) => `## ${n}\n${n === INSTRUCTIONS_SECTION ? guide : n === JOINT_SECTION ? JOINT_GUIDE : TOOL_GUIDE[n]}`);
         return [...parts, ...(unknown.length ? [`No section for ${unknown.join(', ')}.`] : [])].join('\n\n');
       }),
   );

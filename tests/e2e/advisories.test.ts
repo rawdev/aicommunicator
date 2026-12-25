@@ -468,7 +468,7 @@ test('화면: 긴급 제거는 빨간 경고로 묻는다. 까닭을 자르지 �
 });
 
 test('화면: 막은 플러그인의 화면 읽기를 받으면 플러그인 화면을 내리고 그 자리에 경고를 보인다. 풀리면 화면을 다시 올린다', async () => {
-  const frame = { attrs: new Map<string, string>([['src', '/plugin/rawdev.tree/ui/index.html']]), hidden: false, setAttribute(k: string, v: string) { this.attrs.set(k, v); }, getAttribute(k: string) { return this.attrs.get(k) ?? null; }, removeAttribute(k: string) { this.attrs.delete(k); } };
+  const frame = { attrs: new Map<string, string>([['src', '/plugin/rawdev.tree/ui/index.html']]), hidden: false, setAttribute(k: string, v: string) { this.attrs.set(k, v); }, getAttribute(k: string) { return this.attrs.get(k) ?? null; }, removeAttribute(k: string) { this.attrs.delete(k); }, cloneNode() { return this; }, replaceWith() {} };
   const panel = { hidden: true, children: [] as unknown[], replaceChildren(...c: unknown[]) { this.children = c; } };
   let screenReply: Record<string, unknown> = {};
   const statuses: string[] = [];
@@ -504,7 +504,7 @@ test('화면: 막은 플러그인의 화면 읽기를 받으면 플러그인 화
     askRequiredFolder: async () => {},
   });
   vm.runInContext(
-    ['let blockedShown = null;', VIEWS, slice('async function showScreen() {', '\n// 위쪽 줄'), slice('/** 막은 플러그인의 화면 대신 경고를 보인다', "advisoryLaterEl.addEventListener('click'"), 'this.state = () => ({ blockedShown, frameReady });'].join('\n'),
+    ['let blockedShown = null;', VIEWS, slice('function loadFrame(src, shownFor) {', '\nfunction isSteps'), slice('async function showScreen() {', '\n// 위쪽 줄'), slice('/** 막은 플러그인의 화면 대신 경고를 보인다', "advisoryLaterEl.addEventListener('click'"), 'this.state = () => ({ blockedShown, frameReady });'].join('\n'),
     env,
   );
   const state = () => (env as unknown as { state: () => { blockedShown: unknown; frameReady: boolean } }).state();

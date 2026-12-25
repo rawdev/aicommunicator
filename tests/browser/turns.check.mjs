@@ -297,18 +297,19 @@ try {
     await shot('04-준비됨');
     await click('[data-turn="start"]');
     await waitFor(async () => (await text('#turnDialog')) === '', '시작');
-    assert.equal(await text('#turnBand'), 'AI 토론 1/2회 답을 기다리는 AI: 검토(Claude Code), 보안(Codex) 처음 말씀 보기 멈추기');
+    assert.equal(await text('#turnBand'), 'AI 토론 1/2회 답을 기다리는 AI: 검토(Claude Code), 보안(Codex) 토론을 시작했습니다. 참가자들이 먼저 답하고, 모두 답하면 진행하는 대화가 이어받습니다. 몇 분 걸릴 수 있으니 그대로 두어도 됩니다. 처음 말씀 보기 멈추기');
     assert.equal((await turns(doc)).rounds, 2);
     await shot('05-도는-띠');
   });
 
   await step('답할 때마다 띠가 바뀌고, 진행 대화의 글과 다음 회가 이어진다', async () => {
     await say(review, doc, { do: 'answer' });
-    await waitFor(async () => /기다리는 AI: 보안\(Codex\) 처음 말씀 보기 멈추기/.test(await text('#turnBand')), '하나만 남음');
+    await waitFor(async () => /기다리는 AI: 보안\(Codex\) 토론을 시작했습니다\. 참가자들이 먼저 답하고, 모두 답하면 진행하는 대화가 이어받습니다\. 몇 분 걸릴 수 있으니 그대로 두어도 됩니다\. 처음 말씀 보기 멈추기/.test(await text('#turnBand')), '하나만 남음');
     await say(security, doc, { do: 'answer' });
     await waitFor(async () => /진행하는 대화가 다음 차례를 정하는 중/.test(await text('#turnBand')), '진행 대화의 차례');
     await say(control, doc, { do: 'give', to: ['검토', '보안'] });
     await waitFor(async () => /^AI 토론 2\/2회/.test(await text('#turnBand')), '2회');
+    assert.doesNotMatch(await text('#turnBand'), /시작했습니다/, '첫 답이 모두 오면 시작했다는 글은 없어진다');
   });
 
   const inFrame = async (expression) => {
@@ -464,7 +465,7 @@ try {
     await waitFor(async () => (await turns(doc)).startable, '모두 준비됨');
     const v = await turns(doc);
     assert.equal((await http(`/api/documents/${doc}/turns`, { action: 'start', id: v.id, seen: v.seen })).turns.state, 'running');
-    await waitFor(async () => /^AI 토론 1\/5회 답을 기다리는 AI: Review, Security 멈추기$/.test(await text('#turnBand')), '띠');
+    await waitFor(async () => /^AI 토론 1\/5회 답을 기다리는 AI: Review, Security 토론을 시작했습니다\. 참가자들이 먼저 답하고, 모두 답하면 진행하는 대화가 이어받습니다\. 몇 분 걸릴 수 있으니 그대로 두어도 됩니다\. 멈추기$/.test(await text('#turnBand')), '띠');
     assert.equal(await text('#turnDialog'), '');
     assert.equal(await fits(), true);
     await shot('09-휴대폰');
@@ -604,7 +605,7 @@ try {
     await scheme('light');
     await click('[data-turn="open-start"]');
     await waitFor(async () => (await text('#turnDialog')) === '', '시작');
-    assert.equal(await text('#turnBand'), 'AI 토론 진행하는 대화가 여는 글을 쓰는 중입니다. 처음 말씀 보기 멈추기');
+    assert.equal(await text('#turnBand'), 'AI 토론 진행하는 대화가 여는 글을 쓰는 중입니다. 토론을 시작했습니다. 여는 글이 나오면 참가자들이 답합니다. 몇 분 걸릴 수 있으니 그대로 두어도 됩니다. 처음 말씀 보기 멈추기');
     const v = await turns(work);
     assert.deepEqual([v.state, v.openedBy, v.topic, v.members.length, v.members.some((m) => m.name === '반대 의견' && m.app === 'Codex')], ['running', 'person', '두 번째 가게를 열까', 3 - 1, true], JSON.stringify(v));
     await shot('14-여는-글을-쓰는-띠');

@@ -159,6 +159,8 @@ The screen runs inside an iframe with only `sandbox="allow-scripts"`, and the co
 default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'
 ```
 
+When the main screen changes, the host makes a new iframe and does not change the address of the old one (`loadFrame`). A browser sometimes drops the new address while the earlier screen is still loading, and late messages of the earlier screen could not be told from those of the new one.
+
 `media-src blob:` only lets the screen put a `blob:` address it made itself, from a work folder file the host gave it (`blob` of `readFile`), on `<video>` and `<audio>` ([Work folder](work-folder.md) section 9 item 1). Video and sound from outside addresses stay blocked.
 
 The core also sends `Connection-Allowlist: ()` with the screen file (`PLUGIN_CONNECTIONS`, 2026-12-25). In Chrome 159 and Edge 159 the sandbox and the CSP did not stop connecting ahead of time (`preconnect`, `prerender`), looking up a name (`dns-prefetch`) or WebRTC (STUN over UDP, TURN over TCP), and a `srcdoc` frame inside the screen could do the same. The empty list blocks all of these, also in those frames, and leaves `data:` and `blob:` alone.

@@ -244,6 +244,25 @@ test('--document 없이 켜면 질문함에서 이 대화를 깨울 작업을 �
   }
 });
 
+test('함께 작업의 차례는 허락한 폴더와 명령을 그대로 실은 글로 깨운다', { timeout: 30_000 }, async () => {
+  const core = await turnCore();
+  const inbox = fakeInbox();
+  const w = watchTurns(core, { inbox });
+  try {
+    await until('첫 읽기', () => core.reads() > 0);
+    core.now.turn = turnOf({ make: { folder: 'C:/my work', commands: ['npm test'], task: 'make', change: 2, by: 'Claude Code' } });
+    core.notify('turn');
+    await until('깨운 글', () => inbox.got.length > 0);
+    const text = JSON.stringify(inbox.got);
+    assert.match(text, /Edit files in C:\/my work and below it/);
+    assert.match(text, /- Run these commands, one on each line:\\n {4}npm test/);
+  } finally {
+    w.stop.abort();
+    await w.done;
+    await core.close();
+  }
+});
+
 test('모양이 틀린 차례와 작업 id 로는 글을 만들지 않고 계속 지켜본다', { timeout: 30_000 }, async () => {
   const core = await turnCore();
   const inbox = fakeInbox();
@@ -256,7 +275,10 @@ test('모양이 틀린 차례와 작업 id 로는 글을 만들지 않고 계속
       ...[{ exchange: 'turn-1 & calc' }, { exchange: 'x' }, { give: -1 }, { give: 1.5 }, { wake: '1' }, { round: line }, { rounds: null }, { role: 'person' }, { name: line }, { name: '' }, { name: '가'.repeat(21) }, { posts: null },
         { posts: [{ instance: line, records: [] }] }, { posts: [{ instance: 'p1', records: [line] }] }, { posts: [{ instance: 'p1', records: 'r1' }] }, { role: 'control', name: 'Claude Code', dropped: [line] },
         // 사람의 말로 싣는 주제. 줄바꿈이나 보이지 않는 글자가 있으면 만들지 않는다
-        ...[line, '앱\u{e0041}', '앱\u202e'].map((topic) => ({ role: 'control', name: 'Claude Code', opening: { topic, members: ['검토'] } }))].map((o) => ({ ...turnOf(), ...o })),
+        ...[line, '앱\u{e0041}', '앱\u202e'].map((topic) => ({ role: 'control', name: 'Claude Code', opening: { topic, members: ['검토'] } })),
+        // 함께 작업의 폴더와 명령. 그대로 깨우는 글에 싣는다
+        ...[null, 'x', {}, { change: -1 }, { folder: line }, { folder: 'C:/a"b' }, { folder: '가'.repeat(301) }, { commands: [line] }, { commands: Array(6).fill('a') }, { commands: ['a'.repeat(201)] }, { task: 'all' }, { by: line }, { by: '' }]
+          .map((make) => ({ make: make && typeof make === 'object' && Object.keys(make).length ? { change: 1, ...make } : make }))].map((o) => ({ ...turnOf(), ...o })),
     ];
     for (const turn of bad) {
       core.now.turn = turn as WaitingTurn;

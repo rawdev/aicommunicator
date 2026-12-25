@@ -185,6 +185,7 @@
 2. 글은 `Tell your user now, in the chat, that another AI conversation, <label>, is editing this work and holds the cursor, and that they can press [Force take back] on the screen if you should go on now. This request changed nothing. Wait until it finishes, or until the person has taken the cursor back, then send again. Memos can be used even now` 이다. 6절 3번처럼 사람에게 알리라는 말이 맨 앞이다(rawdev 2026-12-10).
 3. 커서가 비었으면 먼저 쓰는 대화가 쥔다. 사람이 쥐었으면 6절 3번처럼 요청이 된다.
 4. `done` 은 쥔 대화가 적을 때만 돌려준다(8절 4번).
+5. 도는 AI 공동 작업에 든 대화의 화면 쓰기는 5절의 차례보다 먼저 그 대화의 차례와 그 차례의 일(`task`)을 본다. 커서를 끈 코어에서도, 커서가 필요 없는 화면 더하기와 이름 바꾸기와 지우기에서도 같다([AI 공동 작업](joint-work.md) 8절).
 
 ### 12.5 커서가 풀리는 때
 

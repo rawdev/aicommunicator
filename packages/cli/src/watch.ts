@@ -114,7 +114,7 @@ const runAgain = (documentId: string) => `run this command again with --document
 /** 코어의 답에서 온 작업, 화면, record 의 id. 다른 저장소의 작업에는 앞 글자와 ~ 가 붙는다. */
 export const plainId = (v: unknown): v is string => typeof v === 'string' && /^[\p{L}\p{N}_.~-]{1,100}$/u.test(v);
 /** 참가자 이름. 규칙은 코어의 memberName(turns.ts)과 같다. */
-const plainName = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= 20 && !/[\p{C}\u2028\u2029"'`“”‘’]/u.test(v);
+const plainName = (v: unknown, max = 20) => typeof v === 'string' && v.length > 0 && v.length <= max && !/[\p{C}\u2028\u2029"'`“”‘’]/u.test(v);
 const count = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0;
 /** 깨우는 글(turnWakeText)로 만들어도 되는 차례인가. 진행 대화의 이름은 앱의 이름이고 글에 싣지 않으므로 보지 않는다. */
 function isWaitingTurn(t: WaitingTurn): boolean {
@@ -122,9 +122,22 @@ function isWaitingTurn(t: WaitingTurn): boolean {
     /^turn-[\w-]{1,40}$/.test(String(t.exchange)) && [t.give, t.wake, t.round, t.rounds].every(count) &&
     (t.role === 'control' || (t.role === 'member' && plainName(t.name))) &&
     Array.isArray(t.posts) && t.posts.every((p) => (p?.instance === '' || plainId(p?.instance)) && Array.isArray(p.records) && p.records.every(plainId)) &&
-    (t.dropped === undefined || (Array.isArray(t.dropped) && t.dropped.every(plainName))) &&
+    (t.dropped === undefined || (Array.isArray(t.dropped) && t.dropped.every((n) => plainName(n)))) &&
     // 사람이 화면에서 시작한 토론의 여는 차례. 주제는 따옴표에 넣는 한 줄이고 보이지 않는 글자가 없다(turns.ts)
-    (t.opening === undefined || (typeof t.opening?.topic === 'string' && t.opening.topic.length <= 200 && !/[\p{C}\p{Default_Ignorable_Code_Point}\u2028\u2029]/u.test(t.opening.topic) && Array.isArray(t.opening.members) && t.opening.members.every(plainName)))
+    (t.opening === undefined || (typeof t.opening?.topic === 'string' && t.opening.topic.length <= 200 && !/[\p{C}\p{Default_Ignorable_Code_Point}\u2028\u2029]/u.test(t.opening.topic) && Array.isArray(t.opening.members) && t.opening.members.every((n) => plainName(n)))) &&
+    (t.make === undefined || isWaitingMake(t.make))
+  );
+}
+
+/** 함께 작업의 칸(joint-work.md). 폴더와 명령은 사람이 허락한 한 줄의 글이고 그대로 깨우는 글에 싣는다. */
+function isWaitingMake(m: NonNullable<WaitingTurn['make']>): boolean {
+  const line = (v: unknown, max: number) => typeof v === 'string' && v.length > 0 && [...v].length <= max && !/[\p{C}\p{Default_Ignorable_Code_Point}\u2028\u2029]/u.test(v);
+  return (
+    typeof m === 'object' && m !== null &&
+    (m.folder === undefined || (line(m.folder, 300) && !m.folder.includes('"'))) &&
+    (m.commands === undefined || (Array.isArray(m.commands) && m.commands.length <= 5 && m.commands.every((c) => line(c, 200)))) &&
+    (m.task === undefined || m.task === 'make' || m.task === 'check') && count(m.change) &&
+    (m.by === undefined || plainName(m.by, 40))
   );
 }
 

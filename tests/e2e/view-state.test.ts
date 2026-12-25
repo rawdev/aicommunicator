@@ -278,7 +278,7 @@ test('호스트 화면: 읽기만 하는 보기도 보는 인스턴스의 보기
 
 test('호스트 화면: 열쇠의 플러그인과 작업과 인스턴스는 화면을 올릴 때 코어가 준 화면 읽기에서 정한다', () => {
   // 주 화면은 주소를 바꿀 때 함께 정하고, 막은 화면으로 내리면 지운다. 보기는 열 때의 화면 읽기에서 정한다
-  assert.match(slice('async function showScreen() {', '\n}\n'), /frame\.setAttribute\('data-for', shownFor\);\n {4}frameScreen = \{ plugin: screen\.package, doc, instance: screen\.instance \};\n {4}frame\.setAttribute\('src', screen\.ui\);/);
+  assert.match(slice('async function showScreen() {', '\n}\n'), /frameScreen = \{ plugin: screen\.package, doc, instance: screen\.instance \};\n {4}loadFrame\(screen\.ui, shownFor\);/);
   assert.match(slice('function showBlockedScreen(screen) {', '\n}\n'), /frameScreen = null;/);
   assert.match(slice('async function openView(id) {', '\n}\n'), /viewInstance = \{ id: screen\.instance, kind: screen\.kind, title: screen\.title, package: screen\.package, doc \};/);
 });

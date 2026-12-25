@@ -388,7 +388,7 @@ export class FileSync {
     const held: { id: RecordId; note?: string } = { id: linkId ?? '' };
     const out = await this.engine.event(ctx, req, async (tx, getPlugin, merged) => {
       const instance = await this.engine.writeTarget(tx, looked.instance);
-      await this.engine.requireCursor(tx, ctx);
+      await this.engine.requireCursor(tx, ctx, { screen: instance });
       const now = await this.sameLink(tx, ctx, looked);
       held.id = now?.id ?? (await tx.nextId(SYNC_PREFIX));
       const importer: Importer = (state, plugin) => {
@@ -446,6 +446,8 @@ export class FileSync {
     let id = looked.link?.id ?? '';
     const out = await this.engine.event(ctx, req, async (tx, getPlugin, merged) => {
       const instance = await this.engine.writeTarget(tx, looked.instance);
+      // 화면은 그대로지만 파일이 바뀐다. 함께 작업에서 고칠 차례가 아니거나 사람이 허락한 폴더의 파일이 아니면 쓰지 않는다
+      await this.engine.requireJoint(tx, ctx, { screen: instance, kind: 'file', path: target });
       const now = await this.sameLink(tx, ctx, looked);
       id = now?.id ?? (await tx.nextId(SYNC_PREFIX));
       const plugin = await getPlugin(instance, 'read');

@@ -14,7 +14,7 @@ import { AI_ID, Auth, Engine, HUMAN_ID, openStorage, PluginRunner, Reads } from 
 import { startCoreServer } from '../../core/src/host/server.ts';
 import { ConceptScreens } from '../../core/src/concept/concept.ts';
 import { Generations } from '../../core/src/generation/generation.ts';
-import { discuss, long, pictured } from './discussion.mjs';
+import { discuss, joint, long, pictured } from './discussion.mjs';
 import { svgUri } from '../src/pictures.ts';
 
 const pluginDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -29,7 +29,7 @@ const runner = await PluginRunner.create();
 const plugin = runner.load(pluginDir);
 const plugins = new Map([[plugin.manifest.id, plugin]]);
 const cores = {};
-for (const [name, language] of [['en', 'en'], ['ko', 'ko'], ['blank', 'ko'], ['long', 'ko'], ['pics', 'ko']]) {
+for (const [name, language] of [['en', 'en'], ['ko', 'ko'], ['blank', 'ko'], ['long', 'ko'], ['pics', 'ko'], ['joint', 'ko']]) {
   const storage = await openStorage('sqlite::memory:');
   const auth = new Auth(storage);
   await auth.ensureDefaults();
@@ -41,6 +41,7 @@ for (const [name, language] of [['en', 'en'], ['ko', 'ko'], ['blank', 'ko'], ['l
   const ai = { documentId, participant: AI_ID, tool: { name: 'check' } };
   if (name === 'long') await long({ engine, storage, documentId, ai: AI_ID, texts: 500 });
   else if (name === 'pics') await pictured({ engine, storage, documentId, ai: AI_ID });
+  else if (name === 'joint') await joint({ engine, storage, documentId, ai: AI_ID });
   else if (name !== 'blank') await discuss({ engine, storage, documentId, ai: AI_ID, human: HUMAN_ID, language, extra: language === 'ko' });
   cores[name] = { storage, server, key, engine, reads, ai, screens: new ConceptScreens(engine, reads), generations: new Generations(engine, reads) };
 }
@@ -191,7 +192,7 @@ async function step(name, fn) {
 }
 
 try {
-  const { en, ko, blank, long: many, pics } = cores;
+  const { en, ko, blank, long: many, pics, joint: made } = cores;
   await size(1400, 1000);
   await send('Page.navigate', { url: `${en.server.url}/#key=${en.key}` });
 
@@ -442,6 +443,37 @@ try {
     await sleep(700);
     assert.deepEqual([called, await main('typeof window.pwned')], [0, 'undefined']);
     outside.close();
+  });
+  await size(1400, 1000);
+  await send('Page.navigate', { url: `${made.server.url}/#key=${made.key}` });
+  await step('함께 작업의 사실: 글 아래에 작게 보이고, 긴 경로도 좁은 창을 밀지 않는다. 저장한 HTML 에도 있다', async () => {
+    await shows(/원문 7개/);
+    await closeNotices();
+    await waitFor(async () => {
+      if (await frame(`Boolean(document.querySelector('.say'))`)) return true;
+      await click(button('원문 7개'));
+      return false;
+    }, '편 원문');
+    assert.match(await frame(`[...document.querySelectorAll('.made')].map((e) => e.textContent).join('\\n')`), /^변경 3 확인: 문제 없음\n[^]*변경 2\(사람이 고침\)[^]*변경 1 확인: 문제 있음\. 그 뒤에 다시 바뀌었습니다[^]*외 4개/);
+    await fits();
+    await shot('24-joint-light');
+    await size(375, 800);
+    await closeNotices();
+    await sleep(500);
+    await fits();
+    await seen('sy2');
+    await shot('25-joint-375');
+    await setTheme('dark');
+    await shot('26-joint-375-dark');
+    await setTheme('light');
+    const saved = await made.screens.saveOutputByAi(made.ai, null, { format: 'html' });
+    const res = await fetch(`${made.server.url}/api/documents/${made.ai.documentId}/outputs/${saved.output}/file`, { headers: { authorization: `Bearer ${made.key}` } });
+    const file = path.join(tmp, 'joint.html');
+    fs.writeFileSync(file, await res.text());
+    await send('Page.navigate', { url: pathToFileURL(file).href });
+    await waitFor(() => main(`(document.querySelector('details').open = true, document.querySelectorAll('.made').length === 9)`), '저장한 파일의 사실');
+    assert.ok(await main(`document.documentElement.scrollWidth <= innerWidth`), '가로로 넘친다');
+    await shot('27-joint-saved');
   });
   assert.equal(problems.length, 0, `브라우저 오류: ${problems.join(' / ')}`);
 } catch (e) {

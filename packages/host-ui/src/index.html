@@ -660,6 +660,8 @@
   .turn-said:not(:has(+ .turn-edit)) { grid-column: 2 / -1; }
   .turn-said [data-turn="topic"] { font-weight: 600; }
   .turn-said > select { align-self: flex-start; }
+  .turn-commands { margin: 0; padding: 0; list-style: none; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; white-space: pre-wrap; }
+  .turn-commands li { padding: 1px 8px; border-left: 3px solid var(--line); }
   #turnDialog .turn-news { font-size: 13px; font-weight: 600; color: var(--accent); }
   .turn-news:empty { display: none; }
   .turn-rows { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }

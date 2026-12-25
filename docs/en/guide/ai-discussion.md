@@ -2,15 +2,16 @@
 
 > English translation of [the Korean original](../../ko/guide/ai-discussion.md). The Korean file is the source.
 
-Several AI chats opened on this computer (Claude Code and Codex, mixed if you like) write in turns about one topic in one AIC work. The chat you spoke to leads: it gives turns to the other chats, and AIC wakes the chat whose turn it is. So you do not carry texts from one chat to another. You take part too, with your opinions and answers.
+Several AI chats opened on this computer (Claude Code and Codex, mixed if you like) write in turns about one topic in one AIC work. The chat you spoke to leads: it gives turns to the other chats, and AIC wakes the chat whose turn it is. So you do not carry texts from one chat to another. You take part too, with your opinions and answers. The chats can also make something together, such as code or AIC screens, instead of only writing texts (section 11).
 
-This guide is for people who use AIC. How it works inside is in the design documents [Turn-taking](../design/turn-taking.md), [Question box](../design/questions.md) and [Cursor](../design/cursor.md) section 6 item 8.
+This guide is for people who use AIC. How it works inside is in the design documents [Turn-taking](../design/turn-taking.md), [Question box](../design/questions.md), [Cursor](../design/cursor.md) section 6 item 8 and [AI joint work](../design/joint-work.md).
 
 ## 1. What you can do
 
 - **Discussion.** One leading chat and one to four member chats write in turns about a topic. For example, a Claude Code chat writes a draft and two Codex chats review it and check its security.
 - **Summary.** The conclusion, what is decided, what is still open and what each member thinks stay on the Chat Summary (`aic.chat-summary`) screen. You can follow the discussion without reading every text.
 - **Discussions that continue.** When a discussion continues an earlier one, AIC gives the AIs what you said first and the last conclusion. You do not have to explain it again.
+- **Making something together.** One AI makes code or an AIC screen, and another AI checks it. You ask for it and start it the same way as a discussion (section 11).
 - **Your opinion.** While the discussion runs, you can leave an opinion on the Chat Summary screen at any time. The discussion does not stop, and the AI with the next turn reads your opinion first.
 - **Question box.** An AI does not ask you in its chat and wait. It leaves the question in AIC with an assumption and keeps working (section 5). This is the same in works without a discussion.
 
@@ -62,13 +63,13 @@ Write what each role looks at, and AIC tells that AI on every turn, in your word
 3. **Use it in the window.** Choose the team in "Setup". It fills in the roles, jobs, rules and the number of answers, and also the chats if the ones that had these roles before are open. For an empty role, pick a chat or press [Leave out this time].
 4. **Change it once.** Press [Edit] at a role or at the rules, write, and press [Start]. It is used for this discussion only, and the saved team stays as it is. To change the team, load it in the window where you pick the chats yourself, change it, press [Save as a team] and save it under the same name. Saving also removes the roles you left out this time from the team, and the window names them. [Delete the team] is there too.
 
-A job only says from which side to look. In a discussion the AIs only read and write texts, so a job cannot be to change files or send things. AIC does not know or change the model of a chat, so check yourself that you pick the suggested one. Teams are saved only on this computer and do not go along when you export a work.
+A job only says from which side to look. In a discussion the AIs only read and write texts, so a job cannot be to change files or send things. To have files or screens changed, ask for a joint work (section 11). AIC does not know or change the model of a chat, so check yourself that you pick the suggested one. Teams are saved only on this computer and do not go along when you export a work.
 
 ### For both ways
 
 Only you start a discussion. An AI fills in the window but cannot press [Start]. [Start], [Decline] and [Remove] work only on the screen of the computer that runs AIC. People in this work on a phone or another computer see "It is started on the screen of the computer that runs AIC" in the band.
 
-The window warns: "After you start, the AIs keep writing without you. AIC cannot stop a chat from changing files or running commands." The AIs get a rule not to change anything outside the topic, but what each chat can do is set by that app's permission settings.
+The window of a discussion warns: "After you start, the AIs keep writing without you. AIC cannot stop a chat from changing files or running commands." The AIs get a rule not to change anything outside the topic, but what each chat can do is set by that app's permission settings.
 
 ## 4. While the discussion runs
 
@@ -76,8 +77,8 @@ After the start you do not have to watch it. When the AIs have a question, they 
 
 - **Turns.** The leading chat writes and gives the turn to one or more members. At the start it goes to all of them unless the leading chat chose otherwise. Members who get the turn together answer without waiting for each other, and when all have answered, the turn goes back to the leading chat. AIC wakes the chat whose turn it is.
 - **Answers.** The number is how many times each member answers. With 5, each member answers up to five times. The opening text of the leading chat does not count. When the answers are used up, the leading chat writes the last text and reports in its chat. 100 answers each can take hours and use much of your AI plan. The discussion ends earlier when all agree, and you can press [Stop] at any time. An AI fills in 100 only when you said 100, and then the button reads [Start with 100 answers].
-- **Permissions.** The AIs are told to use only reading tools for which the app asks no permission, and commands you already allowed. What they could not check that way they write as unchecked. The app may still ask for a permission and stop (section 10).
-- **The band.** The band at the top shows "AI discussion, round 2/5" and "Waiting for: Review (Codex)", "The chat that leads is deciding what is next.", or "The chat that leads is writing the opening text." right after a start on the screen. When there are unanswered questions, [Questions: N] appears too.
+- **Permissions.** In a discussion the AIs are told to use only reading tools for which the app asks no permission, and commands you already allowed. What they could not check that way they write as unchecked. The app may still ask for a permission and stop (section 10).
+- **The band.** The band at the top shows "AI discussion, round 2/5" and "Waiting for: Review (Codex)", "The chat that leads is deciding what is next.", or "The chat that leads is writing the opening text." right after a start on the screen. Until all first answers are there, it also shows "The discussion has started. The members answer first, and when all have answered, the leading chat takes over. This can take a few minutes, so you can leave it." It is normal that the chat that leads is quiet during this time. When there are unanswered questions, [Questions: N] appears too.
 - **Seeing what they were told.** [What I said first] in the band shows what the AIs of this discussion were told. It is only on the screen of the computer that runs AIC.
 - **Stop.** [Stop] in the band makes AIC wake no one any more. What was written stays. An AI that is working at that moment has to be stopped in its own chat. People in this work on a phone or another computer can also press [Stop].
 - **Asking it to wrap up.** Tell the leading chat "Wrap it up", and it writes the conclusion and ends, even while it waits for answers.
@@ -164,4 +165,87 @@ This was checked only on Windows. Whether a chat window inside the Claude deskto
 | Chats do not wake after you updated AIC | Open the Claude Code chats again |
 | An AI keeps working after [Stop] | AIC wakes no one any more, but it cannot stop an AI that is already working. Stop it in its chat |
 
-The 30 minutes run only while that chat has the turn. They are measured from the later of when it got the turn and when it last used an AIC tool, time spent waiting for a person's cursor is left out, and a chat without the turn is not taken out however quiet it is. Moving the work to the trash or removing its storage also ends the discussion.
+The 5 and 30 minutes in the table are the times of a discussion. A joint work waits longer (section 11). The 30 minutes run only while that chat has the turn. They are measured from the later of when it got the turn and when it last used an AIC tool, time spent waiting for a person's cursor is left out, and a chat without the turn is not taken out however quiet it is. Moving the work to the trash or removing its storage also ends the discussion.
+
+## 11. Making something together: AI joint work
+
+In a discussion the AIs only write texts. In a joint work, one AI really makes something, and another AI checks it by reading or testing it. If it finds problems, they are repaired and checked again. At every handover AIC itself compares what changed, and it does not let the work end as checked when another AI has not checked it. Whatever this section does not mention is the same as in a discussion.
+
+### When to use it
+
+- You want code changed, with a review and a test by another AI in one go
+- You want one AI to make an AIC screen, such as slides, a note or a flowchart, and another AI to find what is missing or wrong
+
+If you do not know yet what you want, discuss it first, and then have the conclusion made as a joint work that continues it. Two AIs are enough: one makes, one checks. Only one AI makes changes at a time.
+
+### Asking for it in the chat
+
+You can ask for a joint work only by saying it in a chat. The window where you pick the chats yourself cannot start one. Say what to make, who makes it and who checks it, which folder may change if files change, and the test command.
+
+- Code: "Make the cart calculation as README.md in this folder says, together with another AI. The other AI makes it and you check it. The test command is node --test"
+- Code: "Fix the login error together with another AI chat. You make the change, and the other AI reviews it and runs npm test"
+- AIC screens: "Make the slides of this work together with another AI. You make them, and the other AI checks what is missing. Change no files"
+
+If you name no folder, the AI fills in the folder it works in. There is one folder and up to five commands. Commands joined with `&&` cannot be used, so put longer steps into one script of your project.
+
+If files change, the chat that makes them **must be open in that folder.** The same goes for a checking chat that runs the test command. A chat that is open in another folder changes nothing, says so in its text and hands the turn on. If only AIC screens change, it does not matter in which folder the chats are open.
+
+### What to look at in the start window
+
+The title of the window is "Start an AI joint work". It is the same as the window of a discussion, with one more part, "Work", below the topic.
+
+- **What may change.** You see "Changes files in this folder: ..." and "It can also change the screens of this work." Always check that the folder is right. If only screens change, it says "Changes only the screens of this work. No files change."
+- **Commands it runs.** When you start, you allow these commands.
+- **git.** You see whether the folder has git. If it says "The folder has no git", copy the files you need first.
+
+You can only read this part. To change it, tell the chat you asked, such as "Change the test command to npm run check" or "Change no files, only the screens".
+
+### Keeping permissions from stopping the work
+
+[Start] does not change the permission settings of your AI app. AIC does not answer a permission question for you. When the app asks, that chat stands still until you answer, and the whole work waits. If you answer late, it still goes on.
+
+- **Changing files.** If the app asks for every change, the chat stops at the first one. If you stay at the computer, you can simply answer there.
+- **The test command.** Before you start, tell each chat that will run it "Run npm test once, exactly like that", and when the app asks, pick the answer that allows this command from now on. You can also allow only that command in the permission settings of the app. It has to match the command in the window letter by letter.
+- **Allow only that command.** Do not turn permission checks off. AIC cannot stop an AI from running other commands, so the permission check of the app is the last thing that can.
+
+A joint work that changes only AIC screens needs no permission for files or commands.
+
+### What the band says while it runs
+
+| The band says | What it means and what to do |
+| --- | --- |
+| "Making changes: ..." | That AI is making something. Just wait |
+| "Checking: ..." | That AI reads or tests what changed |
+| "The leading chat is making a change or deciding who is next." | Nothing to do |
+| "Changes so far: 3. Some checks are still open." | This is normal while the work runs |
+| "The chat of Review has been quiet for 12 minutes. ..." | It is doing something long, or it stopped to ask for a permission. Look at that chat and answer if it asks |
+| "The window of Review seems to be closed. ..." | Open that chat again. After about 30 minutes AIC takes that AI out or ends the work |
+| "Taken out after a long silence: ..." | The remaining AIs go on |
+
+A joint work waits longer than a discussion. A quiet chat is woken once more after 20 minutes. AIC waits 12 hours for the AI that makes something and for the leading chat, and one hour for an AI that checks while another member remains. So the work goes on even if you answer a permission question of the night in the morning.
+
+Under the texts in Chat Summary there are small lines written by AIC. "Change 2: src/cart.mjs" is what changed with that text, and "Checked change 2: no problems" says which change was checked. A check with "It changed again after this" does not cover the present state.
+
+### Reading the result
+
+| The band says | What it means |
+| --- | --- |
+| "The work is finished. Another AI checked the last change." | An AI that did not make it looked at it and found no problems, and the AIs reported that every allowed command succeeded after the last change of files |
+| "The work is finished, but something was not checked. ..." | A check or a test is missing, or a problem is still there. Press [What I said first] in the band and read "Not checked" |
+| "It ended without any change." | AIC found no change, and no check found a problem |
+
+"Checked" is the opinion of another AI, not your approval. That a command succeeded is also what an AI wrote. Before you use the result, look at the changed files and run the test once yourself. If something was not checked, ask "Continue the last one and check what is left".
+
+### Stopping and undoing
+
+- **Stopping.** [Stop] in the band makes AIC wake no one any more. What was changed stays, and an AI that is working at that moment may still change a little more in the files. To halt it right away, stop it in its own chat.
+- **Undoing files.** AIC cannot bring files back. If you commit what you have to git before you start, you can see what changed and undo it. The AIs are told not to commit or push, so you commit yourself.
+- **Undoing AIC screens.** Changes of screens stay in the history of the work. Tell an AI in its chat to go back to the earlier state.
+
+### What AIC cannot prevent
+
+- An AI changing files outside the folder or running other commands. It is told not to, but only the permission settings of the app can stop it.
+- A changed file that no AI names. AIC compares only the files the AIs report.
+- An AI writing down a wrong exit code. AIC does not run the commands itself.
+
+So far this was tried only with Claude Code chats on Windows. A joint work with a Codex chat has not been tried yet.

@@ -125,7 +125,7 @@ const homeBody = document.getElementById('homeBody');
 const workOpenEl = document.getElementById('workOpen');
 const workTitleEl = document.getElementById('workTitle');
 const workStorageEl = document.getElementById('workStorage');
-const frame = document.getElementById('view');
+let frame = document.getElementById('view'); // 플러그인 화면을 올릴 때마다 새 iframe 으로 바꾼다(loadFrame)
 const side = document.getElementById('side');
 const intentEl = document.getElementById('intent');
 const briefSectionEl = document.getElementById('briefSection');
@@ -494,6 +494,22 @@ function post(msg) {
   // 외부 연결 기본 화면이 주 화면인 동안 숨긴 플러그인 화면에는 알림(change, focus)을 보내지 않는다. 받은 부름의 답은 보낸다.
   if (!frameReady || (screenKind === 'link' && msg.id === undefined)) return;
   frame.contentWindow.postMessage({ aic: 1, ...msg }, '*');
+}
+
+/**
+ * 플러그인 화면을 올린다. 같은 iframe 의 주소를 바꾸지 않고 새 iframe 으로 바꾼다. 앞 화면이 올라오는 동안 주소를 바꾸면 브라우저가 새 주소를 가끔 버려 앞
+ * 화면이 남고, 앞 화면이 늦게 보낸 ready 와 부름도 새 화면의 것과 가려낼 수 없다. shownFor 는 이 화면이 보이는 작업과 인스턴스다.
+ */
+function loadFrame(src, shownFor) {
+  frameReady = false;
+  frameEdit = null;
+  frameUsed = false;
+  const next = frame.cloneNode(false);
+  if (shownFor) next.setAttribute('data-for', shownFor);
+  else next.removeAttribute('data-for');
+  next.setAttribute('src', src);
+  frame.replaceWith(next);
+  frame = next;
 }
 
 function isSteps(steps) {
@@ -2689,15 +2705,110 @@ window.addEventListener('message', async (e) => {
     post({ id, error: t('이 화면은 지금 주 화면이 아닙니다') });
     return;
   }
+  // 답을 기다리는 사이에 다른 화면을 올렸으면 답하지 않는다. 화면마다 부름의 번호가 1부터라 새 화면이 남의 답을 받는다
+  const asked = frame;
+  let reply;
   try {
-    post({ id, result: await METHODS[method](params) });
+    reply = { id, result: await METHODS[method](params) };
   } catch (err) {
     setStatus(err.message, true);
-    post({ id, error: err.message });
+    reply = { id, error: err.message };
   }
+  if (frame === asked) post(reply);
 });
 
-// EventSource 는 머리글을 붙이지 못한다. 키가 주소에 남지 않도록 fetch 로 읽는다.
+// EventSource 는 머리글을 붙이지 못한다. 접속 구분자가 주소에 남지 않도록 웹소켓의 첫 글이나 fetch 의 머리글로 보낸다.
+
+// 웹소켓을 전하지 않고 답도 하지 않는 중간 서버가 있으면 이만큼 기다린 뒤 fetch 로 연다. 플러그인 호출이 코어를 막는 시간(요청 하나에 20초 가까이)보다 길어야
+// 한다. 짧으면 막힌 동안 여러 탭이 fetch 로 옮겨 가 연결 여섯 개를 다시 다 쓴다
+const SOCKET_WAIT_MS = 35000;
+let socketsWork = false; // 이 화면에서 웹소켓으로 답을 받은 적이 있다. 그 뒤로 열리지 않는 것은 코어가 꺼진 것이라 fetch 로 옮기지 않고 다시 잇는다
+
+/**
+ * 알림 연결을 연다. 웹소켓으로 열고, 열리지 않으면 fetch 로 연다. 브라우저는 한 주소에 HTTP 연결을 여섯 개까지만 여는데 화면 하나가 알림 연결 둘을 계속 쥐어,
+ * fetch 로만 이으면 AIC 탭 넷째부터 어떤 요청도 답을 받지 못한다. 웹소켓은 그 한도에 들지 않는다(코어의 socket-events.ts). screen 은 화면 파일의
+ * 지문이고, read 는 다음 글을 주며 연결이 끝나면 null 을 주고 끊기면 fetch 의 것처럼 오류를 낸다.
+ */
+async function openEvents(path, signal) {
+  const opened = await openEventSocket(path, signal);
+  if (opened) return opened;
+  if (socketsWork) throw new Error('the event socket did not open');
+  const res = await fetch(path, { headers: { authorization: `Bearer ${key}` }, signal });
+  if (!res.ok) throw new Error(String(res.status));
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  return {
+    screen: res.headers.get('x-aic-screen'),
+    read: async () => {
+      const { done, value } = await reader.read();
+      return done ? null : dec.decode(value, { stream: true });
+    },
+  };
+}
+
+/** 웹소켓으로 연 알림 연결. 열리지 않으면 null, 코어가 거절하면 fetch 처럼 오류다. */
+function openEventSocket(path, signal) {
+  return new Promise((resolve, reject) => {
+    let ws;
+    try {
+      ws = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/api/events/socket`);
+    } catch {
+      return resolve(null);
+    }
+    const texts = [];
+    let next = null; // 다음 글을 기다리는 read 의 [resolve, reject]
+    let cut = null; // 코어가 닫지 않았는데 끊겼을 때의 오류
+    let first = true;
+    let over = false;
+    const end = () => {
+      if (over) return;
+      over = true;
+      clearTimeout(waiting);
+      signal.removeEventListener('abort', stop);
+      resolve(null);
+      if (cut) next?.[1](cut);
+      else next?.[0](null);
+    };
+    const waiting = setTimeout(() => {
+      end();
+      ws.close();
+    }, SOCKET_WAIT_MS);
+    const stop = () => {
+      reject(new DOMException('aborted', 'AbortError'));
+      ws.close();
+      end();
+    };
+    if (signal.aborted) return stop();
+    signal.addEventListener('abort', stop);
+    ws.onopen = () => ws.send(JSON.stringify({ key, path }));
+    ws.onclose = (e) => {
+      if (!e.wasClean) cut = new Error('the event socket was cut');
+      end();
+    };
+    ws.onmessage = (e) => {
+      if (over) return;
+      if (first) {
+        first = false;
+        clearTimeout(waiting);
+        const { status, screen } = JSON.parse(e.data);
+        if (status !== 200) return reject(new Error(String(status)));
+        socketsWork = true;
+        const read = (give, fail) => {
+          if (texts.length) give(texts.shift());
+          else if (cut) fail(cut);
+          else if (over) give(null);
+          else next = [give, fail];
+        };
+        return resolve({ screen: screen ?? null, read: () => new Promise(read) });
+      }
+      if (!next) return texts.push(e.data);
+      const [give] = next;
+      next = null;
+      give(e.data);
+    };
+  });
+}
+
 async function listen(doc) {
   stream?.abort();
   const ctl = new AbortController();
@@ -2705,11 +2816,7 @@ async function listen(doc) {
   let delay = 500;
   while (!ctl.signal.aborted) {
     try {
-      const res = await fetch(`/api/documents/${encodeURIComponent(doc)}/events`, {
-        headers: { authorization: `Bearer ${key}` },
-        signal: ctl.signal,
-      });
-      if (!res.ok) throw new Error(String(res.status));
+      const events = await openEvents(`/api/documents/${encodeURIComponent(doc)}/events`, ctl.signal);
       delay = 500;
       // 끊긴 뒤에는 놓친 알림이 있을 수 있으니 전체를 다시 읽는다. revision 이 늘지 않은 결과물과 선택, 옮기기 제안, 외부 연결의 상태도 다시 읽는다.
       post({ event: 'change', rev: latestRev });
@@ -2732,13 +2839,11 @@ async function listen(doc) {
       refreshShowings();
       // 끊긴 사이 놓친 호출의 끝이 있을 수 있으니 외부 연결 표시는 비우고 다시 읽는다
       refreshLinkLights(true);
-      const reader = res.body.getReader();
-      const dec = new TextDecoder();
       let buf = '';
       for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
+        const more = await events.read();
+        if (more === null) break;
+        buf += more;
         let cut;
         while ((cut = buf.indexOf('\n\n')) >= 0) {
           const block = buf.slice(0, cut);
@@ -2824,6 +2929,17 @@ async function listen(doc) {
 window.addEventListener('pagehide', () => {
   dropScreenPick(true);
   dropTextPick(true);
+  // 알림 연결을 놓는다. 브라우저는 떠난 화면을 뒤로 가기에 쓰려고 남겨 두는데, 한 주소에 여는 연결은 여섯 개까지라 남은 화면들이 연결을 쥐고 있으면 다시 연
+  // 화면의 요청이 답을 받지 못한다
+  stream?.abort();
+  globalStream?.abort();
+});
+
+// 뒤로 가기로 돌아온 화면은 떠날 때 놓은 알림을 다시 잇는다. 그사이 바뀐 것은 이은 뒤에 읽는다
+window.addEventListener('pageshow', (e) => {
+  if (!e.persisted || !globalStream) return;
+  listenGlobal();
+  if (documentId && stream) listen(documentId);
 });
 
 /** 작업을 연다. 이름이 open 이면 전역의 window.open 을 덮어 새 창을 열 수 없으므로 openDocument 로 둔다(032 44.3절 1번의 승인 창). */
@@ -2959,15 +3075,12 @@ async function showScreen() {
   // 다시 올리지 않으면 그 상태가 다른 작업으로 넘어간다(record id 가 작업마다 같은 번호부터라 겹친다, 2026-11-24)
   const shownFor = `${doc} ${screen.instance}`;
   if (frame.getAttribute('src') !== screen.ui || frame.getAttribute('data-for') !== shownFor) {
-    frameReady = false;
-    frameEdit = null;
-    frameUsed = false;
-    frame.setAttribute('data-for', shownFor);
     frameScreen = { plugin: screen.package, doc, instance: screen.instance };
-    frame.setAttribute('src', screen.ui);
-    // 일부 내장 브라우저는 sandbox iframe 을 막는다. 빈 화면으로 두지 않고 알린다.
+    loadFrame(screen.ui, shownFor);
+    // 일부 내장 브라우저는 sandbox iframe 을 막는다. 빈 화면으로 두지 않고 알린다. 그사이 다른 화면을 올렸으면 그 화면의 것이 알린다
+    const mine = frame;
     setTimeout(() => {
-      if (!frameReady) setStatus(t('화면을 올리지 못했습니다. 이 브라우저가 sandbox iframe 을 막는지 확인하세요.'), true);
+      if (frame === mine && !frameReady) setStatus(t('화면을 올리지 못했습니다. 이 브라우저가 sandbox iframe 을 막는지 확인하세요.'), true);
     }, 5000);
   } else {
     post({ event: 'change', rev: null });
@@ -3069,11 +3182,8 @@ async function readInstances() {
   // 커서를 쥔 쪽이 바뀌어 플러그인이 받은 편집 가능 여부와 달라졌으면 주 화면을 다시 올린다(032 33절 7번)
   // 사람이 쓰던 화면은 고칠 수 있는 채로 둔다. 커서가 돌아오면 그대로 이어 쓰고, 그동안의 쓰기는 코어가 거절한다
   if (frameEdit !== null && frameEdit === othersHoldCursor() && screenKind !== 'link' && frame.getAttribute('src') && !keepsWriting()) {
-    frameEdit = null;
-    frameUsed = false;
-    frameReady = false;
     newScreenGeneration();
-    frame.setAttribute('src', frame.getAttribute('src'));
+    loadFrame(frame.getAttribute('src'), frame.getAttribute('data-for'));
   }
   // 옮긴 응답이 이미 화면 읽기를 시작했으면 그것을 기다린다
   if (screenLoading) await screenLoading;
@@ -4081,6 +4191,9 @@ function refusalText(res) {
     turn_not_started: () => t('아직 시작하지 않은 토론입니다'),
     turn_ended: () => t('이미 끝난 토론입니다'),
     turn_last_member: () => t('마지막 하나는 뺄 수 없습니다. 하지 않으려면 [안 하기] 를 누르세요'),
+    // 함께 작업(joint-work.md)
+    turn_make_unseen: () => t('이 화면이 옛 버전이라 어떤 작업을 하는지 보여 주지 못합니다. 화면을 새로 고친 뒤 다시 시작하세요'),
+    turn_folder: () => t('작업할 폴더를 쓸 수 없습니다. 요청한 AI 에게 폴더를 다시 정해 달라고 하세요'),
     turn_job_role: () => t('그사이 역할이 바뀌어 시작하지 않았습니다. 창을 닫았다가 다시 여세요'),
     // 저장한 토론 팀(turns/teams.ts)
     team_unreadable: () => t('저장한 팀의 파일(teams.json)을 읽을 수 없어 아무것도 바꾸지 않았습니다'),
@@ -4566,11 +4679,11 @@ function renderCursorNote() {
     return;
   }
   const text = returned
-    ? t('2분 동안 고치지 않아 AI 토론이 이어지도록 AIC 가 커서를 넘겼습니다. 쓰던 글은 화면에 그대로 있습니다. 더 고치려면 [{edit}] 를 누르세요.', { edit: t('고치기') })
+    ? turnJoint(turnsNow) ? t('2분 동안 고치지 않아 AI 공동 작업이 이어지도록 AIC 가 커서를 넘겼습니다. 쓰던 글은 화면에 그대로 있습니다. 더 고치려면 [{edit}] 를 누르세요.', { edit: t('고치기') }) : t('2분 동안 고치지 않아 AI 토론이 이어지도록 AIC 가 커서를 넘겼습니다. 쓰던 글은 화면에 그대로 있습니다. 더 고치려면 [{edit}] 를 누르세요.', { edit: t('고치기') })
     : cursorToAi
     ? t('지금 이 작업의 커서를 쥐고 있습니다. AI 가 고치려고 하면 커서가 바로 AI 로 넘어갑니다. 다 고쳤으면 [{done}] 를 누르세요.', { done: t('완료') }) + (localScreen() ? ` ${t('바로 넘어가지 않게 하려면 설정의 "커서" 에서 끄세요.')}` : '')
     : discussing
-    ? t('지금 이 작업의 커서를 쥐고 있습니다. 고치는 동안 AI 토론은 기다립니다. 2분 동안 고치지 않으면 기다리는 AI 에게 커서가 저절로 넘어갑니다. 다 고쳤으면 [{done}] 를 누르세요.', { done: t('완료') })
+    ? turnJoint(turnsNow) ? t('지금 이 작업의 커서를 쥐고 있습니다. 고치는 동안 AI 공동 작업은 기다립니다. 2분 동안 고치지 않으면 기다리는 AI 에게 커서가 저절로 넘어갑니다. 다 고쳤으면 [{done}] 를 누르세요.', { done: t('완료') }) : t('지금 이 작업의 커서를 쥐고 있습니다. 고치는 동안 AI 토론은 기다립니다. 2분 동안 고치지 않으면 기다리는 AI 에게 커서가 저절로 넘어갑니다. 다 고쳤으면 [{done}] 를 누르세요.', { done: t('완료') })
     : t('지금 이 작업의 커서를 쥐고 있습니다. 쥐고 있는 동안 AI 는 고칠 수 없고, 커서는 저절로 AI 에게 넘어가지 않습니다. 다 고쳤으면 [{done}] 를 누르세요.', { done: t('완료') });
   if (cursorNoteEl.textContent !== text) cursorNoteEl.textContent = text;
   cursorNoteEl.hidden = false;
@@ -9160,11 +9273,7 @@ async function waitAdvisoryRestart() {
 function showBlockedScreen(screen) {
   if (screenKind === 'link') leaveLinkScreen();
   blockedShown = screen;
-  frameReady = false;
-  frameEdit = null;
-  frameUsed = false;
-  frame.setAttribute('src', 'about:blank');
-  frame.removeAttribute('data-for');
+  loadFrame('about:blank');
   frameScreen = null;
   frame.hidden = true;
   blockedViewEl.hidden = false;
@@ -9316,10 +9425,9 @@ async function listenGlobal() {
   let delay = 500;
   while (!ctl.signal.aborted) {
     try {
-      const res = await fetch('/api/events', { headers: { authorization: `Bearer ${key}` }, signal: ctl.signal });
-      if (!res.ok) throw new Error(String(res.status));
+      const events = await openEvents('/api/events', ctl.signal);
       delay = 500;
-      checkScreenFiles(res.headers.get('x-aic-screen'));
+      checkScreenFiles(events.screen);
       refreshStart();
       refreshStorages();
       refreshGuide();
@@ -9331,13 +9439,11 @@ async function listenGlobal() {
       refreshUpdates();
       // 사용 통계 버튼(registry.md 6절). 켜졌는지를 버튼에 보인다
       refreshStats();
-      const reader = res.body.getReader();
-      const dec = new TextDecoder();
       let buf = '';
       for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
+        const more = await events.read();
+        if (more === null) break;
+        buf += more;
         let cut;
         while ((cut = buf.indexOf('\n\n')) >= 0) {
           const block = buf.slice(0, cut);
@@ -9383,7 +9489,7 @@ const turnDialog = document.getElementById('turnDialog');
 const turnBody = document.getElementById('turnBody');
 const talkDialog = document.getElementById('talkDialog');
 const TURN_CLOSED_NAME = 'aic-turn-closed'; // 이 브라우저에서 닫은 것. 작업마다 turnMark 하나다
-const TURN_QUIET_MS = 5 * 60 * 1000; // 코어가 한 번 더 깨운 뒤에도 조용할 때부터 알린다(turns.ts 의 TURN_REMIND_MS). 그 전에는 생각하는 중일 때가 많다
+const TURN_QUIET_MS = 5 * 60 * 1000; // 코어가 한 번 더 깨운 뒤에도 조용할 때부터 알린다(turns.ts 의 TURN_REMIND_MS). 그 전에는 생각하는 중일 때가 많다. 코어가 quiet 를 주면 그것을 쓴다
 const CURSOR_RETURNED_MS = 10 * 60 * 1000; // 커서를 거둔 까닭을 보이는 시간
 const TURN_ROUNDS_MAX = 10;
 const TURN_ROUNDS_LONG = 100; // 사람만 고르는 긴 토론. 고르면 경고를 보인다
@@ -9420,7 +9526,7 @@ function turnUiFor(id) {
   // drafts 는 팀으로 저장하는 칸에 적고 저장하지 않은 것이다
   // edit 는 [고치기] 로 편 칸이다. last 는 마지막으로 그린 요청이고, 무엇이 바뀌었는지는(news) 이 탭에서 처음 그렸거나 창을 닫을 때의 요청(base)과 견준다.
   // lost 는 AI 가 같은 칸을 고쳐서 버린, 사람이 고른 것의 이름이다
-  return { id, typed: new Map(), drafts: new Map(), edit: new Set(), last: null, base: null, news: [], lost: new Set(), rounds: null, open: new Set(), copied: null, error: '', busy: false, stopped: false, composing: false, topic: '', talk: turnTalkUi('') };
+  return { id, typed: new Map(), drafts: new Map(), edit: new Set(), last: null, base: null, news: [], lost: new Set(), rounds: null, open: new Map(), copied: null, error: '', busy: false, stopped: false, composing: false, topic: '', talk: turnTalkUi('') };
 }
 
 function turnTalksFor(doc) {
@@ -9567,8 +9673,12 @@ function renderTurns() {
   else if (!turnClosed(v) && talkDialog.hidden) openTurnDialog();
 }
 
+/** 함께 작업인가. 원격 사람에게는 코어가 make 대신 joint 표시와 끝난 상태만 준다. */
+const turnJoint = (v) => Boolean(v?.make || v?.joint);
+
 /** 끝난 까닭(turn-taking.md 7절). */
 function turnEndText(v) {
+  if (turnJoint(v) && v.reason !== 'work_gone') return jointEndText(v);
   const result = t('결과는 토론을 진행한 대화창에 나옵니다.');
   // 끝맺는 글 없이 끝나면 사람만 정할 것이 질문함에 없고 AI 의 글에만 남아 있다
   const left = v.round > 0 ? ` ${t('내가 정할 것이 AI 의 글에 남아 있을 수 있습니다.')}` : '';
@@ -9579,6 +9689,38 @@ function turnEndText(v) {
   return t('작업을 휴지통으로 옮겼거나 저장소를 뺀 뒤 끝났습니다.');
 }
 
+/** 함께 작업이 끝난 까닭(joint-work.md). 고친 것이 남아 있는지와 마지막 변경을 확인했는지를 적는다. */
+function jointEndText(v) {
+  if (v.reason === 'stopped') return t('멈췄습니다. 더 깨우지 않습니다. 이미 고친 것은 그대로 있습니다. 지금 일하는 AI 는 그 대화창에서 멈추세요.');
+  if (v.reason === 'no_answer') return t('오랫동안 답이 없어 끝났습니다. 이미 고친 것은 그대로 있습니다. AI 대화창이 멈춰 있는지 보세요.');
+  const { outcome } = v.make ?? v.joint;
+  if (outcome === 'checked') return t('작업을 끝냈습니다. 마지막 변경까지 다른 AI 가 확인했습니다.');
+  if (outcome === 'unchanged') return t('바뀐 것 없이 끝났습니다.');
+  // 확인하지 못한 것은 [처음 말씀 보기] 의 창에 있다. 적은 것이 없거나 창을 열 수 없으면(원격 사람, 말이 없는 작업) 그곳을 가리키지 않는다
+  return v.talk?.result?.unchecked ? t('작업을 끝냈지만 확인하지 못한 것이 있습니다. 처음 말씀 보기에서 읽을 수 있습니다.') : t('작업을 끝냈지만 확인하지 못한 것이 있습니다. 결론을 읽어 보세요.');
+}
+
+/** 도는 함께 작업에서 누가 무엇을 하는가와, 지금까지 바뀐 횟수. 원격 사람에게는 코어가 make 를 주지 않는다. */
+function jointNow(v) {
+  const names = turnNames(v.members.filter((m) => v.waiting.includes(m.name)));
+  return [
+    !v.waiting.length
+      ? t('진행하는 대화가 직접 고치거나 다음 차례를 정하는 중입니다.')
+      : v.make.task === 'make' ? t('고치는 AI: {names}', { names }) : t('확인하는 AI: {names}', { names }),
+    ...(v.make.change > 0 ? [v.make.checked
+      ? t('지금까지 {count}번 바뀌었고, 마지막 변경은 확인했습니다.', { count: v.make.change })
+      : t('지금까지 {count}번 바뀌었고, 아직 남은 확인이 있습니다.', { count: v.make.change })] : []),
+  ];
+}
+
+/** 막 시작해 아직 새 글이 없는 동안의 말. 진행하는 대화창만 보고 있으면 조용해서 시작되지 않은 것 같다(rawdev 2026-12-25). */
+function turnJustStarted(v) {
+  if (v.state !== 'running' || v.round > 1) return null;
+  if (turnJoint(v)) return (v.make ? v.make.change === 0 : v.waiting.length > 0) ? t('작업을 시작했습니다. 몇 분 걸릴 수 있으니 그대로 두어도 됩니다.') : null;
+  if (v.waiting.length) return t('토론을 시작했습니다. 참가자들이 먼저 답하고, 모두 답하면 진행하는 대화가 이어받습니다. 몇 분 걸릴 수 있으니 그대로 두어도 됩니다.');
+  return v.openedBy === 'person' && v.round === 0 ? t('토론을 시작했습니다. 여는 글이 나오면 참가자들이 답합니다. 몇 분 걸릴 수 있으니 그대로 두어도 됩니다.') : null;
+}
+
 /**
  * 도는 동안 사람에게 알릴 것. 하나에 한 줄이고 없으면 빈 목록이다. 토론은 사람 없이 이어지므로 AIC 가 스스로 하는 일을 먼저 적고, 사람이 하면 더 빠른 일은
  * 그 뒤에 적는다. ends 는 그대로 두면 토론이 끝난다는 뜻이다(turn-taking.md 7절).
@@ -9586,21 +9728,28 @@ function turnEndText(v) {
 function turnAlerts(v) {
   const quietOf = (p) => (p.holds && !p.cursor && p.quietSince ? Date.now() - Date.parse(p.quietSince) : 0);
   const present = turnPresent(v);
+  const note = v.quiet?.note ?? TURN_QUIET_MS;
   // 차례가 와도 답할 수 없는 대화. 차례를 받아 일하는 동안 watch 가 꺼진 것은 넣지 않는다
-  const lost = (m) => quietOf(m) >= TURN_QUIET_MS || (!m.wakeable && !m.holds);
+  const lost = (m) => quietOf(m) >= note || (!m.wakeable && !m.holds);
   return [v.control, ...present].flatMap((p) => {
     const quiet = quietOf(p);
     const name = turnName(p);
-    if (p.cursor) return [{ text: t('{name} 의 글이 커서를 기다립니다. 커서를 쥔 사람이 2분 동안 고치지 않으면 AIC 가 저절로 넘기고 토론을 이어 갑니다. 다 고쳤으면 위쪽의 [완료] 를 누르세요.', { name }), ends: false }];
+    if (p.cursor) return [{ text: v.make ? t('{name} 의 글이 커서를 기다립니다. 커서를 쥔 사람이 2분 동안 고치지 않으면 AIC 가 저절로 넘기고 작업을 이어 갑니다. 다 고쳤으면 위쪽의 [완료] 를 누르세요.', { name }) : t('{name} 의 글이 커서를 기다립니다. 커서를 쥔 사람이 2분 동안 고치지 않으면 AIC 가 저절로 넘기고 토론을 이어 갑니다. 다 고쳤으면 위쪽의 [완료] 를 누르세요.', { name }), ends: false }];
     // 진행하는 대화가 답하지 않거나 남는 참가자가 없으면 이어 갈 수 없다
-    const ends = p === v.control || present.every((m) => m === p || quietOf(m) >= TURN_QUIET_MS);
+    const ends = p === v.control || present.every((m) => m === p || quietOf(m) >= note);
+    // 함께 작업은 오래 기다리고, 권한을 묻고 멈춘 대화는 사람이 답해야 이어진다. 일하는 동안에는 aic watch 가 꺼져 있으므로 깨울 수 없다는 글보다 먼저 본다
+    if (v.make && quiet >= note) {
+      // 닫힌 창에는 답할 것이 없다. 다시 열어야 이어진다
+      if (p.closed) return [{ text: t('{name} 의 대화창이 닫힌 것 같습니다. 그 대화를 다시 열면 이어서 합니다. 열지 않으면 AIC 가 그 AI 를 빼거나 작업을 끝냅니다.', { name }), ends: true }];
+      return [{ text: t('{name} 의 대화가 {minutes}분째 조용합니다. 오래 걸리는 일을 하고 있거나 권한을 묻고 멈췄을 수 있으니 그 대화창을 한번 보세요. 답하면 이어서 합니다.', { name, minutes: Math.floor(quiet / 60_000) }), ends: true }];
+    }
     // 차례를 받아 일하는 동안에는 aic watch 가 잠시 꺼져 있을 수 있다. 조용할 때만 알린다
-    if (!p.wakeable && (!p.holds || quiet >= TURN_QUIET_MS)) {
+    if (!p.wakeable && (!p.holds || quiet >= note)) {
       const last = ends || present.every((m) => m === p || lost(m));
       const then = last ? t('차례를 받고 30분 동안 답이 없으면 토론이 끝납니다.') : t('차례를 받고 30분 동안 답이 없으면 AIC 가 빼고 이어 갑니다.');
-      return [{ text: `${t('지금 깨울 수 없는 AI: {name}.', { name })} ${then} ${turnWakeHelp(p.note)}`, ends: last }];
+      return [{ text: [t('지금 깨울 수 없는 AI: {name}.', { name }), v.make ? null : then, turnWakeHelp(p.note)].filter(Boolean).join(' '), ends: last }];
     }
-    if (quiet < TURN_QUIET_MS) return [];
+    if (quiet < note) return [];
     const said = { name, minutes: Math.floor(quiet / 60_000) };
     return [{
       text: ends
@@ -9626,25 +9775,31 @@ function renderTurnBand() {
   const away = Boolean(v?.screen && shownInstance && v.screen !== shownInstance);
   const asked = v ? questionsWaiting(v.screen ?? shownInstance).length : 0;
   if (v && homeEl.hidden && !(v.state === 'ended' && ((away && !turnUi.stopped) || v.reason === 'declined' || turnClosed(v)))) {
-    if (v.state === 'waiting' && v.limited) lines = [t('AI 가 토론을 요청했습니다. AIC 를 켠 컴퓨터의 화면에서 시작합니다.')];
+    if (turnJoint(v)) mark = t('AI 공동 작업');
+    if (v.state === 'waiting' && v.limited) lines = [turnJoint(v) ? t('AI 가 공동 작업을 요청했습니다. AIC 를 켠 컴퓨터의 화면에서 시작합니다.') : t('AI 가 토론을 요청했습니다. AIC 를 켠 컴퓨터의 화면에서 시작합니다.')];
     else if (v.state === 'waiting') {
       const all = turnPresent(v);
-      lines = [t('AI 가 토론을 요청했습니다. 준비된 AI {ready}/{count}', { ready: all.filter((m) => m.joined && m.wakeable).length, count: all.length })];
+      const n = { ready: all.filter((m) => m.joined && m.wakeable).length, count: all.length };
+      lines = [v.make ? t('AI 가 공동 작업을 요청했습니다. 준비된 AI {ready}/{count}', n) : t('AI 가 토론을 요청했습니다. 준비된 AI {ready}/{count}', n)];
       attention = true;
       buttons.push(button(t('열기'), openTurnDialog, 'btn primary', { 'data-turn': 'open', 'data-home-field': 'turn-open' }));
     } else {
       // 첫 답 전에 멈추면 0회다. 그때는 횟수를 적지 않는다
-      if (v.round > 0) mark = t('AI 토론 {round}/{rounds}회', { round: v.round, rounds: v.rounds });
+      if (v.round > 0) mark = turnJoint(v) ? t('AI 공동 작업 {round}/{rounds}회', { round: v.round, rounds: v.rounds }) : t('AI 토론 {round}/{rounds}회', { round: v.round, rounds: v.rounds });
       const gone = v.limited ? [] : v.members.filter((m) => m.dropped === 'quiet');
       const alerts = v.state === 'running' && !v.limited ? turnAlerts(v) : [];
       attention = alerts.some((a) => a.ends);
-      const now = v.waiting.length
+      const now = v.make ? jointNow(v) : [v.waiting.length
         ? t('답을 기다리는 AI: {names}', { names: v.limited ? v.waiting.join(', ') : turnNames(v.members.filter((m) => v.waiting.includes(m.name))) })
         : v.openedBy === 'person' && v.round === 0
           ? t('진행하는 대화가 여는 글을 쓰는 중입니다.')
-          : t('진행하는 대화가 다음 차례를 정하는 중입니다.');
+          : t('진행하는 대화가 다음 차례를 정하는 중입니다.')];
+      // 살펴볼 것이 있으면 그대로 두라고 하지 않는다
+      const started = alerts.length ? null : turnJustStarted(v);
       const place = away ? screenPlace(v.screen) : null;
-      lines = [...(place ? [place.active ? t('토론하는 화면: {screen}', { screen: place.name }) : t('토론하는 화면(지운 화면): {screen}', { screen: place.name })] : []), v.state === 'running' ? now : turnEndText(v), ...(gone.length ? [t('30분 동안 조용해서 빠진 AI: {names}', { names: turnNames(gone) })] : []), ...alerts.map((a) => a.text)];
+      lines = [...(place ? [turnJoint(v)
+        ? place.active ? t('AI 가 작업하는 화면: {screen}', { screen: place.name }) : t('AI 가 작업하는 화면(지운 화면): {screen}', { screen: place.name })
+        : place.active ? t('토론하는 화면: {screen}', { screen: place.name }) : t('토론하는 화면(지운 화면): {screen}', { screen: place.name })] : []), ...(v.state === 'running' ? now : [turnEndText(v)]), ...(started ? [started] : []), ...(gone.length ? [v.make ? t('오래 조용해서 빠진 AI: {names}', { names: turnNames(gone) }) : t('30분 동안 조용해서 빠진 AI: {names}', { names: turnNames(gone) })] : []), ...alerts.map((a) => a.text)];
       // 이 작업에서 일하는 AI 의 기준이 바뀌지 않게, 화면을 옮기지 않고 보기로 연다
       if (place?.active) buttons.push(button(t('그 화면 보기'), () => openView(v.screen), 'btn', { 'data-turn': 'screen', 'data-home-field': 'turn-screen' }));
       // 토론의 화면에 답하지 않은 질문이 있으면 도는 토론의 띠에서 바로 연다(questions.md 7절)
@@ -9715,10 +9870,21 @@ function closeTurnDialog() {
 }
 
 /** 대화창에 붙여 넣을 줄을 복사한다. 글을 펴 둔 채로 부른다. 클립보드를 쓰지 못하면 그 글을 골라 둔다. */
+/** 붙여 넣을 글을 편 때 그 역할에 있던 대화. 대화의 목록은 조금 늦게 읽으므로 ref 가 없을 수 있다. */
+const turnSeat = (m) => ({ by: m.joined ? m.joinedBy ?? 'line' : null, ref: m.joined ? turnPartChat(m.name)?.ref : null });
+
+/** 그 뒤에 붙여 넣은 대화가 들어왔거나 앞의 대화를 대신했는가. 몰랐던 ref 는 알게 된 때 적어 둔다. */
+function turnTaken(was, m) {
+  const now = turnSeat(m);
+  if (now.by && (now.by !== was.by || (was.ref && now.ref && now.ref !== was.ref))) return true;
+  if (!now.by || !was.ref) Object.assign(was, now);
+  return false;
+}
+
 async function copyTurnLine(m) {
   const ok = await copyText(m.pasteLine, turnBody.querySelector(`[data-turn-line="${CSS.escape(m.name)}"]`));
   const text = ok ? t('복사했습니다. 이제 "{name}" 역할을 맡길 대화창에 붙여 넣으세요.', { name: m.name }) : t('복사하지 못했습니다. 글을 골라 두었으니 Ctrl+C 로 복사합니다.');
-  turnUi.copied = { name: m.name, text, chat: m.joined ? turnPartChat(m.name)?.ref : null };
+  turnUi.copied = { name: m.name, text, seat: turnSeat(m) };
   document.getElementById('turnCopied').textContent = text;
 }
 
@@ -9865,7 +10031,8 @@ function turnRow(p, removable) {
   // 새 대화창에 맡기는 방법이다. 누르면 글이 펴지면서 바로 복사된다
   const shown = turnUi.open.has(p.name);
   const togglePaste = () => {
-    turnUi.open[shown ? 'delete' : 'add'](p.name);
+    if (shown) turnUi.open.delete(p.name);
+    else turnUi.open.set(p.name, turnSeat(p));
     renderTurns();
     if (!shown) copyTurnLine(p);
   };
@@ -9879,7 +10046,7 @@ function turnRow(p, removable) {
   );
   const help = {
     stuck: () => turnWakeHelp(p.note),
-    missing: () => (p.asked ? t('"{words}" 대화를 넣지 못했습니다. 골라 주세요.', { words: p.asked }) : p.pick === 'leads' ? t('이 역할을 맡았던 대화가 토론을 요청해서 진행을 맡습니다. 이 역할은 다른 대화에 맡기세요.') : null),
+    missing: () => (p.asked ? t('"{words}" 대화를 넣지 못했습니다. 골라 주세요.', { words: p.asked }) : p.pick === 'leads' ? (turnsNow.make ? t('이 역할을 맡았던 대화가 공동 작업을 요청해서 진행을 맡습니다. 이 역할은 다른 대화에 맡기세요.') : t('이 역할을 맡았던 대화가 토론을 요청해서 진행을 맡습니다. 이 역할은 다른 대화에 맡기세요.')) : null),
   }[state]?.();
   return partyRow(turnUi, { 'data-turn-row': p.name }, {
     key: member ? `role:${p.name}` : 'lead',
@@ -9888,7 +10055,7 @@ function turnRow(p, removable) {
     // 사람이 고르지 않았는데 들어온 대화면 그렇게 적는다(chat-receiver.md 3절)
     marks: [
       member && p.joined ? { asked: t('말씀하신 "{words}"', { words: p.asked ?? '' }), self: t('AI 가 스스로 들어옴'), before: p.pick === 'elsewhere' ? null : t('앞 토론과 같은 대화') }[p.joinedBy] : null,
-      member && turnsNow.first?.includes(p.name) ? t('먼저 답함') : null,
+      member && turnFirst(turnsNow).includes(p.name) ? (turnsNow.make ? t('먼저 만듦') : t('먼저 답함')) : null,
       member && p.joined ? chatAway(chat) : null,
     ],
     state,
@@ -9914,6 +10081,9 @@ function turnRow(p, removable) {
 /** 이 토론에 옮겨 적힌 말 모두. 지우는 것을 이 차례의 번호로 고른다. */
 const talkAsked = (talk) => (talk.after === null ? [talk.first, ...talk.words] : talk.words);
 
+/** 첫 차례를 따로 받는 역할. 함께 작업에서는 하나만 정했을 때만 그 역할이 받고, 아니면 진행하는 대화가 받는다. */
+const turnFirst = (v) => (v.make && v.first?.length !== 1 ? [] : v.first ?? []);
+
 /** 앞서 본 요청과 견주어 AI 가 바꾼 것의 이름. 사람이 뺀 역할과 사람이 고른 대화는 넣지 않는다. */
 function turnNews(was, now) {
   const differ = (of) => JSON.stringify(of(was) ?? null) !== JSON.stringify(of(now) ?? null);
@@ -9921,12 +10091,13 @@ function turnNews(was, now) {
   const old = new Map(was.members.filter((m) => m.dropped !== 'person').map((m) => [m.name, m]));
   return [
     differ((v) => v.topic) ? t('주제') : null,
+    differ((v) => v.make && [v.make.folder, v.make.commands]) ? tIn('joint', '작업') : null,
     differ((v) => v.talk && [v.talk.after, talkAsked(v.talk).map((w) => w.text)]) ? t('전할 내용') : null,
     differ((v) => v.talk?.leavesOut.map((x) => [x.what, x.why])) ? t('빼자고 한 것') : null,
     differ((v) => v.rounds) ? t('횟수') : null,
     differ((v) => v.rules?.text) ? t('규칙') : null,
     differ((v) => v.team) ? t('팀') : null,
-    differ((v) => v.first) ? t('먼저 답할 역할') : null,
+    differ(turnFirst) ? (now.make ? t('먼저 만들 역할') : t('먼저 답할 역할')) : null,
     ...now.members.filter((m) => m.dropped !== 'person' && !old.has(m.name)).map((m) => t('{name} 역할을 더함', { name: m.name })),
     ...[...old.keys()].filter((name) => !now.members.some((m) => m.name === name)).map((name) => t('{name} 역할을 뺌', { name })),
     ...now.members.filter((m) => m.dropped !== 'person' && old.has(m.name)).flatMap((m) => [
@@ -9995,6 +10166,22 @@ function takeTurnChange(v) {
   ui.news = [...new Set([...turnNews(ui.base, v), ...turnNews({ ...was, members: was.members.filter((m) => !mine.has(m.name)) }, v), ...ui.lost])];
 }
 
+/** 함께 작업의 칸(joint-work.md). 읽기만 한다. 폴더와 명령은 AI 가 적은 글이라 글자로만 넣는다. 이 칸을 그린 창만 [시작] 에 make: true 를 보낸다. */
+function turnWorkPart(make) {
+  const { folder, git, commands = [] } = make;
+  return turnPart('work', tIn('joint', '작업'), null,
+    !folder
+      ? h('p', { 'data-turn': 'work-screens' }, t('이 작업의 화면만 고칩니다. 파일은 고치지 않습니다.'))
+      : [h('p', { 'data-turn': 'work-folder' }, t('이 폴더의 파일을 고칩니다: {folder}', { folder })), h('p', { 'data-turn': 'work-screens' }, t('이 작업의 화면도 고칠 수 있습니다.'))],
+    commands.length ? [h('p', null, t('실행할 명령')), h('ul', { class: 'turn-commands', 'data-turn': 'work-commands' }, commands.map((c) => h('li', null, c)))] : null,
+    !folder ? null : [
+      h('p', { class: git ? 'meta' : null, 'data-turn': 'work-git' }, git
+        ? t('git 이 있는 폴더라서 무엇이 바뀌었는지 git 으로 볼 수 있습니다.')
+        : t('git 이 없는 폴더입니다. AIC 는 바뀐 파일을 되돌리지 못하니 필요하면 먼저 복사해 두세요.')),
+      h('p', { class: 'meta', 'data-turn': 'work-permission' }, t('권한을 묻는 대화창은 내가 답할 때까지 멈춰 기다립니다. 오래 떠나 있을 거면 시작하기 전에 각 대화창의 권한 설정을 확인하세요.')),
+    ]);
+}
+
 /** 확인 창의 내용. 알림이 올 때마다 다시 그리고, 고른 횟수와 펼친 글과 초점은 그대로 둔다. */
 function renderTurnDialog() {
   if (turnUi.composing) {
@@ -10015,19 +10202,21 @@ function renderTurnDialog() {
     : stuck.length
       ? t('아직 시작할 수 없습니다. 깨울 수 없는 AI: {names}', { names: turnNames(stuck) })
       : turnTalkWhy();
-  // 붙여 넣은 대화가 들어왔거나 앞의 대화를 대신했으면 붙여 넣으라는 글과 펴 둔 줄을 내린다
-  const pasted = turnUi.copied && all.find((m) => m.name === turnUi.copied.name);
-  const came = pasted?.joined ? turnPartChat(pasted.name)?.ref : null;
-  if (turnUi.copied && (!pasted || (pasted.joined && turnUi.copied.chat === null) || (came && turnUi.copied.chat && came !== turnUi.copied.chat))) {
-    turnUi.open.delete(turnUi.copied.name);
-    turnUi.copied = null;
-  }
+  // 붙여 넣은 대화가 들어왔거나 앞의 대화를 대신했으면 붙여 넣으라는 글과 펴 둔 줄을 내린다. 여러 역할의 것을 펴 두었으면 저마다 본다
+  const done = (name, was) => {
+    const m = all.find((x) => x.name === name);
+    return !m || turnTaken(was, m);
+  };
+  for (const [name, was] of turnUi.open) if (done(name, was)) turnUi.open.delete(name);
+  if (turnUi.copied && done(turnUi.copied.name, turnUi.copied.seat)) turnUi.copied = null;
   const now = turnUi.rounds ?? v.rounds;
   const [rounds, warn] = turnRoundsPick('rounds', now, (n) => { turnUi.rounds = n; turnBody.querySelector('[data-turn="start"]').textContent = startText(n); });
+  const news = turnUi.news.length ? t('방금 AI 가 바꾼 것: {list}', { list: turnUi.news.join(', ') }) : '';
   drawTurnBody(
     h('p', { class: 'meta', 'data-turn': 'filled' }, t('AI 가 말씀대로 채웠습니다. 맞으면 [시작] 을 누르세요.')),
-    h('p', { class: 'turn-news', role: 'status', 'data-turn': 'news' }, turnUi.news.length ? t('방금 AI 가 바꾼 것: {list}', { list: turnUi.news.join(', ') }) : ''),
+    h('p', { class: 'turn-news', role: 'status', 'data-turn': 'news' }, news),
     turnPart('topic', t('주제'), null, h('span', { 'data-turn': 'topic' }, v.topic)),
+    v.make ? turnWorkPart(v.make) : null,
     askedTalkPart(),
     turnPart('lead', t('진행'), null, h('ul', { class: 'turn-rows' }, turnRow(v.control, false))),
     turnPart('members', t('참가'), null,
@@ -10038,22 +10227,28 @@ function renderTurnDialog() {
     v.rules ? rulesPart(turnUi, team?.rules) : team?.rules ? turnPart('rules', t('규칙'), null, unusedText('rules')) : null,
     turnPart('rounds', t('횟수'), null, rounds, team && team.rounds !== v.rounds ? h('p', { class: 'meta', 'data-turn': 'team-rounds' }, t('저장한 팀은 {count}회입니다.', { count: team.rounds })) : null),
     turnFoot(
-      warn,
+      v.make
+        ? t('시작하면 AI 들이 사람 없이 이 작업을 이어서 합니다. AIC 는 대화창이 다른 파일을 고치거나 다른 명령을 실행하는 것을 막지 못합니다.')
+        : TURN_NOTE(),
+      // 내려서 읽는 동안 폴더나 명령이 바뀌면 맨 위의 글이 보이지 않는다. [시작] 옆에도 적는다
+      [warn, v.make && news ? h('p', { class: 'turn-news', 'data-turn': 'news-foot' }, news) : null],
       turnUi.error,
       why ? h('p', { id: 'turnWhy', class: 'turn-why', 'data-turn': 'why' }, why) : null,
       button(t('안 하기'), () => turnAction('decline'), 'btn', { disabled: turnUi.busy, 'data-turn': 'decline', 'data-home-field': 'turn-decline' }),
       button(t('닫기'), closeTurnDialog, 'btn', { 'data-turn': 'later', 'data-home-field': 'turn-later' }),
-      button(startText(now), () => turnAction('start', { seen: v.seen, rounds: turnUi.rounds ?? v.rounds, ...turnTalkChoice(), ...turnSetupChoice() }), 'btn primary', { disabled: !turnStartable(), 'aria-describedby': why ? 'turnWhy' : null, 'data-turn': 'start', 'data-home-field': 'turn-start' }),
+      button(startText(now), () => turnAction('start', { seen: v.seen, rounds: turnUi.rounds ?? v.rounds, ...(v.make ? { make: true } : {}), ...turnTalkChoice(), ...turnSetupChoice() }), 'btn primary', { disabled: !turnStartable(), 'aria-describedby': why ? 'turnWhy' : null, 'data-turn': 'start', 'data-home-field': 'turn-start' }),
     ),
   );
 }
 
-/** 창의 아래에 늘 보이는 칸. 목록이 길어도 주의할 것, 100회의 경고, 거절된 까닭, 시작할 수 없는 까닭이 버튼과 함께 보인다. */
-function turnFoot(warn, error, why, ...buttons) {
+/** 토론을 시작하기 전에 알리는 글. 함께 작업이면 다른 글이다. */
+const TURN_NOTE = () => t('시작하면 AI 들이 사람 없이 이어서 글을 씁니다. AIC 는 대화창이 파일을 고치거나 명령을 실행하는 것을 막지 못합니다.');
+/** 창의 아래에 늘 보이는 칸. 목록이 길어도 주의할 것(note), 100회의 경고, 거절된 까닭, 시작할 수 없는 까닭이 버튼과 함께 보인다. */
+function turnFoot(note, warn, error, why, ...buttons) {
   return h(
     'div',
     { class: 'turn-foot' },
-    h('p', { class: 'turn-note' }, t('시작하면 AI 들이 사람 없이 이어서 글을 씁니다. AIC 는 대화창이 파일을 고치거나 명령을 실행하는 것을 막지 못합니다.')),
+    h('p', { class: 'turn-note' }, note),
     warn,
     turnCursorOff(),
     h('p', { class: 'warn-text', role: 'alert', 'data-turn': 'error' }, error),
@@ -10070,7 +10265,7 @@ function turnCursorOff() {
     o.error = await chooseCursorToAi(true);
     renderTurns();
   };
-  return h('p', { class: 'talk-lost', 'data-turn': 'cursor-off' }, t('"AI 가 요청하면 커서 넘기기" 설정이 꺼져 있습니다. 내가 화면에서 고치는 동안 토론이 멈춰 기다릴 수 있으니, 켜고 시작하세요.'), ' ', button(t('켜기'), on, 'btn', { 'aria-label': t('AI 가 요청하면 커서 넘기기 켜기'), 'data-turn': 'cursor-on', 'data-home-field': 'turn-cursor-on' }));
+  return h('p', { class: 'talk-lost', 'data-turn': 'cursor-off' }, !turnOpen && turnsNow?.make ? t('"AI 가 요청하면 커서 넘기기" 설정이 꺼져 있습니다. 내가 화면에서 고치는 동안 공동 작업이 멈춰 기다릴 수 있으니, 켜고 시작하세요.') : t('"AI 가 요청하면 커서 넘기기" 설정이 꺼져 있습니다. 내가 화면에서 고치는 동안 토론이 멈춰 기다릴 수 있으니, 켜고 시작하세요.'), ' ', button(t('켜기'), on, 'btn', { 'aria-label': t('AI 가 요청하면 커서 넘기기 켜기'), 'data-turn': 'cursor-on', 'data-home-field': 'turn-cursor-on' }));
 }
 
 /** 사람이 누른 것을 보낸다. 답에 바뀐 상태가 들어 있다. 거절되면 까닭을 보이고 지금 상태를 다시 읽는다. */
@@ -10090,7 +10285,7 @@ async function turnAction(action, extra = {}) {
   if (failed) {
     if (turnDialog.hidden || turnUi !== ui) setStatus(refusalText(out), true);
     else ui.error = refusalText(out);
-  } else if (action === 'decline') setStatus(t('AI 토론 요청을 거절했습니다'));
+  } else if (action === 'decline') setStatus(v.make ? t('AI 공동 작업 요청을 거절했습니다') : t('AI 토론 요청을 거절했습니다'));
   if (!failed) {
     // 누르기 전에 보낸 읽기의 답이 이 답을 덮지 않게 한다
     turnRun = null;
@@ -10225,20 +10420,23 @@ const talkWord = (w) => (talkRecalled(w) ? w.text.replace(TALK_RECALLED, '') : w
 const talkBy = (w) => (w.by === 'import' ? t('가져온 작업의 글') : w.by === 'person' ? t('AIC 에 직접 쓴 말') : talkRecalled(w) ? t('AI 가 기억나는 대로 적은 말이라 하신 말씀과 다를 수 있습니다') : t('AI 가 대화창에서 옮겨 적은 말'));
 /** 앞 토론에서 한 말. 이어진 토론들의 처음 말씀 말고 나머지를 말한 차례로 준다. */
 const talkEarlier = (list, row) => [...(row?.chain ?? [])].reverse().flatMap((id) => { const x = list.find((r) => r.id === id); return x ? x.words : []; });
+/** 함께 작업이 확인하지 못한 채 끝낸 것(joint-work.md). 토론에는 없다. */
+const talkUnchecked = (result) => (result?.unchecked ? [h('h3', null, t('확인하지 못한 것')), h('p', { class: 'talk-text open' }, result.unchecked)] : []);
 /** 앞에서 하신 말씀과 앞 토론의 결론. 두 창과 [처음 말씀 보기] 가 함께 쓴다. */
 function talkBefore(folds, list, row) {
   const words = talkEarlier(list, row);
   const from = list.find((x) => x.id === row?.resultOf);
   return [
     words.length ? talkFold(folds, 'before', t('앞에서 하신 말씀 {count}개', { count: words.length }), h('ul', { class: 'talk-rows' }, words.map((w) => h('li', null, h('div', null, h('p', { class: 'talk-text open' }, talkWord(w)), h('span', { class: 'meta' }, talkBy(w))))))) : null,
-    from ? talkFold(folds, 'result', t('앞 토론의 결론'), h('p', { class: 'meta' }, `${talkTitle(from)}, ${talkDay(from)}`), h('p', { class: 'talk-text open' }, from.result.answer)) : null,
-    row && !from ? h('p', { class: 'meta' }, t('앞 토론은 결론 없이 끝났습니다.')) : null,
+    from ? talkFold(folds, 'result', from.made ? t('앞 공동 작업의 결론') : t('앞 토론의 결론'), h('p', { class: 'meta' }, `${talkTitle(from)}, ${talkDay(from)}`), h('p', { class: 'talk-text open' }, from.result.answer), ...talkUnchecked(from.result)) : null,
+    row && !from ? h('p', { class: 'meta' }, row.made ? t('앞 공동 작업은 결론 없이 끝났습니다.') : t('앞 토론은 결론 없이 끝났습니다.')) : null,
   ];
 }
 
 /** 이어 갈 토론을 적는 글. */
 const talkAfterText = (x) => {
   const said = { topic: talkTitle(x), date: talkDay(x) };
+  if (x.made) return x.imported ? t('가져온 공동 작업에 이어서: {topic}, {date}', said) : t('앞 공동 작업에 이어서: {topic}, {date}', said);
   return x.imported ? t('가져온 작업의 토론에 이어서: {topic}, {date}', said) : t('앞 토론에 이어서: {topic}, {date}', said);
 };
 /** 이어지지 않은 앞 토론이 있다는 경고. 이어 가는 토론이라도 알린다. 앞의 토론 하나가 잘못 "새로" 로 열렸으면 그 앞이 모두 빠진다. */
@@ -10271,7 +10469,7 @@ function talkAfterPick(now) {
   return [
     h(
       'select',
-      { class: 'talk-after', disabled: (turnOpen ?? turnUi).busy, 'aria-label': t('앞 토론에 이어서 할지 고르기'), 'data-turn': 'talk-after', 'data-home-field': 'talk-after', on: { change: (ev) => pick(ev.target.value) } },
+      { class: 'talk-after', disabled: (turnOpen ?? turnUi).busy, 'aria-label': !turnOpen && turnsNow?.make ? t('앞의 것에 이어서 할지 고르기') : t('앞 토론에 이어서 할지 고르기'), 'data-turn': 'talk-after', 'data-home-field': 'talk-after', on: { change: (ev) => pick(ev.target.value) } },
       shown.map((x) => h('option', { value: x.id, selected: x.id === after }, talkAfterText(x))),
       h('option', { value: 'new', selected: after === 'new' }, t('처음부터 새로')),
     ),
@@ -10394,7 +10592,7 @@ function drawTurnBody(...kids) {
   const at = turnBody.contains(document.activeElement) ? document.activeElement : null;
   const line = at?.closest?.('[data-turn-at]')?.dataset.turnAt ?? at?.closest?.('[data-turn-part]')?.dataset.turnPart;
   const inField = new Map(fields().filter((el) => el.scrollTop).map((el) => [el.dataset.homeField, el.scrollTop]));
-  document.getElementById('turnTitle').textContent = turnSave ? t('팀으로 저장') : t('AI 토론 시작하기');
+  document.getElementById('turnTitle').textContent = turnSave ? t('팀으로 저장') : !turnOpen && turnsNow?.make ? t('AI 공동 작업 시작하기') : t('AI 토론 시작하기');
   keepFocus(turnBody, () => turnBody.replaceChildren(...kids.flat().filter((x) => x !== null)));
   growTurnFields();
   fitTalkTexts();
@@ -10441,6 +10639,7 @@ function renderTalkDialog() {
   const row = list.find((x) => x.id === after) ?? null;
   const text = (x) => h('p', { class: 'talk-text open' }, x);
   const asides = (title, all) => (all.length ? [h('h3', null, title), h('ul', { class: 'talk-rows' }, all.map((x) => h('li', null, h('div', null, text(x.what), h('span', { class: 'meta' }, t('까닭: {why}', { why: x.why }))))))] : []);
+  document.getElementById('talkTitle').textContent = v.make ? t('공동 작업에 전한 말씀') : t('토론에 전한 말씀');
   const body = document.getElementById('talkBody');
   keepFocus(body, () => body.replaceChildren(...[
     v.state === 'waiting' ? h('p', { class: 'meta' }, t('아직 시작하지 않았습니다. AI 가 요청한 내용입니다.')) : null,
@@ -10448,7 +10647,7 @@ function renderTalkDialog() {
       'div',
       { class: 'talk-pair' },
       h('section', null, h('h3', null, t('처음 말씀')), text(talkWord(first)), h('span', { class: 'meta' }, talkBy(first))),
-      v.state === 'ended' ? h('section', null, h('h3', null, t('토론의 결론')), result ? text(result.answer) : h('p', { class: 'meta' }, t('결론을 쓰지 않고 끝났습니다.'))) : null,
+      v.state === 'ended' ? h('section', null, h('h3', null, v.make ? t('공동 작업의 결론') : t('토론의 결론')), result ? text(result.answer) : h('p', { class: 'meta' }, t('결론을 쓰지 않고 끝났습니다.')), ...talkUnchecked(result)) : null,
     ),
     ...(words.length ? [h('h3', null, t('이번에 하신 말씀')), h('ul', { class: 'talk-rows' }, words.map((w) => h('li', null, h('div', null, text(talkWord(w)), h('span', { class: 'meta' }, talkBy(w))))))] : []),
     ...asides(t('꼭 다루게 한 것'), leavesOut.filter((x) => x.cover)),
@@ -10534,10 +10733,10 @@ function jobPart({ key, name, base }, { rules = false, last = null } = {}) {
     'div',
     { class: 'turn-job', 'data-job': key },
     h('textarea', { rows: 2, maxlength: rules ? TEAM_RULES_MAX : TURN_JOB_MAX, value: o.typed.get(key) ?? was, disabled: o.busy, placeholder: rules ? '' : t('예: 처음 보는 사람도 이해할 수 있는지 봅니다.'), 'aria-label': label, 'data-turn-job': key, 'data-home-field': `turn-job-${key}`, on: typedOn(keep, false) }),
-    rules ? null : h('p', { class: 'help' }, t('적지 않으면 진행하는 AI 가 정합니다. 토론에서는 읽고 글을 쓰기만 하므로 파일 고치기, 보내기, 중간에 묻기는 맡길 수 없습니다.')),
-    team ? h('p', { class: 'help', 'data-turn': 'once' }, t('이번 토론에만 쓰입니다. 팀은 그대로입니다.')) : null,
+    rules ? null : h('p', { class: 'help' }, !turnOpen && turnsNow?.make ? t('적지 않으면 진행하는 AI 가 정합니다.') : t('적지 않으면 진행하는 AI 가 정합니다. 토론에서는 읽고 글을 쓰기만 하므로 파일 고치기, 보내기, 중간에 묻기는 맡길 수 없습니다.')),
+    team ? h('p', { class: 'help', 'data-turn': 'once' }, !turnOpen && turnsNow?.make ? t('이번 공동 작업에만 쓰입니다. 팀은 그대로입니다.') : t('이번 토론에만 쓰입니다. 팀은 그대로입니다.')) : null,
     base ? act(t('되돌리기'), null, 'undo') : null,
-    last && last.text !== (o.typed.get(key) ?? was) ? act(t('앞 토론의 맡은 일 쓰기'), last.text, 'last') : null,
+    last && last.text !== (o.typed.get(key) ?? was) ? act(!turnOpen && turnsNow?.make ? t('앞에서 맡은 일 쓰기') : t('앞 토론의 맡은 일 쓰기'), last.text, 'last') : null,
   );
 }
 
@@ -11085,6 +11284,7 @@ function renderDiscussion() {
       more) : null,
     turnPart('rounds', t('횟수'), null, rounds),
     turnFoot(
+      TURN_NOTE(),
       warn,
       o.error,
       h('p', { id: 'turnWhy', class: 'turn-why', 'data-turn': 'open-why' }, why),

@@ -144,7 +144,7 @@ export class Undos {
       await this.requirePerson(tx, ctx);
       await this.checkScreen(tx, shaped.instance);
       // 개념을 고치는 일이므로 커서가 필요하다(999 3절)
-      await this.engine.requireCursor(tx, ctx);
+      await this.engine.requireCursor(tx, ctx, { screen: null });
       const p = ctx.participant;
       const outline = await tx.branchOutline(p);
       const lists = undoLists(outline, shaped.instance);

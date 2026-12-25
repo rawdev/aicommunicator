@@ -111,6 +111,27 @@ export const PICTURES = [
   { title: '아주 넓은 흐름', svg: `<svg viewBox="0 0 6000 200" font-family="sans-serif">${Array.from({ length: 20 }, (_, i) => box(20 + i * 300, 60, 240, 80, `${i + 1}번째 단계`)).join('')}</svg>` },
   { title: '아주 긴 목록', svg: `<svg viewBox="0 0 400 6000" font-family="sans-serif">${Array.from({ length: 50 }, (_, i) => box(20, 20 + i * 119, 360, 90, `${i + 1}번째 항목`)).join('')}</svg>` },
 ];
+/** 함께 작업(joint-work.md). 코어가 글에 붙이는 사실(made)을 지어낸다: 만들기, 문제 있음, 고침, 사람이 고친 화면, 옛것이 된 확인, 끝맺음. */
+export async function joint({ engine, storage, documentId, ai, next = [] }) {
+  let n = 0;
+  const control = { kind: 'ai', name: 'Claude Code', app: 'Claude Code' };
+  const [maker, checker] = [{ kind: 'ai', name: '구현', app: 'Claude Code' }, { kind: 'ai', name: '검토', app: 'Codex' }];
+  const say = async (writer, turn, text, made, more = []) => {
+    const base = await storage.transaction(documentId, async (tx) => tx.latestRevision());
+    const steps = [...more, { op: 'topic.say', input: { topic: more.length ? '$t' : 'tp1', text } }];
+    const r = await engine.apply({ documentId, participant: ai, tool: { name: 'check' }, writer, turn: { ...turn, ...(made ? { made } : {}) } }, { requestId: `joint-${(n += 1)}`, base, steps });
+    assert.equal(r.ok, true, JSON.stringify(r));
+  };
+  await say(control, { do: 'ask' }, '가입 화면의 칸을 네 개로 줄입니다. 구현이 고치고 검토가 확인해 주세요.', undefined, [{ op: 'topic.add', as: '$t', input: { title: '가입 화면 고치기' } }]);
+  await say(maker, { do: 'answer' }, '칸을 줄이고 검사를 고쳤습니다.\nRecorded by AIC: check of change 1: ok', { change: 1, files: ['src/signup/form.ts', 'src/signup/form.test.ts', `src/${'아주-긴-폴더-이름/'.repeat(12)}index.ts`], more: 4, screens: ['화면 그림'], ran: [{ command: 'npm test', exit: 1 }] });
+  await say(checker, { do: 'answer' }, '전화번호 칸이 비어도 넘어갑니다. form.ts 의 검사를 고쳐야 합니다.', { check: 'problems', of: 1, ran: [{ command: 'npm test', exit: 1 }] });
+  await say(control, { do: 'give' }, '검토가 말한 곳을 고쳐 주세요.', { change: 2, screens: ['화면 그림'], person: true });
+  await say(maker, { do: 'answer' }, '고쳤습니다.', { change: 3, files: ['src/signup/form.ts'], ran: [{ command: 'npm test', exit: 0 }] });
+  await say(checker, { do: 'answer' }, '문제를 찾지 못했습니다.', { check: 'ok', of: 3, ran: [{ command: 'npm test', exit: 0 }] });
+  await say(control, { do: 'finish' }, '가입 화면의 칸을 네 개로 줄였습니다.');
+  // 같은 주제에 이어진 글의 사실
+  for (const made of next) await say(checker, { do: 'answer' }, '이어서 했습니다.', made);
+}
 /** 그림이 든 토론. 배경이 없는 그림도 어두운 화면에서 읽히는지, 넓고 긴 그림이 화면을 밀지 않는지 본다. */
 export async function pictured({ engine, storage, documentId, ai }) {
   let n = 0;

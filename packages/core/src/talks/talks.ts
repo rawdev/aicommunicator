@@ -5,7 +5,7 @@ import { AI_ID } from '../auth/auth.ts';
 import { AicError, type Engine } from '../engine/engine.ts';
 import { TURN_REFUSALS } from '../turns/text.ts';
 import { talkLines } from './text.ts';
-import { chainOf, TALK_ANSWER_MAX, TALK_ASIDE_MAX, TALK_ASIDES_MAX, TALK_HIDDEN, TALK_WORD_MAX, TALK_WORDS_MAX, TALK_WORDS_TOTAL_MAX, talkViews } from './view.ts';
+import { chainOf, TALK_ANSWER_MAX, TALK_ASIDE_MAX, TALK_ASIDES_MAX, TALK_HIDDEN, TALK_UNCHECKED_MAX, TALK_WORD_MAX, TALK_WORDS_MAX, TALK_WORDS_TOTAL_MAX, talkViews } from './view.ts';
 
 const refuse = (reason: string, text: string) => new AicError('INVALID_STATE', text, reason);
 const invalid = (text: string, reason?: string) => new AicError('INVALID_INPUT', text, reason);
@@ -75,7 +75,7 @@ export function changedTalk(turn: TurnSettings, old: TurnTalkView, talks: readon
 export function talkResult(raw: Extract<TurnRequest, { do: 'finish' }>['result']): TalkResult {
   if (!raw) throw refuse('turn_needs_result', TURN_REFUSALS.needsResult);
   const aside = asides(raw.aside ?? [], 'aside');
-  return { answer: plain(raw.answer, TALK_ANSWER_MAX, 'answer'), ...(aside.length ? { aside } : {}) };
+  return { answer: plain(raw.answer, TALK_ANSWER_MAX, 'answer'), ...(aside.length ? { aside } : {}), ...(raw.unchecked === undefined ? {} : { unchecked: plain(raw.unchecked, TALK_UNCHECKED_MAX, 'unchecked') }) };
 }
 
 /** POST turns 의 talk 칸의 모양. 없으면 undefined 다. 무엇을 고를 수 있는지는 chosenTalk 가 본다. */
