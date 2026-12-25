@@ -1381,7 +1381,7 @@ test('토론은 글자까지 전과 같다: 깨우는 글, note, 붙여 넣는 �
   assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /"joint"|"halt"/);
 });
 
-test('토론의 글은 함께 작업이 생기기 전의 커밋(cf07581)이 만든 것과 한 글자도 다르지 않다', () => {
+test('토론의 글은 진행 대화의 규칙 하나(rawdev 2026-12-25)를 빼면 함께 작업이 생기기 전의 커밋(cf07581)이 만든 것과 한 글자도 다르지 않다', () => {
   const base = { exchange: 'turn-1', give: 1, wake: 1, round: 1, rounds: 3, role: 'member', name: '검토', posts: [{ instance: 'p1', records: ['say-11'] }] } as WaitingTurn;
   const turns: WaitingTurn[] = [
     base,
@@ -1405,7 +1405,9 @@ test('토론의 글은 함께 작업이 생기기 전의 커밋(cf07581)이 만�
     JSON.stringify(refusals),
     talkContext({ talk, opening: false, full: true, roles } as never, [], []),
   ];
-  assert.equal(createHash('sha256').update(JSON.stringify(texts)).digest('hex'), 'f5fd5f38cd43eeea29549b2fff86f2f060802ee0353187247bac76781a317978');
+  const before = 'Decide disagreements yourself. If the rounds run out, close with your decision and the other views as still open.';
+  const text = JSON.stringify(texts).replaceAll(TURN_RULES.control[2], before);
+  assert.equal(createHash('sha256').update(text).digest('hex'), 'f5fd5f38cd43eeea29549b2fff86f2f060802ee0353187247bac76781a317978');
 });
 
 // ---- 글 ----

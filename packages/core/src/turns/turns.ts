@@ -399,6 +399,8 @@ export class Turns {
   private waitingTurn(e: Exchange, p: TurnParty): WaitingTurn {
     const dropped = e.members.filter((m) => m.dropped === 'quiet' && e.givenTo.includes(m.name)).map((m) => m.name);
     const control = !isMember(e, p);
+    // 횟수가 남았는데 합의 없이 끝내지 않게, 끝낼지 정하는 순간에 알린다(rawdev 2026-12-25). 여는 글을 쓸 차례에는 답이 없다
+    const notAgreed = control && !e.joint && e.answers.length ? present(e).filter((m) => m.agree !== true && m.answers < e.rounds).map((m) => m.name) : [];
     return {
       exchange: e.id,
       give: e.give,
@@ -410,6 +412,7 @@ export class Turns {
       // 맡긴 참가자가 모두 답 없이 빠졌으면 읽을 답이 없다. 진행 대화가 마지막에 쓴 글을 주어 토론의 화면을 알게 한다
       posts: control && e.answers.length ? e.answers : e.post ? [e.post] : [],
       ...(control && dropped.length ? { dropped } : {}),
+      ...(notAgreed.length ? { notAgreed } : {}),
       ...(control && this.opening(e) ? { opening: { topic: e.topic, members: present(e).map((m) => m.name) } } : {}),
       ...(e.joint ? { make: jointTurn(e.joint, control ? null : e.joint.task, p.name) } : {}),
     };
