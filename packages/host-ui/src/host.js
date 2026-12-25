@@ -7071,9 +7071,8 @@ tabArtifact.addEventListener('click', () => showTab('artifact'));
 tabView.addEventListener('click', () => showTab('view'));
 
 // 오른쪽 칸(작업 의도, 메모함, 질문, 결과물, 보기)을 숨기고 보이기(rawdev 2026-11-24). 플러그인 화면을 넓게 쓰도록 숨긴 채 시작하고, 위쪽 줄의
-// 버튼들로 연다. 버튼은 그 탭으로 열고, 보이는 탭의 버튼을 한 번 더 누르면 숨긴다. 이 브라우저에만 기억한다. 숨긴 사이 새 결과물이
-// 오면 결과물 버튼에 점을 찍는다.
-const SIDE_KEY = 'aic.sidePanel.closed';
+// 버튼들로 연다. 버튼은 그 탭으로 열고, 보이는 탭의 버튼을 한 번 더 누르면 숨긴다. 여닫은 것은 기억하지 않아 화면을 새로 열면 늘 숨긴 채다
+// (rawdev 2026-12-25). 숨긴 사이 새 결과물이 오면 결과물 버튼에 점을 찍는다.
 const sideMemoBtn = document.getElementById('sideMemo');
 const sideQuestionBtn = document.getElementById('sideQuestion');
 const sideArtifactBtn = document.getElementById('sideArtifact');
@@ -7094,18 +7093,13 @@ function syncSideButtons() {
   sideArtifactBtn.setAttribute('aria-pressed', String(open && sideTab === 'artifact'));
   sideBadge.hidden = open || artifactBadge.hidden;
 }
+let wideSideClosed = true; // 넓은 창에서 여닫은 상태. 좁아졌다가 넓어지면 이대로 되돌린다
 function setSideClosed(closed) {
   side.classList.toggle('closed', closed);
-  // 좁은 창에서는 기억하지 않고, 왼쪽 화면 목록과 겹치지 않게 접는다(narrowScreen)
+  // 좁은 창에서는 왼쪽 화면 목록과 겹치지 않게 접는다(narrowScreen)
   if (narrowScreen()) {
     if (!closed && !switchWrap.classList.contains('collapsed')) setPanelCollapsed(true);
-  } else {
-    try {
-      localStorage.setItem(SIDE_KEY, closed ? '1' : '0');
-    } catch {
-      // 기억하지 못해도 지금 화면에서는 숨긴다
-    }
-  }
+  } else wideSideClosed = closed;
   syncSideButtons();
 }
 function toggleSide(tab) {
@@ -7117,20 +7111,11 @@ function toggleSide(tab) {
   showTab(tab);
   setSideClosed(false);
 }
-/** 기억한 오른쪽 칸의 상태. 좁은 창이면 접는다. */
-function storedSideClosed() {
-  if (narrowScreen()) return true;
-  try {
-    return localStorage.getItem(SIDE_KEY) !== '0';
-  } catch {
-    return true;
-  }
-}
-side.classList.toggle('closed', storedSideClosed());
-// 창이 좁아지면 두 칸을 접고, 넓어지면 기억한 대로 되돌린다(narrowScreen). 기억한 값은 바꾸지 않는다
+side.classList.add('closed');
+// 창이 좁아지면 두 칸을 접고, 넓어지면 넓은 창에서의 상태로 되돌린다(narrowScreen)
 NARROW?.addEventListener('change', () => {
   setPanelCollapsed(storedPanelCollapsed());
-  side.classList.toggle('closed', storedSideClosed());
+  side.classList.toggle('closed', narrowScreen() || wideSideClosed);
   syncSideButtons();
 });
 sideMemoBtn.addEventListener('click', () => toggleSide('memo'));

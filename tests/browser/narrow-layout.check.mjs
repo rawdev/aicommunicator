@@ -192,7 +192,7 @@ try {
       const b = (id) => { const e = document.getElementById(id); const r = e.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), position: getComputedStyle(e).position }; };
       return { client: document.documentElement.clientWidth, main: b('main'), list: b('switchMenuWrap'), view: b('view'), side: b('side'), guide: b('guidePanel'), overflow: document.documentElement.scrollWidth > window.innerWidth };
     })()`);
-  const stored = () => hostEval(`[localStorage.getItem('aic.instancePanel.collapsed'), localStorage.getItem('aic.sidePanel.closed')]`);
+  const stored = () => hostEval(`[localStorage.getItem('aic.instancePanel.collapsed')]`);
   /**
    * 손가락으로 버튼의 가운데를 탭한다(터치 흉내가 켜져 있어야 한다). 그 자리에 버튼이 보이는지(다른 칸에 가려지지 않았는지) 먼저 보고,
    * 탭이 버튼의 click 으로 이어질 때까지 기다린다.
@@ -232,7 +232,7 @@ try {
     assert.equal(wide.view.x, wide.list.w, '플러그인 화면은 목록 바로 옆');
     assert.equal(wide.view.w, wide.client - wide.list.w - wide.side.w, '플러그인 화면은 두 칸 사이의 너비');
     assert.equal(wide.side.x, wide.client - wide.side.w);
-    assert.deepEqual(await stored(), [null, '0']);
+    assert.deepEqual(await stored(), [null]);
     await shot('01-넓은-창');
   });
 
@@ -300,16 +300,20 @@ try {
       assert.equal(b.overflow, false);
       await shot(`${shotName}-AI-연결`);
       await hostEval(`document.getElementById('guideClose').click(), true`);
-      assert.deepEqual(await stored(), [null, '0'], '좁은 창에서 열고 닫은 것은 넓은 창의 기억을 바꾸지 않는다');
+      assert.deepEqual(await stored(), [null], '좁은 창에서 열고 닫은 것은 넓은 창의 기억을 바꾸지 않는다');
     });
   }
 
-  await step('넓은 창으로 돌아오면 처음과 같은 배치다(창 너비가 바뀌는 것만으로도 기억한 대로 돌아온다)', async () => {
+  await step('넓은 창으로 돌아오면 목록은 기억한 대로 열리고, 오른쪽 칸은 접힌 채이며, 칸을 열면 처음과 같은 배치다', async () => {
     // 좁은 창에서 목록과 칸을 모두 접은 채 넓혀 change 처리로 되돌아오는지 본다
     assert.equal(await listOpen(), false);
     assert.equal(await sideOpen(), false);
     await device(WIDE, false);
-    await waitFor(async () => (await listOpen()) && (await sideOpen()), '두 칸이 기억대로 열림');
+    await waitFor(listOpen, '목록이 기억대로 열림');
+    // 태블릿 크기에서 화면을 새로 열었고 넓은 창에서는 아직 열지 않았다
+    assert.equal(await sideOpen(), false, '오른쪽 칸은 기억하지 않는다');
+    await hostEval(`document.getElementById('sideMemo').click(), true`);
+    await waitFor(sideOpen, '오른쪽 칸이 열림');
     if (await hostEval(`!document.getElementById('guidePanel').hidden`)) await hostEval(`document.getElementById('guideClose').click(), true`);
     // 좁은 창에서 마지막에 고른 탭은 결과물(칸을 넓히는 탭)이다. 처음과 견주려고 메모함 탭으로 돌린다
     await hostEval(`document.getElementById('tabMemo').click(), true`);
@@ -318,8 +322,16 @@ try {
     const across = (b) => Object.fromEntries(Object.entries(b).map(([k, v]) => [k, typeof v === 'object' ? { x: v.x, w: v.w, position: v.position } : v]));
     assert.deepEqual(across(await boxes()), across(wide));
     await shot('04-넓은-창으로-돌아옴');
-    // 새로 열어도 같다
+    // 좁아졌다가 넓어지면 연 채로 돌아온다
+    await device(PHONE, true);
+    await waitFor(async () => !(await sideOpen()), '좁아지면 접힘');
+    await device(WIDE, false);
+    await waitFor(sideOpen, '넓어지면 연 채로 돌아옴');
+    // 새로 열면 오른쪽 칸은 접혀 있고, 열면 같다
     await open();
+    assert.equal(await sideOpen(), false, '새로 열면 접힌 채다');
+    await hostEval(`document.getElementById('sideMemo').click(), true`);
+    await waitFor(sideOpen, '오른쪽 칸이 열림');
     if (await hostEval(`!document.getElementById('guidePanel').hidden`)) await hostEval(`document.getElementById('guideClose').click(), true`);
     await sleep(200);
     assert.deepEqual(across(await boxes()), across(wide));
