@@ -630,6 +630,8 @@ export interface WaitingTurn {
   name: string;
   posts: TurnPost[];
   dropped?: string[];
+  /** 토론에서 진행 대화의 차례에만 있다. 마지막 답에 합의하지 않았고 답할 횟수가 남은 참가자다. 하나도 없으면 이 칸이 없다. */
+  notAgreed?: string[];
   /**
    * 사람이 AIC 의 화면에서 시작한 토론에서 진행 대화가 여는 글을 쓸 차례에만 있다(turn-taking.md 6절). topic 은 이 컴퓨터의 사람이 AIC 의 창에 적은 글이라
    * 깨우는 글에 싣는다. AI 가 적은 주제는 싣지 않는다.

@@ -193,6 +193,40 @@ test('합의는 모두에게 맡긴 마지막 글에 모두 agree 했을 때만�
   }
 });
 
+test('횟수가 남았는데 합의하지 않은 참가자가 있으면, 답이 모두 온 뒤 진행 대화에게 이름을 알린다. 끝내기는 막지 않는다(rawdev 2026-12-25)', async () => {
+  const s = await running(['가', '나'], { rounds: 3 });
+  const told = () => {
+    const w = s.turns.waitingFor(DOC, CONTROL)!;
+    const line = /Not agreed yet, with rounds left: (.*?)\. Go on with their open points instead of finishing, unless your user asked to wrap up or nothing new comes any more\./;
+    const [wake, note] = [turnWakeText(DOC, w), yourTurnNote(w, 'read_changes')].map((x) => line.exec(x)?.[1] ?? null);
+    assert.equal(wake, note, '깨우는 글과 도구 답의 안내가 같다');
+    assert.ok(turnWakeText(DOC, w).includes('turn { do: "finish"'), '끝내는 방법은 늘 알린다');
+    return wake;
+  };
+  const answers = async (가: boolean, 나: boolean) => {
+    for (const [n, agree] of [['가', 가], ['나', 나]] as const) {
+      assert.equal(s.turns.waitingFor(DOC, `codex:${n}`)!.notAgreed, undefined, '참가자의 차례에는 없다');
+      turnOf(await s.send(`codex:${n}`, { do: 'answer', ...(agree ? { agree } : {}) }));
+    }
+  };
+  await answers(false, false);
+  assert.equal(told(), '"가", "나"');
+  turnOf(await s.send(CONTROL, { do: 'give', to: ['가', '나'] }));
+  await answers(true, false);
+  assert.equal(told(), '"나"');
+  turnOf(await s.send(CONTROL, { do: 'give', to: ['가', '나'] }));
+  await answers(true, false);
+  assert.equal(told(), null, '횟수를 다 썼으면 진행 대화가 정한다');
+
+  const all = await running(['가'], { rounds: 3 });
+  turnOf(await all.send('codex:가', { do: 'answer', agree: true }));
+  assert.equal(all.turns.waitingFor(DOC, CONTROL)!.notAgreed, undefined, '모두 합의했으면 없다');
+
+  const early = await running(['가'], { rounds: 3 });
+  turnOf(await early.send('codex:가', { do: 'answer' }));
+  assert.equal(turnOf(await early.send(CONTROL, { do: 'finish', result: { answer: '결론' } })).reason, 'finished', '사용자가 그만하라고 하면 끝낼 수 있어야 한다');
+});
+
 test('거절: 까닭마다 상태가 그대로이고 커서는 돌아간다', async () => {
   const s = stage();
   const still = async (p: Promise<unknown>, reason: string, code?: string) => {
@@ -719,7 +753,7 @@ test('사람의 화면에 가는 모양과 깨우는 글에 대화 번호, 주�
   assert.match(pasteLine(DOC, '검토', 'abc'), /Besides the tools and commands of AIC, use nothing that needs my permission/);
   for (const r of ['stopped', 'no_answer'] as const) assert.match(endedNote(r), /what only your user can decide may still be in the texts/);
   for (const r of ['agreed', 'finished', 'declined', 'work_gone'] as const) assert.equal(endedNote(r), endedText(r));
-  assert.match(back, /Decide disagreements yourself\. If the rounds run out, close with your decision and the other views as still open/);
+  assert.match(back, /If a member has not agreed and rounds are left, do not finish: go on with its open point\. Decide yourself only when the rounds run out or a point comes back with nothing new, and close with the other views as still open/);
   assert.match(pasteLine(DOC, '검토', 'abc'), /do not ask me anything in this chat or wait for me: take an assumption/);
   assert.doesNotMatch(pasteLine(DOC, '검토', 'abc'), /core\.question\.add/);
   for (const note of [TURN_NOTES.asked(null), TURN_NOTES.joined('검토', null)]) assert.match(note, /do not ask your user in the chat or wait for an answer/);
