@@ -365,6 +365,27 @@ export interface ChatWatchView {
   inbox: boolean;
 }
 
+/** GET /api/watch-waiting 이 휴대폰의 요청을 받는 대화의 aic bridge 에게 주는 것(phone-link.md). words 는 사람이 앱에 쓴 말이고, wake 는 같은 요청을 다시 알릴 때마다 커진다. */
+export interface WaitingPhone {
+  id: string;
+  wake: number;
+  words: string;
+}
+
+/** 휴대폰의 요청을 받는 대화: 지금 깨울 수 있음, 등록했지만 닿지 않음, 없음. */
+export type PhoneChat = 'ready' | 'away' | 'none';
+
+/** GET /api/phone 의 답(휴대폰 창의 앱 칸). code 는 QR 코드의 글이고 비밀 값이 들어 있다. 받는 주소가 없으면 null 이다. used 는 지금 QR 코드로 휴대폰이 마지막으로 쓴 때(ms)다. */
+export interface PhoneView {
+  on: boolean;
+  port: number | null;
+  addresses: string[];
+  problems: { address: string; code: string }[];
+  code: string | null;
+  used: number | null;
+  chat: PhoneChat;
+}
+
 /** ids 는 질문의 id 를 열 개까지, count 는 모두의 수다. at 은 깨울 때이고 같은 묶음을 알아보는 데 쓴다. */
 export interface WaitingQuestions {
   ids: RecordId[];

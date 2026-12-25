@@ -65,6 +65,8 @@ export class Door {
 }
 
 export interface LanOptions {
+  /** 로그에 적는 이름. 빼면 브라우저로 붙는 내부망 연결이다. */
+  name?: string;
   /** 실제로 연 포트. 127.0.0.1 의 서버와 같다. */
   port: () => number;
   /** 요청을 처리하는 것까지 붙인 새 http 서버. 아직 열지 않은 것이다. */
@@ -217,12 +219,13 @@ export class LanSwitch {
     if (now === this.told) return;
     this.told = now;
     const port = this.o.port();
-    this.o.log?.(`Local network connections: ${view.on ? `on (${view.addresses.map((a) => `${a}:${port}`).join(', ') || 'no address is open'})` : 'off'}`);
-    for (const p of view.problems) this.o.log?.(`Could not open ${p.address}:${port} to the local network (${p.code}). Trying again every few seconds`);
+    const name = this.o.name ?? 'Local network connections';
+    this.o.log?.(`${name}: ${view.on ? `on (${view.addresses.map((a) => `${a}:${port}`).join(', ') || 'no address is open'})` : 'off'}`);
+    for (const p of view.problems) this.o.log?.(`${name}: could not open ${p.address}:${port} to the local network (${p.code}). Trying again every few seconds`);
     try {
       await this.o.onChange?.(view);
     } catch (e) {
-      this.o.log?.(`Could not record the local network connections: ${(e as Error).message}`);
+      this.o.log?.(`${name}: could not record the change: ${(e as Error).message}`);
     }
   }
 }

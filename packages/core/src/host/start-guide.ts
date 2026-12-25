@@ -130,6 +130,9 @@ export const WAKE_HEADER = 'x-aic-wake';
 export const WAKE_INBOX = 'inbox';
 export const WAKE_ENDED = 'ended';
 
+/** 스스로 깨우는 aic bridge 가 휴대폰의 요청도 안다는 표시(phone-link.md). 이것이 없는 옛 bridge 의 대화는 휴대폰의 요청을 받겠다고 등록하지 못한다. */
+export const PHONE_HEADER = 'x-aic-phone';
+
 /** 그 대화의 aic bridge 가 스스로 깨우는가. on 연결이 있다, connecting 아직 잇는 중이다, lost 깨우다가 그만두었거나 오래 연결이 없다, off 그런 대화가 아니다. */
 export type InboxState = 'on' | 'connecting' | 'lost' | 'off';
 

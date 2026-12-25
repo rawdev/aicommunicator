@@ -72,6 +72,7 @@ test('MCP 로 한 바퀴를 돈다. 새 연결이 앞 연결의 변경을 이어
     'list_documents',
     'list_plugins',
     'observe_representation',
+    'phone_request',
     'propose_switch',
     'read_artifact',
     'read_changes',

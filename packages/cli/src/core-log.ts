@@ -74,7 +74,7 @@ export interface CoreLogStart {
   /** 켜라고 한 포트. 0 이면 빈 포트를 고른다. */
   port: number;
   data: string;
-  /** 기록에서 가릴 값(접속 키). 빈 목록을 돌려주는 동안은 쓸 때마다 다시 묻는다(키는 코어가 켜지며 만든다). */
+  /** 기록에서 가릴 값(접속 키, 휴대폰 앱의 비밀 값). 쓸 때마다 묻는다. */
   secrets?: () => string[];
 }
 
@@ -91,9 +91,11 @@ export function installCoreLog(file: string, o: CoreLogStart, now: () => Date = 
   const stamper = lineStamper(now);
   let secrets: string[] = [];
   const known = () => {
-    if (secrets.length === 0 && o.secrets) {
+    // 휴대폰 앱의 비밀 값은 코어가 도는 동안 생기고 바뀐다. 그래서 쓸 때마다 묻고, 읽지 못한 때에는 앞에서 안 값을 쓴다
+    if (o.secrets) {
       try {
-        secrets = o.secrets();
+        const got = o.secrets();
+        if (got.length > 0) secrets = got;
       } catch {
         // 키를 아직 읽지 못하면 다음에 다시 묻는다. 그동안은 #key= 와 Bearer 꼴로 가린다
       }

@@ -6,7 +6,7 @@
 // --chat 이 있으면 여러 AI 의 토론에서 그 대화의 차례가 온 것도 알린다(turn-taking.md 5절). 첫 번째는 대화창의 받은 편지함에 넣고 계속 지켜본다.
 // 그 대화가 질문함에 남긴 질문에 사람이 답한 것과 사람이 그 대화에 물은 것도 알린다(questions.md 4절).
 import path from 'node:path';
-import type { ChatWatchView, SwitchProposalView, WaitingCursor, WaitingQuestions, WaitingRead, WaitingSelection, WaitingTurn } from '@aic/protocol';
+import type { ChatWatchView, SwitchProposalView, WaitingCursor, WaitingPhone, WaitingQuestions, WaitingRead, WaitingSelection, WaitingTurn } from '@aic/protocol';
 import { saysWords, selectionWakeText, WAKE_RECORDS_MAX, type WakeSelection } from '../../core/src/activity/wake-words.ts';
 import { questionWakeText } from '../../core/src/questions/text.ts';
 import { PID_HEADER, WAKE_INBOX } from '../../core/src/host/start-guide.ts';
@@ -52,6 +52,9 @@ export type WatchWake =
   | { kind: 'turn'; key: string; id: string; document: string; turn: WaitingTurn }
   | { kind: 'question'; key: string; id: string; document: string; questions: WaitingQuestions }
   | { kind: 'start'; key: string; id: string; document?: string; status: StartOutcome['status'] };
+
+/** aic bridge 가 받는 알림. 휴대폰 앱의 요청(phone)은 작업에 매이지 않고 bridge 만 받는다(phone-link.md). */
+export type BridgeNotice = WatchWake | { kind: 'phone'; key: string; id: string; document?: undefined; words: string };
 
 export const cursorWakeKey = (document: string, cursor: WaitingCursor) => JSON.stringify(['cursor', document, cursor.request, cursor.at]);
 
@@ -214,6 +217,9 @@ const startWake = (s: StartOutcome): WatchWake => ({
   kind: 'start', key: JSON.stringify(['start', s.id, s.closedAt]), id: s.id, document: s.document, status: s.status,
 });
 
+/** 깨우는 글(phoneWakeText)로 만들어도 되는 휴대폰의 요청인가. 말은 따옴표에 넣으므로 내용은 보지 않는다. */
+const isWaitingPhone = (p: WaitingPhone) => /^[0-9a-f]{24}$/.test(String(p.id)) && count(p.wake) && typeof p.words === 'string';
+
 type WaitingAnswer = WaitingRead & { start?: StartOutcome | null };
 
 /** 차례와 질문은 대화창에 그대로 들어가는 글이 되므로 모양이 다르면 버린다. 사람의 말의 칸만 다르면 그 칸만 버리고 id 로 깨운다. */
@@ -275,18 +281,21 @@ const WORDS_QUERY = 'words=1';
 const inboxQuery = (chat: string) => `?chat=${encodeURIComponent(chat)}&wake=${WAKE_INBOX}`;
 
 /**
- * aic bridge 가 넣기 바로 앞에 다시 읽는, 지금 이 대화에 온 알림들. 작업이 없으면 시작의 결과만이다. 코어가 답하지 않으면 던진다. 작업을 읽지 못했거나
+ * aic bridge 가 넣기 바로 앞에 다시 읽는, 지금 이 대화에 온 알림들. 작업이 없으면 시작의 결과와 휴대폰의 요청만이다. 코어가 답하지 않으면 던진다. 작업을 읽지 못했거나
  * 알림이 없으면 비어 있다.
  */
-export async function readChatWakes(o: { url: string; key: string; chat: string; document?: string; signal: AbortSignal }): Promise<WatchWake[]> {
+export async function readChatWakes(o: { url: string; key: string; chat: string; document?: string; signal: AbortSignal }): Promise<BridgeNotice[]> {
   const at = o.document === undefined ? '/api/watch-waiting' : `/api/documents/${encodeURIComponent(o.document)}/watch-waiting`;
   const w = await withinLimit(o.signal, async (signal) => {
     const res = await fetch(`${o.url.replace(/\/+$/, '')}${at}${inboxQuery(o.chat)}&${WORDS_QUERY}`, { headers: { authorization: `Bearer ${o.key}` }, signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return (await res.json()) as WaitingAnswer & { ok: boolean };
+    return (await res.json()) as WaitingAnswer & { ok: boolean; phone?: WaitingPhone | null };
   });
   if (!w.ok) return [];
-  if (o.document === undefined) return w.start ? [startWake(w.start)] : [];
+  if (o.document === undefined) {
+    const phone: BridgeNotice[] = w.phone && isWaitingPhone(w.phone) ? [{ kind: 'phone', key: JSON.stringify(['phone', w.phone.id, w.phone.wake]), id: w.phone.id, words: w.phone.words }] : [];
+    return [...(w.start ? [startWake(w.start)] : []), ...phone];
+  }
   return wakesIn(o.document, cleanWaiting(o.document, w), w.proposal);
 }
 
