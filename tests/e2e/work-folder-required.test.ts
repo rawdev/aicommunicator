@@ -314,9 +314,13 @@ test('호스트 화면: 그런 화면이 있는 작업은 플러그인 화면을
         frameAttrs[k] = v;
         if (k === 'src') events.push(`frame ${v}`);
       },
+      cloneNode() {
+        return this;
+      },
+      replaceWith() {},
     },
   });
-  vm.runInContext(`${folderPart}\n${screenPart}\n${notePart}`, env);
+  vm.runInContext(`${folderPart}\n${hostSlice(host, 'function loadFrame(src, shownFor) {', '\nfunction isSteps')}\n${screenPart}\n${notePart}`, env);
   const show = () => vm.runInContext('showScreen()', env) as Promise<void>;
   const reset = () => {
     events.length = 0;

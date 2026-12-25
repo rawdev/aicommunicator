@@ -23,7 +23,7 @@ const MINA = { holder: 'human', participant: 'remote-1', name: 'Mina' };
 function host(language: 'ko' | 'en' = 'ko') {
   const lang = hostLang(language);
   const loads: string[] = [];
-  const frame = { getAttribute: () => '/ui/p1', setAttribute: (k: string, v: string) => void (k === 'src' && loads.push(v)) };
+  const frame = { getAttribute: () => '/ui/p1', setAttribute: (k: string, v: string) => void (k === 'src' && loads.push(v)), removeAttribute: () => {}, cloneNode() { return this; }, replaceWith() {} };
   const band = { hidden: true, text: '', replaceChildren(...kids: string[]) { this.text = kids.join(' '); } };
   const elsewhere = {};
   const listeners = new Map<string, () => void>();
@@ -44,7 +44,7 @@ function host(language: 'ko' | 'en' = 'ko') {
     refusalText: () => '거절',
     renderCursorTop: quiet, renderScreenAdd: quiet, openWaitBox: quiet, closeWaitBox: quiet, setStatus: quiet, askRequiredFolder: async () => undefined, refreshLinkLights: quiet, loadArtifactLinks: quiet, newScreenGeneration: quiet, takeCursor: quiet,
   });
-  const code = ['async function readInstances() {', 'function renderBand() {', 'function aiHoldsCursor() {', 'function cursorLabel(cursor) {', 'function aiWorkingText(cursor) {', 'function cursorPersonName(cursor) {', 'function iHoldCursor() {', 'function othersHoldCursor() {', 'const CURSOR_ACTION_TEXT = () => ({', 'async function sendCursorAction(action, request) {', 'function personBandParts(cursor) {'].map((head) => (head.startsWith('const') ? HOST.slice(HOST.indexOf(head), HOST.indexOf('\n});\n', HOST.indexOf(head)) + 5) : fn(head)));
+  const code = ['function loadFrame(src, shownFor) {', 'async function readInstances() {', 'function renderBand() {', 'function aiHoldsCursor() {', 'function cursorLabel(cursor) {', 'function aiWorkingText(cursor) {', 'function cursorPersonName(cursor) {', 'function iHoldCursor() {', 'function othersHoldCursor() {', 'const CURSOR_ACTION_TEXT = () => ({', 'async function sendCursorAction(action, request) {', 'function personBandParts(cursor) {'].map((head) => (head.startsWith('const') ? HOST.slice(HOST.indexOf(head), HOST.indexOf('\n});\n', HOST.indexOf(head)) + 5) : fn(head)));
   const a = HOST.indexOf('function noteFrameUse() {');
   code.push(HOST.slice(a, HOST.indexOf('\n}\n', HOST.indexOf('function keepsWriting() {', a)) + 3));
   code.push('const renderInstances = () => renderBand(); const renderQuestions = () => {}; const refreshInstances = () => readInstances();');
@@ -160,7 +160,8 @@ test('[완료] 나 [허락] 을 누르면 다 쓴 것으로 보고 전처럼 다
 });
 
 test('다른 화면이나 작업을 올릴 때는 들어간 적을 지운다. 영어 글이 있다', async () => {
-  assert.match(fn('async function showScreen() {'), /frameEdit = null;\n\s+frameUsed = false;\n\s+frame\.setAttribute\('data-for', shownFor\);/);
+  assert.match(fn('async function showScreen() {'), /loadFrame\(screen\.ui, shownFor\);/);
+  assert.match(fn('function loadFrame(src, shownFor) {'), /frameEdit = null;\n\s+frameUsed = false;/);
   const a = host('en');
   a.enter();
   await a.cursor(AI);

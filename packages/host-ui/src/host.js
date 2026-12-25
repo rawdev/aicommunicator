@@ -125,7 +125,7 @@ const homeBody = document.getElementById('homeBody');
 const workOpenEl = document.getElementById('workOpen');
 const workTitleEl = document.getElementById('workTitle');
 const workStorageEl = document.getElementById('workStorage');
-const frame = document.getElementById('view');
+let frame = document.getElementById('view'); // 플러그인 화면을 올릴 때마다 새 iframe 으로 바꾼다(loadFrame)
 const side = document.getElementById('side');
 const intentEl = document.getElementById('intent');
 const briefSectionEl = document.getElementById('briefSection');
@@ -494,6 +494,22 @@ function post(msg) {
   // 외부 연결 기본 화면이 주 화면인 동안 숨긴 플러그인 화면에는 알림(change, focus)을 보내지 않는다. 받은 부름의 답은 보낸다.
   if (!frameReady || (screenKind === 'link' && msg.id === undefined)) return;
   frame.contentWindow.postMessage({ aic: 1, ...msg }, '*');
+}
+
+/**
+ * 플러그인 화면을 올린다. 같은 iframe 의 주소를 바꾸지 않고 새 iframe 으로 바꾼다. 앞 화면이 올라오는 동안 주소를 바꾸면 브라우저가 새 주소를 가끔 버려 앞
+ * 화면이 남고, 앞 화면이 늦게 보낸 ready 와 부름도 새 화면의 것과 가려낼 수 없다. shownFor 는 이 화면이 보이는 작업과 인스턴스다.
+ */
+function loadFrame(src, shownFor) {
+  frameReady = false;
+  frameEdit = null;
+  frameUsed = false;
+  const next = frame.cloneNode(false);
+  if (shownFor) next.setAttribute('data-for', shownFor);
+  else next.removeAttribute('data-for');
+  next.setAttribute('src', src);
+  frame.replaceWith(next);
+  frame = next;
 }
 
 function isSteps(steps) {
@@ -2689,12 +2705,16 @@ window.addEventListener('message', async (e) => {
     post({ id, error: t('이 화면은 지금 주 화면이 아닙니다') });
     return;
   }
+  // 답을 기다리는 사이에 다른 화면을 올렸으면 답하지 않는다. 화면마다 부름의 번호가 1부터라 새 화면이 남의 답을 받는다
+  const asked = frame;
+  let reply;
   try {
-    post({ id, result: await METHODS[method](params) });
+    reply = { id, result: await METHODS[method](params) };
   } catch (err) {
     setStatus(err.message, true);
-    post({ id, error: err.message });
+    reply = { id, error: err.message };
   }
+  if (frame === asked) post(reply);
 });
 
 // EventSource 는 머리글을 붙이지 못한다. 키가 주소에 남지 않도록 fetch 로 읽는다.
@@ -2824,6 +2844,17 @@ async function listen(doc) {
 window.addEventListener('pagehide', () => {
   dropScreenPick(true);
   dropTextPick(true);
+  // 알림 연결을 놓는다. 브라우저는 떠난 화면을 뒤로 가기에 쓰려고 남겨 두는데, 한 주소에 여는 연결은 여섯 개까지라 남은 화면들이 연결을 쥐고 있으면 다시 연
+  // 화면의 요청이 답을 받지 못한다
+  stream?.abort();
+  globalStream?.abort();
+});
+
+// 뒤로 가기로 돌아온 화면은 떠날 때 놓은 알림을 다시 잇는다. 그사이 바뀐 것은 이은 뒤에 읽는다
+window.addEventListener('pageshow', (e) => {
+  if (!e.persisted || !globalStream) return;
+  listenGlobal();
+  if (documentId && stream) listen(documentId);
 });
 
 /** 작업을 연다. 이름이 open 이면 전역의 window.open 을 덮어 새 창을 열 수 없으므로 openDocument 로 둔다(032 44.3절 1번의 승인 창). */
@@ -2959,15 +2990,12 @@ async function showScreen() {
   // 다시 올리지 않으면 그 상태가 다른 작업으로 넘어간다(record id 가 작업마다 같은 번호부터라 겹친다, 2026-11-24)
   const shownFor = `${doc} ${screen.instance}`;
   if (frame.getAttribute('src') !== screen.ui || frame.getAttribute('data-for') !== shownFor) {
-    frameReady = false;
-    frameEdit = null;
-    frameUsed = false;
-    frame.setAttribute('data-for', shownFor);
     frameScreen = { plugin: screen.package, doc, instance: screen.instance };
-    frame.setAttribute('src', screen.ui);
-    // 일부 내장 브라우저는 sandbox iframe 을 막는다. 빈 화면으로 두지 않고 알린다.
+    loadFrame(screen.ui, shownFor);
+    // 일부 내장 브라우저는 sandbox iframe 을 막는다. 빈 화면으로 두지 않고 알린다. 그사이 다른 화면을 올렸으면 그 화면의 것이 알린다
+    const mine = frame;
     setTimeout(() => {
-      if (!frameReady) setStatus(t('화면을 올리지 못했습니다. 이 브라우저가 sandbox iframe 을 막는지 확인하세요.'), true);
+      if (frame === mine && !frameReady) setStatus(t('화면을 올리지 못했습니다. 이 브라우저가 sandbox iframe 을 막는지 확인하세요.'), true);
     }, 5000);
   } else {
     post({ event: 'change', rev: null });
@@ -3069,11 +3097,8 @@ async function readInstances() {
   // 커서를 쥔 쪽이 바뀌어 플러그인이 받은 편집 가능 여부와 달라졌으면 주 화면을 다시 올린다(032 33절 7번)
   // 사람이 쓰던 화면은 고칠 수 있는 채로 둔다. 커서가 돌아오면 그대로 이어 쓰고, 그동안의 쓰기는 코어가 거절한다
   if (frameEdit !== null && frameEdit === othersHoldCursor() && screenKind !== 'link' && frame.getAttribute('src') && !keepsWriting()) {
-    frameEdit = null;
-    frameUsed = false;
-    frameReady = false;
     newScreenGeneration();
-    frame.setAttribute('src', frame.getAttribute('src'));
+    loadFrame(frame.getAttribute('src'), frame.getAttribute('data-for'));
   }
   // 옮긴 응답이 이미 화면 읽기를 시작했으면 그것을 기다린다
   if (screenLoading) await screenLoading;
@@ -9163,11 +9188,7 @@ async function waitAdvisoryRestart() {
 function showBlockedScreen(screen) {
   if (screenKind === 'link') leaveLinkScreen();
   blockedShown = screen;
-  frameReady = false;
-  frameEdit = null;
-  frameUsed = false;
-  frame.setAttribute('src', 'about:blank');
-  frame.removeAttribute('data-for');
+  loadFrame('about:blank');
   frameScreen = null;
   frame.hidden = true;
   blockedViewEl.hidden = false;

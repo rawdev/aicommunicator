@@ -157,6 +157,8 @@ yourname-checklist/
 default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'
 ```
 
+주 화면을 바꿀 때는 같은 iframe 의 주소를 바꾸지 않고 새 iframe 을 만든다(`loadFrame`). 앞 화면이 올라오는 동안 주소를 바꾸면 브라우저가 새 주소를 가끔 버리고, 앞 화면이 늦게 보낸 글을 새 화면의 것과 가려낼 수 없다.
+
 `media-src blob:` 은 화면이 호스트에게 받은 작업 폴더의 파일(`readFile` 의 `blob`)로 스스로 만든 `blob:` 주소를 `<video>` 와 `<audio>` 에 거는 것만 연다([작업 폴더](work-folder.md) 9절 1번). 바깥 주소의 동영상과 소리는 여전히 막힌다.
 
 코어는 화면 파일에 `Connection-Allowlist: ()` 도 함께 보낸다(`PLUGIN_CONNECTIONS`, 2026-12-25). Chrome 159 와 Edge 159 에서 sandbox 와 CSP 는 미리 연결하기(`preconnect`, `prerender`), 이름 찾기(`dns-prefetch`), WebRTC(UDP 의 STUN, TCP 의 TURN)를 막지 못했고, 화면 안의 `srcdoc` 틀에서도 같았다. 빈 목록은 그 틀까지 이것들을 모두 막고 `data:` 와 `blob:` 은 그대로 둔다.
