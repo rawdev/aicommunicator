@@ -9526,7 +9526,7 @@ function turnUiFor(id) {
   // drafts 는 팀으로 저장하는 칸에 적고 저장하지 않은 것이다
   // edit 는 [고치기] 로 편 칸이다. last 는 마지막으로 그린 요청이고, 무엇이 바뀌었는지는(news) 이 탭에서 처음 그렸거나 창을 닫을 때의 요청(base)과 견준다.
   // lost 는 AI 가 같은 칸을 고쳐서 버린, 사람이 고른 것의 이름이다
-  return { id, typed: new Map(), drafts: new Map(), edit: new Set(), last: null, base: null, news: [], lost: new Set(), rounds: null, open: new Set(), copied: null, error: '', busy: false, stopped: false, composing: false, topic: '', talk: turnTalkUi('') };
+  return { id, typed: new Map(), drafts: new Map(), edit: new Set(), last: null, base: null, news: [], lost: new Set(), rounds: null, open: new Map(), copied: null, error: '', busy: false, stopped: false, composing: false, topic: '', talk: turnTalkUi('') };
 }
 
 function turnTalksFor(doc) {
@@ -9713,6 +9713,14 @@ function jointNow(v) {
   ];
 }
 
+/** 막 시작해 아직 새 글이 없는 동안의 말. 진행하는 대화창만 보고 있으면 조용해서 시작되지 않은 것 같다(rawdev 2026-12-25). */
+function turnJustStarted(v) {
+  if (v.state !== 'running' || v.round > 1) return null;
+  if (turnJoint(v)) return (v.make ? v.make.change === 0 : v.waiting.length > 0) ? t('작업을 시작했습니다. 몇 분 걸릴 수 있으니 그대로 두어도 됩니다.') : null;
+  if (v.waiting.length) return t('토론을 시작했습니다. 참가자들이 먼저 답하고, 모두 답하면 진행하는 대화가 이어받습니다. 몇 분 걸릴 수 있으니 그대로 두어도 됩니다.');
+  return v.openedBy === 'person' && v.round === 0 ? t('토론을 시작했습니다. 여는 글이 나오면 참가자들이 답합니다. 몇 분 걸릴 수 있으니 그대로 두어도 됩니다.') : null;
+}
+
 /**
  * 도는 동안 사람에게 알릴 것. 하나에 한 줄이고 없으면 빈 목록이다. 토론은 사람 없이 이어지므로 AIC 가 스스로 하는 일을 먼저 적고, 사람이 하면 더 빠른 일은
  * 그 뒤에 적는다. ends 는 그대로 두면 토론이 끝난다는 뜻이다(turn-taking.md 7절).
@@ -9786,10 +9794,12 @@ function renderTurnBand() {
         : v.openedBy === 'person' && v.round === 0
           ? t('진행하는 대화가 여는 글을 쓰는 중입니다.')
           : t('진행하는 대화가 다음 차례를 정하는 중입니다.')];
+      // 살펴볼 것이 있으면 그대로 두라고 하지 않는다
+      const started = alerts.length ? null : turnJustStarted(v);
       const place = away ? screenPlace(v.screen) : null;
       lines = [...(place ? [turnJoint(v)
         ? place.active ? t('AI 가 작업하는 화면: {screen}', { screen: place.name }) : t('AI 가 작업하는 화면(지운 화면): {screen}', { screen: place.name })
-        : place.active ? t('토론하는 화면: {screen}', { screen: place.name }) : t('토론하는 화면(지운 화면): {screen}', { screen: place.name })] : []), ...(v.state === 'running' ? now : [turnEndText(v)]), ...(gone.length ? [v.make ? t('오래 조용해서 빠진 AI: {names}', { names: turnNames(gone) }) : t('30분 동안 조용해서 빠진 AI: {names}', { names: turnNames(gone) })] : []), ...alerts.map((a) => a.text)];
+        : place.active ? t('토론하는 화면: {screen}', { screen: place.name }) : t('토론하는 화면(지운 화면): {screen}', { screen: place.name })] : []), ...(v.state === 'running' ? now : [turnEndText(v)]), ...(started ? [started] : []), ...(gone.length ? [v.make ? t('오래 조용해서 빠진 AI: {names}', { names: turnNames(gone) }) : t('30분 동안 조용해서 빠진 AI: {names}', { names: turnNames(gone) })] : []), ...alerts.map((a) => a.text)];
       // 이 작업에서 일하는 AI 의 기준이 바뀌지 않게, 화면을 옮기지 않고 보기로 연다
       if (place?.active) buttons.push(button(t('그 화면 보기'), () => openView(v.screen), 'btn', { 'data-turn': 'screen', 'data-home-field': 'turn-screen' }));
       // 토론의 화면에 답하지 않은 질문이 있으면 도는 토론의 띠에서 바로 연다(questions.md 7절)
@@ -9860,10 +9870,21 @@ function closeTurnDialog() {
 }
 
 /** 대화창에 붙여 넣을 줄을 복사한다. 글을 펴 둔 채로 부른다. 클립보드를 쓰지 못하면 그 글을 골라 둔다. */
+/** 붙여 넣을 글을 편 때 그 역할에 있던 대화. 대화의 목록은 조금 늦게 읽으므로 ref 가 없을 수 있다. */
+const turnSeat = (m) => ({ by: m.joined ? m.joinedBy ?? 'line' : null, ref: m.joined ? turnPartChat(m.name)?.ref : null });
+
+/** 그 뒤에 붙여 넣은 대화가 들어왔거나 앞의 대화를 대신했는가. 몰랐던 ref 는 알게 된 때 적어 둔다. */
+function turnTaken(was, m) {
+  const now = turnSeat(m);
+  if (now.by && (now.by !== was.by || (was.ref && now.ref && now.ref !== was.ref))) return true;
+  if (!now.by || !was.ref) Object.assign(was, now);
+  return false;
+}
+
 async function copyTurnLine(m) {
   const ok = await copyText(m.pasteLine, turnBody.querySelector(`[data-turn-line="${CSS.escape(m.name)}"]`));
   const text = ok ? t('복사했습니다. 이제 "{name}" 역할을 맡길 대화창에 붙여 넣으세요.', { name: m.name }) : t('복사하지 못했습니다. 글을 골라 두었으니 Ctrl+C 로 복사합니다.');
-  turnUi.copied = { name: m.name, text, chat: m.joined ? turnPartChat(m.name)?.ref : null };
+  turnUi.copied = { name: m.name, text, seat: turnSeat(m) };
   document.getElementById('turnCopied').textContent = text;
 }
 
@@ -10010,7 +10031,8 @@ function turnRow(p, removable) {
   // 새 대화창에 맡기는 방법이다. 누르면 글이 펴지면서 바로 복사된다
   const shown = turnUi.open.has(p.name);
   const togglePaste = () => {
-    turnUi.open[shown ? 'delete' : 'add'](p.name);
+    if (shown) turnUi.open.delete(p.name);
+    else turnUi.open.set(p.name, turnSeat(p));
     renderTurns();
     if (!shown) copyTurnLine(p);
   };
@@ -10180,13 +10202,13 @@ function renderTurnDialog() {
     : stuck.length
       ? t('아직 시작할 수 없습니다. 깨울 수 없는 AI: {names}', { names: turnNames(stuck) })
       : turnTalkWhy();
-  // 붙여 넣은 대화가 들어왔거나 앞의 대화를 대신했으면 붙여 넣으라는 글과 펴 둔 줄을 내린다
-  const pasted = turnUi.copied && all.find((m) => m.name === turnUi.copied.name);
-  const came = pasted?.joined ? turnPartChat(pasted.name)?.ref : null;
-  if (turnUi.copied && (!pasted || (pasted.joined && turnUi.copied.chat === null) || (came && turnUi.copied.chat && came !== turnUi.copied.chat))) {
-    turnUi.open.delete(turnUi.copied.name);
-    turnUi.copied = null;
-  }
+  // 붙여 넣은 대화가 들어왔거나 앞의 대화를 대신했으면 붙여 넣으라는 글과 펴 둔 줄을 내린다. 여러 역할의 것을 펴 두었으면 저마다 본다
+  const done = (name, was) => {
+    const m = all.find((x) => x.name === name);
+    return !m || turnTaken(was, m);
+  };
+  for (const [name, was] of turnUi.open) if (done(name, was)) turnUi.open.delete(name);
+  if (turnUi.copied && done(turnUi.copied.name, turnUi.copied.seat)) turnUi.copied = null;
   const now = turnUi.rounds ?? v.rounds;
   const [rounds, warn] = turnRoundsPick('rounds', now, (n) => { turnUi.rounds = n; turnBody.querySelector('[data-turn="start"]').textContent = startText(n); });
   const news = turnUi.news.length ? t('방금 AI 가 바꾼 것: {list}', { list: turnUi.news.join(', ') }) : '';

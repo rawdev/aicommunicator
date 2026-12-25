@@ -258,7 +258,7 @@ test('[시작] 은 화면에 보인 id, seen 과 고친 횟수를 보내고, 다
   await a.press(a.at('start'));
   assert.deepEqual(a.posts, [{ action: 'start', id: 'turn-1', seen: 'seen-3', rounds: 3 }]);
   assert.equal(a.dialog.hidden, true);
-  assert.equal(a.band.text, 'AI 토론 1/3회 답을 기다리는 AI: 검토(Codex), 설계(Claude Code) 멈추기');
+  assert.equal(a.band.text, 'AI 토론 1/3회 답을 기다리는 AI: 검토(Codex), 설계(Claude Code) 토론을 시작했습니다. 참가자들이 먼저 답하고, 모두 답하면 진행하는 대화가 이어받습니다. 몇 분 걸릴 수 있으니 그대로 두어도 됩니다. 멈추기');
 });
 
 test('거절된 [시작] 은 까닭을 창에 보이고 지금 상태를 다시 읽는다', async () => {
@@ -331,6 +331,31 @@ test('끝난 띠를 닫으면 새 탭에서도 나오지 않는다. 새로 끝�
   await b.show(ended('turn-1'));
   await b.press(b.bandButton('close'));
   assert.equal(b.band.hidden, true);
+});
+
+test('여러 역할의 붙여 넣을 글을 펴 두어도, 대화가 들어온 역할의 글은 저마다 접힌다. 아직 없는 역할의 것은 남는다', async () => {
+  const a = host();
+  const line = (name: string) => a.body.find('data-turn-line', name);
+  await a.show(view({ members: [member('검토'), member('설계'), ready('조사', 'Codex', { joinedBy: 'before' })] }));
+  await turnsAround();
+  for (const name of ['검토', '조사', '설계']) await a.press(a.body.find('data-turn-paste', name));
+  assert.ok(line('검토') && line('조사') && line('설계'));
+  // 마지막에 복사한 것(설계)이 아닌 역할에 대화가 들어왔다(rawdev 2026-12-25)
+  await a.show(view({ members: [ready('검토'), member('설계'), ready('조사', 'Codex', { joinedBy: 'before' })] }));
+  await turnsAround();
+  assert.equal(line('검토'), undefined);
+  assert.ok(line('조사') && line('설계'), '달라지지 않은 역할의 글은 남는다');
+  assert.match(a.body.find('id', 'turnCopied')!.text, /"설계"/);
+  await a.show(view({ members: [ready('검토'), ready('설계'), ready('조사')] }));
+  await turnsAround();
+  assert.ok(!line('조사') && !line('설계'));
+  assert.equal(a.body.find('id', 'turnCopied')!.text, '');
+  // 준비된 역할도 다시 눌러 다른 대화창에 맡길 수 있다
+  await a.press(a.body.find('data-turn-paste', '검토'));
+  assert.ok(line('검토'));
+  await a.show(view({ rounds: 4, members: [ready('검토'), ready('설계'), ready('조사')] }));
+  await turnsAround();
+  assert.ok(line('검토'));
 });
 
 test('[복사] 는 코어가 준 줄을 그대로 복사하고, 복사하지 못하면 글을 펴 둔다. [빼기] 와 [안 하기]', async () => {
@@ -524,7 +549,7 @@ test('함께 작업의 띠: 고치는 AI, 확인하는 AI, 진행, 바뀐 횟수
   const holds = { holds: true, quietSince: since(300_000) };
   const joint = (o: Partial<TurnsView>, make: Partial<NonNullable<TurnsView['make']>> = {}) => running({ quiet, make: { ...MAKE, ...make }, members: [ready('구현', 'Claude Code'), ready('검토')], ...o });
   await a.show(joint({ round: 0, waiting: ['구현'], members: [ready('구현', 'Claude Code', holds), ready('검토')] }, { task: 'make' }));
-  assert.equal(a.band.text, 'AI 공동 작업 고치는 AI: 구현(Claude Code) 멈추기', '5분은 아직 조용한 것이 아니다');
+  assert.equal(a.band.text, 'AI 공동 작업 고치는 AI: 구현(Claude Code) 작업을 시작했습니다. 몇 분 걸릴 수 있으니 그대로 두어도 됩니다. 멈추기', '5분은 아직 조용한 것이 아니다');
   await a.show(joint({ waiting: ['검토'] }, { task: 'check', change: 2 }));
   assert.equal(a.band.text, 'AI 공동 작업 2/5회 확인하는 AI: 검토(Codex) 지금까지 2번 바뀌었고, 아직 남은 확인이 있습니다. 멈추기');
   assert.equal(a.band.classes.has('attention'), false);
@@ -663,7 +688,7 @@ test('원격 사람의 답(limited): 확인 창은 열지 않고, 띠에 상태�
   assert.deepEqual(await few(null), [true, '', false]);
   assert.deepEqual(await few({ state: 'waiting', round: 0 }), [true, 'AI 토론 AI 가 토론을 요청했습니다. AIC 를 켠 컴퓨터의 화면에서 시작합니다.', false]);
   assert.deepEqual(await few({}), [true, 'AI 토론 1/3회 진행하는 대화가 다음 차례를 정하는 중입니다. 멈추기', false]);
-  assert.deepEqual(await few({ waiting: ['검토', '설계'] }), [true, 'AI 토론 1/3회 답을 기다리는 AI: 검토, 설계 멈추기', false]);
+  assert.deepEqual(await few({ waiting: ['검토', '설계'] }), [true, 'AI 토론 1/3회 답을 기다리는 AI: 검토, 설계 토론을 시작했습니다. 참가자들이 먼저 답하고, 모두 답하면 진행하는 대화가 이어받습니다. 몇 분 걸릴 수 있으니 그대로 두어도 됩니다. 멈추기', false]);
   a.s.reply = { ok: true, limited: true, turns: { id: 'turn-1', state: 'ended', round: 1, rounds: 3, reason: 'stopped', waiting: [] } };
   await a.press(a.bandButton('stop'));
   assert.deepEqual(a.posts, [{ action: 'stop', id: 'turn-1' }]);
@@ -674,7 +699,7 @@ test('원격 사람의 답(limited): 확인 창은 열지 않고, 띠에 상태�
   // 함께 작업이면 표시와 끝난 상태만 더 온다. 폴더와 바뀐 횟수는 없다
   const joint = async (o: Record<string, unknown>, outcome?: string) => (await few({ id: 'turn-2', ...o, joint: outcome ? { outcome } : {} } as Partial<TurnsView>))[1];
   assert.equal(await joint({ state: 'waiting', round: 0 }), 'AI 공동 작업 AI 가 공동 작업을 요청했습니다. AIC 를 켠 컴퓨터의 화면에서 시작합니다.');
-  assert.equal(await joint({ waiting: ['검토'] }), 'AI 공동 작업 1/3회 답을 기다리는 AI: 검토 멈추기');
+  assert.equal(await joint({ waiting: ['검토'] }), 'AI 공동 작업 1/3회 답을 기다리는 AI: 검토 작업을 시작했습니다. 몇 분 걸릴 수 있으니 그대로 두어도 됩니다. 멈추기');
   for (const [reason, outcome, says] of [
     ['no_answer', 'open', '오랫동안 답이 없어 끝났습니다. 이미 고친 것은 그대로 있습니다. AI 대화창이 멈춰 있는지 보세요.'],
     ['stopped', 'open', '멈췄습니다. 더 깨우지 않습니다. 이미 고친 것은 그대로 있습니다. 지금 일하는 AI 는 그 대화창에서 멈추세요.'],
@@ -1018,7 +1043,7 @@ test('화면에서 시작하기: 플러그인은 창을 열었다는 것만 받�
   assert.deepEqual(a.posts.at(-1), { action: 'open', instance: 'p1', topic: '앱을 먼저 만들까', lead: 'c1', members: [{ ref: 'c2', name: '검토' }], rounds: 2, talk: { after: 'new', removed: [], more: '앱을 먼저 만들까', cover: [], coverAside: [] } }, '말씀의 칸을 고치지 않았으면 주제가 처음 말씀이다');
   assert.equal(a.dialog.hidden, true);
   assert.deepEqual(a.messages, [{ event: 'discussion-started' }], '창을 연 화면은 시작했다는 것만 안다');
-  assert.equal(a.band.text, 'AI 토론 진행하는 대화가 여는 글을 쓰는 중입니다. 멈추기');
+  assert.equal(a.band.text, 'AI 토론 진행하는 대화가 여는 글을 쓰는 중입니다. 토론을 시작했습니다. 여는 글이 나오면 참가자들이 답합니다. 몇 분 걸릴 수 있으니 그대로 두어도 됩니다. 멈추기');
 });
 
 test('앞 토론에서 그 역할을 맡은 대화가 이미 들어 있으면 그렇게 적고, 목록에는 앞 토론의 역할과 대화창의 제목이 함께 나온다', async () => {

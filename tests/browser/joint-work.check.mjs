@@ -180,7 +180,7 @@ try {
     await shot('04-request-discussion');
   });
   for (const [name, v, says, yellow = false] of [
-    ['05-running-make', () => running({ round: 1, waiting: ['구현'], members: members({ holds: true, quietSince: since(3) }) }, { task: 'make' }), /고치는 AI: 구현\(Claude Code\) 멈추기$/],
+    ['05-running-make', () => running({ round: 1, waiting: ['구현'], members: members({ holds: true, quietSince: since(3) }) }, { task: 'make' }), /고치는 AI: 구현\(Claude Code\) 작업을 시작했습니다\. 몇 분 걸릴 수 있으니 그대로 두어도 됩니다\. 멈추기$/],
     ['06-running-check', () => running({ waiting: ['검토'], members: members({}, { holds: true, quietSince: since(1) }) }, { task: 'check', change: 1 }), /확인하는 AI: 검토\(Codex\) 지금까지 1번 바뀌었고, 아직 남은 확인이 있습니다/],
     ['07-running-leader', () => running({}, { change: 2, checked: true }), /직접 고치거나 다음 차례를 정하는 중입니다\. 지금까지 2번 바뀌었고, 마지막 변경은 확인했습니다/],
     ['08-running-quiet', () => running({ waiting: ['구현'], members: members({ holds: true, quietSince: since(43), wakeable: false, note: 'watch_missing' }) }, { task: 'make', change: 2 }), /43분째 조용합니다/, true],
