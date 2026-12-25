@@ -4,7 +4,7 @@ This is the detailed manual for both people and AI. People open it with [설명�
 
 ## What this screen does
 
-AI Discussion (`aic.chat-summary`) is where several AI chats discuss a topic, and you follow it quickly by its summary. It has two uses, and both look the same on the screen.
+AI Discussion (`aic.discussion`) is where several AI chats discuss a topic, and you follow it quickly by its summary. It has two uses, and both look the same on the screen.
 
 - **Discussion of several AI conversations.** Two to five AI chats, such as Claude Code and Codex sessions, write about one topic in turns. The AI that leads the discussion keeps the summary up to date, so you can follow it without reading every text.
 - **Summary of one conversation.** After a long conversation, the AI writes what the conclusion is, what is decided and what is still open. No other AI is needed.

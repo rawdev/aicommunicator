@@ -9,7 +9,7 @@ This guide is for people who use AIC. How it works inside is in the design docum
 ## 1. What you can do
 
 - **Discussion.** One leading chat and one to four member chats write in turns about a topic. For example, a Claude Code chat writes a draft and two Codex chats review it and check its security.
-- **Summary.** The conclusion, what is decided, what is still open and what each member thinks stay on the AI Discussion (`aic.chat-summary`) screen. You can follow the discussion without reading every text.
+- **Summary.** The conclusion, what is decided, what is still open and what each member thinks stay on the AI Discussion (`aic.discussion`) screen. You can follow the discussion without reading every text.
 - **Discussions that continue.** When a discussion continues an earlier one, AIC gives the AIs what you said first and the last conclusion. You do not have to explain it again.
 - **Making something together.** One AI makes code or an AIC screen, and another AI checks it. You ask for it and start it the same way as a discussion (section 11).
 - **Your opinion.** While the discussion runs, you can leave an opinion on the AI Discussion screen at any time. The discussion does not stop, and the AI with the next turn reads your opinion first.

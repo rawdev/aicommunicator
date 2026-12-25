@@ -608,10 +608,32 @@ export interface StoragePluginRow {
   place?: StoredPlace;
 }
 
-/** 인스턴스 record(type instance)의 content 에서 플러그인과 버전을 읽는다. 모양이 다르면 null 이다. */
+/**
+ * id 를 바꾼 공식 플러그인. 옛 id 와 처음 제목이다. 저장된 작업과 옛 작업 파일의 옛 id 는 저장소에서 꺼낼 때 새 id 로 읽는다(currentInstance). 저장된 줄은
+ * 고치지 않고, 그 화면을 다음에 바꿀 때 새 id 로 적힌다. 다른 사람의 플러그인이 남의 id 를 이어받지 못하도록 manifest 가 아니라 여기에만 적는다.
+ */
+export const RENAMED_PLUGINS: ReadonlyMap<string, { id: string; title: string }> = new Map([['aic.chat-summary', { id: 'aic.discussion', title: 'Chat Summary' }]]);
+
+/** 지금의 플러그인 id. 바꾼 적이 없으면 그대로다. */
+export const currentPlugin = (id: string): string => RENAMED_PLUGINS.get(id)?.id ?? id;
+
+/**
+ * 저장된 record 의 content 를 지금의 모양으로. 인스턴스 record 의 옛 플러그인 id 만 바꾼다. 코드의 지문은 옛 패키지의 것이라 빼고(없으면 견주지 않는다),
+ * 화면을 더할 때 그대로 적힌 처음 제목도 빼서 지금 제목이 보이게 한다. 사람이나 AI 가 지은 이름은 그대로다.
+ */
+export function currentContent(type: string, content: unknown): unknown {
+  if (type !== 'instance' || !content || typeof content !== 'object') return content;
+  const c = content as { package?: unknown; digest?: unknown; title?: unknown };
+  const renamed = typeof c.package === 'string' ? RENAMED_PLUGINS.get(c.package) : undefined;
+  if (!renamed) return content;
+  const { digest: _digest, title, ...rest } = c;
+  return { ...rest, package: renamed.id, ...(title === undefined || title === renamed.title ? {} : { title }) };
+}
+
+/** 인스턴스 record(type instance)의 content 에서 플러그인과 버전을 읽는다. 옛 id 는 지금의 id 로 준다. 모양이 다르면 null 이다. */
 export function instancePlugin(content: unknown): StoragePluginRow | null {
   const c = content as { package?: unknown; version?: unknown } | null;
-  return c && typeof c.package === 'string' && typeof c.version === 'string' ? { plugin: c.package, version: c.version } : null;
+  return c && typeof c.package === 'string' && typeof c.version === 'string' ? { plugin: currentPlugin(c.package), version: c.version } : null;
 }
 
 /** 다른 프로세스가 같은 DB 에 쓰고 있어 기다리다 시간을 넘었다. 데이터는 깨지지 않는다(032 2.2절). */

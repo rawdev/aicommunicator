@@ -265,7 +265,7 @@ try {
   await step('1. 진행 대화가 작업을 만들고 토론을 요청한다. 사람이 화면에서 작업을 확인하고 한 줄씩 복사해 둘을 들이고 횟수를 고쳐 [시작] 을 누른다', async () => {
     const work = await chats[1]('start_work', { client: 'claude-code' });
     assert.match(said(work), new RegExp(`aic-test watch --chat ${uuid(1)}`));
-    await chats[1]('create_document', { title: '모바일 앱 검토', plugin: 'aic.chat-summary' });
+    await chats[1]('create_document', { title: '모바일 앱 검토', plugin: 'aic.discussion' });
     watch(1, ['--chat', uuid(1)]);
     await click('[data-start-go]');
     await waitFor(() => since(0).join() === '진행 시작', '만든 작업으로 깨어남', 60000);

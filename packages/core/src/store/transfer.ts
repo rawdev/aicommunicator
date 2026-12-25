@@ -55,7 +55,7 @@ import {
 import { copyStorage, TableDigest, type TableCopy } from './copy.ts';
 import { largeFileExtension } from './large-files.ts';
 import { ROW_ORDER_TABLES } from './sql.ts';
-import { openStorage, type OutputFileAsset, type Storage, type TableAppend, type TableBatch } from './store.ts';
+import { currentPlugin, openStorage, RENAMED_PLUGINS, type OutputFileAsset, type Storage, type TableAppend, type TableBatch } from './store.ts';
 import { MARKER_FILE, portablePathProblem, secretName, secretPathProblem } from '../files/folder.ts';
 import { counted } from '../plural.ts';
 
@@ -564,7 +564,7 @@ function instancePlugins(batches: TableBatch[]): { plugins: Array<{ plugin: stri
         removed += 1;
         continue;
       }
-      if (typeof c.package === 'string' && typeof c.version === 'string') plugins.push({ plugin: c.package, version: c.version });
+      if (typeof c.package === 'string' && typeof c.version === 'string') plugins.push({ plugin: currentPlugin(c.package), version: c.version });
     } catch {
       // 읽지 못한 인스턴스는 적지 않는다
     }
@@ -1049,13 +1049,13 @@ async function importSqlite(into: Storage, file: string, opts: SqliteImportOptio
     const [plAt, pvAt, ppAt] = [col(sourcePlugins.columns, 'plugin'), col(sourcePlugins.columns, 'version'), sourcePlugins.columns.indexOf('place')];
     const placeOf = new Map<string, string>();
     for (const r of sourcePlugins.rows) {
-      const place = ppAt >= 0 ? readStoredPlace(r[ppAt]) : null;
+      const place = ppAt >= 0 && !RENAMED_PLUGINS.has(r[plAt] as string) ? readStoredPlace(r[ppAt]) : null;
       const text = place && place.version === r[pvAt] ? storedPlaceText(place, place.sha256, place.version) : null;
       if (text) placeOf.set(r[plAt] as string, text);
     }
     const targetPlugins = new Map((await target.select('storage_plugins', ['plugin', 'version'])).map((r) => [r[0] as string, r[1] as string]));
     const plugins: ImportResult['plugins'] = sourcePlugins.rows.map((r) => {
-      const [plugin, version] = [r[plAt] as string, r[pvAt] as string];
+      const [plugin, version] = [currentPlugin(r[plAt] as string), r[pvAt] as string];
       const have = targetPlugins.get(plugin);
       return { plugin, version, action: have === undefined ? 'added' : compareVersions(version, have) > 0 ? 'raised' : 'kept' };
     });

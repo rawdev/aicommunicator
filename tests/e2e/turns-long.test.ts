@@ -40,7 +40,7 @@ test('100회 토론: 참가자 넷이 끝까지 답하고 합의로 끝난다. �
   const chats: Array<Awaited<ReturnType<typeof chat>>> = [];
   for (let i = 1; i <= NAMES.length + 1; i += 1) chats.push(await chat(i));
   const [lead, ...members] = chats;
-  const made = JSON.parse(await lead('create_document', { title: '긴 토론', plugin: 'aic.chat-summary' }));
+  const made = JSON.parse(await lead('create_document', { title: '긴 토론', plugin: 'aic.discussion' }));
   const doc = (await choose(core.url, core.keys.human, made)).documentId as string;
   for (const [i, call] of chats.entries()) {
     await call('join_work', { document: doc, name: i === 0 ? '진행' : NAMES[i - 1] });

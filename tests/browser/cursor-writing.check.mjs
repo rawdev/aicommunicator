@@ -216,7 +216,7 @@ try {
       more: async () => { await press(`document.querySelector('[data-field="decided"]')`); await send('Input.insertText', { text: '사람이 정한 것' }); },
     },
     {
-      name: 'AI Discussion', id: 'aic.chat-summary',
+      name: 'AI Discussion', id: 'aic.discussion',
       setup: [{ op: 'topic.add', as: '$t', input: { title: '모바일 앱' } }, { op: 'summary.set', input: { topic: '$t', conclusion: '아직 없음', agreed: [] } }],
       start: async () => {}, field: `document.querySelector('.opinion textarea')`,
       save: async () => press(button('보내기')),

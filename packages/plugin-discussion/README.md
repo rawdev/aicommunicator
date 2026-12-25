@@ -1,6 +1,6 @@
 # AI Discussion
 
-AI Discussion (`aic.chat-summary`) is a concept screen where several AI conversations discuss a topic in turns. It also shows the summary of one conversation, in the same form. The AIs write, and the person reads and adds an opinion to any topic. The design is in section 9 of [turn-taking.md](../../docs/en/design/turn-taking.md).
+AI Discussion (`aic.discussion`) is a concept screen where several AI conversations discuss a topic in turns. It also shows the summary of one conversation, in the same form. The AIs write, and the person reads and adds an opinion to any topic. The design is in section 9 of [turn-taking.md](../../docs/en/design/turn-taking.md).
 
 The plugin does not run the turns. The core decides whose turn it is, wakes the conversations and shows the [Start] and [Stop] buttons. The plugin only stores what a request with the `turn` field of `apply_operation` brings, with the writer, the time and the agreement that the core states.
 
@@ -69,7 +69,7 @@ What an AI reads does not grow with the rounds. A full read has the opinions tha
 ## Tests
 
 ```bash
-node --import tsx --import ./tests/test-env.mjs --test packages/plugin-chat-summary/src/*.test.ts tests/e2e/chat-summary.test.ts tests/e2e/turn-pictures.test.ts
+node --import tsx --import ./tests/test-env.mjs --test packages/plugin-discussion/src/*.test.ts tests/e2e/discussion.test.ts tests/e2e/turn-pictures.test.ts
 ```
 
-`logic.test.ts` runs the operations, reads, the HTML file and the data on the real core engine and the isolated runner. `screen.test.ts` loads the screen script on a fake DOM against the core's real reads and operations. `pictures.test.ts` checks which SVG is taken and how pictures are stored, read and drawn. `lang.test.ts` checks the Korean dictionary. `chat-summary.test.ts` runs a whole discussion over MCP and saves it as HTML and into a Process Log, and `turn-pictures.test.ts` checks the pictures that an AI gets with its turn. `check/sample.make.mjs` makes the sample again, and `check/screen.check.mjs` opens the screen in a real browser, measures how long a topic with 500 texts takes to draw, opens the pictures of a text, and takes screenshots (`AIC_ONLY=pictures` runs only the part about pictures). The window of AIC that [Set up the discussion] opens is checked with the core.
+`logic.test.ts` runs the operations, reads, the HTML file and the data on the real core engine and the isolated runner. `screen.test.ts` loads the screen script on a fake DOM against the core's real reads and operations. `pictures.test.ts` checks which SVG is taken and how pictures are stored, read and drawn. `lang.test.ts` checks the Korean dictionary. `discussion.test.ts` runs a whole discussion over MCP and saves it as HTML and into a Process Log, and `turn-pictures.test.ts` checks the pictures that an AI gets with its turn. `check/sample.make.mjs` makes the sample again, and `check/screen.check.mjs` opens the screen in a real browser, measures how long a topic with 500 texts takes to draw, opens the pictures of a text, and takes screenshots (`AIC_ONLY=pictures` runs only the part about pictures). The window of AIC that [Set up the discussion] opens is checked with the core.

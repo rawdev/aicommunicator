@@ -142,7 +142,7 @@ try {
   await size(WIDE);
   await scheme('light');
   const human = { authorization: `Bearer ${core.keys.human}`, 'content-type': 'application/json' };
-  const doc = await (await fetch(`${core.url}/api/documents`, { method: 'POST', headers: human, body: JSON.stringify({ title: '가입 화면', plugin: 'aic.chat-summary' }) })).json();
+  const doc = await (await fetch(`${core.url}/api/documents`, { method: 'POST', headers: human, body: JSON.stringify({ title: '가입 화면', plugin: 'aic.discussion' }) })).json();
   assert.ok(doc.documentId, JSON.stringify(doc));
   const open = async (language) => {
     await fetch(`${core.url}/api/settings/language`, { method: 'POST', headers: human, body: JSON.stringify({ language }) });

@@ -35,4 +35,4 @@ if (!fs.existsSync(out) || fs.readFileSync(out, 'utf8') !== code) {
     if (fs.readFileSync(out, 'utf8') !== code) throw e;
   }
 }
-export const chatSummary = runner.load(pluginDir);
+export const discussion = runner.load(pluginDir);

@@ -53,7 +53,7 @@ import {
 } from './index.ts';
 
 const packages = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const PLUGINS = ['plugin-story', 'plugin-plan', 'plugin-tree', 'plugin-html-design', 'plugin-svg', 'plugin-process-log', 'plugin-chat-summary'];
+const PLUGINS = ['plugin-story', 'plugin-plan', 'plugin-tree', 'plugin-html-design', 'plugin-svg', 'plugin-process-log', 'plugin-discussion'];
 const readManifest = (name: string) => JSON.parse(fs.readFileSync(path.join(packages, name, 'manifest.json'), 'utf8'));
 
 const base = { id: 'test.plugin', version: '0.1.0', dataVersion: 1, logic: 'dist/logic.js' };

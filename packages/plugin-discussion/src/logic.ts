@@ -1,4 +1,4 @@
-// AI 토론(aic.chat-summary)의 논리(docs/ko/design/turn-taking.md 9절). QuickJS 안에서 돌아가는 순수 함수들이다.
+// AI 토론(aic.discussion)의 논리(docs/ko/design/turn-taking.md 9절). QuickJS 안에서 돌아가는 순수 함수들이다.
 // record 는 넷이다: 주제(topic), 주제마다 하나인 요약(summary), 글(say), 글에 붙인 SVG 그림(pic). 글은 토론하는 AI 의 글과 사람의 의견이다. 요약은 AI 가 쓴다. 글쓴이, 합의,
 // 때는 코어가 준 ctx 로만 적는다. AI 가 적은 말로 이름을 정하면 한 AI 가 다른 AI 나 사람의 글을 지어낼 수 있다. 사람에게 하는 질문은 코어의 질문함이
 // 갖는다(docs/ko/design/questions.md).
@@ -19,7 +19,7 @@ import type { Change, PendingChange, RecordValue, Scope } from '@aic/protocol';
 import { htmlPage, htmlText } from '@aic/plugin-sdk/html-page';
 import { BadSvg, readSvg, SVG_LIMITS, svgSize, svgUri } from './pictures.ts';
 
-const PACKAGE_ID = 'aic.chat-summary';
+const PACKAGE_ID = 'aic.discussion';
 const VERSION = '0.1.0';
 
 /** app 이 있으면 AI 가 쓴 것이다(대화창의 이름). 사람의 글에는 없다. */
@@ -708,11 +708,13 @@ function labelOf(s: S, id: string): string | null {
 // ---- 고른 것 ----
 
 /** 화면이 고른 것을 보낼 때의 모양. records 는 고른 차례의 record id, labels 는 고를 때 보인 이름이다. */
-export const SELECTION_FORMAT = 'aic.chat-summary/selection-1';
+export const SELECTION_FORMAT = 'aic.discussion/selection-1';
+/** 플러그인 id 를 바꾸기 앞에 저장한 선택. 읽기만 한다. */
+const OLD_SELECTION_FORMAT = 'aic.chat-summary/selection-1';
 const MAX_SELECTED = 200;
 function readSelection(v: unknown): { rev: string; records: string[]; labels: Record<string, unknown> } {
   const x = object(v, 'The selection');
-  if (x.format !== SELECTION_FORMAT) throw invalid(`The format of the selection is not ${SELECTION_FORMAT}`);
+  if (x.format !== SELECTION_FORMAT && x.format !== OLD_SELECTION_FORMAT) throw invalid(`The format of the selection is not ${SELECTION_FORMAT}`);
   if (typeof x.rev !== 'string') throw invalid('The selection has no revision it was drawn from (rev)');
   if (!Array.isArray(x.records) || x.records.length > MAX_SELECTED || !x.records.every((id) => typeof id === 'string')) throw invalid(`records of the selection must be a list of up to ${MAX_SELECTED} ids`);
   return { rev: x.rev, records: x.records, labels: x.labels === undefined ? {} : object(x.labels, 'labels') };
@@ -900,7 +902,7 @@ function renderOutput(s: S, req: { format?: string; revision?: string; view?: un
     ];
   });
   const title = topics.length === 1 ? topics[0].content.title : w.page;
-  const name = [...title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '')].slice(0, 60).join('').trim() || 'chat-summary';
+  const name = [...title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '')].slice(0, 60).join('').trim() || 'discussion';
   return {
     ok: true as const,
     mediaType: 'text/html; charset=utf-8',

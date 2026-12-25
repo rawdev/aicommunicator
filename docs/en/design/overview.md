@@ -145,7 +145,7 @@ The AI connects to the core over MCP from its own chat window. MCP is an HTTP co
 | [cursor.md](cursor.md) | The cursor that decides who is editing now |
 | [host-screen.md](host-screen.md) | Host screen layout, language, tips, things only the person does |
 | [ai-tools.md](ai-tools.md) | MCP tools and instructions, working order, waking |
-| [turn-taking.md](turn-taking.md) | Discussions in which several AI chats write in turns, and `aic.chat-summary` |
+| [turn-taking.md](turn-taking.md) | Discussions in which several AI chats write in turns, and `aic.discussion` |
 | [discussion-context.md](discussion-context.md) | How the person's first words and the conclusions of earlier discussions reach the next discussion |
 | [discussion-teams.md](discussion-teams.md) | The job of each role in a discussion, and saved teams |
 | [joint-work.md](joint-work.md) | AI joint work: several AI conversations make files or AIC screens in turns and check them |

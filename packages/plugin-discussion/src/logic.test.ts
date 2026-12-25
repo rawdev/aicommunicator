@@ -1,5 +1,5 @@
 // AI 토론의 조작과 거절, 읽기, HTML, 내보내기(docs/ko/design/turn-taking.md 9절). 실제 코어 엔진과 격리 실행기에 올려 돌린다. 글쓴이와 차례는
-// 코어가 turn 요청에 주는 모양 그대로 문맥에 준다. 진짜 차례를 지나는 흐름은 tests/e2e/chat-summary.test.ts 가 본다.
+// 코어가 turn 요청에 주는 모양 그대로 문맥에 준다. 진짜 차례를 지나는 흐름은 tests/e2e/discussion.test.ts 가 본다.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -10,7 +10,7 @@ import { checkForRegistry, checkManifest } from '../../manifest/src/index.ts';
 import { pluginSnapshot } from '../../core/src/index.ts';
 import { ConceptScreens } from '../../core/src/concept/concept.ts';
 import { fail, ok, runner, world } from '../../../tests/conformance/helpers.ts';
-import { chatSummary, pluginDir } from './load.ts';
+import { discussion, pluginDir } from './load.ts';
 
 type Any = Record<string, any>;
 type Who = Pick<CallContext, 'writer' | 'turn'>;
@@ -27,7 +27,7 @@ const say = (topic: string, text = 'A text.', opinions?: string[]): OperationSte
 const summary = (topic: string, more: Any = {}): OperationStep => ({ op: 'summary.set', input: { topic, conclusion: 'Web first.', ...more } });
 
 async function setup(t: TestContext) {
-  const w = await world('sqlite::memory:', [chatSummary]);
+  const w = await world('sqlite::memory:', [discussion]);
   t.after(() => w.storage.close());
   const act = async (who: Who, steps: OperationStep[]) => w.apply({ ...(who.writer?.kind === 'human' ? w.human : w.ai), ...who } as typeof w.ai, await w.latest(), steps);
   const done = async (who: Who, steps: OperationStep[]) => {
@@ -56,7 +56,7 @@ test('manifest 와 describe: id 와 버전이 같고, 조작 넷과 내보내기
   const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, 'manifest.json'), 'utf8'));
   assert.equal(checkManifest(manifest), null);
   assert.equal(checkForRegistry(manifest), null);
-  const d = runner.call(chatSummary, 'describe', []) as Any;
+  const d = runner.call(discussion, 'describe', []) as Any;
   assert.deepEqual([d.id, d.version, d.title], [manifest.id, manifest.version, manifest.title]);
   assert.deepEqual(d.operations.map((o: Any) => o.op), ['topic.add', 'topic.say', 'summary.set', 'topic.remove']);
   assert.equal(d.data.exports.shape, 'list');
@@ -75,7 +75,7 @@ test('글쓴이를 모르는 요청(옛 코어)은 글을 쓰지 못한다', asy
   const tp = await opened(w);
   const s = await w.snap();
   for (const op of [say(tp), summary(tp)]) {
-    const r = runner.call(chatSummary, 'plan', [s, op, { stepIndex: 0, tempNames: [] }] as never) as Any;
+    const r = runner.call(discussion, 'plan', [s, op, { stepIndex: 0, tempNames: [] }] as never) as Any;
     assert.equal(r.error, 'INVALID_STATE', op.op);
     assert.match(r.summary, /did not say who sends this request/);
   }
@@ -255,7 +255,7 @@ test('의견: 닫힌 뒤에 쓴 것은 닫은 뒤의 글로 적고, 합의한 �
   await w.done({ writer: CONTROL, turn: { do: 'finish', agreed: true } }, [say(tp, 'All agree'), summary(tp)]);
   await w.done(person, [opinion(tp, 'Build the app anyway')]);
   await w.done(person, [opinion(tp, 'And soon')]);
-  const html = async () => (runner.call(chatSummary, 'renderOutput' as never, [await w.snap(), { format: 'html' }] as never) as Any).content as string;
+  const html = async () => (runner.call(discussion, 'renderOutput' as never, [await w.snap(), { format: 'html' }] as never) as Any).content as string;
   assert.match(await html(), /<h2>Opinions not in the summary yet<\/h2>\n<div class="say">\n<div class="meta">Person, [^<]*<span class="mark">Written after the discussion was closed<\/span><\/div>\n<div class="text">Build the app anyway</);
   await w.done(ask, [say(tp, 'Again', ['sy3', 'sy4'])]);
   const read = await w.read(tp);
@@ -283,7 +283,7 @@ test('읽기: 전체에는 요약과 마지막 글의 앞부분만, id 를 주�
   assert.match(await w.read(['sy3']), /Text \(sy3\) in topic \(tp1\) by Review \(AI, Codex\), \d{4}[\s\S]*THE-END/);
   assert.match(await w.read('sm1'), /View of Review/);
   await assert.rejects(w.read('zz9'), /zz9/);
-  const r = runner.call(chatSummary, 'project', [await w.snap(), { target: tp }, []]) as Any;
+  const r = runner.call(discussion, 'project', [await w.snap(), { target: tp }, []]) as Any;
   assert.deepEqual([...r.records].sort(), ['sm1', 'sy1', 'sy2', 'sy3', 'tp1']);
   assert.deepEqual(r.json.topics[0].says.map((x: Any) => x.id), ['sy1', 'sy2', 'sy3']);
 });
@@ -292,7 +292,7 @@ test('저장 전 검사: 주제가 없는 글, 틀린 칸, 모르는 종류를 �
   const w = await setup(t);
   const tp = await opened(w);
   const s = await w.snap();
-  const check = (records: Any, changed: string[]) => (runner.call(chatSummary, 'validate', [{ ...s, records }, changed]) as Any[]).map((v) => v.message);
+  const check = (records: Any, changed: string[]) => (runner.call(discussion, 'validate', [{ ...s, records }, changed]) as Any[]).map((v) => v.message);
   assert.deepEqual(check(s.records, ['tp1', 'sy1']), []);
   const { [tp]: _gone, ...orphan } = s.records;
   assert.match(check(orphan, [tp]).join(), /sy1: its topic tp1 is not on this screen/);
@@ -302,10 +302,10 @@ test('저장 전 검사: 주제가 없는 글, 틀린 칸, 모르는 종류를 �
   assert.match(check(put('sy1', { extra: 1 }), ['sy1']).join(), /unknown fields: extra/);
   assert.match(check(put('tp1', { order: 1.5 }), ['tp1']).join(), /order must be a whole number/);
   assert.match(check({ ...s.records, x1: { ...s.records.sy1, id: 'x1', type: 'other' } }, ['x1']).join(), /which this screen does not have/);
-  assert.deepEqual(runner.call(chatSummary, 'extractRefs', [s.records.sy1]), [{ from: 'sy1', to: 'tp1', kind: 'topic' }]);
-  assert.equal((runner.call(chatSummary, 'resolveTarget', [s, { id: 'sy1' }]) as Any).label, 'Text sy1 by Claude Code (AI) in topic tp1 (Mobile app): Opening text');
-  assert.deepEqual(runner.call(chatSummary, 'resolveTarget', [s, { id: 'sy9' }]), { found: false });
-  assert.equal((runner.call(chatSummary, 'prepareGeneration', [s, null, {}] as any) as Any).error, 'UNSUPPORTED_CAPABILITY');
+  assert.deepEqual(runner.call(discussion, 'extractRefs', [s.records.sy1]), [{ from: 'sy1', to: 'tp1', kind: 'topic' }]);
+  assert.equal((runner.call(discussion, 'resolveTarget', [s, { id: 'sy1' }]) as Any).label, 'Text sy1 by Claude Code (AI) in topic tp1 (Mobile app): Opening text');
+  assert.deepEqual(runner.call(discussion, 'resolveTarget', [s, { id: 'sy9' }]), { found: false });
+  assert.equal((runner.call(discussion, 'prepareGeneration', [s, null, {}] as any) as Any).error, 'UNSUPPORTED_CAPABILITY');
 });
 
 const BY = { by: 'Review', app: 'Codex', at: '2026-12-23T00:00:00.000Z' };
@@ -324,7 +324,7 @@ function long(says: number[], text: (i: number) => string, more: { covered?: num
   });
   return { records } as unknown as StateSnapshot;
 }
-const planOn = (s: StateSnapshot, who: Who, step: OperationStep) => runner.call(chatSummary, 'plan', [s, step, { stepIndex: 0, tempNames: [], ...who }] as never) as Any;
+const planOn = (s: StateSnapshot, who: Who, step: OperationStep) => runner.call(discussion, 'plan', [s, step, { stepIndex: 0, tempNames: [], ...who }] as never) as Any;
 const finish: Who = { writer: CONTROL, turn: { do: 'finish' } };
 
 test('가득 찬 화면: 글의 수와 글자의 한도에서 거절하고, 끝맺는 글과 요약은 그때도 들어간다', () => {
@@ -344,18 +344,18 @@ test('가득 찬 화면: 글의 수와 글자의 한도에서 거절하고, 끝�
 
 test('가장 긴 토론(글 501개와 의견 99개가 모두 4000자): 화면이 읽고, HTML 로 저장하고, 끝맺을 수 있다', () => {
   const s = long([600], () => '가'.repeat(4000), { covered: 500, person: (i) => i > 501 });
-  const read = runner.call(chatSummary, 'project', [s, null, []]) as Any;
+  const read = runner.call(discussion, 'project', [s, null, []]) as Any;
   assert.equal(read.json.topics[0].says.length, 600);
   assert.ok(read.text.length < 30_000, String(read.text.length));
-  assert.equal((runner.call(chatSummary, 'renderOutput' as never, [s, { format: 'html' }] as never) as Any).ok, true);
+  assert.equal((runner.call(discussion, 'renderOutput' as never, [s, { format: 'html' }] as never) as Any).ok, true);
   assert.equal(planOn(s, finish, say('tp1', '가'.repeat(4000), Array.from({ length: 99 }, (_, i) => `sy${502 + i}`))).error, undefined);
   // 글이 아주 많은 화면에서 모두 달라고 하면 나누어 읽게 한다
-  assert.match((runner.call(chatSummary, 'project', [s, { targets: Array.from({ length: 501 }, (_, i) => `sy${i + 1}`) }, []]) as Any).summary, /too many for one read\. Give fewer ids in scope/);
+  assert.match((runner.call(discussion, 'project', [s, { targets: Array.from({ length: 501 }, (_, i) => `sy${i + 1}`) }, []]) as Any).summary, /too many for one read\. Give fewer ids in scope/);
 });
 
 test('긴 토론: AI 가 읽는 글은 회차가 쌓여도 늘지 않는다. 요약이 다룬 앞의 글은 수와 id 만 주고, 다루지 않은 글은 그렇다고 적는다', () => {
   const text = (i: number) => `T${i}-START ${'word '.repeat(160)}T${i}-END`;
-  const at = (n: number, scope: Any | null, more: Any = {}) => runner.call(chatSummary, 'project', [long([n], text, { covered: n - 4, person: (i) => i === 3, opinions: ['sy3'], ...more }), scope, []]) as Any;
+  const at = (n: number, scope: Any | null, more: Any = {}) => runner.call(discussion, 'project', [long([n], text, { covered: n - 4, person: (i) => i === 3, opinions: ['sy3'], ...more }), scope, []]) as Any;
   const sizes = [100, 500].map((n) => [at(n, null).text.length, at(n, { target: 'tp1' }).text.length, JSON.stringify(at(n, { target: 'tp1' }).json).length]);
   for (const [i, a] of sizes[0].entries()) assert.ok(Math.abs(a - sizes[1][i]) < 200, JSON.stringify(sizes));
   assert.ok(sizes[1][0] < 1500 && sizes[1][1] < 16 * 1000, JSON.stringify(sizes));
@@ -376,7 +376,7 @@ test('긴 토론: AI 가 읽는 글은 회차가 쌓여도 늘지 않는다. 요
 
 test('의견이 아주 길게 쌓여도 읽을 수 있다: 한도까지는 글 전체, 나머지는 앞부분과 id 이고, 그 id 를 주면 글 전체다', () => {
   const s = long([12], (i) => `O${i}-START ${'x'.repeat(3900)} O${i}-END`, { person: () => true });
-  const read = (scope: Any) => runner.call(chatSummary, 'project', [s, scope, []]) as Any;
+  const read = (scope: Any) => runner.call(discussion, 'project', [s, scope, []]) as Any;
   const r = read({ target: 'tp1' });
   assert.ok(r.text.includes('O6-END') && !r.text.includes('O7-END'));
   assert.match(r.text, /- \(sy12\) in topic \(tp1\), by Person, [^\n]*: O12-START x+\.\.\. \(\d+ characters in all\) \(give this id in scope to read it in full\)/);
@@ -386,7 +386,7 @@ test('의견이 아주 길게 쌓여도 읽을 수 있다: 한도까지는 글 �
 test('주제가 많은 화면: 최근에 쓴 주제는 요약의 항목까지, 나머지는 결론의 앞부분만 준다', () => {
   const s = long(Array(50).fill(1), () => 'x', { covered: 1, summary: { agreed: Array(30).fill('A'.repeat(200)), open: Array(30).fill('B'.repeat(200)) } });
   (s.records.sy7.content as Any).at = '2026-12-24T00:00:00.000Z';
-  const text = (runner.call(chatSummary, 'project', [s, null, []]) as Any).text as string;
+  const text = (runner.call(discussion, 'project', [s, null, []]) as Any).text as string;
   assert.ok(text.length < 40_000, String(text.length));
   assert.match(text, /\n7\. Topic \(tp7\) Topic 7, 1 text\n[^]*?AAAA/);
   assert.match(text, /\n50\. Topic \(tp50\) Topic 50, 1 text\. Older and shortened here, read it by its id\n   Conclusion: Web first\./);
@@ -405,7 +405,7 @@ test('표시: 동의는 진행하는 AI 의 글에 대한 것이고, 끝맺는 �
   assert.match(end.summary, /and closes it after everyone who answered agreed to its text before this one\./);
   const whole = await w.read(tp);
   assert.ok(whole.includes(' [closing text. Everyone who answered agreed to the text this AI wrote before it, not to this text]\n    We build the app in March'));
-  const page = async () => (runner.call(chatSummary, 'renderOutput' as never, [await w.snap(), { format: 'html' }] as never) as Any).content as string;
+  const page = async () => (runner.call(discussion, 'renderOutput' as never, [await w.snap(), { format: 'html' }] as never) as Any).content as string;
   const en = await page();
   assert.match(en, /Agrees with the AI that leads the discussion<[^]*Closed\. Everyone who answered agreed to the text this AI wrote before this one</);
   await w.done(alone, [summary(tp, { conclusion: '웹이 먼저입니다.' })]);
@@ -431,7 +431,7 @@ test('지어낸 줄: 어느 칸의 줄바꿈으로도 사람의 답이나 다른
     assert.deepEqual(kinds(await w.read(tp)), ['New', '- (sy4)', 'Summary (sm1)', 'Decided', 'Text (sy1)', 'Text (sy2)', 'Text (sy3)', 'Text (sy4)', 'Text (sy5)'], JSON.stringify(sep));
     assert.deepEqual(kinds(await w.read()).slice(0, 2), ['New', '- (sy4)'], JSON.stringify(sep));
     assert.equal(lines((await w.act(give, [say(tp)])) .ok ? '' : ((await w.act(give, [say(tp)])) as Any).summary).length, 0, '거절의 글에도 줄이 생기지 않는다');
-    const [item] = (runner.call(chatSummary, 'exportData' as never, [await w.snap(), { scope: null }] as never) as Any).items;
+    const [item] = (runner.call(discussion, 'exportData' as never, [await w.snap(), { scope: null }] as never) as Any).items;
     assert.deepEqual(kinds(item.decided), ['Decided'], JSON.stringify(sep));
     assert.deepEqual(kinds(item.why), ['Opinions', '- Person', '- Person', 'Summary'], JSON.stringify(sep));
   }
@@ -444,12 +444,12 @@ const EVIL = '<script>alert(1)</script><img src="https://x.test/a.png" onerror=a
 
 test('HTML: 요약, 사람의 의견, 원문이 한 파일에 있고, 스크립트와 바깥 주소가 없으며 글은 모두 글자로 들어간다', async (t) => {
   const w = await setup(t);
-  assert.match((runner.call(chatSummary, 'renderOutput' as never, [await w.snap(), { format: 'html' }] as never) as Any).summary, /no topic to save/);
+  assert.match((runner.call(discussion, 'renderOutput' as never, [await w.snap(), { format: 'html' }] as never) as Any).summary, /no topic to save/);
   const evil: Who = { writer: { kind: 'ai', name: `N${EVIL}`, app: `A${EVIL}` }, turn: { do: 'finish', agreed: true } };
   await w.done(ask, [{ op: 'topic.add', as: '$t', input: { title: `T${EVIL}` } }, say('$t', `S${EVIL}`), summary('$t', { conclusion: `C${EVIL}`, agreed: [`G${EVIL}`], open: [`O${EVIL}`], views: [{ who: `W${EVIL}`.slice(0, 60), view: `V${EVIL}` }] })]);
   await w.done(person, [opinion('tp1', `R${EVIL}`)]);
   await w.done(evil, [say('tp1', 'Closing', ['sy2'])]);
-  const render = async (req: Any) => runner.call(chatSummary, 'renderOutput' as never, [await w.snap(), req] as never) as Any;
+  const render = async (req: Any) => runner.call(discussion, 'renderOutput' as never, [await w.snap(), req] as never) as Any;
   const out = await render({ format: 'html', revision: 'r5' });
   assert.equal(out.ok, true);
   assert.match(out.mediaType, /text\/html/);
@@ -468,16 +468,16 @@ test('HTML 과 내보내기의 말: 내용이 한국어면 한국어 이름표�
   const w = await setup(t);
   await w.done(alone, [{ op: 'topic.add', as: '$t', input: { title: '저장소' } }, summary('$t', { conclusion: '하나로 합니다.', open: ['백업'] })]);
   await w.done(person, [opinion('tp1', '예산이 없습니다')]);
-  const html = (runner.call(chatSummary, 'renderOutput' as never, [await w.snap(), { format: 'html' }] as never) as Any).content;
+  const html = (runner.call(discussion, 'renderOutput' as never, [await w.snap(), { format: 'html' }] as never) as Any).content;
   assert.match(html, /<html lang="ko"/);
   assert.match(html, /남은 것[^]*요약에 아직 없는 의견/);
-  const data = runner.call(chatSummary, 'exportData' as never, [await w.snap(), { scope: null }] as never) as Any;
+  const data = runner.call(discussion, 'exportData' as never, [await w.snap(), { scope: null }] as never) as Any;
   assert.match(data.items[0].why, /남은 것:\n- 백업\n\n사람의 의견:\n- Person, \d{4}[^:]*:\d\d UTC, 요약에 아직 없음: 예산이 없습니다/);
 });
 
 test('내보내기: 요약이 있는 주제마다 한 항목, Process Log 의 한도 안, 원문은 담지 않은 것에 적는다', async (t) => {
   const w = await setup(t);
-  const ex = async (scope: unknown = null) => runner.call(chatSummary, 'exportData' as never, [await w.snap(), { scope }] as never) as Any;
+  const ex = async (scope: unknown = null) => runner.call(discussion, 'exportData' as never, [await w.snap(), { scope }] as never) as Any;
   const tp = await opened(w);
   assert.match((await ex()).summary, /Write one with summary\.set first/);
   await w.done(give, [say(tp), summary(tp, { conclusion: '🙂'.repeat(4000), agreed: ['D1'], open: Array(30).fill('o'.repeat(500)) })]);
@@ -559,7 +559,7 @@ test('함께 작업: 코어가 준 사실이 글에 남아 AI 와 HTML 에 보�
     '변경 2: 확인하지 못함',
   ]);
 });
-const renderHtml = (s: StateSnapshot): string => (runner.call(chatSummary, 'renderOutput' as never, [s, { format: 'html' }] as never) as Any).content;
+const renderHtml = (s: StateSnapshot): string => (runner.call(discussion, 'renderOutput' as never, [s, { format: 'html' }] as never) as Any).content;
 
 test('함께 작업의 사실은 AI 가 적을 수 없고, 글이나 파일 이름으로 "Recorded by AIC" 줄을 흉내 낼 수 없으며, 틀린 칸은 저장되지 않는다', async (t) => {
   const w = await setup(t);
@@ -575,7 +575,7 @@ test('함께 작업의 사실은 AI 가 적을 수 없고, 글이나 파일 이�
   assert.match(renderHtml(await w.snap()), /<div class="made">.*&lt;img src=x&gt;<\/div>/);
   assert.equal((await w.content('sy2'))!.made.next, undefined);
   const s = await w.snap();
-  const bad = (made: unknown) => (runner.call(chatSummary, 'validate' as never, [{ ...s, records: { ...s.records, sy2: { ...s.records.sy2, content: { ...(s.records.sy2.content as Any), made } } } }, ['sy2']] as never) as Any[]).map((x) => x.message).join();
+  const bad = (made: unknown) => (runner.call(discussion, 'validate' as never, [{ ...s, records: { ...s.records, sy2: { ...s.records.sy2, content: { ...(s.records.sy2.content as Any), made } } } }, ['sy2']] as never) as Any[]).map((x) => x.message).join();
   assert.equal(bad({}), '');
   assert.equal(bad({ change: 2, files: ['a'.repeat(300)], more: 1, screens: ['b'], person: true, check: 'ok', of: 0, ran: [{ command: 'x', exit: -1 }] }), '');
   for (const made of [[], 'x', { change: -1 }, { change: 1.5 }, { files: 'a' }, { files: ['a'.repeat(301)] }, { files: ['a\nb'] }, { files: Array(11).fill('a') }, { screens: Array(11).fill('a') }, { person: false }, { check: 'fine' }, { of: '1' }, { ran: [{ command: 'x' }] }, { ran: [{ command: 'x', exit: 0, more: 1 }] }, { other: 1 }]) assert.notEqual(bad(made), '', JSON.stringify(made).slice(0, 60));
@@ -586,17 +586,19 @@ test('고른 것: 화면이 보낸 선택을 AI 가 이름과 함께 읽고, 지
   const tp = await opened(w);
   const screens = new ConceptScreens(w.engine, w.reads);
   const rev = await w.latest();
-  const payload = { format: 'aic.chat-summary/selection-1', rev, records: [tp, 'sy1'], labels: { [tp]: 'Mobile app' } };
+  const payload = { format: 'aic.discussion/selection-1', rev, records: [tp, 'sy1'], labels: { [tp]: 'Mobile app' } };
   const sent = await screens.shareSelection(w.human, null, { base: rev, role: 'change', said: 'Shorter', payload, records: [tp, 'sy1'] }) as Any;
   assert.equal(sent.ok, true, JSON.stringify(sent));
-  const d = runner.call(chatSummary, 'describeSelection' as never, [await w.snap(), { selection: payload, current: rev }] as never) as Any;
+  const d = runner.call(discussion, 'describeSelection' as never, [await w.snap(), { selection: payload, current: rev }] as never) as Any;
   assert.deepEqual([d.targets, d.gone], [[tp, 'sy1'], []]);
   assert.match(d.text, /Selected \(2\):\n- \(tp1\) Topic tp1: Mobile app\n- \(sy1\) Text sy1 by Claude Code/);
+  // 플러그인 id 를 바꾸기 앞에 저장한 선택도 읽는다
+  assert.equal((runner.call(discussion, 'describeSelection' as never, [await w.snap(), { selection: { ...payload, format: 'aic.chat-summary/selection-1' }, current: rev }] as never) as Any).text, d.text);
   await w.done(alone, [{ op: 'topic.remove', input: { topic: tp } }]);
-  const gone = runner.call(chatSummary, 'describeSelection' as never, [await w.snap(), { selection: payload, current: await w.latest() }] as never) as Any;
+  const gone = runner.call(discussion, 'describeSelection' as never, [await w.snap(), { selection: payload, current: await w.latest() }] as never) as Any;
   assert.deepEqual([gone.targets, gone.gone], [[], [tp, 'sy1']]);
   assert.match(gone.text, /\(tp1\) Mobile app \(removed since\)/);
-  assert.equal((runner.call(chatSummary, 'describeSelection' as never, [await w.snap(), { selection: { format: 'x' } }] as never) as Any).error, 'INVALID_INPUT');
+  assert.equal((runner.call(discussion, 'describeSelection' as never, [await w.snap(), { selection: { format: 'x' } }] as never) as Any).error, 'INVALID_INPUT');
 });
 
 test('논리는 같은 입력에 늘 같은 답을 내고, 예제를 그대로 읽는다', async (t) => {
@@ -604,9 +606,9 @@ test('논리는 같은 입력에 늘 같은 답을 내고, 예제를 그대로 �
   await opened(w);
   const s = await w.snap();
   for (const call of [
-    () => runner.call(chatSummary, 'describe', []),
-    () => runner.call(chatSummary, 'project', [s, null, []]),
-    () => runner.call(chatSummary, 'renderOutput' as never, [s, { format: 'html' }] as never),
+    () => runner.call(discussion, 'describe', []),
+    () => runner.call(discussion, 'project', [s, null, []]),
+    () => runner.call(discussion, 'renderOutput' as never, [s, { format: 'html' }] as never),
   ]) assert.ok(checkDeterministic(call, JSON.stringify));
   const sample = fs.readFileSync(path.join(pluginDir, 'samples', 'app-discussion.json'), 'utf8');
   assert.match(sample, /Review \(AI, Codex\) wrote text/);

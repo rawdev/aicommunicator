@@ -1,6 +1,6 @@
 // 실제 코어와 실제 호스트 화면으로 AI 토론 화면을 연다. 지어낸 토론(discussion.mjs)을 영어와 한국어, 밝은 화면과 어두운 화면, 넓은 창과 좁은 창으로
 // 보고, 글이 500개인 토론을 그리는 시간을 재고, 토론 준비하기를 누르고, 의견을 남기고, 원문을 펴고, 글에 붙은 그림을 크게 열고, 골라서 AI 에게 보내고, [저장] 의 부탁을 보내고, 저장한 HTML 을 연다. npm test 에는 넣지 않는다.
-//   node --import tsx packages/plugin-chat-summary/check/screen.check.mjs
+//   node --import tsx packages/plugin-discussion/check/screen.check.mjs
 // 카메라의 check/core.check.mjs 와 같은 틀이다. 코어는 이 프로세스 안에서 메모리 안의 SQLite 와 포트 0 으로 켠다(4320 서버와 data/ 는 쓰지 않는다).
 // Edge 나 Chrome 이 필요하다(AIC_BROWSER). AIC_SHOTS 에 폴더를 주면 화면을 찍어 둔다.
 import assert from 'node:assert/strict';
@@ -20,7 +20,7 @@ import { svgUri } from '../src/pictures.ts';
 const pluginDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const shots = process.env.AIC_SHOTS ?? null;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const tmp = fs.mkdtempSync(path.join(process.env.AIC_CHECK_TMP ?? os.tmpdir(), 'aic-chat-summary-screen-'));
+const tmp = fs.mkdtempSync(path.join(process.env.AIC_CHECK_TMP ?? os.tmpdir(), 'aic-discussion-screen-'));
 const browserPath = [process.env.AIC_BROWSER, 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/usr/bin/chromium', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].filter(Boolean).find((p) => fs.existsSync(p));
 if (!browserPath) { console.error('Edge 나 Chrome 을 찾지 못했다. AIC_BROWSER 에 경로를 적는다'); process.exit(2); }
 
@@ -37,7 +37,7 @@ for (const [name, language] of [['en', 'en'], ['ko', 'ko'], ['blank', 'ko'], ['l
   const engine = new Engine(storage, runner, plugins);
   const reads = new Reads(engine);
   const server = await startCoreServer({ engine, auth, plugins, port: 0, language });
-  const { documentId } = await engine.createDocument({ documentId: '', participant: AI_ID, tool: { name: 'check' } }, { title: language === 'ko' ? '모바일 앱 계획' : 'Mobile app plan', plugin: 'aic.chat-summary' });
+  const { documentId } = await engine.createDocument({ documentId: '', participant: AI_ID, tool: { name: 'check' } }, { title: language === 'ko' ? '모바일 앱 계획' : 'Mobile app plan', plugin: 'aic.discussion' });
   const ai = { documentId, participant: AI_ID, tool: { name: 'check' } };
   if (name === 'long') await long({ engine, storage, documentId, ai: AI_ID, texts: 500 });
   else if (name === 'pics') await pictured({ engine, storage, documentId, ai: AI_ID });
@@ -113,7 +113,7 @@ async function frame(expression) {
     const frames = [];
     const walk = (n) => { frames.push(n.frame); for (const c of n.childFrames ?? []) walk(c); };
     walk(tree.frameTree);
-    for (const f of frames.filter((x) => /\/plugin\/aic\.chat-summary\/ui\//.test(x.url))) {
+    for (const f of frames.filter((x) => /\/plugin\/aic\.discussion\/ui\//.test(x.url))) {
       try {
         const { executionContextId } = await send('Page.createIsolatedWorld', { frameId: f.id, worldName: 'check' }, s);
         const r = await send('Runtime.evaluate', { expression, contextId: executionContextId, returnByValue: true, awaitPromise: true }, s);
@@ -173,7 +173,7 @@ async function shot(name) {
   fs.mkdirSync(shots, { recursive: true });
   await sleep(200);
   const r = await send('Page.captureScreenshot', { format: 'png' });
-  fs.writeFileSync(path.join(shots, `chat-summary-${name}.png`), Buffer.from(r.data, 'base64'));
+  fs.writeFileSync(path.join(shots, `discussion-${name}.png`), Buffer.from(r.data, 'base64'));
 }
 const selection = async (c) => (await c.generations.readAnySelection(c.ai, null)).text;
 

@@ -8,7 +8,7 @@ import { world } from '../../../tests/conformance/helpers.ts';
 import { ConceptScreens } from '../../core/src/concept/concept.ts';
 // @ts-expect-error 형이 없는 확인용 파일이다
 import { discuss, joint, long } from '../check/discussion.mjs';
-import { chatSummary } from './load.ts';
+import { discussion } from './load.ts';
 
 const html = fs.readFileSync(new URL('../ui/index.html', import.meta.url), 'utf8');
 const SCRIPT = html.slice(html.lastIndexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>'));
@@ -64,7 +64,7 @@ function findAll(n: unknown, pred: (e: FakeEl) => boolean, out: FakeEl[] = []): 
 /** 지어낸 토론(check/discussion.mjs)이 있는 작업의 화면. extra 이면 요약 뒤에 글 둘이 더 있다. */
 async function setup(t: TestContext, opts: { build?: (w: Awaited<ReturnType<typeof world>>) => Promise<unknown>; edit?: boolean; caps?: Record<string, unknown>; view?: { value: unknown }; refuse?: Record<string, unknown>; empty?: boolean; extra?: boolean; discussion?: Record<string, unknown> } = {}) {
   const edit = opts.edit ?? true;
-  const w = await world('sqlite::memory:', [chatSummary]);
+  const w = await world('sqlite::memory:', [discussion]);
   t.after(() => w.storage.close());
   if (opts.build) await opts.build(w);
   else if (!opts.empty) await discuss({ engine: w.engine, storage: w.storage, documentId: w.documentId, ai: w.ai.participant, human: w.human.participant, extra: opts.extra });

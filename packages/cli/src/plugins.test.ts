@@ -213,7 +213,7 @@ test('pack 은 소스를 빼고 묶으며 사이트에 올릴 때 모자란 것�
   const noProtocol = packPlugin(pluginDir({ id: 'rawdev.alpha', version: '1.0.0', protocol: undefined }), runner);
   assert.equal(noProtocol.registryProblem, 'To upload to the site, the manifest needs the field(s) protocol');
   // 함께 든 플러그인 넷도 사이트에 올린다(036 12절 4번)
-  for (const name of ['plugin-story', 'plugin-plan', 'plugin-tree', 'plugin-html-design', 'plugin-svg', 'plugin-process-log', 'plugin-chat-summary']) {
+  for (const name of ['plugin-story', 'plugin-plan', 'plugin-tree', 'plugin-html-design', 'plugin-svg', 'plugin-process-log', 'plugin-discussion']) {
     const p = packPlugin(path.join(packages, name), runner);
     assert.equal(p.registryProblem, null, name);
   }

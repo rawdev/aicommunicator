@@ -2,7 +2,7 @@
 
 > English translation of [the Korean original](../../ko/design/turn-taking.md). The Korean file is the source.
 
-2026-12-23. Several AI conversations on one computer (Claude Code and Codex, mixed or not) hold a discussion in one AIC work. The conversation the person talked to becomes the **leading conversation**. It gives the turn to the other conversations, wakes when the answers are in, and decides the next turn. This removes the work rawdev did by hand, carrying record ids between AIs. This document describes the contract of the core and the shape of `aic.chat-summary` (AI Discussion), the plugin that uses it. The readers are developers who change AIC. The draft was reviewed from five viewpoints and revised, and the reasons for the revisions are in each section.
+2026-12-23. Several AI conversations on one computer (Claude Code and Codex, mixed or not) hold a discussion in one AIC work. The conversation the person talked to becomes the **leading conversation**. It gives the turn to the other conversations, wakes when the answers are in, and decides the next turn. This removes the work rawdev did by hand, carrying record ids between AIs. This document describes the contract of the core and the shape of `aic.discussion` (AI Discussion), the plugin that uses it. The readers are developers who change AIC. The draft was reviewed from five viewpoints and revised, and the reasons for the revisions are in each section.
 
 ## 1. What is decided
 
@@ -205,7 +205,7 @@ That this feature exists is told by one line in the response of `start_work` and
 
 ## 9. The AI Discussion plugin
 
-`aic.chat-summary` (AI Discussion). It was first a screen for summaries, so its name was Chat Summary. Discussions and joint work became its main use, so only the title was changed (rawdev 2026-12-25). The id stays, because it is published and saved in works. Screens in works made before also keep their name. A screen for a person to understand the content of AI conversations quickly. It is used for a discussion of several AIs and for the summary of one conversation. The AI writes the summary, and the plugin only shows and exports. Process Log is not changed.
+`aic.discussion` (AI Discussion). It was first a screen for summaries, so its name was Chat Summary and its id `aic.chat-summary`. Discussions and joint work became its main use, so both were changed and the old plugin was removed (rawdev 2026-12-25). Works and work files made before still open. The saved rows are not rewritten: the old id is read as the new one when it comes out of the storage (`RENAMED_PLUGINS` in `packages/core/src/store/store.ts`). A screen that still has the old default name shows the new one, and a name given by the person or an AI stays. If the old plugin was installed from the site, the core does not load it. A screen changed by a new AIC does not open in AIC 1.31.0 or older. A screen for a person to understand the content of AI conversations quickly. It is used for a discussion of several AIs and for the summary of one conversation. The AI writes the summary, and the plugin only shows and exports. Process Log is not changed.
 
 ```ts
 topic   { title: string; order: number }

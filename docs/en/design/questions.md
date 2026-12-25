@@ -8,7 +8,7 @@
 
 - rawdev 2026-12-23: "Every question to the user should be recorded in AIC", "I mean the conversation should not break off", "An AI can ask questions too. A way to leave the question in AIC, not in the chat", "In the end it seems enough to have one common interface for leaving questions".
 - When several AI conversations work together, questions scatter over the chat windows. The person does not know which window is waiting for them, and when one conversation asks and stops, the others working with it stop too.
-- At first, questions were inside the `aic.chat-summary` plugin. Then they would work only in works with that plugin, and each plugin would build its own questions.
+- At first, questions were inside the `aic.discussion` plugin. Then they would work only in works with that plugin, and each plugin would build its own questions.
 - Why not memos: a memo does not say whether it was answered, who asked whom, or what the work goes on with when there is no answer.
 
 ## 2. Shape of the records
@@ -103,7 +103,7 @@ In a discussion, the AI first sends the question and then answers with `turn`. A
 
 ## 8. With other features
 
-- **`aic.chat-summary`**: its own questions are removed. In "Still open" of the summary, the AI writes the questions that have no answer yet.
+- **`aic.discussion`**: its own questions are removed. In "Still open" of the summary, the AI writes the questions that have no answer yet.
 - **`aic.plan` (Task Tree)**: a question that decides a branch of the plan goes into the tree with that plugin's `question.add`, and the rest go into the question box. A question is not kept in both. In the first version `aic.plan` is not changed, and one sentence in the operation description says this.
 - **Exporting**: when a work is moved as a file, they go along. They are not in the source text for outputs.
 - **Restoring**: when a work is restored, questions and answers stay as they are. Ctrl+Z does not undo them either. Answer again instead.
