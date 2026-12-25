@@ -64,8 +64,8 @@ export function isLanIpv4(ip: string): boolean {
 }
 
 /**
- * 이 컴퓨터의 192.168.0.0/16 IPv4 주소(install-and-cli.md 12절 4번, 8번). 다른 컴퓨터와 휴대폰이 붙을 주소다. aic start --lan 의 안내와 화면의
- * 휴대폰에서 접속하기(GET /api/network)가 함께 쓴다. interfaces 는 시험이 바꿔 넣는다.
+ * 이 컴퓨터의 192.168.0.0/16 IPv4 주소(install-and-cli.md 12절 4번, 8번). 다른 컴퓨터와 휴대폰이 붙을 주소다. 내부망 연결을 켜면 이
+ * 주소마다 서버를 연다(host/lan.ts). interfaces 는 시험이 바꿔 넣는다.
  */
 export function lanAddresses(interfaces: NodeJS.Dict<os.NetworkInterfaceInfo[]> = os.networkInterfaces()): string[] {
   const found = Object.values(interfaces)
@@ -76,7 +76,7 @@ export function lanAddresses(interfaces: NodeJS.Dict<os.NetworkInterfaceInfo[]> 
 }
 
 /**
- * 내부망 연결(aic start --lan)에서 연결을 받는 상대 주소(install-and-cli.md 12절 2번). 이 컴퓨터(127.0.0.0/8, ::1)와 192.168.0.0/16
+ * 내부망 연결에서 연결을 받는 상대 주소(install-and-cli.md 12절 2번). 이 컴퓨터(127.0.0.0/8, ::1)와 192.168.0.0/16
  * 이고, IPv4 를 담은 IPv6 모양(::ffff:a.b.c.d)도 같다. 그 밖의 192.x 는 인터넷 주소이고, 10.x 와 172.16~31.x 는 열지 않는다. 주소를
  * 모르면 받지 않는다.
  */
@@ -97,7 +97,7 @@ function lanHost(host: string, port: number): boolean {
 /**
  * 127.0.0.1 의 연결도 다른 사이트의 요청을 막는다. 브라우저가 보내는 Origin 은 자기 주소여야 하고,
  * Host 도 자기 주소여야 한다(주소를 바꿔치기해 들어오는 요청을 막는다).
- * lan 이면(aic start --lan, install-and-cli.md 12절 3번) 192.168.0.0/16 의 IP 글자 그대로인 Host 와 Origin(192.168.a.b:<port>)도
+ * lan 이면(지금 내부망 연결을 켜 두었으면, install-and-cli.md 12절 3번) 192.168.0.0/16 의 IP 글자 그대로인 Host 와 Origin(192.168.a.b:<port>)도
  * 받는다. 이름(도메인)은 lan 이어도 받지 않는다.
  */
 export function checkLocalRequest(headers: { origin?: string; host?: string }, port: number, lan = false): string | null {

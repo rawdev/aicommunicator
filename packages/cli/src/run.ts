@@ -17,7 +17,7 @@ export interface RunInfo {
   startedAt: string;
   /** origin 은 설치 패키지에 든 것(bundled)인지 사람이 설치한 것(installed)인지다(036 7절 6번). */
   plugins: { id: string; version: string; title?: string; origin?: 'bundled' | 'installed' }[];
-  /** aic start --lan 으로 켜서 192.168.0.0/16 의 연결도 받는다(install-and-cli.md 12절). url 은 그래도 127.0.0.1 이다. 이 컴퓨터만이면 없다. */
+  /** 지금 192.168.0.0/16 의 연결도 받는다(install-and-cli.md 12절). 켜고 끌 때마다 코어가 고친다(updateRun). url 은 그래도 127.0.0.1 이다. 이 컴퓨터만이면 없다. */
   lan?: boolean;
   /**
    * 켤 때의 저장소 플러그인 알림(영어 글). 받지 못한 것, 저장소에 적힌 곳이 이 컴퓨터의 등록 사이트가 아니라 받지 않은 것(곳과 명령), sha256 이 다른
@@ -55,6 +55,30 @@ export function writeRun(info: RunInfo): void {
   fs.writeFileSync(runFile(info.data), JSON.stringify(info, null, 2));
 }
 
+/**
+ * 도는 동안 run.json 을 고친다(내부망 연결). 다른 프로세스가 언제든 읽으므로 옆에 쓴 뒤 이름을 바꿔 넣는다. 반쯤 쓴 것을 읽으면 코어가 꺼진 줄 알고 하나 더
+ * 켤 수 있다. Windows 에서는 읽는 프로세스가 있으면 바꾸지 못할 때가 있어 잠깐씩 기다려 다시 한다. 이 코어가 쓴 run.json 이 아니거나 없으면(끄는 중)
+ * 건드리지 않고 false 를 돌려준다. 끝내 쓰지 못하면 던진다.
+ */
+export async function updateRun(info: RunInfo, tries = 20): Promise<boolean> {
+  const file = runFile(info.data);
+  const tmp = `${file}.${info.pid}.tmp`;
+  for (let left = tries; ; left--) {
+    try {
+      const now = JSON.parse(fs.readFileSync(file, 'utf8')) as RunInfo;
+      if (now.pid !== info.pid || now.startedAt !== info.startedAt) return false;
+      fs.writeFileSync(tmp, JSON.stringify(info, null, 2));
+      fs.renameSync(tmp, file);
+      return true;
+    } catch (e) {
+      fs.rmSync(tmp, { force: true });
+      if (!fs.existsSync(file)) return false;
+      if (left <= 1) throw e;
+    }
+    await sleep(50);
+  }
+}
+
 /** 이 프로세스가 쓴 run.json 일 때만 지운다. */
 export function removeRun(data: string, pid = process.pid): void {
   const info = readRun(data);
@@ -88,6 +112,33 @@ export async function corePid(url: string, key: string): Promise<number | null> 
   } catch {
     return null;
   }
+}
+
+export interface Network {
+  /** 내부망 연결을 켰는가(install-and-cli.md 12절). */
+  lan: boolean;
+  port: number;
+  /** 지금 연결을 받는 이 컴퓨터의 192.168 주소. */
+  addresses: string[];
+  /** 열지 못한 주소와 까닭의 코드. 옛 코어는 주지 않는다. */
+  problems: { address: string; code: string }[];
+}
+
+/**
+ * 켜진 코어의 내부망 연결(GET /api/network). on 을 주면 켜거나 끄고(POST) 바뀌었는지(changed)를 함께 돌려준다. 이 주소를 모르는 옛 코어면 null 이다.
+ * 옛 코어 가운데 --lan 을 아는 것은 읽기에만 답한다. 답하지 않으면 던진다.
+ */
+export async function network(url: string, key: string, on?: boolean): Promise<(Network & { changed?: boolean }) | null> {
+  const res = await fetch(`${url}/api/network`, {
+    ...(on === undefined ? {} : { method: 'POST', body: JSON.stringify({ on }) }),
+    headers: { authorization: `Bearer ${key}`, ...(on === undefined ? {} : { 'content-type': 'application/json' }) },
+    signal: AbortSignal.timeout(on === undefined ? 2000 : 10_000),
+  });
+  if (res.status === 404 || res.status === 405) return null;
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const r = (await res.json()) as { ok?: boolean; summary?: string } & Partial<Network> & { changed?: boolean };
+  if (r.ok === false) throw new Error(r.summary ?? 'The core refused the request');
+  return { lan: r.lan === true, port: r.port ?? 0, addresses: r.addresses ?? [], problems: r.problems ?? [], ...(r.changed === undefined ? {} : { changed: r.changed }) };
 }
 
 export interface Status {

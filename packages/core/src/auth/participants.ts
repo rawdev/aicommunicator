@@ -73,7 +73,7 @@ export function withoutFolderPath<T>(o: T): T {
 
 /**
  * 이 컴퓨터의 참여자인가(draft_participant_cursor.md 2.3절 1번). 기본 참여자(human-1, ai-1)이고 연결이 이 컴퓨터에서 온 것(loopback)이다. 둘 중
- * 하나라도 아니면 원격이다. 내부망 연결(--lan)로 다른 컴퓨터에서 사람의 키로 연 화면도 원격이다. 주소를 모르면 원격으로 본다.
+ * 하나라도 아니면 원격이다. 내부망 연결로 다른 컴퓨터에서 사람의 키로 연 화면도 원격이다. 주소를 모르면 원격으로 본다.
  */
 export function onThisComputer(participant: ParticipantId, peer: string | undefined): boolean {
   return (participant === HUMAN_ID || participant === AI_ID) && loopbackPeer(peer);
@@ -81,12 +81,22 @@ export function onThisComputer(participant: ParticipantId, peer: string | undefi
 
 /**
  * 참여자 화면의 요청(목록, 더하기, 새 키, 빼기)을 받는가(032 47절 4번). 이 컴퓨터의 사람(human-1)의 키로, 이 컴퓨터에서 연결해, 이 컴퓨터의
- * 주소(Host 와 Origin)로 보낸 것만 받는다. 내부망 연결(--lan)이어도 192.168.x 의 Host 는 받지 않는다. 원격 사람과 AI 의 키, 다른 컴퓨터의
+ * 주소(Host 와 Origin)로 보낸 것만 받는다. 내부망 연결을 켰어도 192.168.x 의 Host 는 받지 않는다. 원격 사람과 AI 의 키, 다른 컴퓨터의
  * 연결은 거절한다. 받으면 null 이고, 아니면 거절 글이다.
  */
 export function participantsRefusal(participant: ParticipantId, peer: string | undefined, headers: { origin?: string; host?: string }, port: number): string | null {
   if (participant !== HUMAN_ID) return 'Only the person on the computer that runs the core adds participants and issues keys';
   if (!loopbackPeer(peer)) return 'Participants are managed only on the computer that runs the core';
+  return checkLocalRequest(headers, port, false);
+}
+
+/**
+ * 내부망 연결을 켜고 끄는 요청(POST /api/network)을 받는가(install-and-cli.md 12절 1번, rawdev 2026-12-25). 참여자 화면의 요청과 같은 조건이다. 켜져 있는
+ * 동안에도 192.168.x 의 Host 로 온 것은 받지 않는다. 받으면 null 이고, 아니면 거절 글이다.
+ */
+export function lanSwitchRefusal(participant: ParticipantId, peer: string | undefined, headers: { origin?: string; host?: string }, port: number): string | null {
+  if (participant !== HUMAN_ID) return 'Only the person on the computer that runs the core turns local network connections on or off';
+  if (!loopbackPeer(peer)) return 'Local network connections are turned on and off only on the computer that runs the core';
   return checkLocalRequest(headers, port, false);
 }
 

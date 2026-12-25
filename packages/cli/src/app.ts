@@ -5,7 +5,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { titleFolders } from '../../core/src/activity/chat-titles.ts';
-import { lanAddresses } from '../../core/src/auth/auth.ts';
 import { assertDataWritable } from '../../core/src/data-folder.ts';
 import { openInBrowser } from '../../core/src/host/open-browser.ts';
 import { folderPicker } from '../../core/src/host/pick-folder.ts';
@@ -16,8 +15,8 @@ import { prepareData, startCore, type RunningCore } from '../../core/src/start.t
 import { noteExitReason } from './core-log.ts';
 import { checkDataFolder, dataFolderNote, dataFolderWarning, storageFolderNotes } from './appdata.ts';
 import { DEFAULT_PORT, defaultDataDir, isNpxCache, version, type Layout } from './paths.ts';
-import { takeStartLock } from './start-lock.ts';
-import { readKeys, removeRun, startOrJoin, status, writeRun, type RunInfo } from './run.ts';
+import { alive, takeStartLock } from './start-lock.ts';
+import { KeyRefusedError, network, readKeys, removeRun, staleRun, startOrJoin, status, updateRun, writeRun, type Network, type RunInfo, type Status } from './run.ts';
 import { runCommand, setup, which, type Client, type SetupEnv, type SetupResult } from './setup.ts';
 import { watchCommand } from './watch.ts';
 import { dropInboxEnv } from './claude-inbox.ts';
@@ -44,7 +43,7 @@ export interface StartExtra {
   db?: string;
   connections?: string;
   secrets?: string;
-  /** 내부망 연결(aic start --lan, install-and-cli.md 12절). 뒤에서 켜는 코어에도 넘긴다. aic bridge 가 켜는 코어는 주지 않는다. */
+  /** 내부망 연결을 켠 채로 켠다(aic start --lan, install-and-cli.md 12절). 뒤에서 켜는 코어에도 넘긴다. aic bridge 가 켜는 코어는 주지 않는다. */
   lan?: boolean;
 }
 
@@ -52,24 +51,86 @@ export function screenUrl(url: string, humanKey: string): string {
   return `${url}/#key=${humanKey}`;
 }
 
-// 이 컴퓨터의 192.168 주소(install-and-cli.md 12절 4번). 화면의 휴대폰에서 접속하기(GET /api/network)도 같은 함수를 쓰므로 코어에 두고 여기서는 내보내기만 한다
-export { lanAddresses };
+/** 내부망 연결을 켰는데 받지 못하는 까닭(install-and-cli.md 12절 9번). 192.168 주소가 없거나 그 주소의 포트를 열지 못했다. 다 받고 있으면 빈 목록이다. */
+export function lanTrouble({ port, addresses, problems }: Omit<Network, 'lan'>): string[] {
+  const lines = problems.map(({ address, code }) =>
+    code === 'EADDRINUSE'
+      ? `Could not open ${address}:${port}, because another program is using port ${port} on that address. AIC tries again every few seconds.`
+      : `Could not open ${address}:${port} (${code}). AIC tries again every few seconds.`,
+  );
+  if (addresses.length === 0 && lines.length === 0) lines.push('No 192.168 address was found on this computer. Other computers can connect when this computer joins a network with a 192.168 address.');
+  return lines;
+}
 
 /**
- * --lan 으로 켠 코어를 알리는 글(install-and-cli.md 12절 4번). 이 컴퓨터의 192.168 주소마다 화면 주소, 키를 본 사람은 작업을 읽고 고칠 수
- * 있다는 경고 한 줄, 다른 컴퓨터의 AI 를 붙이는 방법이다. AI 키 값은 적지 않고 keys.json 의 위치만 적는다.
+ * 내부망 연결을 켠 코어를 알리는 글(install-and-cli.md 12절 4번). 연결을 받는 192.168 주소마다 화면 주소, 받지 못하는 까닭, 암호화되지 않고 키를 본 사람은
+ * 작업을 읽고 고칠 수 있다는 경고 한 줄, 끄는 방법, 다른 컴퓨터의 AI 를 붙이는 방법이다. AI 키 값은 적지 않고 keys.json 의 위치만 적는다.
  */
-export function lanLines(port: number, data: string, humanKey: string, addresses: string[] = lanAddresses()): string[] {
-  const lines = ['Network: this computer and 192.168.x.x (started with --lan)'];
-  if (addresses.length === 0) lines.push('No 192.168 address was found on this computer. Other computers can connect when this computer joins a network with a 192.168 address.');
+export function lanLines(net: Omit<Network, 'lan'>, data: string, humanKey: string): string[] {
+  const { port, addresses } = net;
+  const lines = ['Network: this computer and 192.168.x.x'];
   for (const a of addresses) lines.push(`Screen on this network: ${screenUrl(`http://${a}:${port}`, humanKey)}`);
-  lines.push('Warning: anyone on this network who sees the connection ID can read and change your works. Use --lan only on a network you trust.');
+  lines.push(...lanTrouble(net));
+  lines.push('Warning: this connection is not encrypted. Anyone on this network who sees the connection ID can read and change your works. Use it only on a network you trust.');
+  lines.push('To turn it off while AIC keeps running, run aic lan off. It is also off after you stop AIC and start it again, unless you start it with --lan.');
   // aic bridge 는 AIC_URL 을 MCP 주소로 그대로 쓰므로 /mcp 를 붙여 적는다. aic watch 와 export-sample 은 끝의 /mcp 를 떼고 쓴다
   const url = `http://${addresses[0] ?? '<192.168 address of this computer>'}:${port}/mcp`;
   lines.push(
     `To connect an AI on another computer, run aic bridge there with AIC_URL=${url}${addresses.length > 1 ? ' (or another address above)' : ''} and AIC_KEY set to the AI's connection ID ("ai") in ${path.join(data, 'keys.json')} of this computer.`,
   );
   return lines;
+}
+
+/**
+ * 켜진 코어의 내부망 연결을 켜거나 끈다(aic lan on, aic lan off, install-and-cli.md 12절 1번). 사람에게 보일 글과 끝내는 번호를 돌려준다. 꺼진 코어는 켜지
+ * 않는다. 켰지만 포트를 열지 못해 아무 주소에서도 받지 못하면 까닭을 적고 1 로 끝낸다.
+ * 플러그인 호출이 코어를 20초 가까이 막을 수 있다. run.json 의 프로세스가 살아 있는데 답이 없으면 꺼진 것으로 보지 않고 waitMs 까지 다시 묻고, 그래도
+ * 답이 없으면 확인하지 못했다고 알리고 1 로 끝낸다.
+ */
+export async function switchLan(data: string, on: boolean, waitMs = 25_000): Promise<{ lines: string[]; code: number }> {
+  const until = Date.now() + waitMs;
+  const silent = (s: Status) => !s.running && !s.refused && s.answered === null && s.info !== null && alive(s.info.pid);
+  let st = await status(data);
+  while (silent(st) && Date.now() < until) {
+    await new Promise((done) => setTimeout(done, 200));
+    st = await status(data);
+  }
+  const unsure = (pid: number) => ({
+    lines: [`AIC (process ${pid}) did not answer in time, so it is not known whether local network connections were turned ${on ? 'on' : 'off'}. Run aic lan ${on ? 'on' : 'off'} again, or run aic stop to close every connection.`],
+    code: 1,
+  });
+  if (silent(st)) return unsure(st.info!.pid);
+  if (st.refused && st.info) throw new KeyRefusedError(st.info.url, data);
+  if (staleRun(st)) return { lines: [`The core that answered at ${st.info!.url} is process ${st.answered!}, not process ${st.info!.pid} from run.json, so nothing was changed.`], code: 1 };
+  const keys = readKeys(data);
+  if (!st.running || !st.info || !keys) {
+    return on
+      ? { lines: ['AIC is not running. To start it with local network connections on, run aic start --lan.'], code: 1 }
+      : { lines: ['AIC is not running, so there is nothing to turn off. Local network connections are off when it starts.'], code: 0 };
+  }
+  let net: Awaited<ReturnType<typeof network>>;
+  try {
+    net = await network(st.info.url, keys.human, on);
+  } catch (e) {
+    if ((e as Error).name === 'TimeoutError') return unsure(st.info.pid);
+    throw e;
+  }
+  if (!net) {
+    // 옛 코어도 지금 상태는 알 수 있다
+    const now = (await network(st.info.url, keys.human).catch(() => null))?.lan ?? st.info.lan === true;
+    if (now === on) return { lines: [`Local network connections are already ${on ? 'on' : 'off'}.`], code: 0 };
+    return {
+      lines: [`The running AIC is an older version that cannot turn local network connections ${on ? 'on' : 'off'} while it runs. Run aic stop and then ${on ? 'aic start --lan' : 'aic start'}.`],
+      code: 1,
+    };
+  }
+  // 동시에 다른 창에서 반대로 눌렀으면 나중 것이 남는다
+  if (net.lan !== on) return { lines: [`Local network connections were turned ${net.lan ? 'on' : 'off'} somewhere else at the same time, so they are ${net.lan ? 'on' : 'off'} now.`], code: 1 };
+  if (!on) return { lines: [net.changed ? 'Turned off local network connections. Phones and other computers on this network were disconnected.' : 'Local network connections are already off.'], code: 0 };
+  return {
+    lines: [net.changed ? 'Turned on local network connections.' : 'Local network connections are already on.', ...lanLines(net, data, keys.human)],
+    code: net.addresses.length === 0 && net.problems.length > 0 ? 1 : 0,
+  };
 }
 
 /** 같은 데이터 폴더로 이미 켜진 코어. 없으면 null. */
@@ -90,6 +151,8 @@ export interface StartedCore {
   core: RunningCore;
   info: RunInfo;
   screen: string;
+  /** 플러그인을 바꾼 뒤처럼 이 프로세스에서 닫고 같은 포트로 다시 켠다(036 8절). 화면의 설치가 부르는 것과 같다. */
+  restart(): Promise<void>;
   /** 코어를 닫고 run.json 을 지운다. */
   stop(): Promise<void>;
 }
@@ -207,7 +270,8 @@ export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore
       return { started: false, ready: false, note: watchStates.get(thread)!.note };
     }
   };
-  const boot = async (port: number) => {
+  const boot = async (port: number, lan: boolean) => {
+    let booted = false;
     try {
       core = await startCore({
         port,
@@ -239,8 +303,13 @@ export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore
         secrets: o.secrets,
         // 새 버전 알림(035 14절). 소스로 켠 aic 는 설치 패키지의 버전을 모르므로 npm 에 묻지 않는다
         currentVersion: packageVersion(o.layout),
-        // 플러그인을 바꿔 다시 켤 때도 같은 망을 연다
-        lan: o.lan === true,
+        lan,
+        // 켜는 동안의 것은 아래에서 run.json 을 쓸 때 들어간다
+        onLanChange: async () => {
+          if (!booted) return;
+          info = withLan(info, core.server.lan().on);
+          await updateRun(info);
+        },
         log: o.log,
         error: o.log,
         requestRestart: () => void restart(),
@@ -257,11 +326,12 @@ export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore
       version: version(o.layout),
       startedAt: new Date().toISOString(),
       plugins: [...core.plugins.values()].map((p) => ({ id: p.manifest.id, version: p.manifest.version, title: p.manifest.title, origin: p.origin })),
-      // url 은 이 컴퓨터의 도구가 쓰는 주소라 --lan 이어도 127.0.0.1 이다
-      ...(o.lan ? { lan: true } : {}),
       // 저장소의 플러그인 알림(plugin-source-updates 4절). aic status 가 보인다
       ...(core.pluginNotes().length > 0 ? { pluginNotes: core.pluginNotes() } : {}),
     };
+    // url 은 이 컴퓨터의 도구가 쓰는 주소라 내부망 연결을 켜도 127.0.0.1 이다
+    info = withLan(info, core.server.lan().on);
+    booted = true;
     writeRun(info);
   };
   /**
@@ -272,12 +342,14 @@ export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore
     if (stopped) return Promise.resolve();
     restarting ??= (async () => {
       const port = core.server.port;
+      // 플러그인 설치처럼 코어가 스스로 다시 시작할 때는 내부망 연결을 그대로 둔다(install-and-cli.md 12절 1번, rawdev 2026-12-25). 사람이 AIC 를 끄고 시작할 때만 꺼진 채다
+      const lan = core.server.lan().on;
       o.log?.('Plugins changed. Restarting the core');
       // 닫고 다시 켜는 사이에 대화창의 bridge 가 다른 코어를 켜지 않고 기다리게 한다(start-lock.ts)
       const lock = takeStartLock(o.data);
       try {
         await core.close();
-        await boot(port);
+        await boot(port, lan);
       } finally {
         lock?.release();
       }
@@ -296,7 +368,7 @@ export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore
   };
   try {
     await sharedServer?.ensure();
-    await boot(o.port);
+    await boot(o.port, o.lan === true);
   } catch (e) {
     await sharedServer?.close();
     throw e;
@@ -311,6 +383,7 @@ export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore
     get screen() {
       return screenUrl(core.url, core.keys.human);
     },
+    restart,
     stop: () => {
       stopped ??= (async () => {
         await restarting;
@@ -322,6 +395,11 @@ export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore
       return stopped;
     },
   };
+}
+
+/** run.json 의 lan 은 켜져 있을 때만 적는다. */
+function withLan({ lan: _lan, ...rest }: RunInfo, on: boolean): RunInfo {
+  return on ? { ...rest, lan: true } : rest;
 }
 
 /** 뒤에서 켜는 코어에 넘길 인자. */

@@ -6195,19 +6195,41 @@ document.addEventListener('keydown', (ev) => {
 // ---- 사용 통계 보내기 끝 ----
 
 // ---- 휴대폰에서 접속하기(install-and-cli.md 12절 8번, host-screen.md 2.1절) ----
-// 위쪽 줄의 휴대폰 버튼 하나가 작은 창을 연다. 브라우저는 이 컴퓨터의 내부망 주소를 모르므로 사람 키만 받는 GET /api/network 로 읽는다. 코어를
-// --lan 으로 켰고 192.168 주소가 있으면 그 주소의 화면 주소(이 화면이 가진 사람의 접속 구분자를 붙인 것)를 QR 코드와 글로 보이고, 주소가
-// 여럿이면 고른다. QR 코드는 이 브라우저 안에서 만들고(qr.js) 창이 열린 동안만 보이며 아무 데도 적지 않는다. --lan 없이 켰으면 지금은 이
-// 컴퓨터만 접속할 수 있다고 알리고 끄고 다시 켜는 명령을 보인다. 원격 화면에서는 버튼을 숨긴다(applyLocalScreen).
+// 위쪽 줄의 휴대폰 버튼 하나가 작은 창을 연다. 맨 위에 경고와 내부망 연결을 켜고 끄는 스위치가 있다(rawdev 2026-12-25). 브라우저는 이 컴퓨터의 내부망
+// 주소를 모르므로 사람 키만 받는 GET /api/network 로 읽고, 켜고 끄는 것은 같은 주소의 POST 다. 켜져 있고 받는 192.168 주소가 있으면 그 주소의 화면
+// 주소(이 화면이 가진 사람의 접속 구분자를 붙인 것)를 QR 코드와 글로 보이고, 주소가 여럿이면 고른다. 주소나 포트 때문에 받지 못하면 까닭을 보인다. QR
+// 코드는 이 브라우저 안에서 만들고(qr.js) 창이 열리고 켜져 있는 동안만 보이며 아무 데도 적지 않는다. 다른 창이나 aic lan 이 켜고 끄거나 주소가 바뀌면
+// network 알림을 받고 다시 읽는다. 원격 화면에서는 버튼을 숨긴다(applyLocalScreen).
 const phoneBtn = document.getElementById('phoneOpen');
 const phoneDialog = document.getElementById('phoneDialog');
 const phoneBody = document.getElementById('phoneBody');
-let phoneState = null; // GET /api/network 의 답 { lan, port, addresses }
+let phoneState = null; // GET /api/network 의 답 { lan, port, addresses, problems }
 let phoneError = '';
 let phoneAddress = null; // 고른 192.168 주소
 let phoneSeq = 0;
+let phoneBusy = null; // 켜거나 끄는 중이면 누른 값
 
-const PHONE_WARNING = () => t('이 망에서 이 코드나 접속 구분자를 본 사람은 작업을 읽고 고칠 수 있습니다. 믿을 수 있는 망에서만 쓰세요.');
+const PHONE_WARNING = () => t('이 접속은 암호화되지 않습니다. 이 망에서 QR 코드나 접속 구분자를 본 사람은 작업을 읽고 고칠 수 있습니다. 믿을 수 있는 망에서만 켜세요.');
+
+/** 켰는데 그 주소에서 받지 못하는 까닭. 코어는 코드만 준다(lan.ts). */
+const phoneProblem = (p, port) =>
+  p.code === 'EADDRINUSE'
+    ? t('{address} 의 {port} 번 포트를 다른 프로그램이 쓰고 있어서 접속을 받지 못합니다. AIC 가 몇 초마다 다시 시도합니다.', { address: p.address, port })
+    : t('{address} 의 {port} 번 포트를 열지 못해서 접속을 받지 못합니다({code}). AIC 가 몇 초마다 다시 시도합니다.', { address: p.address, port, code: p.code });
+
+/** 내부망 연결을 켜고 끄는 스위치. 경고 바로 아래에 두어 켜기 전에 경고를 읽게 한다. */
+function phoneSwitch(s) {
+  const on = phoneBusy ?? s.lan;
+  return [
+    h(
+      'label',
+      { class: 'st-label' },
+      h('input', { type: 'checkbox', role: 'switch', 'data-phone-switch': '', 'aria-describedby': 'phoneSwitchHelp', ...(on ? { checked: true } : {}), on: { change: (ev) => switchPhone(ev.target.checked) } }),
+      t('휴대폰 접속 허용'),
+    ),
+    h('p', { class: 'meta', id: 'phoneSwitchHelp' }, t('켜면 같은 와이파이의 휴대폰과 다른 컴퓨터가 접속할 수 있고, 끄면 바로 끊깁니다. AIC 를 끄고 다시 시작하면 꺼집니다.')),
+  ];
+}
 
 /** 휴대폰이 열 화면 주소. 코어가 터미널에 적는 주소(screenUrl)와 같은 모양이다. */
 const phoneUrl = (address, port) => `http://${address}:${port}/#key=${key}`;
@@ -6241,6 +6263,8 @@ function phoneLine(text, label, kind) {
 
 function renderPhone() {
   const s = phoneState;
+  // 다시 그려도 스위치의 초점이 남게 한다
+  const focused = Boolean(document.activeElement?.hasAttribute?.('data-phone-switch'));
   const parts = [];
   if (phoneError) parts.push(h('p', { class: 'pl-notice', role: 'alert' }, phoneError));
   const close = h('div', { class: 'actions' }, button(t('닫기'), closePhone, 'btn', { 'data-phone-action': 'close' }));
@@ -6250,16 +6274,15 @@ function renderPhone() {
     phoneBody.replaceChildren(...parts, close);
     return;
   }
-  if (!s.lan) {
-    parts.push(
-      h('p', { 'data-phone-state': 'local' }, t('지금은 이 컴퓨터에서만 접속할 수 있습니다. 같은 와이파이의 휴대폰에서 접속하려면 터미널에서 AIC 를 끄고 --lan 을 붙여 다시 켜세요.')),
-      ...phoneLine('aic stop', t('끄는 명령'), 'stop'),
-      ...phoneLine('aic start --lan', t('켜는 명령'), 'start'),
-      h('p', { class: 'meta' }, t('다시 켠 뒤 이 창을 다시 열면 QR 코드가 보입니다.')),
-      warning,
-    );
+  parts.push(warning, ...phoneSwitch(s));
+  const problems = (s.problems ?? []).map((p) => h('p', { class: 'pl-notice', 'data-phone-problem': p.address }, phoneProblem(p, s.port)));
+  if (phoneBusy !== null) {
+    parts.push(h('p', { 'data-phone-state': 'busy' }, phoneBusy ? t('켜는 중') : t('끄는 중')));
+  } else if (!s.lan) {
+    parts.push(h('p', { 'data-phone-state': 'local' }, t('지금은 이 컴퓨터에서만 접속할 수 있습니다.')));
   } else if (s.addresses.length === 0) {
-    parts.push(h('p', { 'data-phone-state': 'no-address' }, t('이 컴퓨터에서 192.168 주소를 찾지 못했습니다. 이 컴퓨터가 192.168 주소를 쓰는 망에 들어가면 다른 컴퓨터가 접속할 수 있습니다.')), warning);
+    if (problems.length) parts.push(h('div', { 'data-phone-state': 'not-open' }, ...problems));
+    else parts.push(h('p', { 'data-phone-state': 'no-address' }, t('이 컴퓨터에서 192.168 주소를 찾지 못했습니다. 이 컴퓨터가 192.168 주소를 쓰는 망에 들어가면 다른 컴퓨터가 접속할 수 있습니다.')));
   } else {
     if (!s.addresses.includes(phoneAddress)) phoneAddress = s.addresses[0];
     const url = phoneUrl(phoneAddress, s.port);
@@ -6276,14 +6299,19 @@ function renderPhone() {
       qrSvg(url, t('화면 주소의 QR 코드')),
       picker ? h('div', { class: 'guide-row' }, picker) : null,
       ...phoneLine(url, t('화면 주소'), 'url'),
-      warning,
+      ...problems,
     );
   }
   // replaceChildren 은 null 을 "null" 글로 넣으므로 빈 칸(주소가 하나면 고르는 칸)을 뺀다
   phoneBody.replaceChildren(...parts.filter(Boolean), close);
+  if (focused) phoneBody.querySelector('[data-phone-switch]')?.focus();
 }
 
+const phoneAnswer = (r) => (r && typeof r.lan === 'boolean' && Array.isArray(r.addresses) ? r : null);
+
+/** 창이 열려 있으면 다시 읽는다. 창을 열 때, 켜거나 끄거나 주소가 바뀌었다는 network 알림이 왔을 때, 끊긴 알림 연결을 다시 이었을 때 부른다. */
 async function refreshPhone() {
+  if (phoneDialog.hidden) return;
   const mine = ++phoneSeq;
   let r = null;
   let error = '';
@@ -6295,8 +6323,37 @@ async function refreshPhone() {
     r = null;
   }
   if (mine !== phoneSeq || phoneDialog.hidden) return;
-  phoneState = r && typeof r.lan === 'boolean' && Array.isArray(r.addresses) ? r : null;
+  phoneState = phoneAnswer(r);
   phoneError = error || (phoneState ? '' : t('코어가 이 기능을 알지 못합니다. AIC 를 새 버전으로 다시 켜세요.'));
+  renderPhone();
+}
+
+/** 내부망 연결을 켜거나 끈다. 답이 새 상태라 창을 다시 열지 않아도 QR 코드가 나오거나 사라진다. 실패하면 까닭을 보이고 지금 상태를 다시 읽는다. */
+async function switchPhone(on) {
+  // 앞의 답을 기다리는 동안 누른 것은 받지 않고 스위치를 되돌린다. disabled 로 두면 초점을 잃는다
+  if (phoneBusy !== null) return renderPhone();
+  phoneBusy = on;
+  phoneError = '';
+  renderPhone();
+  let r = null;
+  let error = '';
+  try {
+    r = await api('/api/network', { method: 'POST', body: JSON.stringify({ on }) });
+    if (r.ok === false) throw new Error(refusalText(r));
+  } catch (e) {
+    error = e.message;
+  }
+  phoneBusy = null;
+  if (phoneDialog.hidden) return;
+  if (error) {
+    await refreshPhone();
+    if (phoneDialog.hidden) return;
+    phoneError = error;
+  } else {
+    // 이 답보다 먼저 보낸 읽기의 답은 버린다
+    phoneSeq += 1;
+    phoneState = phoneAnswer(r);
+  }
   renderPhone();
 }
 
@@ -9435,6 +9492,8 @@ async function listenGlobal() {
       refreshTips(false);
       // 끊긴 동안 다른 창에서 바꾼 설정
       refreshSettings();
+      // 다시 켜진 코어는 휴대폰 접속이 꺼져 있을 수 있다. 창이 열려 있을 때만 읽는다
+      refreshPhone();
       // 새 버전 알림(035 14절). 코어를 다시 켜면 이 연결도 다시 이으므로 그때도 다시 읽는다
       refreshUpdates();
       // 사용 통계 버튼(registry.md 6절). 켜졌는지를 버튼에 보인다
@@ -9468,6 +9527,8 @@ async function listenGlobal() {
           else if (kind === 'advisories') refreshAdvisories();
           // 다른 창에서 화면의 언어나 커서 설정을 바꿨다
           else if (kind === 'settings') refreshSettings();
+          // 다른 창이나 aic lan 이 휴대폰 접속을 켜거나 껐다. 이 컴퓨터의 주소가 바뀌었을 때도 온다
+          else if (kind === 'network') refreshPhone();
           // AI 가 팁을 적었다
           else if (kind === 'tips') refreshTips(true);
         }

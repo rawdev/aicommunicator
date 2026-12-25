@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AI_ID, Auth, Engine, FileConnectionBook, FileRelayApprovals, FileRelayLog, FileSecretStore, HUMAN_ID, Links, loadPluginPackages, openStorage, PluginRunner, Relays, RelayStderrLog, type LoadedPlugin } from './index.ts';
 import { assertDataWritable, ownerOnly } from './data-folder.ts';
+import type { LanView } from './host/lan.ts';
 import { startCoreServer, type CoreServer } from './host/server.ts';
 import { ExchangeState } from './exchange/exchange.ts';
 import { computerId, WorkFolders } from './files/folder.ts';
@@ -115,10 +116,12 @@ export interface StartOptions {
    */
   usagePrompt?: UsagePromptState;
   /**
-   * 내부망 연결(aic start --lan, install-and-cli.md 12절). true 면 이 컴퓨터와 192.168.0.0/16 의 연결을 받는다. 빼면 이 컴퓨터만이다.
+   * 내부망 연결을 켠 채로 켠다(aic start --lan, install-and-cli.md 12절). 빼면 이 컴퓨터만 받는 채로 켜지고, 사람이 화면이나 aic lan on 으로 켠다.
    * aic bridge 가 뒤에서 켜는 코어와 소스의 main.ts 는 주지 않는다.
    */
   lan?: boolean;
+  /** 내부망 연결을 켜거나 끄거나 받는 주소가 바뀔 때마다 부른다. aic 가 run.json 에 적는다. */
+  onLanChange?: (view: LanView) => void | Promise<void>;
 }
 
 export interface RunningCore {
@@ -661,6 +664,7 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
       data: opts.data,
       language: opts.language,
       lan: opts.lan === true,
+      ...(opts.onLanChange ? { onLanChange: opts.onLanChange } : {}),
       log,
     });
 

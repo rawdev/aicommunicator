@@ -44,7 +44,7 @@
 | AI 연결 | `guideOpen`, `aiDot` | AI 연결 칸을 연다(7절) |
 | 새 작업 | `newWork` | 새 작업 창을 연다 |
 | 플러그인 | `pluginsOpen` | 플러그인 창(설치, 설명서, 등록 사이트)을 연다 |
-| 휴대폰에서 접속하기 | `phoneOpen` | `--lan` 으로 켰으면 이 망의 화면 주소를 QR 코드와 글로, 아니면 끄고 다시 켜는 명령을 보이는 작은 창을 연다. 원격 화면에서는 숨긴다([install-and-cli.md](install-and-cli.md) 12절 8번) |
+| 휴대폰에서 접속하기 | `phoneOpen` | 휴대폰 접속(내부망 연결)을 켜고 끄는 스위치가 있는 작은 창을 연다. 켜져 있으면 이 망의 화면 주소를 QR 코드와 글로 보이고, 켜기 전에도 암호화되지 않는다는 경고를 보인다. 원격 화면에서는 숨긴다([install-and-cli.md](install-and-cli.md) 12절 8번) |
 | 설정 | `settingsOpen` | 전체 설정(언어, 저장소)을 연다 |
 
 - **상태 글의 규칙.** 보통은 한 줄로 줄인다. 잘못된 것을 알리는 글(`bad`)은 줄이지 않고 다 보인다. 사람이 반드시 읽어야 하는 글(예: 선택을 보낸 뒤의 안내, 알림 상태 아이콘을 누른 때)도 줄이지 않는다.
@@ -183,7 +183,7 @@ AI 의 대화를 깨울 방법이 없으면 사람이 화면에서 선택을 보
 - `packages/host-ui/src/index.html`: 화면의 틀, 위쪽 줄의 버튼, 스타일.
 - `packages/host-ui/src/host.js`: 띠(`renderBand`), 기다림 상자(`renderWaitBox`), 팁 줄(`BUILTIN_TIPS`, `TIP_TURN_MS`), watch 아이콘(`watchStateNow`, `renderWatchState`), 커서를 쥐고 있다는 줄(`renderCursorNote`), AI 가 보인 곳의 띠(`receiveShow`, `closeAiShow`, `renderAiShowBand`, `refreshShowings`), AI 연결 칸(`refreshGuide`), 옆 칸과 화면 목록의 숨기기, 언어(`t`, `tIn`), 작업 목록의 휴지통(`trashWork`, `restoreWork`, `purgeWork`, `trashView`), 링크 칸(`showRecordLinks`, `refreshRecordLinks`, `recordLinkGroup`, `goToLinkEnd`, `RECORD_LINKS_MAX`), 연결된 파일의 띠(`refreshSyncBand`, `renderSyncBand`, `runSync`, `recheckSync`, `chooseSyncSide`, 작업 폴더 창의 `syncLinkSection`), 내보내기의 종류 고르기와 이어 하기 묶음(`chooseExportKind`, `exportHandoffWork`, `isHandoffFile`, `startHandoff`, `recheckHandoff`, `runHandoff`, `handoffView`).
 - `packages/host-ui/src/lang-en.js`: 영어 사전.
-- `packages/host-ui/src/qr.js`: 휴대폰에서 접속하기 창의 QR 코드를 브라우저 안에서 만든다(`AIC_QR`). 창은 host.js 의 `renderPhone`, `refreshPhone` 이고 시험은 `tests/e2e/host-qr.test.ts`, `tests/e2e/phone-connect.test.ts` 다.
+- `packages/host-ui/src/qr.js`: 휴대폰에서 접속하기 창의 QR 코드를 브라우저 안에서 만든다(`AIC_QR`). 창은 host.js 의 `renderPhone`, `refreshPhone`, `switchPhone` 이고 시험은 `tests/e2e/host-qr.test.ts`, `tests/e2e/phone-connect.test.ts`, `tests/browser/phone-connect.check.mjs` 다.
 - `packages/core/src/trash/trash.ts`: 휴지통으로 옮기기, 되살리기, 영구 삭제(`WorkTrash`). `packages/core/src/trash/marks.ts`: 메모리에 둔 휴지통 표시(`TrashMarks`).
 - `packages/core/src/activity/activity.ts`: AI 의 활동(`DOING_MAX`), `packages/core/src/activity/tips.ts`: AI 의 팁(`TIP_MAX`, `TIPS_KEPT`).
 - `packages/core/src/settings/language.ts`: 언어 설정.

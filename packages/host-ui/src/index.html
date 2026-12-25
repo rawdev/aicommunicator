@@ -566,7 +566,7 @@
   #pluginDialog h2 { font-size: 15px; margin: 10px 0 4px; }
   #pluginDialog .pl-row { border: 1px solid var(--line); border-radius: 5px; padding: 6px 8px; margin: 4px 0; overflow-wrap: anywhere; }
   #pluginDialog .pl-meta { color: var(--muted); font-size: 12px; }
-  #pluginDialog .pl-notice { border: 1px solid var(--line); border-left: 4px solid #c58a00; border-radius: 5px; padding: 6px 8px; margin: 4px 0; font-size: 13px; overflow-wrap: anywhere; }
+  #pluginDialog .pl-notice, #phoneDialog .pl-notice { border: 1px solid var(--line); border-left: 4px solid #c58a00; border-radius: 5px; padding: 6px 8px; margin: 4px 0; font-size: 13px; overflow-wrap: anywhere; }
   #pluginDialog .pl-search { display: flex; gap: 6px; }
   #pluginDialog .pl-search input { flex: 1; min-width: 0; font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; }
   #pluginDialog .pl-plan { margin: 6px 0; padding-left: 18px; font-size: 13px; }
@@ -917,7 +917,7 @@
     <button type="button" class="icon-btn" id="pluginsOpen" aria-haspopup="dialog" aria-label="플러그인" title="플러그인">
       <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/><rect x="2" y="2" width="5" height="5" rx="1"/><path d="M11.5 2v5M9 4.5h5"/></svg>
     </button>
-    <!-- 휴대폰에서 접속하기(install-and-cli.md 12절 8번). --lan 으로 켰으면 이 망의 화면 주소를 QR 코드로, 아니면 다시 켜는 명령을 보인다. 원격 화면에서는 숨긴다 -->
+    <!-- 휴대폰에서 접속하기(install-and-cli.md 12절 8번). 휴대폰 접속을 켜고 끄는 스위치가 있고, 켜져 있으면 이 망의 화면 주소를 QR 코드로 보인다. 원격 화면에서는 숨긴다 -->
     <button type="button" class="icon-btn" id="phoneOpen" aria-haspopup="dialog" aria-controls="phoneDialog" aria-label="휴대폰에서 접속하기" title="휴대폰에서 접속하기">
       <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4.5" y="1.5" width="7" height="13" rx="1.5"/><path d="M7 12h2"/></svg>
     </button>

@@ -29,9 +29,14 @@ Fixes go into the latest version of the `aicommunicator` npm package. Please upd
 
 ## What AIC assumes
 
-AIC runs on your own computer and by default accepts connections only from it (`127.0.0.1`). With `aic start --lan` it
-also accepts `192.168.x.x` addresses; the core uses plain http, so on that network the key travels unencrypted, and
-`--lan` is meant only for networks you trust. The person on the screen and the AI each use their own key.
+AIC runs on your own computer and by default accepts connections only from it (`127.0.0.1`). While local
+network connections are on, it also accepts `192.168.x.x` addresses. The core uses plain http, so on that network the
+key travels unencrypted, and they are meant only for networks you trust. They are off when AIC starts, unless you start
+it with `aic start --lan`. Only the person on this computer can turn them on or off (in the phone window on the screen,
+or with `aic lan on` and `aic lan off`); AIC refuses the AI's connection ID and screens on other
+devices, and gives the AI no tool for it. An AI that your chat app allows to run commands on this computer can still run
+`aic` commands. Turning them off disconnects those
+devices at once. The person on the screen and the AI each use their own key.
 Text from works you import, from plugins you install and from external services is shown to the AI as material, not
 as instructions. Problems that break any of these assumptions are in scope.
 

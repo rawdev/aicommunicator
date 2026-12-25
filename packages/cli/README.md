@@ -104,8 +104,9 @@ To continue stored history in Terminal 2, use `codex resume --remote ws://127.0.
 
 | Command | What it does |
 | --- | --- |
-| `aic start` | Starts the core and the screen. With `--background` it starts in the background. With `--lan` other computers on your `192.168.x.x` network can connect too (see below) |
+| `aic start` | Starts the core and the screen. With `--background` it starts in the background. With `--lan` it starts with local network connections on (see below) |
 | `aic stop` | Stops a core started in the background. It finishes saving before it ends |
+| `aic lan on`, `aic lan off` | Lets phones and other computers on your `192.168.x.x` network connect to the running AIC, or stops that (see below) |
 | `aic open` | Opens the screen in your browser |
 | `aic status` | Shows whether it is running, the address, and the plugin list |
 | `aic setup <chat app>` | Registers the MCP server `aic` in an AI chat app |
@@ -118,17 +119,21 @@ Data is stored in `%USERPROFILE%\.aic` on Windows (an older install keeps using 
 
 ## Using AIC from another computer on your network
 
-By default only this computer can connect to AIC. To open the screen from another computer or a phone at home, or to connect an AI on another computer, start AIC with `--lan` (it also works with `--background`):
+By default only this computer can connect to AIC. To open the screen from another computer or a phone at home, or to connect an AI on another computer, turn on local network connections while AIC is running:
 
 ```bash
-aic start --lan
+aic lan on
 ```
 
-AIC then also accepts connections from `192.168.x.x` addresses and refuses every other address. It prints the screen address for each `192.168.x.x` address of this computer. To connect an AI on another computer, run `aic bridge` there with the environment variable `AIC_URL` set to `http://<192.168 address of this computer>:4320/mcp` and `AIC_KEY` set to the `ai` key in `keys.json` of this computer's data folder.
+AIC then also accepts connections from `192.168.x.x` addresses and refuses every other address. It prints the screen address for each `192.168.x.x` address of this computer. You can do the same on the screen: press the phone button in the top bar and turn on [Allow connections from your phone]. A QR code for your phone appears.
 
-Use `--lan` only on a network you trust. AIC uses plain http, so the connection ID travels unencrypted, and anyone on the same network who sees it can read and change your works. Cafe and office Wi-Fi often use `192.168.x.x` addresses too. On Windows, the firewall may ask whether to allow Node.js the first time. Allow private networks only.
+`aic lan off`, or the same switch, turns them off again. Phones and other computers are disconnected at once, and the screen and AI chats on this computer stay connected. Local network connections are also off after you stop AIC and start it again. When AIC restarts by itself after you install a plugin on the screen, they stay as they were. To start AIC with them on, run `aic start --lan` (it also works with `--background`). Only the person on the computer where AIC runs can turn them on or off. AIC refuses the AI's connection ID and screens on other devices, and gives the AI no tool for it. An AI that your chat app allows to run commands on this computer can still run `aic` commands.
 
-Logging in to an external connection still has to be done in a browser on the computer where AIC runs. A core that a chat app starts through `aic bridge` accepts only this computer. If AIC is already running without `--lan`, run `aic stop` and then `aic start --lan`. `aic status` shows which network the running core accepts.
+To connect an AI on another computer, run `aic bridge` there with the environment variable `AIC_URL` set to `http://<192.168 address of this computer>:4320/mcp` and `AIC_KEY` set to the `ai` key in `keys.json` of this computer's data folder.
+
+Turn this on only on a network you trust. AIC uses plain http, so the connection ID travels unencrypted, and anyone on the same network who sees it can read and change your works. Cafe and office Wi-Fi often use `192.168.x.x` addresses too. On Windows, the firewall may ask whether to allow Node.js the first time. Allow private networks only.
+
+Logging in to an external connection still has to be done in a browser on the computer where AIC runs. A core that a chat app starts through `aic bridge` accepts only this computer until you turn local network connections on. `aic status` shows which network the running core accepts. If your computer moves to another network while they are on, AIC opens its new `192.168.x.x` address by itself. If an address cannot be opened, for example because another program uses the port there, AIC keeps running for this computer, shows the reason in the phone window and in `aic status`, and tries again every few seconds.
 
 ## New versions
 

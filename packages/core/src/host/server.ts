@@ -3,7 +3,6 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
-import type { Socket } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -45,7 +44,7 @@ import { Archives } from '../archive/archive.ts';
 import { WorkTrash } from '../trash/trash.ts';
 import { ScreenGroups } from '../groups/groups.ts';
 import { AI_ID, Auth, checkLocalRequest, HUMAN_ID, lanAddresses, lanPeerAllowed } from '../auth/auth.ts';
-import { LOCAL_ONLY, LOCAL_ONLY_TEXT, onThisComputer, ParticipantError, Participants, participantsRefusal, REMOTE_FOLDER_MISSING_TEXT, withoutFolderPath } from '../auth/participants.ts';
+import { lanSwitchRefusal, LOCAL_ONLY, LOCAL_ONLY_TEXT, onThisComputer, ParticipantError, Participants, participantsRefusal, REMOTE_FOLDER_MISSING_TEXT, withoutFolderPath } from '../auth/participants.ts';
 import { listedParticipant } from '../auth/work-access.ts';
 import { ConceptScreens } from '../concept/concept.ts';
 import { appKind, appName, appTitle, type AppKind } from '../cursor/cursor.ts';
@@ -72,6 +71,7 @@ import { CursorSetting } from '../settings/cursor.ts';
 import { isLanguage, LANGUAGES, LanguageSetting, type Language } from '../settings/language.ts';
 import { FolderListError, listFolders } from '../store/folders.ts';
 import type { PickFolder } from './pick-folder.ts';
+import { Door, LanSwitch, type LanView } from './lan.ts';
 import { acceptEventSockets } from './socket-events.ts';
 import { CHAT_HEADER, chatOf, CODEX_THREAD, CODEX_THREAD_HEADER, codexThreadOf, newAiConnection, PID_HEADER, startGuideView, WAKE_ENDED, WAKE_HEADER, WAKE_INBOX, type AiConnection, type InboxState, type SessionHooks } from './start-guide.ts';
 import { StorageUnavailableError } from '../store/routing.ts';
@@ -243,10 +243,12 @@ const isCodexChat = (s: { ai?: unknown; chat?: Chat }) => (s.chat?.client ? s.ch
 
 export interface CoreServer {
   port: number;
-  /** 이 컴퓨터의 도구가 쓰는 주소. lan 이어도 http://127.0.0.1:<port> 다. */
+  /** 이 컴퓨터의 도구가 쓰는 주소. 내부망 연결을 켜도 http://127.0.0.1:<port> 다. */
   url: string;
-  /** 연결을 받는 주소. 127.0.0.1 이고 lan 이면 0.0.0.0 이다(install-and-cli.md 12절). */
+  /** 이 컴퓨터의 연결을 받는 주소. 늘 127.0.0.1 이다. 내부망의 연결을 받는 주소는 lan 이 준다. */
   address: string;
+  /** 내부망 연결의 지금 상태(install-and-cli.md 12절). */
+  lan(): LanView;
   notifyAiConnection(): void;
   close(): Promise<void>;
 }
@@ -343,12 +345,16 @@ export function startCoreServer(opts: {
    */
   language?: Language;
   /**
-   * 내부망 연결(aic start --lan, install-and-cli.md 12절). 주면 0.0.0.0 에서 받고, 이 컴퓨터와 192.168.0.0/16 밖에서 온 연결은 곧바로
-   * 끊으며, 192.168.a.b:<port> 의 Host 와 Origin 도 받는다. 빼면 127.0.0.1 에서만 받는다.
+   * 내부망 연결을 켠 채로 연다(aic start --lan, install-and-cli.md 12절). 빼면 꺼진 채이고, 사람이 POST /api/network 로 켜고 끈다. 켜면 이 컴퓨터의
+   * 192.168 주소에서도 받고, 192.168.a.b:<port> 의 Host 와 Origin 도 받는다(lan.ts).
    */
   lan?: boolean;
-  /** 이 컴퓨터의 192.168 주소(GET /api/network, install-and-cli.md 12절 8번). 빼면 이 컴퓨터의 망 장치에서 읽는다. 시험이 바꿔 넣는다. */
+  /** 내부망 연결을 켜거나 끄거나 받는 주소가 바뀔 때마다 부른다. aic 가 run.json 에 적는다. */
+  onLanChange?: (view: LanView) => void | Promise<void>;
+  /** 이 컴퓨터의 192.168 주소. 빼면 이 컴퓨터의 망 장치에서 읽는다. 시험이 바꿔 넣는다. */
   lanAddresses?: () => string[];
+  /** 192.168 주소가 없는 컴퓨터의 시험이 바꿔 넣는 것. host 는 그 주소 대신 실제로 여는 주소, checkMs 는 주소를 다시 보는 간격이다. */
+  lanTest?: { host?: (address: string) => string; checkMs?: number };
   /**
    * 코어의 출력에 남기는 한 줄(사람 키의 MCP 거절). 빼면 표준 출력이다. aic 가 뒤에서 켠 코어는 표준 출력이 core.log 로 가고 키와 접속 주소의
    * 비밀번호를 가린다(core-log.ts).
@@ -357,7 +363,6 @@ export function startCoreServer(opts: {
 }): Promise<CoreServer> {
   const { engine, auth, plugins } = opts;
   const log = opts.log ?? ((line: string) => console.log(line));
-  const lan = opts.lan === true;
   const hostUiDir = opts.hostUiDir ?? HOST_UI_DIR;
   const reads = new Reads(engine);
   const generations = new Generations(engine, reads);
@@ -435,7 +440,7 @@ export function startCoreServer(opts: {
    * 알림 연결에 보내지 않는다(rawdev 2026-12-09). 작업을 가진 watch 는 화면을 따라 옮기지 않으므로 들을 것이 없고, 옛 aic watch 가 그것을 듣고
    * 다른 AI 대화가 연 작업으로 옮기지 않게 한다.
    */
-  const broadcast = (kind: 'start' | 'storages' | 'ai' | 'advisories' | 'settings' | 'tips' | 'focus', id: string) => {
+  const broadcast = (kind: 'start' | 'storages' | 'ai' | 'advisories' | 'settings' | 'tips' | 'focus' | 'network', id: string) => {
     const line = `event: ${kind}\ndata: ${id || '-'}\n\n`;
     for (const res of globalListeners) if (!res.writableEnded) res.write(line);
     if (kind === 'start') for (const set of listeners.values()) for (const res of set) if (!res.writableEnded) res.write(line);
@@ -2647,11 +2652,26 @@ export function startCoreServer(opts: {
       return json(res, 200, { ok: true, pid: process.pid });
     }
     // 휴대폰에서 접속하기(install-and-cli.md 12절 8번). 브라우저는 이 컴퓨터의 내부망 주소를 알 수 없어 코어가 알린다. 이 컴퓨터의 사람 화면만
-    // 읽는다. --lan 으로 켠 코어만 192.168 주소를 싣고, 키는 싣지 않는다. 화면이 가진 사람의 접속 구분자로 화면 주소와 QR 코드를 만든다
-    if (url.pathname === '/api/network' && req.method === 'GET') {
+    // 읽는다. 켜져 있을 때만 연 192.168 주소와 열지 못한 까닭을 싣고, 키는 싣지 않는다. 화면이 가진 사람의 접속 구분자로 화면 주소와 QR 코드를 만든다.
+    // POST { on: true | false } 로 켜고 끈다(rawdev 2026-12-25). 참여자 화면처럼 이 컴퓨터의 사람만 하고, AI 에게는 켜는 도구가 없다
+    if (url.pathname === '/api/network') {
       if (!localCaller(req, participant)) return localOnly(res);
-      if (await isAi(participant)) return json(res, 403, { error: 'Only the person\'s screen reads the network addresses' });
-      return json(res, 200, { ok: true, lan, port, addresses: lan ? (opts.lanAddresses ?? lanAddresses)() : [] });
+      const answer = (more: { changed?: boolean } = {}) => {
+        const { on, addresses, problems } = lan.view();
+        return json(res, 200, { ok: true, lan: on, port, addresses, problems, ...more });
+      };
+      if (req.method === 'GET') {
+        if (await isAi(participant)) return json(res, 403, { error: 'Only the person\'s screen reads the network addresses' });
+        return answer();
+      }
+      const refused = lanSwitchRefusal(participant, req.socket.remoteAddress, { origin: req.headers.origin, host: req.headers.host }, port);
+      if (refused) return json(res, 403, { error: refused });
+      if (req.method !== 'POST') return json(res, 405, { error: 'GET, POST' });
+      const b = (await body(req)) as { on?: unknown } | null;
+      if (typeof b?.on !== 'boolean') throw new AicError('INVALID_INPUT', 'on is true or false');
+      const changed = lan.on !== b.on;
+      await lan.set(b.on);
+      return answer({ changed });
     }
     if (url.pathname === '/api/watch-focus' && req.method === 'GET') {
       // 그 Codex 대화의 AI 가 지금 일하는 작업(from: ai). 아직 작업 도구를 부르지 않았거나 대화 번호가 없으면(--document 없이 켠 aic watch) 사람이
@@ -3525,13 +3545,13 @@ export function startCoreServer(opts: {
     const url = new URL(req.url ?? '/', 'http://local');
     // 돌아오는 주소는 승인 서버의 화면에서 브라우저가 이끌려 오므로 Origin 은 보지 않는다. Host 는 다른 주소를 막으려고 본다. state 가
     // 맞지 않으면 아무것도 쓰지 않으므로 다른 사이트가 이 주소를 열게 해도 쓸 것이 없다.
-    // lan 이어도 이 컴퓨터의 Host 만 받는다. 외부 연결 로그인은 코어가 도는 컴퓨터의 브라우저에서 한다(install-and-cli.md 12절 3번)
+    // 내부망 연결을 켰어도 이 컴퓨터의 Host 만 받는다. 외부 연결 로그인은 코어가 도는 컴퓨터의 브라우저에서 한다(install-and-cli.md 12절 3번)
     if (url.pathname === '/oauth/callback') {
       const wrongHost = checkLocalRequest({ host: req.headers.host }, port);
       if (wrongHost) return json(res, 403, { error: wrongHost });
       return handleCallback(req, res, url);
     }
-    const refused = checkLocalRequest({ origin: req.headers.origin, host: req.headers.host }, port, lan);
+    const refused = checkLocalRequest({ origin: req.headers.origin, host: req.headers.host }, port, lan.on);
     if (refused) return json(res, 403, { error: refused });
 
     // 화면 파일에는 작업의 내용이 없다. 내용은 키를 단 API 로만 나간다.
@@ -3588,32 +3608,32 @@ export function startCoreServer(opts: {
       else res.end();
     });
   };
-  const server = http.createServer(serve);
-  acceptEventSockets(server, (req) => checkLocalRequest({ origin: req.headers.origin, host: req.headers.host }, port, lan), serve);
-  // 플러그인 호출은 주 스레드를 막는다(한 호출 10초, 요청 하나는 20초 가까이). Node 의 기본값대로 쉬는 연결을 5초 뒤에 닫으면, 막힘이 풀리는
-  // 순간 그 사이 쉬던 연결이 닫히면서 그 위에 이미 보낸 AI 의 요청이 ECONNRESET 으로 끊긴다(2026-12-16 실제로 재현). 막히는 시간보다 길게 둔다.
-  // 헤더 시간 한도는 이 값보다 길어야 한다.
-  server.keepAliveTimeout = KEEP_ALIVE_MS;
-  server.headersTimeout = KEEP_ALIVE_MS + 1000;
-
-  // 요청을 한 번도 보내지 않은 소켓. 브라우저가 미리 붙여 두는 소켓이 그렇다. Node 는 닫을 때 이런 소켓을 쉬는 연결로 보지 않아
-  // 헤더 시간 한도(60초)가 지날 때까지 닫기가 끝나지 않는다. 닫을 때 이 소켓만 끊는다.
-  // 웹소켓으로 온 알림 연결(socket-events.ts)도 request 가 없어 여기 남고, 닫을 때 함께 끊긴다.
-  const silent = new Set<Socket>();
-  // socket-events.ts 는 읽던 소켓을 되돌려 connection 을 다시 알리기도 한다(오래된 Node 의 h2c)
-  const met = new WeakSet<Socket>();
-  server.on('connection', (socket) => {
-    if (met.has(socket)) return;
-    met.add(socket);
-    // lan 이면 0.0.0.0 에서 받으므로, 이 컴퓨터와 192.168.0.0/16 밖에서 온 연결은 요청을 읽기 전에 끊는다(install-and-cli.md 12절 2번)
-    if (lan && !lanPeerAllowed(socket.remoteAddress)) {
-      socket.destroy();
-      return;
-    }
-    silent.add(socket);
-    socket.once('close', () => silent.delete(socket));
+  /** 이 코어의 요청을 처리하는 http 서버. 127.0.0.1 의 것과 내부망의 것이 같다. */
+  const newServer = () => {
+    const made = http.createServer(serve);
+    acceptEventSockets(made, (req) => checkLocalRequest({ origin: req.headers.origin, host: req.headers.host }, port, lan.on), serve);
+    // 플러그인 호출은 주 스레드를 막는다(한 호출 10초, 요청 하나는 20초 가까이). Node 의 기본값대로 쉬는 연결을 5초 뒤에 닫으면, 막힘이 풀리는
+    // 순간 그 사이 쉬던 연결이 닫히면서 그 위에 이미 보낸 AI 의 요청이 ECONNRESET 으로 끊긴다(2026-12-16 실제로 재현). 막히는 시간보다 길게 둔다.
+    // 헤더 시간 한도는 이 값보다 길어야 한다.
+    made.keepAliveTimeout = KEEP_ALIVE_MS;
+    made.headersTimeout = KEEP_ALIVE_MS + 1000;
+    return made;
+  };
+  const server = newServer();
+  const door = new Door(server);
+  // 내부망 연결(lan.ts). 이 컴퓨터와 192.168.0.0/16 밖에서 온 연결은 요청을 읽기 전에 끊는다(install-and-cli.md 12절 2번). 바뀌면 열린 화면들이 다시 읽는다
+  const lan = new LanSwitch({
+    port: () => port,
+    server: newServer,
+    addresses: opts.lanAddresses ?? lanAddresses,
+    peerAllowed: lanPeerAllowed,
+    onChange: (view) => {
+      broadcast('network', '');
+      return opts.onLanChange?.(view);
+    },
+    log,
+    ...opts.lanTest,
   });
-  server.on('request', (req) => silent.delete(req.socket));
 
   /**
    * 서버 안내와 도구 목록의 크기(고정 크기, rawdev 2026-12-09)를 연 뒤에 한 번 재어 데이터 폴더에 둔다(tool-usage.ts). 이 컴퓨터의 AI(AI 키, 이
@@ -3664,8 +3684,7 @@ export function startCoreServer(opts: {
 
   return participantsReady.then(() => new Promise<CoreServer>((resolve, reject) => {
     server.once('error', reject);
-    const host = lan ? '0.0.0.0' : '127.0.0.1';
-    server.listen(opts.port ?? 0, host, () => {
+    server.listen(opts.port ?? 0, '127.0.0.1', () => {
       const addr = server.address();
       port = typeof addr === 'object' && addr ? addr.port : port;
       // OAuth 의 돌아오는 주소는 이 포트의 /oauth/callback 이다(032 31.6절). 포트가 바뀌면 등록한 client 를 다시 등록한다.
@@ -3674,7 +3693,8 @@ export function startCoreServer(opts: {
       const opened: CoreServer = {
         port,
         url: `http://127.0.0.1:${port}`,
-        address: typeof addr === 'object' && addr ? addr.address : host,
+        address: typeof addr === 'object' && addr ? addr.address : '127.0.0.1',
+        lan: () => lan.view(),
         notifyAiConnection: () => {
           broadcast('ai', '');
           turnReachChanged((c) => c.chat.startsWith('codex:'));
@@ -3694,13 +3714,12 @@ export function startCoreServer(opts: {
           showings.close();
           if (!opts.relays) await relays.close();
           if (!opts.links) await links.close();
-          await new Promise<void>((done) => {
-            server.close(() => done());
-            for (const socket of silent) socket.destroy();
-          });
+          await Promise.all([lan.close(), door.close()]);
         },
       };
-      resumeTurns().then(() => resolve(opened), reject);
+      // 내부망 쪽을 열지 못해도 코어는 켜진다. 까닭은 lan() 과 GET /api/network 가 준다
+      const lanReady = opts.lan ? lan.set(true) : null;
+      resumeTurns().then(() => lanReady).then(() => resolve(opened), reject);
     });
   }));
 }

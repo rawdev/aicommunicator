@@ -205,7 +205,7 @@ test('aic start --background --db 로 켠 코어는 그 저장소를 쓴다', { 
   }
 });
 
-test('aic start --background --lan 이 다른 프로세스가 켜던 코어를 받으면 --lan 이 아니라고 알린다', { timeout: 120_000 }, async () => {
+test('aic start --background --lan 이 다른 프로세스가 켜던 코어를 받으면 내부망 연결이 꺼져 있다고 알리고 aic lan on 을 알려 준다', { timeout: 120_000 }, async () => {
   const data = tmp();
   const lock = takeStartLock(data)!;
   const child = spawn(process.execPath, [...l.nodeArgs, 'start', '--background', '--lan', '--port', '0', '--data', data], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
@@ -218,7 +218,7 @@ test('aic start --background --lan 이 다른 프로세스가 켜던 코어를 �
     try {
       lock.release();
       assert.equal(await exited, 1);
-      assert.match(out, /Already running \(process \d+\)\.\nIt is running without --lan/);
+      assert.match(out, /Already running \(process \d+\)\.\nIt is already running, and only this computer can connect\. .*run aic lan on\./);
     } finally {
       await started.stop();
     }

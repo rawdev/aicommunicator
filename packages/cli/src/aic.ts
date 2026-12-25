@@ -4,15 +4,16 @@ import path from 'node:path';
 import readline from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 import { checkLink, copyDatabase, describeDsn, isHandoffBundle, openStorage, PluginRunner, registryClient, registryUrl } from '../../core/src/index.ts';
+import { lanAddresses } from '../../core/src/auth/auth.ts';
 import { openInBrowser } from '../../core/src/host/open-browser.ts';
 import { defaultStorageIn } from '../../core/src/store/storages.ts';
 import { updateLines } from '../../core/src/registry/updates.ts';
-import { checkStartUpdates, lanLines, register, runningCore, screenUrl, startDetached, startGuideLines, startHere } from './app.ts';
+import { checkStartUpdates, lanLines, lanTrouble, register, runningCore, screenUrl, startDetached, startGuideLines, startHere, switchLan } from './app.ts';
 import { runBridge } from './bridge.ts';
 import { ALREADY_STARTING_EXIT, startingPid, takeStartLock } from './start-lock.ts';
 import { DEFAULT_PORT, defaultDataDir, layout, version, type Layout } from './paths.ts';
 import { installCoreLog, noteExitReason } from './core-log.ts';
-import { coreUrl, ensureRunning, logFile, reachable, readKeys, readRun, refuseIfKeyRejected, staleRun, status, stop, stopLines } from './run.ts';
+import { coreUrl, ensureRunning, logFile, network, reachable, readKeys, readRun, refuseIfKeyRejected, staleRun, status, stop, stopLines, type Network, type RunInfo } from './run.ts';
 import { checkDataFolder, dataFolderNote, dataFolderWarning, storageFolderNotes } from './appdata.ts';
 import { CLIENTS, desktopConfigPath, type Client } from './setup.ts';
 import { aiServerHint, aiServerLines, CLIENT_TITLES, findAiServers, localSetupEnv, registerAiServers } from './plugin-mcp.ts';
@@ -80,6 +81,10 @@ Usage
                                Start the core and the screen
   aic stop                     Stop a core started in the background
   aic open [--print]           Open the screen in your browser. Starts the core in the background if it is not running
+  aic lan on | aic lan off     Allow or stop connections from phones and other computers on your 192.168.x.x network while
+                               AIC keeps running (the switch in Connect from your phone on the screen does the same). This
+                               computer and its AI chats stay connected. The connection is not encrypted, so use it only
+                               on a network you trust. It is off after you stop and start AIC
   aic status [--json]          Show whether the core is running, its address, and the plugin list
   aic usage [--days <N>] [--work <id>] [--json]
                                Show how many characters the AI's tool calls sent and received in the last N days
@@ -206,8 +211,8 @@ Common options
   --port <number>              Default ${DEFAULT_PORT}
   --data <folder>              Default ${defaultDataDir()} (AIC_HOME also changes it)
 
-start options: --db <DSN>, --connections <file>, --secrets <file>, --lan (also accept the screen and AIs from other
-             computers on 192.168.x.x. The core uses plain http, so anyone on that network who sees the connection ID can read and
+start options: --db <DSN>, --connections <file>, --secrets <file>, --lan (start with aic lan on: also accept the screen and AIs
+             from other computers on 192.168.x.x. The core uses plain http, so anyone on that network who sees the connection ID can read and
              change your works. Use it only on a network you trust)
 setup options: --scope user|local|project (claude-code), --config <file> (claude-desktop)
 watch options: --document <work id>, --timeout <seconds> (no time limit if left out), --chat <number> and --seen-turn <turn>
@@ -301,14 +306,15 @@ async function cmdStart(l: Layout, args: string[]) {
   const guide = (actual: number) => {
     for (const line of startGuideLines(l, actual, data)) console.log(line);
   };
-  // --lan 으로 켠 코어면 이 망의 화면 주소, 경고, 다른 컴퓨터의 AI 를 붙이는 방법을 적는다. AI 키 값은 적지 않는다
-  const network = (info: { port: number; lan?: boolean }) => {
+  // 내부망 연결을 켠 코어면 이 망의 화면 주소, 경고, 다른 컴퓨터의 AI 를 붙이는 방법을 적는다. AI 키 값은 적지 않는다
+  const showLan = (net: Network | null) => {
     const keys = readKeys(data);
-    if (info.lan && keys) for (const line of lanLines(info.port, data, keys.human)) console.log(line);
+    if (net?.lan && keys) for (const line of lanLines(net, data, keys.human)) console.log(line);
   };
-  const checkLan = (info: { lan?: boolean }) => {
-    if (!lan || info.lan) return;
-    console.log('It is running without --lan, so only this computer can connect. To open it to this network, run aic stop and then aic start --lan.');
+  /** --lan 을 주었는데 이미 켜진 코어가 이 컴퓨터만 받으면 켜는 명령을 알린다. */
+  const checkLan = (net: Network | null) => {
+    if (!lan || net?.lan) return;
+    console.log('It is already running, and only this computer can connect. To allow connections from this network, run aic lan on.');
     process.exitCode = 1;
   };
   const already = await runningCore(data);
@@ -345,11 +351,12 @@ async function cmdStart(l: Layout, args: string[]) {
   if (already) {
     if (logPath) noteExitReason('a core was already running for this data folder');
     console.log(`Already running (process ${already.info.pid}).`);
-    // --lan 없이 켠 코어는 이 컴퓨터만 받는다. 켠 채로 망을 열 수 없으므로 끄고 다시 켜라고 알린다(install-and-cli.md 12절 5번)
-    checkLan(already.info);
+    const net = await networkOf(data, already.info);
+    // 켜진 코어의 내부망 연결은 이 명령이 바꾸지 않고, 켜는 명령을 알린다(install-and-cli.md 12절 5번)
+    checkLan(net);
     await checkServer(already.info.url);
     console.log(`Screen: ${already.screen}`);
-    network(already.info);
+    showLan(net);
     await notify();
     guide(already.info.port);
     return;
@@ -367,11 +374,12 @@ async function cmdStart(l: Layout, args: string[]) {
     await checkServer(started.info.url);
     // 그사이 다른 프로세스(대화창의 bridge)가 켠 코어면 이 명령의 옵션은 쓰이지 않았다
     console.log(started.already ? `Already running (process ${started.info.pid}).` : `Started in the background (process ${started.info.pid}). To stop it, run aic stop.`);
-    checkLan(started.info);
+    const net = await networkOf(data, started.info);
+    checkLan(net);
     // 코어가 멈추면 까닭은 이 파일의 끝에 있다(rawdev 2026-12-04)
     console.log(`Log: ${logFile(data)}`);
     console.log(`Screen: ${started.screen}`);
-    network(started.info);
+    showLan(net);
     await notify();
     guide(started.info.port);
     return;
@@ -397,7 +405,8 @@ async function cmdStart(l: Layout, args: string[]) {
   lock?.release();
   console.log(`Data folder: ${data}`);
   console.log(`Screen: ${started.screen}`);
-  network(started.info);
+  const { on: lanOn, ...lanNow } = started.core.server.lan();
+  showLan({ lan: lanOn, port: started.info.port, ...lanNow });
   console.log(`MCP settings: ${started.core.mcpFile}`);
   await notify();
   // 뒤에서 켠 코어의 기록에는 사람에게 하는 안내를 적지 않는다. 그 안내는 aic start --background 가 터미널에 적었다
@@ -416,6 +425,22 @@ async function cmdStart(l: Layout, args: string[]) {
   process.on('SIGHUP', () => shutdown('signal SIGHUP'));
   // 창을 닫을 때(Windows 의 SIGBREAK)도 저장소를 닫고 끈다(main.ts 와 같다)
   if (process.platform === 'win32') process.on('SIGBREAK', () => shutdown('signal SIGBREAK'));
+}
+
+/** 켜진 코어의 내부망 연결. 이 주소를 모르는 옛 코어이거나 답하지 않으면 run.json 의 것과 이 컴퓨터의 주소다. */
+async function networkOf(data: string, info: RunInfo): Promise<Network> {
+  const keys = readKeys(data);
+  const live = keys ? await network(info.url, keys.human).catch(() => null) : null;
+  return live ?? { lan: info.lan === true, port: info.port, addresses: info.lan ? lanAddresses() : [], problems: [] };
+}
+
+async function cmdLan(args: string[]) {
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: COMMON });
+  if (positionals.length !== 1 || !['on', 'off'].includes(positionals[0])) fail('Use aic lan on or aic lan off', 2);
+  const { data } = common(values);
+  const result = await switchLan(data, positionals[0] === 'on');
+  for (const line of result.lines) console.log(line);
+  process.exitCode = result.code;
 }
 
 async function cmdStop(args: string[]) {
@@ -450,6 +475,7 @@ async function cmdStatus(args: string[]) {
   const { data } = common(values);
   const st = await status(data);
   const info = st.running ? st.info : null;
+  const net = info ? await networkOf(data, info) : null;
   // run.json 이 낡아 그 주소에서 다른 프로세스의 코어가 답하면 run.json 의 번호를 켜진 코어로 보이지 않는다
   const stale = staleRun(st) ? { runPid: st.info!.pid, answeredPid: st.answered!, url: st.info!.url } : null;
   // run.json 의 주소에서 코어가 답하는데 이 데이터 폴더의 키를 거절한다(2026-12-08). 켜진 코어로 보이지 않고, 새로 켜지도 않는다
@@ -464,7 +490,7 @@ async function cmdStatus(args: string[]) {
         {
           running: st.running,
           data,
-          ...(info ? { pid: info.pid, port: info.port, url: info.url, mcp: `${info.url}/mcp`, lan: info.lan === true, version: info.version, startedAt: info.startedAt, plugins: info.plugins, ...(info.pluginNotes?.length ? { pluginNotes: info.pluginNotes } : {}) } : {}),
+          ...(info ? { pid: info.pid, port: info.port, url: info.url, mcp: `${info.url}/mcp`, lan: net!.lan, ...(net!.lan ? { lanAddresses: net!.addresses, lanProblems: net!.problems } : {}), version: info.version, startedAt: info.startedAt, plugins: info.plugins, ...(info.pluginNotes?.length ? { pluginNotes: info.pluginNotes } : {}) } : {}),
           ...(stale ? { stale } : {}),
           ...(refused ? { refused } : {}),
           ...(note ? { dataFolderWarning: note } : {}),
@@ -500,8 +526,9 @@ async function cmdStatus(args: string[]) {
   }
   console.log(`Running (process ${info.pid}, since ${info.startedAt}).`);
   console.log(`Address: ${info.url}  (port ${info.port})`);
-  // 다른 컴퓨터가 붙을 수 있는지(install-and-cli.md 12절 5번)
-  console.log(`Network: ${info.lan ? 'this computer and 192.168.x.x (started with --lan)' : 'this computer only'}`);
+  // 다른 컴퓨터가 지금 붙을 수 있는지와 받지 못하는 까닭(install-and-cli.md 12절 5번)
+  console.log(`Network: ${net!.lan ? 'this computer and 192.168.x.x' : 'this computer only'}`);
+  if (net!.lan) for (const line of lanTrouble(net!)) console.log(`Network: ${line}`);
   console.log(`MCP: ${info.url}/mcp`);
   console.log(`Plugins: ${info.plugins.map((p) => `${p.id} ${p.version}${p.title ? ` (${p.title})` : ''}${p.origin === 'installed' ? ' [installed]' : ''}`).join(', ') || 'none'}`);
   // 저장소의 작업이 쓰는데 이 컴퓨터에 없는 플러그인(plugin-source-updates 4절). 저장소에 적힌 곳이 이 컴퓨터의 등록 사이트가 아니면 곳과 명령을 적는다
@@ -1274,6 +1301,8 @@ async function main() {
       return cmdStart(l, rest);
     case 'stop':
       return cmdStop(rest);
+    case 'lan':
+      return cmdLan(rest);
     case 'open':
       return cmdOpen(l, rest);
     case 'status':

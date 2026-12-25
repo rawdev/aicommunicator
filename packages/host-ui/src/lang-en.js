@@ -1682,11 +1682,18 @@ globalThis.AIC_LANG_EN = {
   '화면 주소의 QR 코드': 'QR code of the screen address',
   '화면 주소': 'Screen address',
   '이 컴퓨터의 주소 고르기': 'Choose an address of this computer',
-  '이 망에서 이 코드나 접속 구분자를 본 사람은 작업을 읽고 고칠 수 있습니다. 믿을 수 있는 망에서만 쓰세요.':
-    'Anyone on this network who sees this code or the connection ID can read and change your works. Use it only on a network you trust.',
-  '지금은 이 컴퓨터에서만 접속할 수 있습니다. 같은 와이파이의 휴대폰에서 접속하려면 터미널에서 AIC 를 끄고 --lan 을 붙여 다시 켜세요.':
-    'Right now only this computer can connect. To connect from a phone on the same Wi-Fi, stop AIC in a terminal and start it again with --lan.',
-  '다시 켠 뒤 이 창을 다시 열면 QR 코드가 보입니다.': 'After AIC starts again, open this window again to see the QR code.',
+  '이 접속은 암호화되지 않습니다. 이 망에서 QR 코드나 접속 구분자를 본 사람은 작업을 읽고 고칠 수 있습니다. 믿을 수 있는 망에서만 켜세요.':
+    'This connection is not encrypted. Anyone on this network who sees the QR code or the connection ID can read and change your works. Turn it on only on a network you trust.',
+  '휴대폰 접속 허용': 'Allow connections from your phone',
+  '켜면 같은 와이파이의 휴대폰과 다른 컴퓨터가 접속할 수 있고, 끄면 바로 끊깁니다. AIC 를 끄고 다시 시작하면 꺼집니다.':
+    'When this is on, phones and other computers on the same Wi-Fi can connect. Turning it off disconnects them right away. It is off after you stop AIC and start it again.',
+  '켜는 중': 'Turning on',
+  '끄는 중': 'Turning off',
+  '지금은 이 컴퓨터에서만 접속할 수 있습니다.': 'Right now only this computer can connect.',
+  '{address} 의 {port} 번 포트를 다른 프로그램이 쓰고 있어서 접속을 받지 못합니다. AIC 가 몇 초마다 다시 시도합니다.':
+    'Connections to {address} do not work, because another program is using port {port} there. AIC tries again every few seconds.',
+  '{address} 의 {port} 번 포트를 열지 못해서 접속을 받지 못합니다({code}). AIC 가 몇 초마다 다시 시도합니다.':
+    'Connections to {address} do not work, because port {port} could not be opened there ({code}). AIC tries again every few seconds.',
   '이 컴퓨터에서 192.168 주소를 찾지 못했습니다. 이 컴퓨터가 192.168 주소를 쓰는 망에 들어가면 다른 컴퓨터가 접속할 수 있습니다.':
     'No 192.168 address was found on this computer. Other computers can connect when this computer joins a network with a 192.168 address.',
   '코어가 이 기능을 알지 못합니다. AIC 를 새 버전으로 다시 켜세요.': 'The core does not know this feature. Start AIC again with the new version.',

@@ -1,6 +1,6 @@
-// 내부망 연결(aic start --lan, install-and-cli.md 12절). 코어 서버가 lan 이면 0.0.0.0 에서 받고, 192.168.a.b:<port> 의 Host 를 더 받으며,
-// 이 컴퓨터와 192.168.0.0/16 밖에서 온 연결은 끊는다. lan 이 아니면 127.0.0.1 에서만 받는다.
-// 다른 컴퓨터에서 붙는 것은 시험에서 할 수 없어, Host 는 127.0.0.1 로 붙어 머리글만 바꾸고, 연결을 끊는 것은 이 컴퓨터의 다른 주소로
+// 내부망 연결을 켠 채로 연 코어(aic start --lan, install-and-cli.md 12절). 이 컴퓨터의 192.168 주소에서도 받고 192.168.a.b:<port> 의 Host 를 더 받는다. 켜지
+// 않았으면 127.0.0.1 에서만 받는다. 도는 동안 켜고 끄는 것은 lan-switch.test.ts 가 본다.
+// 다른 컴퓨터에서 붙는 것은 시험에서 할 수 없어, Host 는 127.0.0.1 로 붙어 머리글만 바꾸고, 192.168 밖의 주소는 이 컴퓨터의 다른 주소로
 // 붙어 본다(그 주소가 없는 컴퓨터에서는 건너뛴다).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -55,11 +55,12 @@ test('lan 이 아니면 127.0.0.1 에서만 받고, 192.168 의 Host 와 Origin 
   }
 });
 
-test('lan 이면 0.0.0.0 에서 받고, 192.168.a.b:<port> 의 Host 와 Origin 을 받으며, 이름과 다른 망은 거절한다', async () => {
+test('lan 이면 127.0.0.1 은 그대로 두고, 192.168.a.b:<port> 의 Host 와 Origin 을 받으며, 이름과 다른 망은 거절한다', async () => {
   const t = await serve(true);
   try {
     const port = t.server.port;
-    assert.equal(t.server.address, '0.0.0.0');
+    assert.equal(t.server.address, '127.0.0.1');
+    assert.equal(t.server.lan().on, true);
     assert.equal(t.server.url, `http://127.0.0.1:${port}`, '이 컴퓨터의 도구가 쓰는 주소는 그대로다');
     const auth = { authorization: `Bearer ${t.human}` };
     assert.equal(await get(port, '/api/capabilities', { ...auth, host: `127.0.0.1:${port}` }), 200);
@@ -113,7 +114,7 @@ async function rawRequest(address: string, port: number): Promise<number> {
   return Buffer.concat(received).length;
 }
 
-test('lan 이어도 192.168.0.0/16 밖에서 온 연결은 요청을 읽기 전에 끊는다', { skip: ownOther ? false : 'no IPv4 address outside 192.168 on this computer' }, async () => {
+test('lan 이어도 이 컴퓨터의 192.168 밖의 주소(10.x, 172.16.x)에서는 받지 않는다', { skip: ownOther ? false : 'no IPv4 address outside 192.168 on this computer' }, async () => {
   // 대조: 0.0.0.0 에서 받는 보통의 서버는 그 주소로 붙은 요청에 답한다. 아래의 빈 응답이 망이나 방화벽 때문이 아님을 보인다
   const plain = http.createServer((_req, res) => res.end('ok'));
   await new Promise<void>((resolve) => plain.listen(0, '0.0.0.0', () => resolve()));
@@ -125,7 +126,7 @@ test('lan 이어도 192.168.0.0/16 밖에서 온 연결은 요청을 읽기 전�
   }
   const t = await serve(true);
   try {
-    assert.equal(await rawRequest(ownOther!, t.server.port), 0, `${ownOther} 에서 온 연결에 아무것도 답하지 않는다`);
+    assert.equal(await rawRequest(ownOther!, t.server.port), 0, `${ownOther} 로 붙은 연결에 아무것도 답하지 않는다`);
     // 같은 서버가 이 컴퓨터의 연결에는 그대로 답한다
     assert.equal(await get(t.server.port, '/api/capabilities', { authorization: `Bearer ${t.human}`, host: `127.0.0.1:${t.server.port}` }), 200);
   } finally {
