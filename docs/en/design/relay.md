@@ -4,7 +4,7 @@
 
 A relay is a feature that lets a plugin screen exchange data with the outside through the core. The plugin maker separately builds an MCP server (the relay) that connects their own API or program and AIC. When the person installs it on this computer and registers it as a connection, the plugin's screen calls the relay through the core. The plugin's logic and screen still cannot reach the outside, as now ([plugin-system.md](plugin-system.md) sections 4 and 6.1).
 
-**Status.** Stage 1 is implemented (d18ce0a) and the stage 2 documents (the plugin guide and the registry site guides) are written. Not yet released on npm. The site documents go up after a version with this feature and an aicommunicator-plugin-check that accepts `kind: "relay"` are released. The names and field details chosen in stage 1 are in section 13, and the decisions of section 2 did not change.
+**Status.** Stage 1 is implemented (d18ce0a) and the stage 2 documents (the plugin guide and the registry site guides) are written. On npm it is included from aicommunicator 0.4.0 and from aicommunicator-plugin-check 0.3.0, which accepts `kind: "relay"` (2026-12-02). The names and field details chosen in stage 1 are in section 13, and the decisions of section 2 did not change.
 
 ## 1. Why have it
 

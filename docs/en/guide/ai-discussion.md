@@ -24,6 +24,7 @@ Chat Summary is also for summing up one conversation without a discussion. Then 
 - Claude Code must be 2.1.327 or later for AIC to wake the chat by itself. With an older version, the AI starts `aic watch` (section 8).
 - Codex chats must be open. AIC wakes them by putting a notice into Codex.
 - After you update AIC, open the Claude Code chats again, so that the new version of the connection runs.
+- Optional: the skill [aic-discussion](https://aic.aiakiv.net/skills/rawdev.aic-discussion) on the plugin site tells your AI how to prepare and lead a discussion. Its page says where to put the file.
 
 ## 3. Starting a discussion
 

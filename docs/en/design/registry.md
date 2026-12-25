@@ -198,7 +198,7 @@ rawdev added skill registration to the site on 2026-12-21. A plugin is a screen 
 - **Download and install.** The list is `/skills`, the detail page is `/skills/<id>`, and the file downloads as `<name>.md`. The detail page says where to put it for each AI app (for Claude Code, `~/.claude/skills/<name>/SKILL.md` or the project's `.claude/skills/<name>/SKILL.md`). The AIC core and the `aic` command do not install skills and did not change. The person puts the file where their AI app reads it.
 - **Reports and removal.** Anyone can report, and the admin suspends or removes. Since no computer installs a skill, skills do not appear in the advisory list (section 8).
 - **How text is shown.** A skill's text is written by someone else, so the site does not render the markdown and shows it as plain text.
-- **Example.** `rawdev.aic-photo-note` tells the AI the steps for putting photos taken with a phone (`aic.camera`) into an AIC note (`aic.note`) (published 2026-12-21).
+- **Example.** `rawdev.aic-photo-note` tells the AI the steps for putting photos taken with a phone (`aic.camera`) into an AIC note (`aic.note`) (published 2026-12-21). `rawdev.aic-discussion` tells the AI how to prepare and lead a discussion or a joint work of several AI chats (published 2026-12-25).
 - The full rules and API are in section 15 of `API.md` in `aic-registry`.
 
 ## Decision records

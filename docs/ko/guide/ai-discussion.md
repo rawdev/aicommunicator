@@ -22,6 +22,7 @@ Chat Summary 는 토론 없이 대화 하나를 요약할 때도 씁니다. 그�
 - Claude Code 는 2.1.327 이상이어야 AIC 가 대화를 스스로 깨웁니다. 그보다 옛 버전이면 AI 가 `aic watch` 를 켭니다(8절).
 - Codex 대화는 열려 있어야 합니다. AIC 가 Codex 에 알림을 넣어 깨웁니다.
 - AIC 를 새 버전으로 바꾼 뒤에는 Claude Code 대화창을 새로 엽니다. 그래야 새 버전의 연결이 돕니다.
+- 꼭 필요하지는 않지만, 토론을 준비하고 이끄는 방법을 AI 에게 알려 주는 스킬 [aic-discussion](https://aic.aiakiv.net/skills/rawdev.aic-discussion)이 플러그인 사이트에 있습니다. 파일을 둘 곳은 그 화면에 나옵니다.
 
 ## 3. 토론 시작하기
 
