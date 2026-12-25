@@ -1085,14 +1085,20 @@ async function offerRestart(l: Layout, data: string, restart: boolean | undefine
     console.log('Not restarted. The changed plugins load when the core restarts.');
     return;
   }
+  // AIC 가 스스로 다시 시작하는 것이므로 내부망 연결을 그대로 둔다(install-and-cli.md 12절). 끄면 run.json 이 지워지므로 먼저 읽는다
+  const lan = running.info.lan === true;
   const stopped = await stop(data);
   if (stopped.outcome !== 'stopped' && stopped.outcome !== 'not-running') {
     // 끄지 못한 코어 옆에 새로 켜지 않는다
     for (const line of stopLines(stopped)) console.log(line);
     return;
   }
-  const started = await startDetached({ layout: l, port: running.info.port, data });
+  const started = await startDetached({ layout: l, port: running.info.port, data, lan });
   console.log(`Restarted the core in the background (process ${started.info.pid}). If the AI chat app does not respond, reconnect the MCP server aic in the chat app.`);
+  if (!lan) return;
+  // 그 사이 다른 프로세스(bridge)가 --lan 없이 켰으면 여기서 켠다
+  const kept = started.info.lan === true || (await switchLan(data, true)).code === 0;
+  console.log(kept ? 'Local network connections are still on.' : 'Local network connections could not be turned on again. Run aic lan on.');
 }
 
 async function cmdLogin(args: string[], out: boolean) {

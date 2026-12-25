@@ -231,6 +231,37 @@ test('aic start --background --lan: 알리는 글, run.json, Host, aic status, �
   }
 });
 
+test('명령으로 플러그인을 바꾸어 코어를 새 프로세스로 다시 켤 때: 내부망 연결은 켜져 있었으면 켜진 채, 꺼져 있었으면 꺼진 채다', { timeout: 180_000 }, async () => {
+  const data = tmp();
+  const l = layout(here);
+  const plugin = path.join(tmp(), 'plugin');
+  const aic = (...args: string[]) => spawnSync(process.execPath, [...l.nodeArgs, ...args], { encoding: 'utf8', cwd: os.tmpdir() });
+  const made = aic('plugin', 'new', 'tester.lan-keep', plugin);
+  assert.equal(made.status, 0, made.stderr + made.stdout);
+  assert.equal(aic('start', '--background', '--lan', '--port', '0', '--data', data).status, 0);
+  try {
+    const first = readRun(data)!;
+    assert.equal(first.lan, true);
+    const installed = aic('plugin', 'install', plugin, '--yes', '--data', data);
+    assert.equal(installed.status, 0, installed.stderr + installed.stdout);
+    assert.match(installed.stdout, /Restarted the core in the background[^\n]*\nLocal network connections are still on\.\n/);
+    const second = readRun(data)!;
+    assert.notEqual(second.pid, first.pid, '새 프로세스다');
+    assert.equal(second.lan, true);
+    assert.equal(JSON.parse(aic('status', '--json', '--data', data).stdout).lan, true);
+
+    assert.equal(aic('lan', 'off', '--data', data).status, 0);
+    const removed = aic('plugin', 'remove', 'tester.lan-keep', '--yes', '--data', data);
+    assert.equal(removed.status, 0, removed.stderr + removed.stdout);
+    assert.match(removed.stdout, /Restarted the core in the background/);
+    assert.doesNotMatch(removed.stdout, /Local network connections/);
+    assert.notEqual(readRun(data)!.pid, second.pid);
+    assert.equal(JSON.parse(aic('status', '--json', '--data', data).stdout).lan, false);
+  } finally {
+    aic('stop', '--data', data);
+  }
+});
+
 test('같은 프로세스에서 다시 켤 때(플러그인을 바꾼 뒤): 내부망 연결은 켜져 있었으면 켜진 채, 꺼져 있었으면 꺼진 채다', { timeout: 120_000 }, async () => {
   const l = layout(here);
   for (const c of [
