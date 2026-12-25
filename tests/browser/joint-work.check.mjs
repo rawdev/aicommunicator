@@ -234,6 +234,7 @@ try {
   await step('닫힌 대화창과 원격 사람의 띠', async () => {
     await show(running({ waiting: ['구현'], members: members({ holds: true, quietSince: since(28), wakeable: false, note: 'watch_missing', closed: true }) }, { task: 'make', change: 1 }));
     assert.match(await text('#turnBand'), /대화창이 닫힌 것 같습니다/);
+    assert.equal(await hostEval(`document.querySelector('[data-turn-take="구현"]').value`), 'line for 구현');
     await shot('22-running-closed');
     await hostEval('window.__limited = true');
     await show({ id: 'turn-remote', state: 'ended', screen: null, round: 2, rounds: 5, reason: 'no_answer', waiting: [], joint: { outcome: 'open' } });

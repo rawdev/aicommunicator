@@ -73,6 +73,22 @@ function stage(o: { store?: QuestionStore; clock?: ReturnType<typeof fakeClock> 
   return { q, time, world, logs, due, moved, save, ask, answer, ids, read };
 }
 
+test('답을 받기 전까지만 기다리는 대화이고, 번호를 되찾은 창은 자기 번호로 물은 것의 답을 받는다. 다시 켜도 같다', () => {
+  const store = new MemoryQuestionStore();
+  const s = stage({ store });
+  s.q.called(DOC, B);
+  s.ask(B, 'ask1');
+  assert.deepEqual([s.q.asking(B), s.q.asking(A), s.q.holds(B)], [true, false, true]);
+  s.q.adopt(B, A);
+  assert.deepEqual([s.q.asking(B), s.q.asking(A), s.q.holds(B), s.q.callersOf(DOC)], [false, true, false, [A]]);
+  const again = stage({ store });
+  assert.equal(again.q.asking(A), true);
+  again.answer('ask1', 'ans1');
+  assert.equal(again.q.asking(A), true, '아직 전하지 않았다');
+  assert.deepEqual(again.read(A), ['ask1']);
+  assert.equal(again.q.asking(A), false);
+});
+
 test('물은 대화만 깨운다: 10초 안의 답 셋은 마지막 답의 10초 뒤에 한 번이고, watch 를 다시 켜도 또 깨우지 않는다', () => {
   const s = stage();
   for (const id of ['ask1', 'ask2', 'ask3']) s.ask(A, id);

@@ -179,6 +179,8 @@ const live = (e: Exchange) => e.state !== 'ended';
 const present = (e: Exchange) => e.members.filter((m) => m.dropped === null);
 const partiesOf = (e: Exchange): TurnParty[] => [e.control, ...e.members];
 const partyOf = (e: Exchange, chat: string) => partiesOf(e).find((p) => p.chat === chat) ?? null;
+/** 도는 중에 역할을 다른 대화에 넘긴 대화면 그 기록. */
+const replacedOf = (e: Exchange, chat: string) => e.replaced?.find((r) => r.chat === chat) ?? null;
 const isMember = (e: Exchange, p: TurnParty): p is TurnMember => p !== e.control;
 /** 만드는 차례를 쥔 참가자의 이름. */
 const makersOf = (e: Exchange) => (e.joint?.task === 'make' ? e.members.filter((m) => m.turn).map((m) => m.name) : []);
@@ -331,6 +333,7 @@ export class Turns {
   /** 적지 못했다고 이미 log 에 쓴 토론. 다시 적을 때마다 쓰지 않는다. */
   private readonly talkFailed = new Set<string>();
   private savedCallsAt = 0;
+  private readonly startedAt: number;
   /** 닫힌 것을 처음 본 Claude Code 대화와 그때. 다시 붙으면 지운다. 메모리에만 두므로 코어를 다시 켠 뒤에는 새로 잰다. */
   private readonly closedAt = new Map<string, number>();
   /** AIC 의 데이터 폴더. 함께 작업의 폴더가 되지 못한다. */
@@ -363,6 +366,10 @@ export class Turns {
   watching: (documentId: string, chat: string) => boolean = (documentId, chat) => this.unreachable(documentId, chat) === null;
   /** 그 대화가 지금 붙어 있는가. watch 가 끝나 깨울 수 없는 동안에도 참이다. 서버가 정한다. */
   connected: (chat: string) => boolean = () => false;
+  /** 그 대화의 창이 닫혀 코어가 닿지 못하는가. 잠깐 끊겼거나 코어를 막 켜 돌아오는 중이면 아니다. 도는 중의 역할은 이때만 다른 대화가 이어받는다. 이 코어에 붙은 적이 없으면 unknown 이다. 서버가 정한다. */
+  shut: (documentId: string, chat: string) => boolean | 'unknown' = (_, chat) => chat.startsWith('claude:') && !this.connected(chat);
+  /** 같은 대화를 나중에 연 창에 밀려 자기 번호를 쓰는 대화면 원래의 번호. 서버가 정한다. */
+  standsFor: (chat: string) => string | null = () => null;
   /** 그 작업의 커서를 쥔 사람이 마지막으로 고친 때. 사람이 쥐지 않았으면 null 이다. 서버가 정한다. */
   editedAt: (documentId: string) => number | null = () => null;
   /** 차례를 쥔 대화가 사람의 커서를 기다리는데 그 사람이 오래 고치지 않았다. 서버가 커서를 거두고, 커서가 풀리면 cursorFree 로 깨운다. */
@@ -373,6 +380,7 @@ export class Turns {
   constructor(o: { store?: TurnStore; clock?: ShowClock; log?: (line: string) => void; cursorQuietMs?: number; dataDir?: string } = {}) {
     this.store = o.store ?? new MemoryTurnStore();
     this.clock = o.clock ?? realClock;
+    this.startedAt = this.clock.now();
     this.log = o.log ?? (() => {});
     this.cursorQuietMs = o.cursorQuietMs ?? cursorQuietMs();
     this.dataDir = o.dataDir ?? null;
@@ -441,14 +449,49 @@ export class Turns {
       const holds = p.turn !== null;
       return jointGate(want, { screen: e.post?.instance ?? '', holds, making: holds && (!isMember(e, p) || e.joint.task === 'make'), folder: e.joint.folder });
     }
+    // 역할을 넘긴 대화는 고치던 중이었을 수 있다. 도는 동안 늘 거절하고, 끝난 뒤에는 고치던 대화와 같다
+    const gone = e?.joint && replacedOf(e, chat);
+    if (gone) return refuse('turn_not_member', TURN_REFUSALS.replaced(gone.name, true));
+    // 나중 창이 같은 차례를 받아 이어 간다. 둘이 함께 고치지 않게 한다. 번호를 되찾으면 위에서 지나간다
+    if (e?.joint && e.state === 'running' && this.displaced(e, chat)) return refuse('turn_not_member', TURN_REFUSALS.displaced(true));
     const last = this.endedOf(documentId);
-    const halt = last && partyOf(last, chat)?.halt;
+    const halted = (x: Exchange) => partyOf(x, chat) ?? replacedOf(x, chat);
+    const halt = last && halted(last)?.halt;
     if (!last || !halt) return null;
     const now = this.clock.now();
-    if (halt === true) this.quietly(last, (n) => { partyOf(n, chat)!.halt = now; });
+    if (halt === true) this.quietly(last, (n) => { halted(n)!.halt = now; });
     if (halt === true || (now >= halt && now < halt + JOINT_HALT_MS)) return jointHalted();
-    this.quietly(last, (n) => { delete partyOf(n, chat)!.halt; });
+    this.quietly(last, (n) => { delete halted(n)!.halt; });
     return null;
+  }
+
+  /** 이 창에 있던 몫이 같은 대화의 나중 창으로 갔는가. */
+  private displaced(e: Exchange, chat: string): boolean {
+    const from = this.standsFor(chat);
+    return from !== null && partyOf(e, from) !== null;
+  }
+
+  /** 그 대화의 창이 닫혔는가. 이 코어가 본 적이 없는 대화는 일하느라 조용할 수 있으므로, 조용하다고 알리는 때가 지난 뒤에만 닫힌 것으로 본다. */
+  private closedNow(e: Exchange, p: TurnParty): boolean {
+    const shut = p.chat !== null && this.shut(e.document, p.chat);
+    if (shut !== 'unknown') return shut;
+    return this.clock.now() - Math.max(this.startedAt, p.turn?.since ?? 0) >= (e.joint ? JOINT_NOTE_MS : TURN_REMIND_MS);
+  }
+
+  /** 그 MCP 세션의 대화 번호가 바뀌었다. 앞의 번호로 맡았던 것을 잊는다. */
+  sessionMoved(session: string): void {
+    for (const map of this.sessions.values()) map.delete(session);
+  }
+
+  /** from 의 몫을 모두 to 의 것으로 한다. 같은 대화의 창이 번호를 되찾았다(turn-taking.md 4절). 한 토론에 둘 다 있으면 그대로 둔다. */
+  adopt(from: string, to: string): void {
+    for (const e of this.all.filter((x) => partyOf(x, from) && !partyOf(x, to))) {
+      this.quietly(e, (n) => {
+        partyOf(n, from)!.chat = to;
+        for (const r of n.requests) if (r.chat === from) r.chat = to;
+      });
+      this.onChange(e.document, e.id);
+    }
   }
 
   /** 사람이 화면에서 시작했고 진행 대화가 아직 여는 글을 쓰지 않았는가. */
@@ -596,7 +639,7 @@ export class Turns {
     const p = e?.state === 'running' ? partyOf(e, chat) : null;
     if (!e?.talk || !p?.turn) return null;
     const roles = this.rolesFor(e, p);
-    return { exchange: e.id, talk: talkView(e.talk), full: isMember(e, p) ? p.answers === 0 : e.give <= (e.openedBy === 'person' ? 0 : 1), ...(roles ? { roles } : {}), ...(e.joint ? { joint: true as const } : {}) };
+    return { exchange: e.id, talk: talkView(e.talk), full: isMember(e, p) ? p.answers === 0 || p.took === true : e.give <= (e.openedBy === 'person' ? 0 : 1), ...(roles ? { roles } : {}), ...(e.joint ? { joint: true as const } : {}) };
   }
 
   /** 이 대화가 읽을 맡은 일과 규칙. 하나도 없으면 null 이라 글이 전과 같다. */
@@ -615,7 +658,7 @@ export class Turns {
       if (!p) {
         // 번호를 모르는 대화는 맡지 못하므로 알리지 않는다
         const free = chat && e.state === 'waiting' ? this.freeRoles(e) : [];
-        return this.answerOf(e, free.length ? `${STATE_NOTES.freeRoles(free)}${this.place(e)}` : STATE_NOTES.outsider);
+        return this.answerOf(e, free.length ? `${STATE_NOTES.freeRoles(free)}${this.place(e)}` : chat && replacedOf(e, chat) ? STATE_NOTES.replaced : chat && this.displaced(e, chat) ? TURN_REFUSALS.displaced(!!e.joint) : STATE_NOTES.outsider);
       }
       const control = !isMember(e, p);
       if (e.state === 'waiting') return this.answerOf(e, control ? STATE_NOTES.waitingControl : `${STATE_NOTES.waitingMember}${this.place(e)}`);
@@ -660,22 +703,25 @@ export class Turns {
         holds: p.turn !== null,
         quietSince: iso(p.turn?.since ?? null),
         cursor: p.turn?.cursor === 'person',
-        ...(e.joint && e.state === 'running' && this.closedSince(p.chat) !== null ? { closed: true as const } : {}),
+        ...(e.state === 'running' && this.closedNow(e, p) ? { closed: true as const } : {}),
       };
     };
-    const members = e.members.map((m): TurnMemberView => ({
-      ...party(m),
-      joined: m.chat !== null,
-      joinedBy: m.chat === null ? null : m.before ? (m.asked ? 'asked' : 'before') : (m.joinedBy ?? 'line'),
-      answers: m.answers,
-      left: e.rounds - m.answers,
-      agreed: m.agree,
-      dropped: m.dropped,
-      pasteLine: e.state === 'waiting' && m.dropped === null ? pasteLine(documentId, m.name, m.code, this.language(), !!e.joint) : null,
-      ...(m.job ? { job: m.job } : {}),
-      ...(m.pick && e.state === 'waiting' ? { pick: m.pick } : {}),
-      ...(m.asked && e.state === 'waiting' ? { asked: m.asked } : {}),
-    }));
+    const members = e.members.map((m): TurnMemberView => {
+      const seen = party(m);
+      return {
+        ...seen,
+        joined: m.chat !== null,
+        joinedBy: m.chat === null ? null : m.before ? (m.asked ? 'asked' : 'before') : (m.joinedBy ?? 'line'),
+        answers: m.answers,
+        left: e.rounds - m.answers,
+        agreed: m.agree,
+        dropped: m.dropped,
+        pasteLine: m.dropped === null && (e.state === 'waiting' || seen.closed) ? pasteLine(documentId, m.name, m.code, this.language(), !!e.joint, e.state === 'running') : null,
+        ...(m.job ? { job: m.job } : {}),
+        ...(m.pick && e.state === 'waiting' ? { pick: m.pick } : {}),
+        ...(m.asked && e.state === 'waiting' ? { asked: m.asked } : {}),
+      };
+    });
     const first = e.joint ? firstMaker(e) : firstOf(e);
     return {
       id: e.id,
@@ -853,6 +899,8 @@ export class Turns {
     const started = this.change(e, (n) => {
       n.state = 'running';
       n.startedAt = now;
+      // 시작 전에 줄을 받았다가 바뀐 대화가 그 줄로 도는 중에 역할을 가져가지 못한다. 이미 든 대화는 옛 줄이어도 받는다(join)
+      for (const m of n.members) m.code = newCode();
       if (o.rounds !== undefined) n.rounds = o.rounds;
       if (talk) n.talk = talk;
       if (texts) {
@@ -961,7 +1009,10 @@ export class Turns {
     // 2. 지금 토론에서 이 대화의 몫
     const e = this.current(documentId, chat);
     const p = partyOf(e, chat);
-    if (!p) throw refuse('turn_not_member', TURN_REFUSALS.notMember);
+    if (!p) {
+      const gone = replacedOf(e, chat);
+      throw refuse('turn_not_member', gone ? TURN_REFUSALS.replaced(gone.name, !!e.joint) : this.displaced(e, chat) ? TURN_REFUSALS.displaced(!!e.joint) : TURN_REFUSALS.notMember(e.state));
+    }
     const control = !isMember(e, p);
     if (!control && p.dropped) throw refuse('turn_not_member', e.joint ? TURN_REFUSALS.droppedOutJoint : TURN_REFUSALS.droppedOut);
     if (!this.holdsRole(e, caller.session, chat)) throw refuse('turn_not_yours', TURN_REFUSALS.secondName);
@@ -1010,6 +1061,7 @@ export class Turns {
         if (n.joint && handover) n.joint = handover.next(n.joint);
         if (turn.do === 'answer') {
           const m = me as TurnMember;
+          delete m.took;
           m.answers += 1;
           m.agree = turn.agree === true;
           m.answeredGive = n.give;
@@ -1062,7 +1114,7 @@ export class Turns {
     if (e) return e;
     const last = this.endedOf(documentId);
     if (!last) throw refuse('turn_not_started', TURN_REFUSALS.noDiscussion);
-    if (chat !== undefined && !partyOf(last, chat)) throw refuse('turn_not_member', TURN_REFUSALS.notMember);
+    if (chat !== undefined && !partyOf(last, chat)) throw refuse('turn_not_member', TURN_REFUSALS.notMember('ended'));
     throw refuse('turn_ended', TURN_REFUSALS.ended(last.reason!, !!last.joint));
   }
 
@@ -1352,7 +1404,7 @@ export class Turns {
   }
 
   /**
-   * 참가. as 가 이름과 코드면 사람이 붙여 넣은 줄이고, 앞서 맡은 대화를 바꾼다. 붙여 넣은 대화를 AIC 가 미리 넣은 다른 역할은 비운다. 이름만이면 AI 가 아직 아무도 맡지 않은 역할을 스스로 맡는 것이다
+   * 참가. as 가 이름과 코드면 사람이 붙여 넣은 줄이고, 앞서 맡은 대화를 바꾼다. 도는 토론에서는 그 줄로만, 앞의 대화창이 닫혔을 때만 이어받는다. 붙여 넣은 대화를 AIC 가 미리 넣은 다른 역할은 비운다. 이름만이면 AI 가 아직 아무도 맡지 않은 역할을 스스로 맡는 것이다
    * (chat-receiver.md 3절). 이름에 '-' 가 들 수 있어 코드가 맞는 것을 먼저 본다.
    */
   private async join(documentId: string, caller: TurnCaller, chat: string, call: TurnCall, as: string, io: TurnIo): Promise<{ out: TurnReply; changed: string | null }> {
@@ -1361,15 +1413,26 @@ export class Turns {
     const e = this.current(documentId);
     const cut = as.lastIndexOf('-');
     const lined = cut > 0 ? e.members.find((x) => same(x.name, as.slice(0, cut).trim()) && x.code === as.slice(cut + 1).trim()) : undefined;
-    const m = lined ?? e.members.find((x) => same(x.name, as.trim()));
-    if (!m || m.dropped === 'person') throw refuse('turn_name', TURN_REFUSALS.wrongLine);
+    // 도는 중에 이어받으면 코드가 바뀐다. 이어받은 대화에 같은 줄을 또 붙여 넣은 것은 이미 든 대화다
+    const mine = cut > 0 && e.state === 'running' ? e.members.find((x) => x.chat === chat && same(x.name, as.slice(0, cut).trim())) : undefined;
+    const m = lined ?? mine ?? e.members.find((x) => same(x.name, as.trim()));
+    if (!m || m.dropped === 'person') throw refuse('turn_name', TURN_REFUSALS.wrongLine(e.state));
     // 시작 전에 사람이 다른 역할의 줄을 붙여 넣었으면 미리 넣은 역할을 비운다. AI 가 스스로 옮기지는 못한다
     const filled = lined && e.state === 'waiting' ? prefilled(e, chat) : null;
     const old = filled === m ? null : filled;
     const now = old ? null : partyOf(e, chat);
     if ((now && now !== m) || !this.holdsRole(e, caller.session, chat, false)) throw refuse('turn_name', TURN_REFUSALS.secondName);
     // 사람이 같은 줄을 두 번 붙여 넣을 수 있다. 이미 든 대화면 지금 상태를 답한다
-    if (!now && e.state !== 'waiting') throw refuse('turn_not_member', TURN_REFUSALS.notMember);
+    if (!now && e.state !== 'waiting') {
+      if (!lined) throw refuse('turn_not_member', TURN_REFUSALS.notMember(e.state));
+      if (m.dropped) throw refuse('turn_not_member', TURN_REFUSALS.roleDropped(m.name));
+      if (m.chat && !this.closedNow(e, m)) {
+        const unseen = this.shut(e.document, m.chat) === 'unknown';
+        throw refuse('turn_role_open', unseen ? TURN_REFUSALS.roleUnseen(m.name, !!e.joint) : TURN_REFUSALS.roleOpen(m.name, m.chat.startsWith('codex:')));
+      }
+      return { out: { ...out, turn: this.takeOver(e, m, caller, chat, call.requestId) }, changed: e.id };
+    }
+    if (now && e.state === 'running' && m.dropped) throw refuse('turn_not_member', e.joint ? TURN_REFUSALS.droppedOutJoint : TURN_REFUSALS.droppedOut);
     const free = this.freeRoles(e);
     if (!lined && m.chat !== chat && !free.includes(m.name)) throw refuse('turn_role_taken', TURN_REFUSALS.roleTaken(m.name, free));
     // 스스로 맡은 대화에 사람이 줄을 붙여 넣으면 사람이 정한 것이 된다. 이름만 다시 보낸 것은 바꾸지 않는다
@@ -1388,7 +1451,8 @@ export class Turns {
           delete me.asked;
         }
         me.app = appTitle(caller.app);
-        const a = this.answerOf(n, TURN_NOTES.joined(me.name, this.watchFor(n, chat, caller), this.place(n)));
+        const watch = this.watchFor(n, chat, caller);
+        const a = this.answerOf(n, n.state === 'waiting' ? TURN_NOTES.joined(me.name, watch, this.place(n)) : TURN_NOTES.already(me.name, me.turn ? yourTurnNote(this.waitingTurn(n, me), 'read_changes') : n.joint ? JOINT_WAITS : STATE_NOTES.memberWaits, watch));
         keepRequest(n, { chat, id: call.requestId, do: 'join', saved: false, answer: a });
         return a;
       });
@@ -1398,6 +1462,38 @@ export class Turns {
     }
     this.holdsRole(e, caller.session, chat);
     return { out: { ...out, turn: answer }, changed: moved ? e.id : null };
+  }
+
+  /**
+   * 도는 토론에서 닫힌 대화의 역할을 이 대화가 이어받는다(turn-taking.md 4절). 참가자의 수, 남은 횟수, 앞의 답은 그대로이고, 쥐고 있던 차례는 이 대화에 새로
+   * 알린다. 옛 대화는 적어 두어, 다시 열려도 쓰지 못하고 왜인지 안다. 코드를 바꾸어 옛 대화가 받은 줄로는 되찾지 못한다.
+   */
+  private takeOver(e: Exchange, m: TurnMember, caller: TurnCaller, chat: string, requestId: string): TurnAnswer {
+    let answer: TurnAnswer;
+    let taken!: Exchange;
+    try {
+      answer = this.change(e, (n) => {
+        const me = n.members.find((x) => x.name === m.name)!;
+        n.replaced = [...(n.replaced ?? []).filter((r) => r.chat !== chat && r.chat !== me.chat), ...(me.chat ? [{ name: me.name, chat: me.chat, ...(n.joint ? { halt: true as const } : {}) }] : [])];
+        Object.assign(me, { chat, app: appTitle(caller.app), joinedBy: 'line', code: newCode(), took: true });
+        delete me.before;
+        delete me.pick;
+        delete me.asked;
+        if (me.turn) this.hand(me, me.turn.revision, this.clock.now());
+        const a = this.answerOf(n, TURN_NOTES.tookOver(me.name, me.turn !== null, this.watchFor(n, chat, caller), !!n.joint, this.place(n)));
+        keepRequest(n, { chat, id: requestId, do: 'join', saved: false, answer: a });
+        taken = n;
+        return a;
+      });
+    } catch (err) {
+      this.log(`turns.json could not be written: ${(err as Error).message}`);
+      throw refuse('turn_not_saved', TURN_REFUSALS.saveFailed);
+    }
+    this.holdsRole(e, caller.session, chat);
+    this.log(`AI discussion in ${e.document}: another chat took over a member whose chat window was closed`);
+    // 받는 대화의 목록과 다음 토론이 이 역할을 새 대화의 것으로 안다
+    this.onStart(talkOf(taken));
+    return answer;
   }
 
   /** 엔진을 거치지 않는 요청의 답. */
@@ -1609,7 +1705,7 @@ export class Turns {
       const t = p.turn;
       const received = !quiet && t.seen < t.wake && startedAt >= t.wokeAt;
       t.since = Math.max(t.since, this.clock.now());
-      if (received) t.seen = t.wake;
+      if (received) Object.assign(t, { seen: t.wake, seenAt: this.clock.now() });
       const note = !t.told && !quiet ? yourTurnNote(this.waitingTurn(e, p), 'read_changes') : null;
       if (!quiet) t.told = true;
       // 때는 메모리에 정확히 두고 파일에는 이따금 적는다. 다시 켠 뒤 처리된 차례로 또 깨우지 않게 받은 것은 바로 적는다
@@ -1657,6 +1753,25 @@ export class Turns {
       }
     });
     this.onChange(documentId, e.id);
+  }
+
+  /**
+   * 닫혔던 대화창을 다시 열었다. at 은 그 창이 켜진 때다. 닫힌 창이 이미 받은 차례는 다시 알리지 않으면 아무도 이어 가지 않으므로 한 번 더 깨운다. 이 창이 켜진 뒤에
+   * 받은 것이면 이 창이 이미 안다. 코어만 다시 켠 것이 그렇다.
+   */
+  reopened(chat: string, at: number): void {
+    const cut = (p: TurnParty) => p.chat === chat && p.turn !== null && p.turn.cursor === null && p.turn.seen >= p.turn.wake && (p.turn.seenAt ?? p.turn.wokeAt) < at;
+    for (const e of this.all.filter((x) => x.state === 'running' && partiesOf(x).some(cut))) {
+      const now = this.clock.now();
+      this.quietly(e, (n) => {
+        for (const p of partiesOf(n)) {
+          if (!cut(p)) continue;
+          Object.assign(p.turn!, { since: now, quietWoken: false, told: false });
+          this.wakeAgain(p.turn!, now);
+        }
+      });
+      this.onChange(e.document, e.id);
+    }
   }
 
   /** 도는 토론에서 차례를 쥔 대화가 사람의 커서를 넘겨받아도 되는가(cursor.md 6절 9번). 차례를 쥐지 않았으면 null 이다. */

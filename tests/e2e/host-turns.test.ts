@@ -175,7 +175,7 @@ function host(o: { fresh?: boolean; language?: 'ko' | 'en'; stored?: Map<string,
       return { ok: true, turns: s.turns };
     },
   });
-  vm.runInContext(`${slice('async function chooseCursorToAi(on) {', '\nfunction renderSettings() {')}\n${slice('function refusalText(res) {', '\n/** 저장소의 알림(StorageView')}\n${slice('function receiverName(', '\n/** 목록에서 같은 대화인지')}\n${slice('function growQuestion(', '\nconst growQuestions')}\n${slice('// ---- 번갈아 쓰기 ----', '// ---- 번갈아 쓰기 끝 ----')}`, env);
+  vm.runInContext(`${slice('function copyRow(', '\nfunction renderGuide()')}\n${slice('async function chooseCursorToAi(on) {', '\nfunction renderSettings() {')}\n${slice('function refusalText(res) {', '\n/** 저장소의 알림(StorageView')}\n${slice('function receiverName(', '\n/** 목록에서 같은 대화인지')}\n${slice('function growQuestion(', '\nconst growQuestions')}\n${slice('// ---- 번갈아 쓰기 ----', '// ---- 번갈아 쓰기 끝 ----')}`, env);
   const run = (code: string) => vm.runInContext(code, env);
   /** 코어의 답을 바꾸고 알림이 온 것처럼 다시 읽는다. */
   const show = async (v: TurnsView | null) => {
@@ -528,18 +528,40 @@ test('함께 작업의 확인 창: 아래에도 바뀐 것을 적고, 맡은 일
   assert.match(b.body.text, /토론에서는 읽고 글을 쓰기만/);
 });
 
-test('함께 작업의 띠: 창이 닫힌 대화는 답하라고 하지 않고 다시 열라고 한다', async () => {
+test('띠: 창이 닫혀 차례가 멈춘 참가자는 다시 열라고 하고, 다른 대화창에 붙여 넣을 글과 [복사] 를 준다. 기다리지 않고 바로 보인다', async () => {
   const a = host();
   const quiet = (ms: number) => ({ holds: true, wakeable: false, note: 'watch_missing' as const, quietSince: new Date(NOW - ms).toISOString() });
   const show = (o: Partial<TurnsView['members'][number]>) => a.show(running({ waiting: ['구현'], quiet: { note: 600_000, out: 1_800_000 }, make: { ...MAKE, task: 'make' }, members: [ready('구현', 'Claude Code', o), ready('검토')] }));
-  await show({ ...quiet(28 * 60_000), closed: true });
-  assert.match(a.band.text, /구현\(Claude Code\) 의 대화창이 닫힌 것 같습니다\. 그 대화를 다시 열면 이어서 합니다\. 열지 않으면 AIC 가 그 AI 를 빼거나 작업을 끝냅니다\. 멈추기$/);
+  await show({ ...quiet(1000), closed: true });
+  assert.match(a.band.text, /구현\(Claude Code\) 의 대화창이 닫힌 것 같습니다\. 그 대화창을 다시 열면 이어서 합니다\. 다시 열 수 없으면 아래 글을 다른 대화창에 붙여 넣으세요\. 그대로 두면 AIC 가 그 AI 를 빼거나 작업을 끝냅니다\. 멈추기 붙여 넣을 글: 구현/);
+  assert.equal(a.band.find('data-turn-take', '구현')!.props.value, 'line for 구현');
+  await a.press(a.band.find('data-turn-take-copy', '구현'));
+  assert.deepEqual(a.copied, ['line for 구현']);
   assert.doesNotMatch(a.band.text, /조용합니다|답하면/);
   assert.equal(a.band.classes.has('attention'), true);
   await show(quiet(28 * 60_000));
   assert.match(a.band.text, /28분째 조용합니다/);
-  await show({ ...quiet(300_000), closed: true });
   assert.doesNotMatch(a.band.text, /닫힌/);
+  assert.equal(a.band.find('data-turn-take', '구현'), undefined);
+  // 차례를 쥐지 않은 창이 닫힌 것은 멈춘 것이 아니다. 차례가 오기 전에 옮길 수 있게 차분한 줄로 알린다
+  await show({ closed: true });
+  assert.match(a.band.text, /닫힌 것 같습니다/);
+  assert.equal(a.band.find('data-turn-take', '구현')!.props.value, 'line for 구현');
+  assert.equal(a.band.classes.has('attention'), false);
+  // 토론에서는 그대로 두면 AIC 가 하는 일도 적는다. 남는 참가자가 있으면 끝나지 않는다
+  const talk = (o: Partial<TurnsView['members'][number]>, rest = [ready('검토')]) => a.show(running({ waiting: ['구현'], members: [ready('구현', 'Claude Code', o), ...rest] }));
+  await talk({ ...quiet(1000), closed: true });
+  assert.match(a.band.text, /붙여 넣으세요\. 차례를 받고 30분 동안 답이 없으면 AIC 가 빼고 이어 갑니다\./);
+  assert.equal(a.band.classes.has('attention'), false);
+  await talk({ ...quiet(1000), closed: true }, []);
+  assert.match(a.band.text, /붙여 넣으세요\. 차례를 받고 30분 동안 답이 없으면 토론이 끝납니다\./);
+  assert.equal(a.band.classes.has('attention'), true);
+  // 진행하는 대화는 다른 창이 이어받지 못한다
+  const lead = { ...party('Claude Code', { app: 'Claude Code', holds: true, closed: true }) };
+  await a.show(running({ control: lead }));
+  assert.match(a.band.text, /다시 열면 이어서 합니다\. 30분 동안 답이 없으면 토론이 끝납니다\. 멈추기$/);
+  await a.show(running({ control: lead, make: { ...MAKE, task: null } }));
+  assert.match(a.band.text, /열지 않으면 AIC 가 그 AI 를 빼거나 작업을 끝냅니다\. 멈추기$/);
 });
 
 test('함께 작업의 띠: 고치는 AI, 확인하는 AI, 진행, 바뀐 횟수, 조용한 대화, 빠진 AI, 다섯 가지 끝', async () => {
@@ -605,6 +627,8 @@ test('함께 작업의 영어 화면: 창과 띠에 한국어가 없고 사전�
     ...(['agreed', 'stopped', 'no_answer'] as const).map((reason) => running({ state: 'ended', reason, members, make: { ...MAKE, outcome: 'checked' } })),
     running({ waiting: ['Build'], members: [ready('Build', 'Codex', { holds: true, cursor: true }), ready('Check')], make: { ...MAKE, task: 'make' } }),
     running({ waiting: ['Build'], members: [ready('Build', 'Codex', { holds: true, closed: true, quietSince: new Date(NOW - 900_000).toISOString() }), ready('Check')], make: { ...MAKE, task: 'make' } }),
+    running({ control: party('Claude Code', { app: 'Claude Code', holds: true, closed: true }) }),
+    running({ control: party('Claude Code', { app: 'Claude Code', holds: true, closed: true }), make: MAKE }),
     running({ state: 'ended', reason: 'finished', members, make: { ...MAKE, outcome: 'open' }, talk: asked({ first: { text: 'First', by: 'ai' }, words: [], leavesOut: [], result: { answer: 'Done', unchecked: 'The phone' } }) }),
     ...(['open', 'unchanged'] as const).map((outcome) => running({ state: 'ended', reason: 'finished', members, make: { ...MAKE, outcome } })),
   ]) {

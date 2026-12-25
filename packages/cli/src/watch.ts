@@ -9,7 +9,7 @@ import path from 'node:path';
 import type { ChatWatchView, SwitchProposalView, WaitingCursor, WaitingQuestions, WaitingRead, WaitingSelection, WaitingTurn } from '@aic/protocol';
 import { saysWords, selectionWakeText, WAKE_RECORDS_MAX, type WakeSelection } from '../../core/src/activity/wake-words.ts';
 import { questionWakeText } from '../../core/src/questions/text.ts';
-import { PID_HEADER, WAKE_INBOX } from '../../core/src/host/start-guide.ts';
+import { PID_HEADER, WAKE_INBOX, WINDOW_HEADER, windowOf } from '../../core/src/host/start-guide.ts';
 import { turnWakeText } from '../../core/src/turns/text.ts';
 import type { ClaudeInbox } from './claude-inbox.ts';
 import { DEFAULT_PORT, defaultDataDir, type Layout } from './paths.ts';
@@ -33,9 +33,11 @@ export interface WatchOptions {
   chat?: string;
   /** aic bridge 가 싣는 대화창의 프로세스 번호(PID_HEADER). */
   pid?: string;
+  /** 같은 대화를 연 창들을 코어가 가리는 값(WINDOW_HEADER). */
+  window?: string;
   /** 이 대화창의 받은 편지함. 없으면 차례도 이 명령이 끝나는 것으로 깨운다. */
   inbox?: ClaudeInbox | null;
-  /** 차례를 알리고 끝날 때 다시 켜라고 적을 명령. --chat 과 --document 는 여기서 붙인다. */
+  /** 차례를 알리고 끝날 때 다시 켜라고 적을 명령. --chat, --window, --document 는 여기서 붙인다. */
   command?: string;
   /** 앞의 명령이 이미 알린 차례(turnKey). 그 차례로는 다시 깨우지 않는다. */
   seenTurn?: string;
@@ -274,20 +276,44 @@ const WORDS_QUERY = 'words=1';
 /** aic bridge 의 지켜보기(turn-taking.md 5절)가 붙이는 표시. 코어가 그 대화를 bridge 가 깨우는 것으로 적는다. */
 const inboxQuery = (chat: string) => `?chat=${encodeURIComponent(chat)}&wake=${WAKE_INBOX}`;
 
+/** 지켜보기의 모든 요청에 싣는 머리글. pid 와 window 는 그 대화의 aic bridge 가 준 것이다. */
+const watchHeaders = (o: { key: string | (() => string | null); pid?: string; window?: string }) => ({
+  authorization: `Bearer ${typeof o.key === 'function' ? (o.key() ?? '') : o.key}`,
+  ...(o.pid ? { [PID_HEADER]: o.pid } : {}),
+  ...(o.window ? { [WINDOW_HEADER]: o.window } : {}),
+});
+
 /**
  * aic bridge 가 넣기 바로 앞에 다시 읽는, 지금 이 대화에 온 알림들. 작업이 없으면 시작의 결과만이다. 코어가 답하지 않으면 던진다. 작업을 읽지 못했거나
  * 알림이 없으면 비어 있다.
  */
-export async function readChatWakes(o: { url: string; key: string; chat: string; document?: string; signal: AbortSignal }): Promise<WatchWake[]> {
-  const at = o.document === undefined ? '/api/watch-waiting' : `/api/documents/${encodeURIComponent(o.document)}/watch-waiting`;
+export async function readChatWakes(o: { url: string; key: string; chat: string; window?: string; document?: string; /** 시작의 결과를 받은 것으로 적는다. */ takeStart?: boolean; signal: AbortSignal }): Promise<WatchWake[]> {
+  const at = o.document === undefined ? (o.takeStart ? '/api/waiting' : '/api/watch-waiting') : `/api/documents/${encodeURIComponent(o.document)}/watch-waiting`;
   const w = await withinLimit(o.signal, async (signal) => {
-    const res = await fetch(`${o.url.replace(/\/+$/, '')}${at}${inboxQuery(o.chat)}&${WORDS_QUERY}`, { headers: { authorization: `Bearer ${o.key}` }, signal });
+    const res = await fetch(`${o.url.replace(/\/+$/, '')}${at}${inboxQuery(o.chat)}&${WORDS_QUERY}`, { headers: watchHeaders(o), signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return (await res.json()) as WaitingAnswer & { ok: boolean };
   });
   if (!w.ok) return [];
   if (o.document === undefined) return w.start ? [startWake(w.start)] : [];
   return wakesIn(o.document, cleanWaiting(o.document, w), w.proposal);
+}
+
+/** 그 대화가 지켜볼 작업. 작업에 매이지 않은 읽기 한 번이다. 옛 코어면 null 이고, 코어가 답하지 않으면 던진다. */
+export async function readChatWorks(o: { url: string; key: string; chat: string; pid?: string; window?: string; signal: AbortSignal }): Promise<ChatWatchView | null> {
+  return withinLimit(o.signal, async (signal) => {
+    const res = await fetch(`${o.url.replace(/\/+$/, '')}/api/watch-focus${inboxQuery(o.chat)}`, { headers: watchHeaders(o), signal });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return chatWorksOf((await res.json()) as Partial<ChatWatchView>);
+  });
+}
+
+/** 답에 inbox 칸이 없으면 옛 코어다. */
+function chatWorksOf(r: Partial<ChatWatchView>): ChatWatchView | null {
+  if (typeof r.inbox !== 'boolean') return null;
+  const list = (v: unknown) => (Array.isArray(v) ? v.filter(plainId) : []);
+  return { works: list(r.works), due: list(r.due), inbox: r.inbox, ...(r.open === true ? { open: true as const } : {}) };
 }
 
 class KeyRefused extends Error {}
@@ -354,7 +380,7 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
   if (o.signal?.aborted) return STOPPED;
   o.signal?.addEventListener('abort', onAbort, { once: true });
   const timer = o.timeoutMs !== undefined ? setTimeout(() => ending.end(TIMED_OUT), o.timeoutMs) : undefined;
-  const headers = () => ({ authorization: `Bearer ${typeof o.key === 'function' ? (o.key() ?? '') : o.key}`, ...(o.pid ? { [PID_HEADER]: o.pid } : {}) });
+  const headers = () => watchHeaders(o);
   // Codex 대화의 watcher 는 대화 번호를 붙여, 그 대화가 연 시작할 작업의 결과만 받는다(rawdev 2026-12-09)
   const chatQuery = !observe && o.chat ? `?chat=${encodeURIComponent(o.chat)}` : '';
   const waitingPath = observe?.chat
@@ -551,7 +577,7 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
    * 곧바로 다시 끝나지 않게 이미 알린 차례를 붙인다.
    */
   const restartCommand = (documentId: string, key?: string) =>
-    `${o.command ?? 'aic watch'}${o.chat ? ` --chat ${o.chat}` : ''} --document ${documentId}${key ? ` --seen-turn ${key}` : ''}`;
+    `${o.command ?? 'aic watch'}${o.chat ? ` --chat ${o.chat}` : ''}${o.window ? ` --window ${o.window}` : ''} --document ${documentId}${key ? ` --seen-turn ${key}` : ''}`;
 
   /**
    * 지금 상태를 읽는다. 깨울 제안이나 AI 가 아직 읽지 않은 사람의 선택이 있거나 작업을 읽지 못하면 결과를, 아니면 null 이다.
@@ -701,14 +727,16 @@ export type WorkFrom = 'ai' | 'screen' | 'turn' | 'question' | 'sent';
  * 알림마다 불린다. 다시 잇는 간격은 다섯 배까지 는다. 답에 inbox 칸이 없으면 옛 코어다.
  */
 export async function followFocus(
-  o: { url: string | (() => string | null); key: string | (() => string | null); thread?: string; chat?: string; pid?: string; signal: AbortSignal; retryMs?: number },
+  o: { url: string | (() => string | null); key: string | (() => string | null); thread?: string; chat?: string; pid?: string; window?: string; signal: AbortSignal; retryMs?: number },
   on: { change?: (document: string, from: WorkFrom) => void; works?: (v: ChatWatchView) => void; start?: () => void; known: (yes: boolean) => void },
 ): Promise<void> {
   const id = o.chat ?? o.thread!;
+  // 같은 대화를 더 나중에 연 창이 있으면 코어는 이 창을 자기만의 번호로 부른다(WINDOW_HEADER)
+  const own = windowOf(o.window)?.own;
   const query = o.chat ? inboxQuery(o.chat) : `?thread=${encodeURIComponent(o.thread!)}`;
   const retryMs = o.retryMs ?? 2000;
   let base = '';
-  const headers = () => ({ authorization: `Bearer ${typeof o.key === 'function' ? (o.key() ?? '') : o.key}`, ...(o.pid ? { [PID_HEADER]: o.pid } : {}) });
+  const headers = () => watchHeaders(o);
   let last: string | null = null;
   /** 읽고 바뀌었으면 알린다. 옛 코어면 false 다. from 이 없는 옛 코어의 답은 AI 의 작업이다. */
   const read = async (): Promise<boolean> => {
@@ -721,10 +749,9 @@ export async function followFocus(
     const r = await (o.chat ? withinLimit(o.signal, ask) : ask(o.signal));
     if (!r) return false;
     if (o.chat) {
-      if (typeof r.inbox !== 'boolean') return false;
-      const list = (v: unknown) => (Array.isArray(v) ? v.filter(plainId) : []);
-      on.works?.({ works: list(r.works), due: list(r.due), inbox: r.inbox });
-      return true;
+      const v = chatWorksOf(r);
+      if (v) on.works?.(v);
+      return v !== null;
     }
     const document = r.document ?? null;
     const from = r.from === 'screen' || r.from === 'turn' || r.from === 'question' || r.from === 'sent' ? r.from : 'ai';
@@ -778,7 +805,7 @@ export async function followFocus(
             const kind = lines.find((l) => l.startsWith('event:'))?.slice('event:'.length).trim();
             const data = lines.find((l) => l.startsWith('data:'))?.slice('data:'.length).trim();
             // 이 대화의 AI 가 작업을 바꿨거나(data 는 대화 번호), 사람이 화면에서 다른 작업을 열었다(data 는 screen)
-            if (kind === 'focus' && (data === id || (data === 'screen' && !o.chat))) await read();
+            if (kind === 'focus' && (data === id || (own && data === own) || (data === 'screen' && !o.chat))) await read();
             if (kind === 'start') on.start?.();
           }
         }

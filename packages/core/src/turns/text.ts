@@ -157,10 +157,10 @@ export const PASTE_START = 'Use AIC. Call start_work and follow its note, then j
 
 /**
  * 사람이 참가자로 넣을 대화창에 붙여 넣는 한 줄(turn-taking.md 6절). 사람의 답(GET /turns)에만 싣고 AI 에게는 주지 않는다. 코드는 AI 가 스스로 만든
- * 줄로는 들어오지 못하게 하고, 주제는 싣지 않는다. 줄이 영어라 한국어 화면에서 복사했으면 한국어로 말하라고 덧붙인다(실제 Codex 가 영어로 답했다, 2026-12-23).
+ * 줄로는 들어오지 못하게 하고, running 은 도는 토론에서 닫힌 대화의 역할을 이어받는 줄인가다. 주제는 싣지 않는다. 줄이 영어라 한국어 화면에서 복사했으면 한국어로 말하라고 덧붙인다(실제 Codex 가 영어로 답했다, 2026-12-23).
  */
-export function pasteLine(documentId: string, name: string, code: string, language: Language = 'en', joint = false): string {
-  return `${PASTE_START} ${documentId} with apply_operation, steps [] and turn {do:"join", as:"${name}-${code}"}. When AIC tells you it is your turn, answer there, up to the number of rounds I start. Do not write before that. During the discussion, do not ask me anything in this chat or wait for me: take an assumption, say it in your text and go on. ${joint ? JOINT_PASTE : 'Besides the tools and commands of AIC, use nothing that needs my permission.'}${language === 'ko' ? ' Talk to me and write in the discussion in Korean.' : ''}`;
+export function pasteLine(documentId: string, name: string, code: string, language: Language = 'en', joint = false, running = false): string {
+  return `${PASTE_START} ${documentId} with apply_operation, steps [] and turn {do:"join", as:"${name}-${code}"}. ${running ? 'It is already running: the chat that had this role was closed, and you take it over with the rounds it has left. When AIC tells you it is your turn, answer there.' : 'When AIC tells you it is your turn, answer there, up to the number of rounds I start.'} Do not write before that. During the discussion, do not ask me anything in this chat or wait for me: take an assumption, say it in your text and go on. ${joint ? JOINT_PASTE : 'Besides the tools and commands of AIC, use nothing that needs my permission.'}${language === 'ko' ? ' Talk to me and write in the discussion in Korean.' : ''}`;
 }
 
 const background = (watch: string) => `start this command in the background (in PowerShell, put & at the very front): ${watch}`;
@@ -217,6 +217,13 @@ export const TURN_NOTES = {
   /** joint 는 함께 작업에 들었을 때 덧붙이는 말(jointPlace)이다. */
   joined: (name: string, watch: string | null, joint = '') =>
     `You joined as "${name}".${watch ? ` So that AIC can wake you, ${background(watch)}.` : ''} Tell your user that you joined, then end your reply. Do not write in the discussion before AIC tells you it is your turn. ${NO_WAITING}${joint}`,
+  /** 이미 든 대화가 도는 중에 다시 join 했다. now 는 지금 할 일이다. */
+  already: (name: string, now: string, watch: string | null) => `You are already in this discussion as "${name}". ${now}${watch ? ` So that AIC can wake you, ${background(watch)}.` : ''}`,
+  /** 도는 토론에서 닫힌 대화의 역할을 이어받았다. holds 는 그 대화가 차례를 쥐고 있었는가다. */
+  tookOver: (name: string, holds: boolean, watch: string | null, joint: boolean, place = '') =>
+    `You took over "${name}" from a chat that was closed. Its rounds and answers stay.${watch ? ` So that AIC can wake you, ${background(watch)}.` : ''} ${
+      holds ? 'It is your turn now: tell your user in one line that you took over, then call read_changes and answer.' : 'Tell your user that you took over, then end your reply. Do not write in the discussion before AIC tells you it is your turn.'
+    }${joint ? ' That chat may have left a change half done, so look at what is there before you go on.' : ''} ${NO_WAITING}${place}`,
   gave: (watch: string | null, joint = false) =>
     `The members have the turn. ${watch ? `AIC cannot wake you now, so ${background(watch)}. ` : ''}End your reply with one short line and do not check for answers; AIC wakes you once when all of them have answered. ${joint ? JOINT_KEEP_ROUND : 'Keep one round for the final confirmation.'}`,
   answered: 'Your answer is saved and the turn went back. End your reply with one short line; AIC wakes you when it is your turn again.',
@@ -257,6 +264,7 @@ export const STATE_NOTES = {
   controlWaits: 'Waiting for the answers. Do nothing until AIC wakes you, or finish now with turn { do: "finish", result: { answer } } if your user asks for that.',
   memberWaits: 'It is not your turn. Do nothing in the discussion until AIC wakes you.',
   outsider: 'This conversation is not part of the discussion. Do not write in it.',
+  replaced: 'Your user gave your role in this discussion to another chat while this chat window was closed. Do not write in it and change nothing for it. If your user wants you to do something else, do that.',
   /** 시작을 기다리는 토론에 빈 역할이 있을 때 토론 밖의 대화에게(chat-receiver.md 3절). */
   freeRoles: (list: readonly string[]) =>
     `This conversation is not part of the discussion, which waits for the person to press Start. Nobody has the role(s) ${names(list)} yet. If one fits what your user does with you here, you may take it by yourself: apply_operation with steps [] and turn { do: "join", as: "<role name>" }. Otherwise do not write in the discussion.`,
@@ -293,7 +301,28 @@ export const TURN_REFUSALS = {
   noDiscussion: 'There is no AI discussion in this work. This request changed nothing. Only the conversation your user talks to asks for one, with turn { do: "ask" }',
   notYours: 'It is not your turn in the discussion. This request changed nothing. Do nothing until AIC wakes you',
   wrongRole: (control: boolean) => `${control ? 'You lead this discussion, so use give or finish, not answer' : 'You are a member of this discussion, so use answer, not give or finish'}. This request changed nothing`,
-  notMember: 'This conversation is not part of the discussion in this work, and members cannot be added after it started. This request changed nothing. If this chat window was restarted, tell your user that the discussion has to be stopped and started again',
+  /** 토론의 지금 상태에 맞게, 사람이 할 수 있는 것만 말한다. */
+  notMember: (state: 'waiting' | 'running' | 'ended') =>
+    `This conversation is not part of the discussion in this work. This request changed nothing. ${
+      state === 'waiting'
+        ? 'The discussion waits for the person to press Start. To take part, this chat needs the line that the person copies in the discussion window of AIC'
+        : state === 'running'
+          ? 'Members cannot be added while it runs. If your user wants this chat to go on for a member whose chat window was closed, tell them: the strip at the top of the AIC screen shows a text for that member, and they can copy it and paste it here'
+          : 'That discussion has ended'
+    }`,
+  /** 도는 중에 다른 대화가 이 대화의 역할을 이어받았다. */
+  replaced: (name: string, joint = false) =>
+    `Your user gave the role "${name}" to another chat while this chat window was closed. This request changed nothing. Do not write in the discussion${joint ? ', and change no files or screens for it' : ''}. Tell your user`,
+  /** 같은 대화를 나중에 연 창이 이 창의 몫을 잇는다. */
+  displaced: (joint: boolean) =>
+    `The same chat was opened again in a newer window, and that window goes on with your part. This request changed nothing. Do not write in the discussion here${joint ? ', and change no more files or screens for it. Tell your user what you had already changed' : ''}. Your user can go on in the newer window, or close it; then your part comes back here after about 15 seconds`,
+  roleOpen: (name: string, codex = false) => codex
+    ? `AIC can still wake the Codex chat that has the role "${name}", even when its window is closed, so it goes on by itself and no other chat can take it over now. This request changed nothing. Tell your user; to use another chat, they can stop the discussion on the AIC screen and ask for it again`
+    : `The chat that has the role "${name}" is still open, so no other chat can take it over while the discussion runs. This request changed nothing. Tell your user to go on in that chat, or to close it, wait about 15 seconds and paste the line here again`,
+  /** 코어를 다시 켠 뒤 아직 붙지 않은 대화의 역할. 닫혔는지 아직 모른다. */
+  roleUnseen: (name: string, joint = false) =>
+    `AIC was started again and has not yet seen the chat that has the role "${name}", so it cannot tell whether that chat is closed. This request changed nothing. Tell your user to open that chat again; it then goes on by itself. If it cannot be opened, they can paste the line from the AIC screen here after about ${joint ? 10 : 5} minutes`,
+  roleDropped: (name: string) => `The member "${name}" was already taken out of this discussion after a long silence, so nobody can take the role over. This request changed nothing. Tell your user; the discussion goes on without it`,
   droppedOut: 'You were taken out of the discussion after 30 quiet minutes. This request changed nothing. Tell your user',
   droppedOutJoint: 'You were taken out of the joint work after a long silence. This request changed nothing. Change no more files or screens for it; AIC does not wake you again. Tell your user what you had already changed',
   ended: (reason: TurnEndReason, joint = false) => `${endedText(reason, joint)} This request changed nothing. Do not write in it any more${joint ? JOINT_ENDED_FILES : ''}`,
@@ -309,7 +338,12 @@ export const TURN_REFUSALS = {
   oldRequest: 'This request_id was already used for a text saved before this turn, so it does not count as a new text. Send your text with a new request_id',
   noRounds: (list: string[], joint = false) => `${list.length ? `${names(list)} has no rounds left` : 'No member has rounds left'}. This request changed nothing. Give the turn to a member with rounds left${joint ? JOINT_NO_ROUNDS : ', or write the conclusion, with your decision and what is still open, with turn { do: "finish", result: { answer } }'}`,
   noSuchName: (name: string, members: string[]) => `There is no member "${name}" in this discussion. The members are ${names(members)}. This request changed nothing`,
-  wrongLine: 'The name, or the name and code, do not match a member of the discussion in this work. This request changed nothing. For a line your user pasted, ask them to copy it from the AIC screen again; do not make up a code. The names of free roles are in turn in read_changes',
+  wrongLine: (state: 'waiting' | 'running' | 'ended') =>
+    `The name, or the name and code, do not match a member of the discussion in this work. This request changed nothing. ${
+      state === 'running'
+        ? 'The discussion is running, so a line from before may no longer work. If the chat window of that member was closed, the strip at the top of the AIC screen shows a new text for it: ask your user to copy that one and paste it here. If no text is there, AIC takes that chat as still open and it goes on by itself; do not make up a code'
+        : 'For a line your user pasted, ask them to copy it from the AIC screen again; do not make up a code. The names of free roles are in turn in read_changes'
+    }`,
   roleTaken: (name: string, free: string[]) =>
     `The role "${name}" is taken, or your user named a chat for it. This request changed nothing. ${free.length ? `Free roles: ${names(free)}` : 'No role is free'}. Only the person can give this role to another chat, with the line on the AIC screen`,
   secondName: 'One conversation can have only one part in a discussion, and this one already has another. This request changed nothing. Tell your user to paste the line into another chat',

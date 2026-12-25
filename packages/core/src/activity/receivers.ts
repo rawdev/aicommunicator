@@ -191,6 +191,11 @@ export class Receivers {
     return (this.works.get(documentId)?.chats ?? []).filter((c) => c.askedAt !== null).sort((a, b) => b.askedAt! - a.askedAt!).map((c) => c.chat);
   }
 
+  /** 사람이 이 대화를 골랐거나 이 대화가 스스로 등록한 작업이 있는가. */
+  holds(chat: string): boolean {
+    return [...this.works.values()].some((w) => w.chosen === chat || w.chats.some((c) => c.chat === chat && (c.name !== null || c.askedAt !== null)));
+  }
+
   /** 이 대화를 고른 작업이 앞이고, 받겠다고 등록한 작업이 그다음이다. aic bridge 가 지켜볼 작업에 더한다. */
   worksOf(chat: string): { chosen: string[]; asked: string[] } {
     const all = [...this.works.values()].reverse();
@@ -349,6 +354,29 @@ export class Receivers {
     if (w.documentCreatedAt !== null) this.works.delete(documentId);
     else w.documentCreatedAt = createdAt;
     this.save();
+  }
+
+  /** from 의 것을 모두 to 의 것으로 한다. 같은 대화의 창이 번호를 되찾았다(turn-taking.md 4절). 둘 다 있으면 나중 것을 남긴다. */
+  adopt(from: string, to: string): void {
+    let changed = false;
+    for (const w of this.works.values()) {
+      const mine = w.chats.find((c) => c.chat === from);
+      if (!mine) continue;
+      changed = true;
+      if (w.chosen === from) w.chosen = to;
+      const known = w.chats.find((c) => c.chat === to);
+      if (!known) {
+        mine.chat = to;
+        continue;
+      }
+      const latest = (a: number | null, b: number | null) => (a === null ? b : b === null ? a : Math.max(a, b));
+      known.name ??= mine.name;
+      known.askedAt = latest(known.askedAt, mine.askedAt);
+      known.lastAt = latest(known.lastAt, mine.lastAt);
+      if (mine.part && mine.part.at > (known.part?.at ?? 0)) known.part = mine.part;
+      w.chats = w.chats.filter((c) => c !== mine);
+    }
+    if (changed) this.save();
   }
 
   /** 사람이 고르거나(null 이면 자동) 바꿨다. chat 은 chatOf 가 준 것이다. */

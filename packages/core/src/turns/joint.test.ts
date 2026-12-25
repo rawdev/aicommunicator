@@ -1274,6 +1274,47 @@ test('시간: 확인하는 대화는 다른 참가자가 남아 있으면 60분,
   assert.ok(s.turns.waitingFor(DOC, 'codex:만듦'));
 });
 
+test('도는 중에 바꾸기: 만드는 차례를 이어받는다. 돌아온 옛 대화는 화면을 고치지 못하고, 끝난 뒤에도 처음 하려던 쓰기는 거절한다. 다시 켜도 같다', async (t) => {
+  const file = path.join(temp(t), 'turns.json');
+  const s = stage({ store: new FileTurnStore(file) });
+  turnOf(await s.send(CONTROL, ask({}, ['만듦', '확인'], { to: ['만듦'] })));
+  turnOf(await s.join('claude:m', '만듦'));
+  turnOf(await s.join('codex:확인', '확인'));
+  s.start();
+  assert.equal(s.gate('claude:m'), null);
+  s.closed.add('claude:m');
+  const took = turnOf(await s.join('claude:new', '만듦'));
+  assert.match(took.note, /may have left a change half done/);
+  assert.equal(s.view().make!.task, 'make');
+  assert.equal(s.gate('claude:new'), null, '만드는 차례다');
+  s.closed.delete('claude:m');
+  assert.equal(s.gate('claude:m'), 'turn_not_member');
+  assert.equal(s.gate('claude:m'), 'turn_not_member', '도는 동안 늘 거절한다');
+  await refused(s.send('claude:m', { do: 'answer' }), 'turn_not_member');
+  const again = stage({ store: new FileTurnStore(file) });
+  assert.equal(again.gate('claude:m'), 'turn_not_member');
+  again.turns.stop(DOC, again.view().id);
+  assert.equal(again.gate('claude:m'), 'turn_halted');
+  again.time.advance(11 * 60_000);
+  assert.equal(again.gate('claude:m'), null);
+});
+
+test('같은 대화의 나중 창에 밀린 창: 함께 작업의 파일과 화면을 더 바꾸지 못하고 까닭을 안다. 번호를 되찾으면 풀린다', async () => {
+  const s = stage();
+  turnOf(await s.send(CONTROL, ask({}, ['만듦', '확인'], { to: ['만듦'] })));
+  turnOf(await s.join('claude:m', '만듦'));
+  turnOf(await s.join('codex:확인', '확인'));
+  s.start();
+  s.turns.standsFor = (chat) => (chat === 'claude:own' ? 'claude:m' : null);
+  assert.equal(s.gate('claude:own'), 'turn_not_member');
+  assert.match(s.turns.gate(DOC, 'claude:own', { screen: 'p2', kind: 'screen', turn: false })!.message, /newer window.*change no more files or screens/);
+  assert.match(s.turns.stateFor(DOC, 'claude:own')!.note, /newer window/);
+  assert.match((await refused(s.send('claude:own', { do: 'answer' }), 'turn_not_member')).message, /newer window/);
+  assert.equal(s.gate('claude:m'), null, '나중 창은 이어 간다');
+  s.turns.standsFor = () => null;
+  assert.equal(s.gate('claude:own'), null);
+});
+
 test('시간: 닫힌 Claude Code 대화는 닫힌 것을 안 때부터 30분이다. 다시 붙으면 그대로 간다', async () => {
   const s = stage();
   turnOf(await s.send(CONTROL, ask({}, ['만듦', '확인'], { to: ['만듦'] })));
@@ -1392,7 +1433,13 @@ test('토론의 글은 진행 대화의 규칙 하나(rawdev 2026-12-25)를 빼�
   ];
   const talk = { first: { text: '처음 말씀', by: 'person', at: '2026-12-25T00:00:00.000Z', where: 'chat' }, words: [], leavesOut: [] };
   const roles = { leads: false, rules: { text: '규칙', by: 'ai' }, mine: { text: '맡은 일', by: 'person' }, others: [{ name: '나', job: { text: '다른 일', by: 'ai' } }] };
-  const { droppedOutJoint: _, ...refusals } = TURN_REFUSALS;
+  const { droppedOutJoint: _, ...rest } = TURN_REFUSALS;
+  // 이 둘은 2026-12-26 에 토론의 상태마다 다른 글이 되었다. 그때의 글을 넣어 나머지를 견준다
+  const refusals = {
+    ...rest,
+    notMember: 'This conversation is not part of the discussion in this work, and members cannot be added after it started. This request changed nothing. If this chat window was restarted, tell your user that the discussion has to be stopped and started again',
+    wrongLine: 'The name, or the name and code, do not match a member of the discussion in this work. This request changed nothing. For a line your user pasted, ask them to copy it from the AIC screen again; do not make up a code. The names of free roles are in turn in read_changes',
+  };
   const texts = [
     ...turns.map((x) => turnWakeText(DOC, x)),
     turnWakeText(DOC, base, { codexThread: 'c' }),

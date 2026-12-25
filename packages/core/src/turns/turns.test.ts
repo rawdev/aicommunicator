@@ -82,11 +82,13 @@ function stage(o: { talks?: TalkView[]; cursorQuietMs?: number; store?: TurnStor
     });
   };
   const code = (name: string) => /as:"(.*)-(\w+)"/.exec(turns.view(DOC)!.members.find((m) => m.name === name)!.pasteLine!)![2];
-  const join = (chat: string, name: string) => send(chat, { do: 'join', as: `${name}-${code(name)}` });
+  /** 화면이 줄을 보이지 않는 동안에도 저장된 코드로 만든 줄. */
+  const lineOf = (name: string) => `${name}-${(turns as unknown as { all: Array<{ members: Array<{ name: string; code: string }> }> }).all.at(-1)!.members.find((m) => m.name === name)!.code}`;
+  const join = (chat: string, name: string, hidden = false) => send(chat, { do: 'join', as: hidden ? lineOf(name) : `${name}-${code(name)}` });
   const start = (more: { rounds?: number; seen?: string } = {}) => turns.start(DOC, { id: turns.view(DOC)!.id, seen: turns.view(DOC)!.seen, latest: `h${world.revision}`, ...more });
   /** 그 대화가 이 작업의 도구를 부른다. */
   const tool = (chat: string, at = time.clock.now()) => turns.called(DOC, chat, at);
-  return { turns, time, logs, changes, world, send, join, start, tool, code };
+  return { turns, time, logs, changes, world, send, join, start, tool, code, lineOf };
 }
 
 /** 이름마다 대화 하나로 요청, 참가, 시작까지 한다. 대화는 codex:<이름> 이다. */
@@ -294,11 +296,171 @@ test('참가: 시작 전이면 맞는 코드의 새 대화가 대신하고, 같�
   assert.notEqual(s.turns.view(DOC)!.seen, seen);
   // 밀려난 대화는 다른 이름으로 들어올 수 있다
   turnOf(await s.join('codex:a', '보안'));
-  // 시작한 뒤에는 새 대화가 들어오지 못한다. 이미 든 대화가 같은 줄을 다시 붙여 넣은 것은 된다
+  // 시작한 뒤에는, 앞의 대화가 열려 있으면 새 대화가 들어오지 못한다. 이미 든 대화가 같은 줄을 다시 붙여 넣은 것은 된다
   const line = `검토-${s.code('검토')}`;
   s.start();
-  await refused(s.send('codex:n', { do: 'join', as: line }), 'turn_not_member');
+  s.turns.connected = () => true;
+  await refused(s.join('codex:n', '검토', true), 'turn_role_open');
+  // 시작하면 코드가 바뀐다. 시작 전에 줄을 받았던 대화는, 맡은 대화가 닫혀도 그 줄로 역할을 가져가지 못한다
+  s.turns.shut = () => true;
+  await refused(s.send('codex:n', { do: 'join', as: line }), 'turn_name');
+  s.turns.shut = () => false;
   assert.equal(turnOf(await s.send('claude:z', { do: 'join', as: line })).state, 'running');
+});
+
+test('도는 중에 바꾸기: 닫힌 대화의 줄로 이어받으면 차례를 새로 알리고 답과 남은 횟수는 그대로다. 옛 대화는 쓰지 못하고 옛 줄로 되찾지 못한다', async () => {
+  const s = stage();
+  const open = new Set([CONTROL, 'claude:a', 'claude:b', 'claude:new', 'claude:z']);
+  s.turns.connected = (chat) => open.has(chat);
+  turnOf(await s.send(CONTROL, { do: 'ask', topic: '주제', words: ['처음 말씀'], members: ['검토', '보안'] }));
+  turnOf(await s.join('claude:a', '검토'));
+  turnOf(await s.join('claude:b', '보안'));
+  s.start();
+  const first = s.lineOf('검토');
+  turnOf(await s.send('claude:a', { do: 'answer' }));
+  turnOf(await s.send('claude:b', { do: 'answer' }));
+  turnOf(await s.send(CONTROL, { do: 'give', to: ['검토'] }));
+  const talks: unknown[] = [];
+  s.turns.onStart = (talk) => talks.push(talk.parts.map((p) => p.chat));
+  const row = () => s.turns.view(DOC)!.members[0];
+  assert.deepEqual([row().closed, row().pasteLine], [undefined, null]);
+  // 열려 있으면 거절한다
+  const busy = await refused(s.send('claude:new', { do: 'join', as: first }), 'turn_role_open');
+  assert.match(busy.message, /still open/);
+  open.delete('claude:a');
+  assert.equal(row().closed, true);
+  assert.match(row().pasteLine!, /^Use AIC\. Call start_work and follow its note, then join the discussion in work .* It is already running: the chat that had this role was closed/);
+  // 이름만으로는 안 되고, 다른 역할이나 진행 대화는 이어받지 못한다
+  await refused(s.send('claude:new', { do: 'join', as: '검토' }), 'turn_not_member');
+  await refused(s.send('claude:b', { do: 'join', as: first }), 'turn_name');
+  await refused(s.send(CONTROL, { do: 'join', as: first }), 'turn_name');
+  const wrong = await refused(s.send('claude:new', { do: 'join', as: '검토-zzzzzz' }), 'turn_name');
+  assert.match(wrong.message, /strip at the top of the AIC screen shows a new text/);
+  assert.doesNotMatch(wrong.message, /stopped and started again/);
+
+  const before = s.turns.view(DOC)!;
+  const took = turnOf(await s.join('claude:new', '검토'));
+  assert.match(took.note, /You took over "검토".*It is your turn now/);
+  assert.ok(!JSON.stringify(took).includes(s.turns.view(DOC)!.members[0].name + '-'));
+  const now = s.turns.view(DOC)!;
+  assert.deepEqual([now.round, now.rounds, now.members.length, row().answers, row().left, row().holds, row().closed, row().pasteLine], [before.round, before.rounds, 2, 1, 4, true, undefined, null]);
+  assert.ok(s.turns.waitingFor(DOC, 'claude:new'));
+  assert.equal(s.turns.talkFor(DOC, 'claude:new')!.full, true, '앞을 모르는 대화라 맥락을 모두 준다');
+  assert.deepEqual(talks, [[CONTROL, 'claude:new', 'claude:b']], '받는 대화의 역할도 옮긴다');
+  // 같은 줄을 두 번 붙여 넣은 것은 이미 든 대화다
+  assert.equal(turnOf(await s.send('claude:new', { do: 'join', as: first })).state, 'running');
+
+  // 옛 대화가 돌아왔다
+  open.add('claude:a');
+  assert.equal(s.turns.waitingFor(DOC, 'claude:a'), null);
+  const old = await refused(s.send('claude:a', { do: 'answer' }), 'turn_not_member');
+  assert.match(old.message, /gave the role "검토" to another chat/);
+  assert.match(s.turns.stateFor(DOC, 'claude:a')!.note, /gave your role in this discussion to another chat/);
+  open.delete('claude:new');
+  await refused(s.send('claude:a', { do: 'join', as: first }), 'turn_name');
+  open.add('claude:new');
+  turnOf(await s.send('claude:new', { do: 'answer' }));
+  assert.equal(row().answers, 2);
+  // 화면의 새 줄이면 옛 대화도 다시 맡는다
+  open.delete('claude:new');
+  turnOf(await s.join('claude:a', '검토'));
+  assert.equal(s.turns.stateFor(DOC, 'claude:a')!.note.includes('another chat'), false);
+});
+
+test('도는 중에 바꾸기: 오래 조용해서 빠진 참가자는 되살리지 않는다', async () => {
+  const s = stage();
+  turnOf(await s.send(CONTROL, { do: 'ask', topic: '주제', words: ['처음 말씀'], members: ['검토', '보안'] }));
+  turnOf(await s.join('claude:a', '검토'));
+  turnOf(await s.join('codex:b', '보안'));
+  s.start();
+  const line = s.lineOf('검토');
+  turnOf(await s.send('codex:b', { do: 'answer' }));
+  s.time.advance(31 * 60_000);
+  assert.deepEqual([s.turns.view(DOC)!.members[0].dropped, s.turns.view(DOC)!.members[0].pasteLine], ['quiet', null]);
+  const e = await refused(s.send('claude:new', { do: 'join', as: line }), 'turn_not_member');
+  assert.match(e.message, /already taken out/);
+});
+
+test('다시 연 대화창: 받아 둔 차례만 한 번 더 깨운다. 아직 받지 않은 차례와, 창이 켜진 뒤의 깨우기는 그대로다', async () => {
+  const s = await running(['검토']);
+  const wake = () => s.turns.waitingFor(DOC, 'codex:검토')?.wake ?? null;
+  s.time.advance(1000);
+  s.turns.reopened('codex:검토', s.time.clock.now());
+  assert.equal(wake(), 1, '아직 받지 않은 것은 그대로 온다');
+  s.tool('codex:검토');
+  assert.equal(wake(), null);
+  s.time.advance(1000);
+  const opened = s.time.clock.now();
+  s.time.advance(10);
+  s.turns.reopened('codex:검토', opened);
+  assert.equal(wake(), 2);
+  s.tool('codex:검토');
+  s.turns.reopened('codex:검토', opened);
+  assert.equal(wake(), null, '코어를 다시 켜 같은 창을 다시 보아도 되풀이하지 않는다');
+});
+
+test('다시 연 대화창: 창이 켜진 뒤에 받은 차례는 다시 깨우지 않는다. 깨운 때가 창보다 앞이어도 같고, 다시 켠 코어도 안다', async () => {
+  const store = new MemoryTurnStore();
+  const time = fakeClock();
+  const s = await running(['검토'], {}, { store, clock: time });
+  time.advance(1000);
+  const opened = time.clock.now();
+  time.advance(10);
+  s.tool('codex:검토');
+  s.turns.reopened('codex:검토', opened);
+  assert.equal(s.turns.waitingFor(DOC, 'codex:검토'), null);
+  const again = stage({ store, clock: time });
+  again.turns.reopened('codex:검토', opened);
+  assert.equal(again.turns.waitingFor(DOC, 'codex:검토'), null);
+  // 다른 창이 받은 것이면 때와 상관없이 다시 깨운다
+  again.turns.reopened('codex:검토', Infinity);
+  assert.ok(again.turns.waitingFor(DOC, 'codex:검토'));
+});
+
+test('다시 켠 코어가 본 적이 없는 대화: 조용하다고 알리는 때까지는 닫힌 것으로 보지 않고, 그 뒤에는 넘길 수 있다. Codex 도 같다', async () => {
+  for (const chat of ['claude:a', 'codex:a']) {
+    const s = stage();
+    turnOf(await s.send(CONTROL, { do: 'ask', topic: '주제', words: ['처음 말씀'], members: ['검토'] }));
+    turnOf(await s.join(chat, '검토'));
+    s.start();
+    s.turns.shut = () => 'unknown';
+    const row = () => s.turns.view(DOC)!.members[0];
+    assert.deepEqual([row().closed, row().pasteLine], [undefined, null]);
+    const early = await refused(s.join('claude:new', '검토', true), 'turn_role_open');
+    assert.match(early.message, /cannot tell whether that chat is closed.*about 5 minutes/);
+    assert.doesNotMatch(early.message, /still open|15 seconds/);
+    s.time.advance(TURN_REMIND_MS);
+    assert.equal(row().closed, true);
+    assert.match(turnOf(await s.join('claude:new', '검토')).note, /You took over/);
+  }
+});
+
+test('이미 든 대화의 join 은 지금의 상태에 맞게 답한다. 열린 Codex 의 역할은 닫으라고 하지 않는다', async () => {
+  const s = await running(['검토', '보안']);
+  const mine = turnOf(await s.join('codex:검토', '검토', true));
+  assert.match(mine.note, /already in this discussion as "검토"\. AI discussion: it is your turn now/);
+  assert.doesNotMatch(mine.note, /starts it|has not started|After the start/);
+  turnOf(await s.send('codex:검토', { do: 'answer' }));
+  const rest = turnOf(await s.join('codex:검토', '검토', true));
+  assert.match(rest.note, /already in this discussion/);
+  assert.doesNotMatch(rest.note, /it is your turn now/);
+  const codex = await refused(s.join('claude:new', '보안', true), 'turn_role_open');
+  assert.match(codex.message, /can still wake the Codex chat/);
+});
+
+test('번호를 되찾은 창: 밀린 동안 자기 번호로 맡은 몫을 잇는다. 같은 토론에 둘 다 있으면 그대로 둔다', async () => {
+  const store = new MemoryTurnStore();
+  const s = stage({ store });
+  turnOf(await s.send('claude:own', { do: 'ask', topic: '주제', words: ['처음 말씀'], members: ['검토'] }));
+  turnOf(await s.join('claude:a', '검토'));
+  s.turns.adopt('claude:own', 'claude:a');
+  assert.deepEqual(s.turns.worksOf('claude:own'), [DOC], '둘 다 있다');
+  s.turns.adopt('claude:own', 'claude:back');
+  s.turns.sessionMoved('s-claude:own');
+  assert.deepEqual([s.turns.worksOf('claude:own'), s.turns.worksOf('claude:back')], [[], [DOC]]);
+  s.start();
+  // 같은 MCP 세션이 새 번호로 이어 간다
+  turnOf(await s.send('claude:back', { do: 'finish', result: { answer: '결론' } }, { caller: { session: 's-claude:own' } }));
 });
 
 test('시작: 모두 들어왔고 모두 깨울 수 있고 화면이 본 그대로일 때만 된다', async () => {

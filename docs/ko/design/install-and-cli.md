@@ -75,7 +75,7 @@ AI 와 AIC 의 통신은 MCP 하나다. CLI 는 AI 가 쓰는 통로가 아니�
 | `aic status [--json]` | 켜져 있는지, 주소, 데이터 폴더, 올린 플러그인과 버전(사람이 설치한 것은 `[installed]`)을 보인다. 답해야 할 플러그인 알림이 있으면 끝에 적는다 |
 | `aic setup <대화창>` | AI 대화창에 MCP 서버 `aic` 를 등록한다(5절) |
 | `aic bridge` | 표준 입출력 대화창을 코어의 HTTP MCP 에 잇는다. 대화창이 부르는 명령이다(6절). Claude Code 대화는 스스로 깨우기도 한다(6.3절) |
-| `aic watch [--document <id>] [--timeout <초>]` | AI 가 백그라운드로 켜는 명령이다(6.3절). bridge 가 스스로 깨우는 대화에서는 켜지 않는다. AIC 가 AI 에게 주는 명령에는 `--chat <번호>` 가, 토론의 차례를 알리고 끝나며 적는 명령에는 `--seen-turn` 도 들어 있다. AIC 가 쓰는 값이라 지어내지 않는다 |
+| `aic watch [--document <id>] [--timeout <초>]` | AI 가 백그라운드로 켜는 명령이다(6.3절). bridge 가 스스로 깨우는 대화에서는 켜지 않는다. AIC 가 AI 에게 주는 명령에는 `--chat <번호>` 와 `--window <값>` 이, 토론의 차례를 알리고 끝나며 적는 명령에는 `--seen-turn` 도 들어 있다. AIC 가 쓰는 값이라 지어내지 않는다 |
 | `aic watch --thread <UUID>` | Codex 대화에 AIC 알림을 넣고 계속 기다린다. 보통은 코어가 켠다 |
 | `aic watch --check-codex [--thread <UUID>]` | Codex 공유 서버와 대화를 읽기만 하는 점검. AIC 데이터와 접속 구분자가 필요 없다 |
 | `aic check-link <연결> [--yes]` | 외부 연결의 서버가 aic-link 규칙을 따르는지 점검한다(제조사용, [external-links.md](external-links.md)) |

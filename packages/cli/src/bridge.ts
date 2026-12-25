@@ -3,11 +3,12 @@
 // 보낸 줄의 인자 크기와 \uXXXX 의 수를 params._meta 에 싣는다(WireTap, rawdev 2026-12-09).
 // 표준 출력은 MCP 메시지만 나가야 하므로 알림은 모두 표준 오류로 낸다.
 // 환경에 Codex 의 대화 번호(CODEX_THREAD_ID)가 있으면 코어로 가는 요청의 머리글에 싣는다(rawdev 2026-12-11). 코어는 같은 Codex 대화가 새 MCP
-// 세션으로 다시 붙은 것을 하나로 묶는다. 그 번호가 없으면 켜질 때 만든 이 bridge 의 번호를 싣는다(turn-taking.md 4절).
+// 세션으로 다시 붙은 것을 하나로 묶는다. Claude Code 의 대화면 다시 열어도 같은 번호를, 그 밖이면 켜질 때 만든 이
+// bridge 의 번호를 싣는다(turn-taking.md 4절).
 // aic setup 은 네 대화창을 모두 이 명령으로 등록한다(032 35절). 그래서 코어가 다시 켜져도(플러그인 설치, aic stop 뒤의 다시 켜기) 대화창이
 // 다시 연결하지 않고 이어 쓰도록, 코어가 세션을 모른다고 하거나 연결을 받지 않으면 스스로 다시 붙는다.
 // Claude Code 의 받은 편지함이 있으면 그 대화를 스스로 깨운다(bridge-wake.ts, turn-taking.md 5절).
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
@@ -15,7 +16,7 @@ import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from '@modelcontextprotocol/sdk/shared/stdio.js';
 import { toolCallWires, WIRE_META_KEY, type ToolCallWire } from '../../core/src/mcp/tool-usage.ts';
 import { codexThreadId } from '../../core/src/data-folder.ts';
-import { CHAT_HEADER, CODEX_THREAD_HEADER, codexThreadOf, PID_HEADER, pidOf, WAKE_ENDED, WAKE_HEADER, WAKE_INBOX } from '../../core/src/host/start-guide.ts';
+import { CHAT_HEADER, chatOf, CODEX_THREAD_HEADER, codexThreadOf, PID_HEADER, pidOf, WAKE_ENDED, WAKE_HEADER, WAKE_INBOX, WINDOW_HEADER } from '../../core/src/host/start-guide.ts';
 import { BridgeWake, wakesByInbox, type BridgeWakeOptions } from './bridge-wake.ts';
 import { dropInboxEnv } from './claude-inbox.ts';
 
@@ -255,6 +256,20 @@ export function bridgeHeaders(env: NodeJS.ProcessEnv = process.env, chat?: strin
   return chat ? { [CHAT_HEADER]: chat, [PID_HEADER]: String(pidOf(env.CLAUDE_PID) ?? process.ppid) } : {};
 }
 
+/**
+ * 이 bridge 를 켠 Claude Code 대화의 번호. 대화창을 다시 열어도(--resume) 같은 대화면 같다(turn-taking.md 4절). Claude Code 의 세션 번호로는 그 대화의 기록
+ * 파일을 찾을 수 있으므로 그대로 쓰지 않고, 되돌릴 수 없는 해시로 만든다. 세션 번호가 없거나 모양이 다르면 null 이다.
+ */
+export function sessionChat(env: NodeJS.ProcessEnv = process.env): string | null {
+  const session = chatOf(env.CLAUDE_CODE_SESSION_ID);
+  if (!session) return null;
+  const hex = createHash('sha256').update(`aic-chat/1 ${session}`).digest('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+/** initialize 의 clientInfo 가 Claude Code 인가. 다른 앱도 Claude Code 의 셸에서 켜지면 그 환경을 물려받으므로 환경만으로는 가리지 않는다. */
+const isClaudeCode = (client: unknown) => (client as { name?: unknown } | null | undefined)?.name === 'claude-code';
+
 /** 이 대화를 스스로 깨우는 데 쓰는 것. 편지함과, 코어를 켜지 않고 읽는 주소와 키다. aic bridge 만 준다. */
 export type BridgeInbox = Pick<BridgeWakeOptions, 'inbox' | 'address' | 'key' | 'timing'>;
 
@@ -267,17 +282,25 @@ export async function runBridge(source: string | BridgeTarget, key?: string, wak
   dropInboxEnv();
   const target: BridgeTarget = typeof source === 'function' ? source : async () => ({ url: source, key: key ?? '' });
   // 번호는 한 번만 만든다. 코어가 다시 켜져 다시 붙어도 같은 대화다
-  const extra = bridgeHeaders(process.env, randomUUID());
+  const own = randomUUID();
+  const extra = bridgeHeaders(process.env, own);
+  const same = extra[CHAT_HEADER] ? sessionChat() : null;
+  const window = `${own}.${Date.now()}`;
   // 머리글은 요청마다 이 객체에서 새로 읽는다. 스스로 깨우지 못하게 되면 그 뒤의 요청부터 그만두었다고 싣는다
   const headers: Record<string, string> = { ...extra };
   let waker: BridgeWake | null = null;
   const seen = (m: JSONRPCMessage) => {
     if (!('method' in m)) return;
     if (m.method === 'tools/call') waker?.called();
-    const chat = extra[CHAT_HEADER];
-    if (m.method !== 'initialize' || waker || !wake || !chat || !wakesByInbox((m.params as { clientInfo?: unknown } | undefined)?.clientInfo)) return;
+    if (m.method !== 'initialize' || waker) return;
+    const client = (m.params as { clientInfo?: unknown } | undefined)?.clientInfo;
+    // 이 요청의 머리글부터 바뀐다. 코어는 initialize 의 번호로 대화를 가린다
+    if (same && isClaudeCode(client)) Object.assign(headers, { [CHAT_HEADER]: same, [WINDOW_HEADER]: window });
+    const chat = headers[CHAT_HEADER];
+    if (!wake || !chat || !wakesByInbox(client)) return;
     headers[WAKE_HEADER] = WAKE_INBOX;
-    waker = new BridgeWake({ ...wake, chat, pid: extra[PID_HEADER], onEnd: () => (headers[WAKE_HEADER] = WAKE_ENDED), log: (l) => console.error(l) });
+    waker = new BridgeWake({ ...wake, chat, pid: extra[PID_HEADER], window: headers[WINDOW_HEADER], onEnd: () => (headers[WAKE_HEADER] = WAKE_ENDED), log: (l) => console.error(l) });
+    if (headers[WINDOW_HEADER]) void waker.opened();
   };
   const connect = async (): Promise<Transport> => {
     const t = await target();

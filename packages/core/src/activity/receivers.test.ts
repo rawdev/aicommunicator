@@ -48,6 +48,15 @@ test('이름: 1자부터 30자 한 줄이고, 붙어 있는 다른 대화의 이
   assert.deepEqual([s.r.named(DOC, A), s.r.named(DOC, B)], [false, true]);
 });
 
+test('번호를 되찾은 창: 자기 번호로 등록한 이름과 사람이 고른 것을 잇는다. 다시 켜도 같다', () => {
+  const s = stage();
+  s.r.join(DOC, 'Default', B, 'Docs');
+  s.r.choose(DOC, B);
+  assert.deepEqual([s.r.holds(A), s.r.holds(B)], [false, true]);
+  s.r.adopt(B, A);
+  for (const r of [s.r, stage(s.store).r]) assert.deepEqual([r.holds(A), r.holds(B), r.named(DOC, A), r.chosen(DOC)], [true, false, true, A]);
+});
+
 test('이름: 보이는 글자가 없으면 거절하고, 눈으로 같은 이름은 같은 이름으로 본다. 그림 글자는 받는다', () => {
   const s = stage();
   for (const bad of ['\u3164', '\u115f\u1160', '\uffa0', '\u2800', '\ufe0f', '\u0301']) refused(() => s.r.join(DOC, 'Default', A, bad), 'join_name');

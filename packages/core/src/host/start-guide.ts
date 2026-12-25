@@ -101,13 +101,31 @@ export function codexThreadOf(value: unknown): string | null {
 }
 
 /**
- * aic bridge 가 켜질 때 만들어 모든 요청에 싣는 자기 번호(turn-taking.md 4절). bridge 는 대화창의 대화마다 하나라서 Claude Code 의 대화를 가린다. Codex
- * 의 대화 번호를 아는 bridge 는 싣지 않는다. 코어는 이 컴퓨터의 Claude Code 연결일 때만 믿는다. aic watch --chat 이 같은 번호로 연결한다.
+ * aic bridge 가 모든 요청에 싣는 대화의 번호(turn-taking.md 4절). Claude Code 의 대화면 다시 열어도 같은 값이고(bridge.ts 의 sessionChat), 아니면 bridge 가 켜질 때
+ * 만든 것이다. Codex 의 대화 번호를 아는 bridge 는 싣지 않는다. 코어는 이 컴퓨터의 Claude Code 연결일 때만 믿는다. aic watch --chat 이 같은 번호로 연결한다.
  */
 export const CHAT_HEADER = 'x-aic-chat';
 
 /** 머리글이나 aic watch 가 붙인 chat 이 UUID 의 모양이면 소문자로, 아니면 null 이다. */
 export const chatOf = codexThreadOf;
+
+/**
+ * 다시 열어도 같은 번호를 쓰는 aic bridge 가 CHAT_HEADER 와 함께 싣는, 자기만의 번호와 켜진 때(<UUID>.<ms>). 같은 대화를 연 창이 둘이면 코어가 이것으로
+ * 나중 것을 고른다(activity/windows.ts). aic watch --window 와 지켜보기 연결도 싣는다. 코어는 이 컴퓨터의 연결일 때만 믿는다.
+ */
+export const WINDOW_HEADER = 'x-aic-window';
+
+export interface BridgeWindow {
+  own: string;
+  at: number;
+}
+
+/** 머리글이나 aic watch 가 붙인 window 의 모양이 맞으면 그 창, 아니면 null 이다. */
+export function windowOf(value: unknown): BridgeWindow | null {
+  const m = typeof value === 'string' ? /^([^.]+)\.(\d{1,15})$/.exec(value.trim()) : null;
+  const own = m && chatOf(m[1]);
+  return own ? { own, at: Number(m[2]) } : null;
+}
 
 /**
  * aic bridge 가 CHAT_HEADER 와 함께 싣는, 자기를 켠 Claude Code 의 프로세스 번호. 코어는 이 컴퓨터의 연결일 때만 믿고, 사람의 화면에 그 대화창의 제목을

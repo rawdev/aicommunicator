@@ -810,7 +810,7 @@ export function buildMcpServer(
       // 작업마다 하나씩 켜는 것과 끝날 때마다 다시 켜는 것은 안내문의 watch 글에도 있어 짧게 적는다(2026-12-10). 명령은 그대로 싣는다
       return `watch is not running yet for work ${documentId}. If your chat app runs background commands and calls you when they end, start ${opts.watchCommand} --document ${documentId} in the background after this step and again each time it ends, so you learn when the person picks a switch or sends a selection. Shown once per work.`;
     }
-    return `watch is off (the last connection closed at ${v.watchEndedAt}). When you finish what you are doing now, start the aic watch command with --document ${documentId} in the background again. While it is off, you cannot know when the person picks a switch or sends a selection on the screen.`;
+    return `watch is off (the last connection closed at ${v.watchEndedAt}). When you finish what you are doing now, start this command in the background again (in PowerShell, put & at the very front): ${opts.watchCommand ?? 'aic watch'} --document ${documentId}\nWhile it is off, you cannot know when the person picks a switch or sends a selection on the screen.`;
   };
   /**
    * done 을 적은 요청이 거절되지 않았으면 커서를 사람에게 돌려준다(032 33절). 거절된 요청은 AI 가 다시 보낼 것이므로 돌려주지 않는다.

@@ -363,6 +363,8 @@ export interface ChatWatchView {
   due: string[];
   /** aic bridge 가 지금 이 대화를 스스로 깨우고 있는가. */
   inbox: boolean;
+  /** 이 대화가 연 시작의 결과나, 이 대화가 물은 것의 답을 아직 받지 못했다. 다시 연 대화의 bridge 가 도구 호출을 기다리지 않고 지켜본다. */
+  open?: true;
 }
 
 /** ids 는 질문의 id 를 열 개까지, count 는 모두의 수다. at 은 깨울 때이고 같은 묶음을 알아보는 데 쓴다. */
@@ -792,7 +794,7 @@ export interface TurnPartyView {
   holds: boolean;
   quietSince: string | null;
   cursor: boolean;
-  /** 함께 작업에서 이 대화의 창이 닫힌 것으로 보인다. 다시 열면 이어 간다. */
+  /** 도는 토론에서 이 대화의 창이 닫힌 것으로 보인다. 다시 열면 이어 간다. */
   closed?: true;
 }
 
@@ -816,7 +818,7 @@ export interface TurnMemberView extends TurnPartyView {
   agreed: boolean | null;
   /** 토론에서 빠졌는가. person 은 시작 전에 사람이 뺀 것, quiet 는 30분 동안 조용했던 것이다. */
   dropped: 'person' | 'quiet' | null;
-  /** 이 참가자의 대화창에 붙여 넣을 한 줄. 시작 전의 남은 참가자에게만 있고 사람에게만 준다. */
+  /** 이 참가자의 대화창에 붙여 넣을 한 줄. 시작 전의 남은 참가자와, 도는 중에 창이 닫힌 남은 참가자(다른 대화창이 이어받는다)에게만 있고 사람에게만 준다. */
   pasteLine: string | null;
   /** 맡은 일. 없으면 이 칸이 없다. */
   job?: RoleText;

@@ -56,7 +56,7 @@ join_work { document: string; name: string; receive?: boolean }
 
 **The part in a discussion** is `part: { leads, role, at }`. `at` is when that discussion started, and `role` is null for the conversation that led. It is written when a discussion starts, whether an AI asked for it or the person opened it on the screen. A declined request changes nothing. In one work, one role belongs to one conversation: when another one takes the role, the part of the earlier one is cleared. Conversations that are not in the new discussion keep theirs. An old file without this field is still read, and if only this field is damaged, only the field is dropped. It is used to put the same chats into the next discussion ([writing in turns](turn-taking.md) section 6) and for the name of a conversation (section 6).
 
-The number of a Claude Code conversation changes when the chat window is opened again. So when the person closed the chosen chat window and opened it again, the person chooses again. Registering with the same name does not take over the choice, because an AI could take what belongs to another by using its name.
+The number of a Claude Code conversation stays the same when the same chat is opened again ([discussions](turn-taking.md) section 4). So the choice stays when the person closes the chosen chat window and opens it again. If the number changed, after `/clear` or because Claude Code gave no session number, the person chooses again. Registering with the same name does not take over the choice, because an AI could take what belongs to another by using its name.
 
 ## 5. API
 

@@ -91,6 +91,32 @@ export class QuestionDeliveries {
     return [...this.callers].filter(([, list]) => list.includes(chat)).map(([document]) => document).reverse();
   }
 
+  /** 이 대화가 물은 것이나 받을 것에 아직 전하지 않은 답이 있는가. 답이 오지 않은 질문도 든다. */
+  asking(chat: string): boolean {
+    return this.rows.some((r) => r.to === chat && (r.item === null || !r.item.done) && !r.item?.got.includes(chat));
+  }
+
+  /** 끝나지 않은 질문에 이 대화의 번호가 있는가. */
+  holds(chat: string): boolean {
+    return this.rows.some((r) => (r.to === chat || r.asker === chat) && !r.item?.done);
+  }
+
+  /** from 의 것을 모두 to 의 것으로 한다. 같은 대화의 창이 번호를 되찾았다(turn-taking.md 4절). */
+  adopt(from: string, to: string): void {
+    const now = (c: string) => (c === from ? to : c);
+    const mine = this.rows.filter((r) => r.asker === from || r.to === from || r.item?.got.includes(from));
+    const lists = [...this.callers].filter(([, list]) => list.includes(from));
+    if (mine.length === 0 && lists.length === 0) return;
+    for (const r of mine) {
+      r.asker = r.asker && now(r.asker);
+      r.to = r.to && now(r.to);
+      if (r.item) r.item.got = [...new Set(r.item.got.map(now))];
+    }
+    // 마지막에 부른 것이 끝이다
+    for (const [document, list] of lists) this.callers.set(document, [...new Set(list.map(now).reverse())].reverse());
+    this.save();
+  }
+
   /** 질문함이 바뀌었다. */
   saved(documentId: string, source: QuestionSource, effects: readonly QuestionEffect[]): void {
     for (const e of effects) {

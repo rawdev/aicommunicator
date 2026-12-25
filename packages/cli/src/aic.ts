@@ -37,7 +37,7 @@ import { runWatch, WATCH_RETRY_MS, watchCommand } from './watch.ts';
 import { askCoreForCodexWatch, inspectCodexConnection, queueCodexWake, resolveCodex, runCodexWatch } from './watch-codex.ts';
 import { codexSandboxAccount, codexShellNextSteps, codexThreadId } from '../../core/src/data-folder.ts';
 import { askCoreToEnsureCodexServer } from './codex-server.ts';
-import { chatOf, CODEX_THREAD } from '../../core/src/host/start-guide.ts';
+import { chatOf, CODEX_THREAD, windowOf } from '../../core/src/host/start-guide.ts';
 import {
   advisoryNoticeLines,
   advisoryQuestionLines,
@@ -215,8 +215,8 @@ start options: --db <DSN>, --connections <file>, --secrets <file>, --lan (start 
              from other computers on 192.168.x.x. The core uses plain http, so anyone on that network who sees the connection ID can read and
              change your works. Use it only on a network you trust)
 setup options: --scope user|local|project (claude-code), --config <file> (claude-desktop)
-watch options: --document <work id>, --timeout <seconds> (no time limit if left out), --chat <number> and --seen-turn <turn>
-             (AIC writes both into the commands it gives the AI; do not make them up)
+watch options: --document <work id>, --timeout <seconds> (no time limit if left out), --chat <number>, --window <value> and --seen-turn <turn>
+             (AIC writes these into the commands it gives the AI; do not make them up)
 watch --thread options: --remote <Codex server address>, --remote-auth-token-env <variable name>, --retry-pending (resend
              unhandled notifications that are not in the queue)
 check-link options: --yes (also runs send and update), --connections <file>, --secrets <file> (without them,
@@ -593,7 +593,7 @@ async function cmdBridge(l: Layout, args: string[]) {
 
 async function cmdWatch(l: Layout, args: string[]) {
   // chat 은 코어가 이 대화에 준 명령에 든 번호이고, seen-turn 은 앞의 명령이 끝나며 알린 차례다(turn-taking.md 4절, 5절)
-  const { values } = parseArgs({ args, options: { ...COMMON, document: { type: 'string' }, chat: { type: 'string' }, 'seen-turn': { type: 'string' }, timeout: { type: 'string' } } });
+  const { values } = parseArgs({ args, options: { ...COMMON, document: { type: 'string' }, chat: { type: 'string' }, window: { type: 'string' }, 'seen-turn': { type: 'string' }, timeout: { type: 'string' } } });
   const { port, data } = common(values);
   let timeoutMs: number | undefined;
   if (values.timeout !== undefined) {
@@ -603,6 +603,7 @@ async function cmdWatch(l: Layout, args: string[]) {
   }
   const chat = chatOf(values.chat);
   if (values.chat !== undefined && !chat) fail('--chat must be the number in the command that AIC gave this conversation.', 2);
+  if (values.window !== undefined && !windowOf(values.window)) fail('--window must be the value in the command that AIC gave this conversation.', 2);
   // 코어를 켜지 않는다. 빈 환경 변수는 주지 않은 것으로 본다. AIC_URL 은 bridge 처럼 /mcp 로 끝나도 된다.
   const fixed = process.env.AIC_URL?.replace(/\/mcp\/?$/, '') || undefined;
   const direct = `http://127.0.0.1:${port}`;
@@ -626,7 +627,7 @@ async function cmdWatch(l: Layout, args: string[]) {
     document: values.document,
     timeoutMs,
     retryForMs: WATCH_RETRY_MS,
-    ...(chat ? { chat, inbox: claudeInbox(), seenTurn: values['seen-turn'], command: `${watchCommand(l, port, data)}${values.timeout ? ` --timeout ${Number(values.timeout)}` : ''}` } : {}),
+    ...(chat ? { chat, window: values.window, inbox: claudeInbox(), seenTurn: values['seen-turn'], command: `${watchCommand(l, port, data)}${values.timeout ? ` --timeout ${Number(values.timeout)}` : ''}` } : {}),
   });
   // 출력을 다 내보낸 뒤에 끝낸다.
   process.stdout.write(`${result.line}

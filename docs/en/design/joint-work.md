@@ -96,7 +96,7 @@ If the allowed folder, or a reported file in it, becomes a link to a place outsi
 | Discussion | 5 minutes | 30 minutes | 5 minutes |
 | A conversation that checks, while another member remains | 20 minutes | 60 minutes | 10 minutes |
 | A conversation that makes, the leading conversation, the only member left | 20 minutes | 12 hours | 10 minutes |
-| A Claude Code conversation whose window looks closed | 20 minutes | 30 minutes after AIC noticed it | 10 minutes |
+| A Claude Code conversation whose window looks closed | 20 minutes | 30 minutes after AIC noticed it | At once when AIC notices it (15 seconds after it is gone) |
 
 - A closed window cannot be waiting for an answer, so AIC waits only a short time and names that conversation in the band. For Codex, AIC cannot tell a closed window from a waiting one, so the long time applies.
 - When a conversation that was making something is taken out, half a change may be there. AIC counts it as a change, raises the number by one and tells the leading conversation to look for half-done changes first.

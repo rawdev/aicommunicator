@@ -17,6 +17,8 @@ export interface HeldTurn {
   /** 마지막 깨우기를 낸 때와, 그 뒤에 도구를 불러 받은 것으로 보는 번호. wake 가 seen 보다 크면 아직 알릴 것이 남았다. */
   wokeAt: number;
   seen: number;
+  /** 이 차례를 마지막으로 받은 때. 받지 않았거나 옛 파일이면 없다. 그 뒤에 켜진 창만 다시 깨운다. */
+  seenAt?: number;
   /** 조용해서 다시 깨운 적이 있는가. 차례마다 한 번이다. */
   quietWoken: boolean;
   /** 쓰기가 커서 때문에 거절되어 풀리기를 기다리는가. person 이면 사람의 커서라서 조용한 시간을 재지 않는다. */
@@ -54,8 +56,17 @@ export interface TurnMember extends TurnParty {
   pick?: 'elsewhere' | 'leads';
   /** 맡은 일. 시작하기 전에는 요청한 것이고 시작한 뒤에는 사람이 창에서 본 것이다. */
   job?: RoleText;
+  /** 도는 중에 이 역할을 이어받아 아직 답하지 않은 대화다. 처음 받는 차례처럼 맥락을 모두 준다. */
+  took?: true;
   /** 사용자가 이 역할의 대화를 부른 말. 사람이 대화를 정하면 없앤다. AIC 가 찾아 넣었으면 before 도 있다. */
   asked?: string;
+}
+
+/** 도는 중에 역할을 다른 대화에 넘긴 옛 대화. halt 는 TurnParty 의 것과 같고, 함께 작업에서 끝난 뒤의 쓰기를 잠시 막는다. */
+export interface ReplacedChat {
+  name: string;
+  chat: string;
+  halt?: true | number;
 }
 
 /** 받아들인 요청 하나. saved 는 엔진에 글을 저장한 요청인가다. */
@@ -156,6 +167,8 @@ export interface Exchange {
   joint?: JointState;
   control: TurnParty;
   members: TurnMember[];
+  /** 도는 중에 역할을 넘긴 대화들. 없으면 이 칸이 없고, 옛 파일에도 없다. 옛 코어는 모르고 지나간다. */
+  replaced?: ReplacedChat[];
   /** 대화마다 받아들인 마지막 몇 개. 다시 온 요청에 같은 답을 준다. */
   requests: TurnRecord[];
 }
@@ -195,9 +208,9 @@ export class FileTurnStore implements TurnStore {
       if (raw.format !== TURNS_FORMAT || !Array.isArray(raw.exchanges)) throw new Error('unknown format');
       const all = raw.exchanges.filter(isExchange);
       for (const e of all) {
-        keepGood(e, { rules: (v) => savedText(v, TEAM_RULES_MAX), team: savedName, changes: (v) => (Number.isSafeInteger(v) && (v as number) > 0 ? v : undefined), touched: (v) => (isRow(v) && Object.values(v).every(Number.isSafeInteger) ? v : undefined), joint: (v) => (isJoint(v) ? v : undefined) });
+        keepGood(e, { rules: (v) => savedText(v, TEAM_RULES_MAX), team: savedName, changes: (v) => (Number.isSafeInteger(v) && (v as number) > 0 ? v : undefined), touched: (v) => (isRow(v) && Object.values(v).every(Number.isSafeInteger) ? v : undefined), joint: (v) => (isJoint(v) ? v : undefined), replaced: (v) => (isReplaced(v) ? (v as ReplacedChat[]) : undefined) });
         for (const p of [e.control, ...e.members]) keepGood(p, { halt: (v) => (v === true || isNumber(v) ? v : undefined) });
-        for (const m of e.members) keepGood(m, { job: (v) => savedText(v, JOB_MAX), pick: (v) => (v === 'elsewhere' || v === 'leads' ? v : undefined), asked: (v) => savedLine(v, CHAT_ASKED_MAX) });
+        for (const m of e.members) keepGood(m, { job: (v) => savedText(v, JOB_MAX), pick: (v) => (v === 'elsewhere' || v === 'leads' ? v : undefined), asked: (v) => savedLine(v, CHAT_ASKED_MAX), took: (v) => (v === true ? v : undefined) });
       }
       if (all.length < raw.exchanges.length) this.log(`turns.json: ignored ${raw.exchanges.length - all.length} damaged discussion(s)`);
       return all;
@@ -237,6 +250,7 @@ const maybe = (check: (v: unknown) => boolean) => (v: unknown) => v === undefine
 const isWord = shaped({ text: isText, by: oneOf('person', 'ai', 'import') });
 const isAside = shaped({ what: isText, why: isText, cover: oneOf(true, undefined) });
 const isTalk = shaped({ after: orNull(isText), first: isWord, words: listOf(isWord), leavesOut: listOf(isAside), result: maybe(shaped({ answer: isText, aside: maybe(listOf(isAside)) })), unrecorded: oneOf(true, undefined), saved: oneOf(true, undefined) });
+const isReplaced = listOf(shaped({ name: isText, chat: isText, halt: (v) => v === undefined || v === true || isNumber(v) }));
 const isCount = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0;
 const isTask = oneOf('make', 'check');
 const isLine = (max: number) => (v: unknown) => savedLine(v, max) !== undefined;

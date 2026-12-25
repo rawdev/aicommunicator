@@ -171,7 +171,7 @@ test('watch 꺼짐 알림: 켠 적이 없으면 붙이지 않고, 켰다가 꺼�
   for (let i = 0; i < 100 && (await watching()); i++) await new Promise((r) => setTimeout(r, 20));
 
   const text = await callText(ai, 'read_changes', { document: doc });
-  assert.match(text, new RegExp(`\\n\\nNotice: watch is off \\(the last connection closed at .+\\)\\. When you finish what you are doing now, start the aic watch command with --document ${doc} in the background again`));
+  assert.match(text, new RegExp(`\\n\\nNotice: watch is off \\(the last connection closed at .+\\)\\. When you finish what you are doing now, start this command in the background again \\(in PowerShell, put & at the very front\\): aic watch --document ${doc}\\nWhile it is off`));
   const obj = await call(ai, 'apply_operation', { document: doc, request_id: 'w', base_revision: made.revision, steps: [{ op: 'node.add', input: { name: '철수' } }] });
   assert.equal(obj.ok, true);
   assert.match(obj.watch_off, /^watch is off/);

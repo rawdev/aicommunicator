@@ -1825,6 +1825,11 @@ globalThis.AIC_LANG_EN = {
   '적지 않으면 진행하는 AI 가 정합니다.': 'If you leave this empty, the leading AI decides.',
   '{name} 의 대화창이 닫힌 것 같습니다. 그 대화를 다시 열면 이어서 합니다. 열지 않으면 AIC 가 그 AI 를 빼거나 작업을 끝냅니다.':
     'The window of {name} seems to be closed. Open that chat again to go on. Otherwise AIC takes it out or ends the work.',
+  '그대로 두면 AIC 가 그 AI 를 빼거나 작업을 끝냅니다.': 'If you leave it, AIC takes that AI out or ends the work.',
+  '{name} 의 대화창이 닫힌 것 같습니다. 그 대화창을 다시 열면 이어서 합니다. 다시 열 수 없으면 아래 글을 다른 대화창에 붙여 넣으세요.':
+    'The window of {name} seems to be closed. Open that chat again to go on. If you cannot, paste the text below into another chat.',
+  '{name} 의 대화창이 닫힌 것 같습니다. 그 대화창을 다시 열면 이어서 합니다. 30분 동안 답이 없으면 토론이 끝납니다.':
+    'The window of {name} seems to be closed. Open that chat again to go on. The discussion ends after 30 minutes without an answer.',
   'AI 가 공동 작업을 요청했습니다. AIC 를 켠 컴퓨터의 화면에서 시작합니다.': 'An AI asked for a joint work. It is started on the screen of the computer that runs AIC.',
   '먼저 만듦': 'makes first',
   '이 역할을 맡았던 대화가 공동 작업을 요청해서 진행을 맡습니다. 이 역할은 다른 대화에 맡기세요.': 'The chat that had this role asked for the joint work, so it leads. Give this role to another chat.',

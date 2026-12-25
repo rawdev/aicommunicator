@@ -11,6 +11,8 @@ delete process.env.CODEX_THREAD_ID;
 // Claude Code 의 셸에서 시험을 돌려도 시험이 그 대화의 받은 편지함에 글을 넣지 못하게 한다(turn-taking.md 5절 9번)
 delete process.env.CLAUDE_CODE_MESSAGING_SOCKET;
 delete process.env.CLAUDE_CODE_MESSAGING_TOKEN;
+// 시험이 켜는 bridge 들이 이 시험을 돌리는 대화의 번호를 함께 쓰지 않게 한다(turn-taking.md 4절)
+delete process.env.CLAUDE_CODE_SESSION_ID;
 // 시험이 켜는 코어가 이 컴퓨터의 Claude Code 와 Codex 가 둔 파일(대화창의 제목, 설정)을 읽지 않게 한다. 없는 폴더다
 process.env.CLAUDE_CONFIG_DIR = path.join(os.tmpdir(), 'aic-test-no-claude');
 process.env.CODEX_HOME = path.join(os.tmpdir(), 'aic-test-no-codex');

@@ -687,7 +687,7 @@ test('대화창을 다시 열면 앞의 번호로 연 작업과 시작의 결과
     return rest;
   };
   // 사람이 화면에 연 작업은 그것을 연 대화의 watch 만 고른다
-  assert.deepEqual(await focus(1), { status: 200, ok: true, document: doc, from: 'screen' });
+  assert.deepEqual(await focus(1), { status: 200, ok: true, document: doc, from: 'screen', open: true });
   assert.deepEqual(await focus(2), { status: 200, ok: true, document: null, from: null, skipped: [doc] });
   // 같은 번호의 대화가 하나 더 붙어 있으면(bridge 가 다시 이었다) 앞의 연결이 닫혀도 아직 그 대화의 것이다
   const again = await s.claude(1);

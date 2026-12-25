@@ -128,7 +128,7 @@ When it is off, an AI waits until you press [Done] or [Allow] on its cursor requ
 - **What a wake text carries.** The words you write on the screen of this computer (the words you send with a selection, your answers in the question box, your questions to the AI) go into the wake text as they are, so the AI reads them as soon as it wakes. So those words also show in the AI chat. A long text is cut, and the AI reads the rest with its tools. Texts of other AIs, words of people on other computers and texts made by plugins are not put in.
 - **The receiving chat.** One chat gets the selections you send from the screen and the questions you ask an AI in the question tab. The button in the top bar shows it, for example "Goes to: Document cleanup (auto)". Press it to see the chats that used this work. If you choose one, only that chat gets them. With [Automatic], AIC decides. If the chosen chat cannot be woken, AIC does not pass them to another chat, and the button changes to "The chosen chat cannot be woken". Then choose another chat or [Automatic]. This button is only on the screen of the computer that runs AIC.
   - **Who gets it.** Each thing you send goes to one chat only, in this order. A chat you chose comes first, even while a discussion runs, before the leading chat. If you did not choose one, it is the leading chat while a discussion waits or runs, then the latest chat that said it will receive, then the chat that used this work most recently.
-  - **Passing on.** With [Automatic], AIC skips a chat that cannot receive (closed, or cannot be woken) and passes it to the next one, and the screen shows to whom and why. A chat you chose is never skipped. If you close the Claude Code chat window you chose and open it again, choose it again.
+  - **Passing on.** With [Automatic], AIC skips a chat that cannot receive (closed, or cannot be woken) and passes it to the next one, and the screen shows to whom and why. A chat you chose is never skipped. If you close the window of the Claude Code chat you chose and open the same chat again, it stays chosen. After `/clear`, choose it again.
   - **An AI that did not get it.** Another AI still reads it if you say "Read what I sent from the screen" in its chat. The button only decides whom AIC wakes.
   - **What this covers.** The words you send with a selection, a switch proposal, and the questions you write to an AI in the question tab. Your answer to an AI's question goes to the AI that asked. To say something to all AIs in a discussion, write it in the opinion box of AI Discussion (section 4).
 - **Codex.** When a Codex chat uses the tools of this work, AIC turns on a connection that puts notices into that chat. It waits until the chat is idle before it puts one in. For a closed chat, it cannot confirm that the notice arrived.
@@ -138,7 +138,7 @@ When it is off, an AI waits until you press [Done] or [Allow] on its cursor requ
 - AI chats on another computer cannot join.
 - Ordinary chats in the Claude desktop app (not Claude Code) cannot join.
 - Up to four members, five chats with the leading chat.
-- After the start you cannot add or change members.
+- After the start you cannot add members. Only the role of a member whose chat window is closed can go to another chat, with the text that the band shows.
 - One discussion at a time in a work.
 
 This was checked only on Windows. Whether a chat window inside the Claude desktop app wakes by itself, and whether it works on macOS and Linux, have not been checked yet.
@@ -159,9 +159,9 @@ This was checked only on Windows. Whether a chat window inside the Claude deskto
 | The band says "The chat of Review has been quiet for 6 minutes. At 30 minutes AIC goes on without it, so you do not have to do anything" | Nothing to do. AIC woke it once more at 5 minutes. If the app stopped to ask for a permission, answering in that chat gets it going sooner |
 | A yellow band says "At 30 minutes the discussion ends" | The leading chat or the only member left is quiet. To go on, look at that chat and answer if it asks for a permission |
 | The band says "The text of Review waits for the cursor" | If you leave it, it goes on by itself after 2 minutes without an edit. If you are done, press [Done] at the top and it goes on at once. You see this when the setting in section 6 is off. If it happens often, turn it on again |
-| A member's Claude Code chat was closed | A chat opened again counts as a different chat, so after the start pasting the same text does not let it in. That member is taken out after 30 quiet minutes with the turn, and the rest go on; the band says "Taken out after 30 quiet minutes: ...". If no member is left, it ends with "It ended because no one answered for 30 minutes." To end sooner, press [Stop] or tell the leading chat "Wrap it up" |
+| A member's Claude Code chat was closed | Open the same chat again and it goes on. If you cannot, press [Copy] on the band and paste the text into another chat. That chat takes over the role. If you do nothing, that member is taken out after 30 quiet minutes with the turn, and the rest go on; the band says "Taken out after 30 quiet minutes: ...". If no member is left, it ends with "It ended because no one answered for 30 minutes." To end sooner, press [Stop] or tell the leading chat "Wrap it up" |
 | A member's Codex chat was closed | Open the same Codex chat again and it goes on as that member (closing and reopening during a discussion has not been tested) |
-| The leading Claude Code chat was closed | The chat opened again cannot go on, and "Wrap it up" does not work either. Press [Stop] and ask for the discussion again |
+| The leading Claude Code chat was closed | Open the same chat again and it goes on. Another chat cannot take over the lead, so if you cannot open it, press [Stop] and ask for the discussion again |
 | The leading chat stays quiet for 30 minutes with the turn | The discussion ends with "It ended because no one answered for 30 minutes." Check whether the chat is stuck |
 | Chats do not wake after you updated AIC | Open the Claude Code chats again |
 | An AI keeps working after [Stop] | AIC wakes no one any more, but it cannot stop an AI that is already working. Stop it in its chat |
@@ -220,7 +220,7 @@ A joint work that changes only AIC screens needs no permission for files or comm
 | "The leading chat is making a change or deciding who is next." | Nothing to do |
 | "Changes so far: 3. Some checks are still open." | This is normal while the work runs |
 | "The chat of Review has been quiet for 12 minutes. ..." | It is doing something long, or it stopped to ask for a permission. Look at that chat and answer if it asks |
-| "The window of Review seems to be closed. ..." | Open that chat again. After about 30 minutes AIC takes that AI out or ends the work |
+| "The window of Review seems to be closed. ..." | Open that chat again. If you cannot and the band shows a text to paste, paste it into another chat. If you do nothing, AIC takes that AI out or ends the work about 30 minutes after it got the turn |
 | "Taken out after a long silence: ..." | The remaining AIs go on |
 
 A joint work waits longer than a discussion. A quiet chat is woken once more after 20 minutes. AIC waits 12 hours for the AI that makes something and for the leading chat, and one hour for an AI that checks while another member remains. So the work goes on even if you answer a permission question of the night in the morning.

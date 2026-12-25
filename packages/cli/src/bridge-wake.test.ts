@@ -22,6 +22,7 @@ import { startCore, type RunningCore } from '../../core/src/start.ts';
 import { TrashMarks } from '../../core/src/trash/marks.ts';
 import { choose } from '../../../tests/e2e/start-helper.ts';
 import { BridgeWake, bridgeWakeText, wakesByInbox, type BridgeWakeTiming } from './bridge-wake.ts';
+import { sessionChat } from './bridge.ts';
 import { ALREADY_WOKEN, runWatch, type WatchWake } from './watch.ts';
 
 process.env.AIC_NO_BROWSER = '1';
@@ -124,13 +125,13 @@ async function stage(t: TestContext) {
     return { status: res.status, ...((await res.json()) as any) };
   };
   /** 실제 aic bridge. Claude Code 처럼 편지함의 환경 변수를 주고 MCP 로 붙는다. */
-  const bridge = async (o: { inbox?: { address: string }; version?: string; env?: Record<string, string>; url?: string } = {}) => {
-    const client = new Client({ name: 'claude-code', version: o.version ?? VERSION });
+  const bridge = async (o: { inbox?: { address: string }; name?: string; version?: string; env?: Record<string, string>; url?: string } = {}) => {
+    const client = new Client({ name: o.name ?? 'claude-code', version: o.version ?? VERSION });
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: ['--import', import.meta.resolve('tsx'), CLI, 'bridge', '--no-start', '--data', data, '--port', String(port)],
       env: {
-        ...(Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'CODEX_THREAD_ID' && !k.startsWith('CLAUDE_CODE_MESSAGING_'))) as Record<string, string>),
+        ...(Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'CODEX_THREAD_ID' && k !== 'CLAUDE_CODE_SESSION_ID' && !k.startsWith('CLAUDE_CODE_MESSAGING_'))) as Record<string, string>),
         AIC_URL: `${o.url ?? core.url}/mcp`, AIC_KEY: core.keys.ai,
         ...(o.inbox ? { CLAUDE_CODE_MESSAGING_SOCKET: o.inbox.address, CLAUDE_CODE_MESSAGING_TOKEN: TOKEN } : {}),
         ...o.env,
@@ -146,7 +147,12 @@ async function stage(t: TestContext) {
       await client.close().catch(() => undefined);
     };
     closing.add(close);
-    return Object.assign(chat, { client, call: caller(client), close });
+    /** Windows 의 강제 종료처럼 코어에 닫는다고 알리지 못하고 꺼진다. */
+    const kill = async () => {
+      process.kill(transport.pid!, 'SIGKILL');
+      await close();
+    };
+    return Object.assign(chat, { client, call: caller(client), close, kill });
   };
   /** 머리글만 다른 MCP 연결. Codex 나 aic watch 를 쓰는 Claude Code 다. */
   const direct = async (name: string, headers: Record<string, string> = {}): Promise<Chat> => {
@@ -427,6 +433,217 @@ test('코어를 다시 켜도 열려 있는 대화는 사람이 그 창에 말�
   await s.boot();
   await eventually('두 대화가 돌아온다', async () => (await rows()).length === 2);
   await eventually('깨울 수 있다', async () => JSON.stringify(await rows()) === JSON.stringify([[null, 'ready'], ['회의', 'ready']]), 10_000).catch(async () => assert.fail(JSON.stringify(await rows())));
+});
+
+/** 만든 Claude Code 세션 번호를 준 대화. 같은 번호로 다시 켜면 --resume 처럼 같은 대화다. */
+const session = (n: number) => ({ CLAUDE_CODE_SESSION_ID: `11111111-2222-4333-8444-5555555555${String(n).padStart(2, '0')}` });
+
+/** 진행 대화 하나와 bridge 로 붙은 참가자 "검토" 가 하는, 시작한 토론. 참가자는 첫 차례의 글을 받았다. */
+async function discussion(s: Stage, t: TestContext, env: Record<string, string> = session(1)) {
+  const lead = await s.direct('claude-code', { 'x-aic-chat': uuid(2) });
+  const doc = await s.work(lead, '토론');
+  assert.equal((await s.write(lead, doc, { turn: { do: 'ask', topic: '주제', words: ['처음 말씀'], members: ['검토'], rounds: 3 } })).ok, true);
+  await s.listen(doc, `?chat=${uuid(2)}`);
+  const inbox = await fakeInbox(t);
+  const member = await s.bridge({ inbox, env });
+  const line = (await s.turns(doc)).members[0].pasteLine as string;
+  assert.equal((await s.write(member, doc, { steps: [], turn: { do: 'join', as: asOf(line) } })).ok, true);
+  await eventually('시작할 수 있다', async () => (await s.turns(doc)).startable);
+  await s.act(doc, 'start');
+  await eventually('첫 차례', () => inbox.texts.length === 1);
+  return { lead, doc, inbox, member, line };
+}
+
+test('참가자의 대화창이 닫힌 사이에 차례가 오면, 같은 대화를 다시 열자마자 도구 호출 없이 그 차례를 받고 이어 답한다', { timeout: 90_000 }, async (t) => {
+  const s = await stage(t);
+  const { lead, doc, member } = await discussion(s, t);
+  assert.equal((await s.write(member, doc, { turn: { do: 'answer' } })).ok, true);
+  await member.close();
+  assert.equal((await s.write(lead, doc, { turn: { do: 'give', to: ['검토'] } })).ok, true);
+  const inbox = await fakeInbox(t);
+  const back = await s.bridge({ inbox, env: session(1) });
+  await eventually('밀린 차례', () => inbox.texts.length === 1);
+  assert.match(inbox.texts[0], /it is your turn/);
+  const answered = await s.write(back, doc, { turn: { do: 'answer' } });
+  assert.equal(answered.ok, true, JSON.stringify(answered));
+  assert.equal((await s.turns(doc)).members[0].answers, 2);
+});
+
+test('차례를 받은 뒤 대화창이 강제로 닫혀도, 같은 대화를 다시 열면 그 차례를 한 번 더 받고 이어 답한다', { timeout: 90_000 }, async (t) => {
+  const s = await stage(t);
+  const { doc, member } = await discussion(s, t);
+  await member.call('read_changes', { document: doc });
+  await member.kill();
+  const inbox = await fakeInbox(t);
+  const back = await s.bridge({ inbox, env: session(1) });
+  await eventually('받아 둔 차례', () => inbox.texts.length === 1);
+  assert.match(inbox.texts[0], /it is your turn/);
+  const answered = await s.write(back, doc, { turn: { do: 'answer' } });
+  assert.equal(answered.ok, true, JSON.stringify(answered));
+  await wait(2500);
+  assert.equal(inbox.texts.length, 1, '한 번만 넣는다');
+});
+
+test('같은 대화를 창 둘에서 열면 나중 창만 그 대화다. 차례가 두 창에 가지 않고, 앞 창이 닫히거나 코어를 다시 켜 앞 창이 먼저 붙어도 같다', { timeout: 150_000 }, async (t) => {
+  const s = await stage(t);
+  const { lead, doc, inbox: first, member: older } = await discussion(s, t);
+  await older.call('read_changes', { document: doc });
+  const inbox = await fakeInbox(t);
+  const newer = await s.bridge({ inbox, env: session(1) });
+  await eventually('나중 창이 받아 둔 차례를 이어받는다', () => inbox.texts.length === 1);
+  const refused = await s.write(older, doc, { turn: { do: 'answer' } });
+  assert.equal(refused.reason, 'turn_not_member', JSON.stringify(refused));
+  assert.equal((await s.write(newer, doc, { turn: { do: 'answer' } })).ok, true);
+  await eventually('앞 창도 자기 번호로 다시 지켜본다', async () => (await s.watching(doc)).inbox === 2);
+
+  await s.core.close();
+  await s.boot();
+  // 앞 창이 먼저 도구를 불러 먼저 붙는다
+  await older.call('read_changes', { document: doc });
+  const control = await s.direct('claude-code', { 'x-aic-chat': uuid(2) });
+  assert.equal((await s.write(control, doc, { turn: { do: 'give', to: ['검토'] } })).ok, true);
+  await eventually('나중 창만 받는다', () => inbox.texts.length === 2);
+  await older.close();
+  assert.equal((await s.write(newer, doc, { turn: { do: 'answer' } })).ok, true);
+  assert.equal((await s.write(control, doc, { turn: { do: 'give', to: ['검토'] } })).ok, true);
+  await eventually('앞 창이 닫혀도 나중 창은 이어 받는다', () => inbox.texts.length === 3);
+  assert.equal(first.texts.length, 1, '앞 창에는 처음의 것뿐이다');
+  await lead.close();
+});
+
+test('같은 대화의 나중 창이 닫히면 앞 창이 번호를 되찾아 차례를 받는다. 밀린 동안 연 토론은 코어를 다시 켜도 이 대화의 것이다. 닫힌 창의 aic watch 는 지금의 창으로 본다', { timeout: 200_000 }, async (t) => {
+  const s = await stage(t);
+  const { doc, inbox: first, member: older } = await discussion(s, t);
+  await older.call('read_changes', { document: doc });
+  const second = await fakeInbox(t);
+  const newer = await s.bridge({ inbox: second, env: session(1) });
+  await eventually('나중 창이 이어받는다', () => second.texts.length === 1);
+  // 밀린 창은 새 토론을 자기 번호로 연다
+  const mine = await s.work(await s.direct('claude-code', { 'x-aic-chat': uuid(3) }), '앞 창의 토론');
+  await eventually('앞 창도 자기 번호로 다시 붙는다', async () => (await s.write(older, mine, { turn: { do: 'ask', topic: '주제', words: ['처음 말씀'], members: ['확인'] } })).ok === true);
+  assert.match((await s.write(older, doc, { turn: { do: 'answer' } })).summary, /newer window/);
+  await newer.kill();
+  await eventually('앞 창이 받아 둔 차례를 되찾는다', () => first.texts.length === 2, 40_000);
+  assert.equal((await s.write(older, doc, { turn: { do: 'answer' } })).ok, true);
+  // 시작하지 않은 토론의 진행 대화라는 답이면 주인이다
+  const owns = async (who: Pick<Chat, 'call'>) => (await s.write(who, mine, { turn: { do: 'give', to: ['확인'] } })).reason;
+  assert.equal(await owns(older), 'turn_not_started');
+  // 닫힌 창의 --window 로 켠 aic watch
+  const stale = async () => (await fetch(`${s.core.url}/api/documents/${doc}/waiting?chat=${sessionChat(session(1))}`, { headers: { authorization: `Bearer ${s.core.keys.ai}`, 'x-aic-window': `${uuid(8)}.7` } })).json() as Promise<{ inbox?: boolean }>;
+  await eventually('지금의 창이 깨운다', async () => (await stale()).inbox === true);
+  await s.core.close();
+  await s.boot();
+  await eventually('다시 붙는다', async () => (await owns(older)) === 'turn_not_started');
+  assert.equal(first.texts.length, 2, '코어만 다시 켠 것으로 또 깨우지 않는다');
+});
+
+test('밀린 창이 자기 번호로 연 토론이 있는 채 나중 창과 코어가 함께 꺼지면, 다시 켠 코어에서 이어 간다. 붙은 적이 없는 대화는 곧바로 닫힌 것으로 보지 않는다', { timeout: 150_000 }, async (t) => {
+  const s = await stage(t);
+  const { doc, inbox: first, member: older } = await discussion(s, t);
+  await older.call('read_changes', { document: doc });
+  const second = await fakeInbox(t);
+  const newer = await s.bridge({ inbox: second, env: session(1) });
+  await eventually('나중 창이 이어받는다', () => second.texts.length === 1);
+  await newer.call('read_changes', { document: doc });
+  const mine = await s.work(await s.direct('claude-code', { 'x-aic-chat': uuid(3) }), '앞 창의 토론');
+  await eventually('앞 창도 자기 번호로 다시 붙는다', async () => (await s.write(older, mine, { turn: { do: 'ask', topic: '주제', words: ['처음 말씀'], members: ['확인'] } })).ok === true);
+  const gone = await s.bridge({ env: session(4) });
+  assert.equal((await s.write(gone, mine, { steps: [], turn: { do: 'join', as: asOf((await s.turns(mine)).members[0].pasteLine) } })).ok, true);
+  await s.core.close();
+  await newer.kill();
+  await gone.kill();
+  await s.boot();
+  await eventually('앞 창이 받아 둔 차례를 되찾는다', () => first.texts.length === 2, 60_000);
+  assert.equal((await s.write(older, mine, { turn: { do: 'give', to: ['확인'] } })).reason, 'turn_not_started');
+  assert.equal((await s.write(older, doc, { turn: { do: 'answer' } })).ok, true);
+  assert.deepEqual([(await s.turns(doc)).control.closed, (await s.turns(doc)).members[0].closed], [undefined, undefined], '진행 대화는 이 코어에 붙은 적이 없다');
+});
+
+test('시작의 결과나 물은 것의 답을 기다리던 대화를 닫았다 다시 열면, 도구를 부르지 않아도 그것을 받는다', { timeout: 90_000 }, async (t) => {
+  const s = await stage(t);
+  const before = await s.bridge({ inbox: await fakeInbox(t), env: session(1) });
+  const made = await before.call('create_document', { title: '고를 작업', plugin: 'aic.process-log' });
+  await before.close();
+  const inbox = await fakeInbox(t);
+  await s.bridge({ inbox, env: session(1) });
+  await eventually('지켜본다', async () => (await s.http(`/api/watch-focus?chat=${sessionChat(session(1))}`, undefined, s.core.keys.ai)).inbox === true);
+  await choose(s.core.url, s.core.keys.human, made);
+  await eventually('시작의 결과', () => inbox.texts.length === 1);
+  assert.match(inbox.texts[0], /the person created work/);
+});
+
+test('사람이 취소한 시작은 한 번만 알린다. 대화를 닫았다 다시 열어도 같은 글이 오지 않는다', { timeout: 90_000 }, async (t) => {
+  const s = await stage(t);
+  const inbox = await fakeInbox(t);
+  const before = await s.bridge({ inbox, env: session(1) });
+  const made = await before.call('create_document', { title: '고를 작업', plugin: 'aic.process-log' });
+  assert.equal((await s.http(`/api/starts/${made.start}/cancel`, {})).ok, true);
+  await eventually('취소를 알린다', () => inbox.texts.length === 1);
+  assert.match(inbox.texts[0], /cancelled/);
+  const open = async () => (await s.http(`/api/watch-focus?chat=${sessionChat(session(1))}`, undefined, s.core.keys.ai)).open;
+  await eventually('받은 것으로 적는다', async () => (await open()) === undefined);
+  await before.close();
+  const again = await fakeInbox(t);
+  await s.bridge({ inbox: again, env: session(1) });
+  await wait(2500);
+  assert.equal(again.texts.length, 0);
+});
+
+test('세션 번호는 Claude Code 일 때만 쓰고 그대로 내보내지 않는다. 번호가 없으면 다시 연 창은 다른 대화다. 할 일이 없는 대화는 열어도 지켜보지 않는다', { timeout: 90_000 }, async (t) => {
+  const s = await stage(t);
+  const chat = sessionChat(session(1))!;
+  assert.match(chat, /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.notEqual(chat, session(1).CLAUDE_CODE_SESSION_ID);
+  assert.notEqual(chat, sessionChat(session(2)));
+  assert.equal(sessionChat(session(1)), chat);
+  assert.equal(sessionChat({ CLAUDE_CODE_SESSION_ID: 'x' }), null);
+
+  const { doc, inbox, member } = await discussion(s, t);
+  await member.call('read_changes', { document: doc });
+  // Claude Code 의 셸에서 켠 다른 앱이 환경을 물려받았다
+  const other = await s.bridge({ inbox: await fakeInbox(t), name: 'codex-mcp-client', env: session(1) });
+  assert.equal((await s.write(other, doc, { turn: { do: 'answer' } })).reason, 'turn_unknown_chat');
+  assert.equal((await s.write(member, doc, { turn: { do: 'answer' } })).ok, true, '원래 대화는 그대로다');
+  assert.equal(inbox.texts.length, 1);
+
+  const watched = async (n: number) => (await s.http(`/api/watch-focus?chat=${sessionChat(session(n))}`, undefined, s.core.keys.ai)).inbox;
+  await s.bridge({ inbox: await fakeInbox(t), env: session(3) });
+  await wait(2500);
+  assert.deepEqual([await watched(1), await watched(3)], [true, false]);
+  assert.ok(!s.logs.join('\n').includes(session(1).CLAUDE_CODE_SESSION_ID));
+
+  const plain = await s.bridge({ inbox: await fakeInbox(t) });
+  const gone = await s.write(plain, doc, { turn: { do: 'answer' } });
+  assert.equal(gone.reason, 'turn_not_member');
+  assert.match(gone.summary, /they can copy it and paste it here/);
+  assert.doesNotMatch(gone.summary, /stopped and started again/);
+});
+
+test('도는 토론에서 닫힌 참가자의 줄을 다른 대화창에 붙여 넣으면 이어받아 차례를 받는다. 줄은 사람의 답에만 있고, 창이 켜 있는 동안은 없다', { timeout: 120_000 }, async (t) => {
+  const s = await stage(t);
+  const { doc, member } = await discussion(s, t);
+  await member.call('read_changes', { document: doc });
+  const row = async () => (await s.turns(doc)).members[0];
+  assert.deepEqual([(await row()).closed, (await row()).pasteLine], [undefined, null]);
+  const command = (await (await s.direct('claude-code', { 'x-aic-chat': uuid(5), 'x-aic-window': `${uuid(6)}.7` })).call('start_work', { client: 'claude-code' })).wake.command;
+  assert.ok(command.includes(`--chat ${uuid(5)} --window ${uuid(6)}.7`), command);
+  await member.kill();
+  await wait(3000);
+  assert.equal((await row()).closed, undefined, '짧게 끊긴 동안에는 닫혔다고 하지 않는다');
+  await eventually('닫힌 것을 안다', async () => (await row()).closed === true, 50_000);
+  const { pasteLine } = await row();
+  assert.equal((await s.http(`/api/documents/${doc}/turns`, undefined, s.core.keys.ai)).reason, 'person_only');
+  assert.ok(!JSON.stringify(await (await s.direct('claude-code', { 'x-aic-chat': uuid(7) })).call('read_changes', { document: doc })).includes(asOf(pasteLine)));
+  const inbox = await fakeInbox(t);
+  const next = await s.bridge({ inbox, env: session(9) });
+  const took = await s.write(next, doc, { steps: [], turn: { do: 'join', as: asOf(pasteLine) } });
+  assert.equal(took.ok, true, JSON.stringify(took));
+  await eventually('차례', () => inbox.texts.length === 1);
+  assert.equal((await s.write(next, doc, { turn: { do: 'answer' } })).ok, true);
+  // 옛 대화를 다시 열어도 쓰지 못하고, 까닭을 안다
+  const back = await s.bridge({ inbox: await fakeInbox(t), env: session(1) });
+  const old = await s.write(back, doc, { turn: { do: 'answer' } });
+  assert.match(old.summary, /to another chat/, JSON.stringify(old));
 });
 
 test('넣지 못하면 한 번 더 해 본 뒤 그만두고, 다음 도구의 답에 aic watch 명령 전체를 준다. 메시지 옮기기는 그대로다', { timeout: 90_000 }, async (t) => {

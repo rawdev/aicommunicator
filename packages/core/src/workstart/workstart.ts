@@ -244,6 +244,12 @@ export class WorkStarts {
     for (const r of this.records) if (r.openedBy === participant && r.opener?.chat === chat && r.document === documentId) r.delivered = true;
   }
 
+  /** 그 대화가 연 시작이 기다리거나, 그 결과를 아직 받지 않았는가. 다시 연 대화의 bridge 가 결과를 기다린다. */
+  pending(chat: string): boolean {
+    const r = [...this.records].reverse().find((x) => x.opener?.chat === chat);
+    return r !== undefined && !r.delivered;
+  }
+
   /** 그 참여자가 연 것 가운데 가장 나중 것(열려 있거나 닫힌 것). list_documents 가 싣는다. mine 은 outcomeFor 와 같다. */
   latestFor(participant: ParticipantId, mine?: StartMine): StartView | null {
     const r = this.lastOf(participant, mine);

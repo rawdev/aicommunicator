@@ -9781,7 +9781,7 @@ function turnJustStarted(v) {
 
 /**
  * 도는 동안 사람에게 알릴 것. 하나에 한 줄이고 없으면 빈 목록이다. 토론은 사람 없이 이어지므로 AIC 가 스스로 하는 일을 먼저 적고, 사람이 하면 더 빠른 일은
- * 그 뒤에 적는다. ends 는 그대로 두면 토론이 끝난다는 뜻이다(turn-taking.md 7절).
+ * 그 뒤에 적는다. 닫힌 참가자는 차례가 없어도 미리 알려, 차례가 오기 전에 옮길 수 있게 한다. ends 는 그대로 두면 토론이 끝나거나 멈춰 있다는 뜻이고, take 는 다른 대화창이 이어받을 수 있는 참가자다(turn-taking.md 6절, 7절).
  */
 function turnAlerts(v) {
   const quietOf = (p) => (p.holds && !p.cursor && p.quietSince ? Date.now() - Date.parse(p.quietSince) : 0);
@@ -9795,10 +9795,17 @@ function turnAlerts(v) {
     if (p.cursor) return [{ text: v.make ? t('{name} 의 글이 커서를 기다립니다. 커서를 쥔 사람이 2분 동안 고치지 않으면 AIC 가 저절로 넘기고 작업을 이어 갑니다. 다 고쳤으면 위쪽의 [완료] 를 누르세요.', { name }) : t('{name} 의 글이 커서를 기다립니다. 커서를 쥔 사람이 2분 동안 고치지 않으면 AIC 가 저절로 넘기고 토론을 이어 갑니다. 다 고쳤으면 위쪽의 [완료] 를 누르세요.', { name }), ends: false }];
     // 진행하는 대화가 답하지 않거나 남는 참가자가 없으면 이어 갈 수 없다
     const ends = p === v.control || present.every((m) => m === p || quietOf(m) >= note);
+    // 닫힌 창에는 답할 것이 없다. 다시 열거나, 참가자면 다른 대화창이 이어받아야 이어진다. 사람만 할 수 있는 일이라 조용한 시간을 기다리지 않고 알린다
+    if (p.closed && p.pasteLine) {
+      const said = t('{name} 의 대화창이 닫힌 것 같습니다. 그 대화창을 다시 열면 이어서 합니다. 다시 열 수 없으면 아래 글을 다른 대화창에 붙여 넣으세요.', { name });
+      const then = v.make ? t('그대로 두면 AIC 가 그 AI 를 빼거나 작업을 끝냅니다.') : ends ? t('차례를 받고 30분 동안 답이 없으면 토론이 끝납니다.') : t('차례를 받고 30분 동안 답이 없으면 AIC 가 빼고 이어 갑니다.');
+      return [{ text: p.holds ? `${said} ${then}` : said, ends: p.holds && (Boolean(v.make) || ends), take: p }];
+    }
+    if (p.closed && p.holds) {
+      return [{ text: v.make ? t('{name} 의 대화창이 닫힌 것 같습니다. 그 대화를 다시 열면 이어서 합니다. 열지 않으면 AIC 가 그 AI 를 빼거나 작업을 끝냅니다.', { name }) : t('{name} 의 대화창이 닫힌 것 같습니다. 그 대화창을 다시 열면 이어서 합니다. 30분 동안 답이 없으면 토론이 끝납니다.', { name }), ends: true }];
+    }
     // 함께 작업은 오래 기다리고, 권한을 묻고 멈춘 대화는 사람이 답해야 이어진다. 일하는 동안에는 aic watch 가 꺼져 있으므로 깨울 수 없다는 글보다 먼저 본다
     if (v.make && quiet >= note) {
-      // 닫힌 창에는 답할 것이 없다. 다시 열어야 이어진다
-      if (p.closed) return [{ text: t('{name} 의 대화창이 닫힌 것 같습니다. 그 대화를 다시 열면 이어서 합니다. 열지 않으면 AIC 가 그 AI 를 빼거나 작업을 끝냅니다.', { name }), ends: true }];
       return [{ text: t('{name} 의 대화가 {minutes}분째 조용합니다. 오래 걸리는 일을 하고 있거나 권한을 묻고 멈췄을 수 있으니 그 대화창을 한번 보세요. 답하면 이어서 합니다.', { name, minutes: Math.floor(quiet / 60_000) }), ends: true }];
     }
     // 차례를 받아 일하는 동안에는 aic watch 가 잠시 꺼져 있을 수 있다. 조용할 때만 알린다
@@ -9828,6 +9835,7 @@ function renderTurnBand() {
   let mark = t('AI 토론');
   let lines = [];
   let attention = false;
+  let takes = [];
   const buttons = [];
   // 끝난 띠는 토론의 화면에만 보인다. 여기서 멈춘 사람에게는 닫을 때까지 어느 화면에서나 보여, 멈춘 것과 남은 할 일을 알린다. 도는 띠는 어느 화면에서나 멈출 수 있게 보이고, 다른 화면이면 토론의 화면을 적는다
   const away = Boolean(v?.screen && shownInstance && v.screen !== shownInstance);
@@ -9847,6 +9855,7 @@ function renderTurnBand() {
       const gone = v.limited ? [] : v.members.filter((m) => m.dropped === 'quiet');
       const alerts = v.state === 'running' && !v.limited ? turnAlerts(v) : [];
       attention = alerts.some((a) => a.ends);
+      takes = alerts.flatMap((a) => (a.take ? [a.take] : []));
       const now = v.make ? jointNow(v) : [v.waiting.length
         ? t('답을 기다리는 AI: {names}', { names: v.limited ? v.waiting.join(', ') : turnNames(v.members.filter((m) => v.waiting.includes(m.name))) })
         : v.openedBy === 'person' && v.round === 0
@@ -9867,14 +9876,21 @@ function renderTurnBand() {
   }
   // 토론하는 화면을 보지 않아도 무엇을 위해 시작했는지 본다. 원격 사람에게는 말을 주지 않는다
   if (lines.length && v.talk) buttons.splice(buttons.length - 1, 0, button(t('처음 말씀 보기'), openTalkDialog, 'btn', { 'data-turn': 'talk', 'data-home-field': 'turn-talk' }));
-  const key = lines.length ? JSON.stringify([v.id, v.state, mark, lines, attention, asked, buttons.length]) : null;
+  const key = lines.length ? JSON.stringify([v.id, v.state, mark, lines, attention, asked, buttons.length, takes.map((m) => m.pasteLine)]) : null;
   if (key === turnBandKey) return;
   turnBandKey = key;
   turnBandEl.hidden = key === null;
   turnBandEl.classList.toggle('attention', attention);
   keepFocus(turnBandEl, () => turnBandEl.replaceChildren(
-    ...(key === null ? [] : [h('span', { class: 'mark' }, mark), h('div', { class: 'text', role: 'status' }, lines.map((l) => h('div', null, l))), ...buttons]),
+    ...(key === null ? [] : [h('span', { class: 'mark' }, mark), h('div', { class: 'text', role: 'status' }, lines.map((l) => h('div', null, l))), ...buttons, ...takes.map(turnTakeRow)]),
   ));
+}
+
+/** 닫힌 대화의 역할을 이어받을 대화창에 붙여 넣을 글. 띠에 보인다. */
+function turnTakeRow(m) {
+  const label = t('붙여 넣을 글: {name}', { name: m.name });
+  const field = h('textarea', { readonly: true, rows: 2, value: m.pasteLine, 'aria-label': label, 'data-turn-take': m.name });
+  return h('div', { class: 'turn-paste' }, h('div', { class: 'meta' }, label), field, copyRow(m.pasteLine, field, m.name, { 'data-turn-take-copy': m.name, 'data-home-field': `turn-take-${m.name}` }));
 }
 
 /** 확인 창을 연다. 처음 초점은 제목이다. [시작] 에 두면 열리자마자 누른 Enter 가 시작이 된다. */
