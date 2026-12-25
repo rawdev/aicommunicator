@@ -27,7 +27,7 @@ Some uses:
 - The page keeps its layout and is fitted to the width of the screen. A note 400 px wide fits a phone with its text at full size; a note 800 px wide is shown smaller.
 - Move two fingers apart to zoom in, up to 3 times, and move them to move the page.
 - Press a number on the note to open its card at the bottom of the screen. The page gets shorter, so the card does not cover the number. Press the number again, or ×, to close it.
-- The bar has the whole title, [Pen] and [More]. [More] holds the other buttons.
+- The bar has the whole title, [Pen] and [More]. [More] holds the other buttons. While the pen is on, [Done] is in the place of [More].
 - The box for your words to the AI is at the bottom of the screen.
 
 A note 400 px wide shows its cards this way on a wide screen too.
@@ -104,7 +104,7 @@ The note has two drawing layers over the page:
 
 ### The pen
 
-Press [Pen] and draw on the note with a finger, a stylus or the mouse. Choose a color, a width, and drawn lines or straight lines (a straight line ends with a double click; closing it makes a shape). While the pen is on, one finger draws. When a second finger touches, the line being drawn is dropped, and the two fingers move and zoom the page. Once a stylus touches the note, fingers and your palm do not draw until you turn the pen off; two fingers still move the page. Press Esc or [Pen] again to stop.
+Press [Pen] and draw on the note with a finger, a stylus or the mouse. Choose a color, a width, and drawn lines or straight lines (a straight line ends with a double click; closing it makes a shape). While the pen is on, one finger draws. When a second finger touches, the line being drawn is dropped, and the two fingers move and zoom the page. Once a stylus touches the note, fingers and your palm do not draw until you turn the pen off; two fingers still move the page. While the pen is on, [Done] is next to it: press [Done] or Esc to stop. A straight line that you have not ended is kept when you press [Done]. Pressing [Pen] again opens the colors.
 
 Each line you draw is saved in your layer as soon as you lift the finger or the mouse. Undo (Ctrl+Z) takes back the last line. Your lines have small numbers, in the order you drew them.
 
@@ -183,5 +183,5 @@ A very long note may not fit in one picture. Save it as an HTML page instead.
 | The pen is not in the bar | The screen is shown for another work, or AIC is too old to let a screen send your changes |
 | [Save] says files cannot be saved | Saving needs a recent AIC, and the screen open for your work (not a screen shown for another work) |
 | The AI says the width cannot change | The note has blocks already. Ask the AI to make a new Note screen with the other width and write the note there |
-| Your finger does not draw | A stylus touched the note, so only the stylus draws. Turn the pen off and on again to draw with a finger |
+| Your finger does not draw | A stylus touched the note, so only the stylus draws. Press [Done] and then [Pen] to draw with a finger |
 | The PNG is not made | The note is too long for one picture. Save it as an HTML page |

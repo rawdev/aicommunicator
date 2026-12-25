@@ -925,6 +925,14 @@ function keepStroke(m) {
   });
 }
 
+/** 펜을 켠 동안 펜 버튼 곁에 [Done] 을 보인다. 펜 버튼은 색 창을 먼저 열어 두 번 눌러야 꺼지고, 휴대폰에는 Esc 가 없다(rawdev 2026-12-25). */
+function drawPenDone() { byId('penDone').hidden = !pen.isOn(); }
+byId('penDone').addEventListener('click', () => {
+  // 그리던 연속 직선은 버리지 않고 거기서 끝낸다
+  if (pen.drawing()) pen.handleKey(new KeyboardEvent('keydown', { key: 'Enter' }));
+  pen.setOn(false);
+});
+
 let taking = false;
 pen.onChange(() => {
   // 펜은 선을 화면에만 지니므로, 선이 생기면 받아 저장하고 펜의 것은 지운다
@@ -935,6 +943,7 @@ pen.onChange(() => {
     taking = false;
     for (const m of got) keepStroke(m);
   }
+  drawPenDone();
   drawTalk();
   drawPickBar();
   syncPick();
@@ -1113,7 +1122,7 @@ const HELP = () => [
     t('Use the pen to draw on the note with a finger, a stylus or the mouse. Each line is saved in your layer; select it to send it to the AI, and press Delete to remove it.'),
     t('Write what should change in the box next to the selection and press Enter or Send. Esc clears the selection.'),
     t('On a phone: hold a word, drag the handles, then press Use this part. Press Add instead to keep what you selected before.'),
-    t('Move two fingers to zoom and to move the note. While the pen is on, one finger draws and two fingers move the note. Once a stylus touches, fingers do not draw until you turn the pen off.')],
+    t('Move two fingers to zoom and to move the note. While the pen is on, one finger draws and two fingers move the note. Once a stylus touches, fingers do not draw until you press Done.')],
   ['h2', t('Corrections')],
   ['p', t('The AI marks corrections in color on the note and as numbered cards in the margin. Accept applies a replace, insert or delete to the note; Dismiss closes it. A correction that lost its place can only be dismissed.')],
   ['p', t('Where the cards do not fit next to the note, press a number on the note and its card opens at the bottom. Closed corrections can be shown again with their button; they are gray and only for reading.')],
@@ -1203,6 +1212,8 @@ function applyLanguage(language) {
   byId('bar').setAttribute('aria-label', t('Note tools'));
   byId('saveBtn').title = t('Save as an HTML page or a PNG picture');
   byId('saveBtn').setAttribute('aria-label', t('Save'));
+  byId('penDone').textContent = t('Done');
+  byId('penDone').title = t('Turn the pen off');
   byId('helpBtn').title = t('How to use this screen');
   byId('helpBtn').setAttribute('aria-label', t('Help'));
   helpEl.setAttribute('aria-label', t('How to use this screen'));

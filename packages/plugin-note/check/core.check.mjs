@@ -1116,7 +1116,18 @@ try {
     await waitFor(async () => (await phoneMine()).length === 3, '터치펜은 계속 그린다');
     await phoneDrawn();
     await shot('phone400-pen');
-    await setPen(false);
+    // [완료] 는 한 번 눌러 펜을 끈다. 메뉴 자리에 있어 제목의 너비와 노트의 위치가 바뀌지 않는다
+    const barNow = () => frame(`({ buttons: [...document.querySelectorAll('#bar button')].filter((b) => b.offsetWidth).map((b) => [b.id || b.dataset.markPen, b.offsetWidth, b.offsetHeight]), title: document.getElementById('noteTitle').offsetWidth, page: document.getElementById('page').getBoundingClientRect().top })`);
+    const onBar = await barNow();
+    assert.deepEqual(onBar.buttons, [['button', 44, 44], ['penDone', 44, 44]], JSON.stringify(onBar));
+    assert.equal(await frame(`(() => { const b = document.getElementById('penDone'); return b.scrollWidth <= b.clientWidth; })()`), true, '[Done] 의 글이 잘리지 않는다');
+    await tapOn(mk('#penDone'));
+    await sleep(200);
+    assert.equal(await penOn(), false, '[Done] 을 한 번 누르면 펜이 꺼진다');
+    const offBar = await barNow();
+    assert.deepEqual(offBar.buttons.map((b) => b[0]), ['button', 'moreBtn']);
+    assert.deepEqual([offBar.title, offBar.page], [onBar.title, onBar.page], '펜을 켜고 꺼도 제목과 노트가 움직이지 않는다');
+    assert.equal((await phoneMine()).length, 3, '[Done] 은 선을 남기거나 지우지 않는다');
     await setPen(true);
     await fingerLine();
     await waitFor(async () => (await phoneMine()).length === 4, '펜 도구를 껐다 켜면 손가락이 다시 그린다');
@@ -1382,8 +1393,10 @@ try {
     assert.equal(await frame(`document.querySelector('[data-mark-draft="polyline"] polyline').getAttribute('points').trim().split(/\\s+/).length`), 2, '찍은 점은 그대로다');
     const rest = await frame(`(() => { const h = document.querySelector('[data-mark-hover]'); return h ? Math.hypot(h.x1.baseVal.value - h.x2.baseVal.value, h.y1.baseVal.value - h.y2.baseVal.value) : 0; })()`);
     assert.ok(rest < 1, `남은 점선 ${rest}px`);
-    await key('Escape');
-    await setPen(false);
+    const before = (await phoneMine()).length;
+    await tapOn(mk('#penDone'));
+    await waitFor(async () => (await phoneMine()).length === before + 1, '[Done] 은 그리던 연속 직선을 끝내고 남긴다');
+    assert.equal(await penOn(), false);
   });
   phone.documentId = firstPhone;
   phoneOpen = false;
