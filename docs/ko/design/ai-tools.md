@@ -118,6 +118,12 @@ AI 는 자기 대화창(Claude Code, Claude Desktop, Codex, Gemini CLI 등)에�
 5. **나중에 연 화면.** 사람 화면은 `GET /api/documents/<id>/show` 로 2분이 지나지 않은 보여 주기를 AI 마다 하나씩, 나중의 것부터 읽는다. AI 의 접속 구분자로 부르면 403 이다.
 6. **화면이 하는 일.** 플러그인 화면이 `ready` 에 `supports: ["show"]` 를 실으면 호스트가 `show` 와 `show-clear` 메시지를 넘긴다([plugin-system.md](plugin-system.md) 6.2절). 화면은 칠하고, 접힌 곳이면 펴고, 화면 밖이면 그곳으로 옮기며, `zoom` 이면 그곳에 맞춰 확대한다. 강조는 사람이 다른 곳을 누르거나 띠를 닫거나 다음 보여 주기가 올 때까지 남는다. 사람이 화면의 다른 곳을 눌러 지우면 띠도 함께 닫힌다. 띠와 [보기] 는 [host-screen.md](host-screen.md) 5절 7번에 있다.
 
+### 2.9 휴대폰의 부탁
+
+| 도구 | 하는 일 |
+| --- | --- |
+| `phone_request` | 휴대폰 앱에서 온 부탁을 받고 답한다. `action` 은 `register`(이 대화가 부탁을 받는다. 사람이 시켰을 때만), `read`, `answer`, `fail` 이다. 작업을 받지 않는다. 이 컴퓨터의 Claude Code 대화 하나만 등록할 수 있다. 규칙은 [phone-link.md](phone-link.md) 4절과 5절에 있다 |
+
 ## 3. GUIDE 의 단락
 
 GUIDE 는 영어 글이고 아래 단락으로 나뉜다. 각 단락의 요지만 적는다.
@@ -340,6 +346,7 @@ AIC 는 작업의 종류를 가리지 않으므로 코어가 내용의 뜻을 �
 - `packages/core/src/activity/`: AI 의 활동과 팁.
 - `packages/core/src/turns/`: 여러 AI 의 토론(`turn` 칸, 깨우는 글, `turns.json`). `packages/core/src/questions/`: 질문함의 조작, 읽는 글, 답을 전할 대화(`questions.json`). `packages/core/src/activity/receivers.ts`: 사람이 보낸 것을 받을 대화(`receivers.json`). `packages/core/src/reads/imported.ts`: 가져오기 전에 쓴 것인지 가리기.
 - `packages/core/src/show/show.ts`: `show_on_screen` 의 확인, 마지막 보여 주기, 1초 한도(`Showings`, `SHOW_SAID_MAX`, `SHOW_REPLACE_MS`, `SHOW_RECENT_MS`). 사람 화면에 보내는 것과 `GET .../show` 는 `packages/core/src/host/server.ts` 에 있다.
+- `packages/core/src/phone/tool.ts`, `packages/core/src/phone/guide.ts`: `phone_request` 와 답하는 방법.
 - `packages/plugin-sdk/src/show.js`: 화면이 `show` 메시지를 읽고 보는 곳을 계산하는 공통 글(`showRead`, `showClears`, `showBox`, `showView`). 플러그인의 build.mjs 가 화면 파일에 넣는다.
 - `packages/core/src/activity/bridges.ts`: 스스로 깨우는 bridge 의 대화가 살아 있는지와, 선택과 옮기기 제안을 받을 대화(`BridgeWatches`).
 - `packages/cli/src/bridge.ts`, `packages/cli/src/bridge-wake.ts`, `packages/cli/src/watch.ts`, `packages/cli/src/watch-codex.ts`, `packages/cli/src/codex-server.ts`, `packages/cli/src/claude-inbox.ts`: bridge, bridge 의 지켜보기와 넣는 글, watch, Codex, Claude Code 의 받은 편지함.

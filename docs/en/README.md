@@ -47,6 +47,8 @@ These documents describe how each feature works today. If you are new, start wit
 - [Plugin structure](design/plugin-system.md): manifest, where logic runs, screen isolation, manuals.
 - [Installation and the aic command](design/install-and-cli.md): the install package, starting the core, notices about
   new versions and withdrawn plugins.
+- [The phone app connection](design/phone-link.md): how a phone app connects to AIC on this computer at home (the app is
+  not published yet).
 - [Plugin registry site](design/registry.md): publishing, versions, the withdrawal procedure.
 
 ## Plugins

@@ -46,7 +46,7 @@ It is one thin row. From the left:
 | AI connection | `guideOpen`, `aiDot` | Opens the AI connection panel (section 7) |
 | New work | `newWork` | Opens the new work window |
 | Plugins | `pluginsOpen` | Opens the plugin window (installation, manuals, registry site) |
-| Connect from your phone | `phoneOpen` | Opens a small window with a switch that turns phone connections (local network connections) on and off. When they are on, it shows the screen address on this network as a QR code and text, and the warning that they are not encrypted is there before they are turned on. Hidden on remote screens ([install-and-cli.md](install-and-cli.md) section 12 item 8) |
+| Connect from your phone | `phoneOpen` | Opens a small window with two tabs. The "Phone app" tab, shown first, turns the phone app connection on and off and shows its QR code and the chat that takes the requests (`/api/phone`, [phone-link.md](phone-link.md) section 6). The "Phone browser" tab has a switch that turns phone connections (local network connections) on and off. When they are on, it shows the screen address on this network as a QR code and text, and the warning that they are not encrypted is there before they are turned on. Hidden on remote screens ([install-and-cli.md](install-and-cli.md) section 12 item 8) |
 | Settings | `settingsOpen` | Opens the global settings (language, stores) |
 
 - **Rules for the status text.** Normally it is shortened to one line. Text that reports a problem (`bad`) is not shortened and is shown in full. Text the person must read (for example, the guidance after sending a selection, or when the watch icon was clicked) is not shortened either.

@@ -120,6 +120,12 @@ Some tools are deliberately missing. Making and changing groups, moving to an ar
 5. **Screens opened later.** A person screen reads `GET /api/documents/<id>/show`: the showings younger than 2 minutes, one per AI, newest first. An AI connection ID gets 403.
 6. **What the screen does.** When a plugin screen puts `supports: ["show"]` in `ready`, the host passes it the `show` and `show-clear` messages ([plugin-system.md](plugin-system.md) section 6.2). The screen paints the records, opens folded places, moves to places outside the view, and with `zoom` zooms to fit them. The highlight stays until the person clicks elsewhere, closes the band, or the next showing comes. When the person clears it by clicking elsewhere on the screen, the band closes too. The band and [View] are in [host-screen.md](host-screen.md) section 5 item 7.
 
+### 2.9 Requests from the phone
+
+| Tool | What it does |
+| --- | --- |
+| `phone_request` | Takes and answers requests from the phone app. `action` is `register` (this chat takes the requests, only when the person asks for it), `read`, `answer` or `fail`. It takes no work. Only one Claude Code chat on this computer can be registered. The rules are in [phone-link.md](phone-link.md) sections 4 and 5 |
+
 ## 3. Paragraphs of GUIDE
 
 GUIDE is English text, divided into the paragraphs below. Only the point of each paragraph is given here.
@@ -342,6 +348,7 @@ AIC does not restrict the kind of work, so the core cannot check the meaning of 
 - `packages/core/src/activity/`: the AI's activity and tips.
 - `packages/core/src/turns/`: the discussion between AIs (the `turn` field, wake texts, `turns.json`). `packages/core/src/questions/`: the operations and read text of the question box, and which conversation an answer goes to (`questions.json`). `packages/core/src/activity/receivers.ts`: which conversation gets what the person sends (`receivers.json`). `packages/core/src/reads/imported.ts`: telling whether something was written before the import.
 - `packages/core/src/show/show.ts`: checks for `show_on_screen`, the last showing and the 1-second limit (`Showings`, `SHOW_SAID_MAX`, `SHOW_REPLACE_MS`, `SHOW_RECENT_MS`). Sending to person screens and `GET .../show` are in `packages/core/src/host/server.ts`.
+- `packages/core/src/phone/tool.ts`, `packages/core/src/phone/guide.ts`: `phone_request` and how to answer.
 - `packages/plugin-sdk/src/show.js`: the shared code a screen uses to read `show` messages and compute the view (`showRead`, `showClears`, `showBox`, `showView`). Each plugin's build.mjs copies it into the screen file.
 - `packages/core/src/activity/bridges.ts`: whether a conversation that the bridge wakes is alive, and which conversation gets a selection or a switch proposal (`BridgeWatches`).
 - `packages/cli/src/bridge.ts`, `packages/cli/src/bridge-wake.ts`, `packages/cli/src/watch.ts`, `packages/cli/src/watch-codex.ts`, `packages/cli/src/codex-server.ts`, `packages/cli/src/claude-inbox.ts`: bridge, the watching of the bridge and the texts it puts in, watch, Codex, the inbox of Claude Code.

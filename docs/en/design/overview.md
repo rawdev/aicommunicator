@@ -69,7 +69,7 @@ The core is one Node.js program that runs on the person's computer, and one runs
 - **Handling one request.** The person's screen operations and the AI's MCP operations go through the same path. The steps are: check the participant, check the cursor, check the base revision, merge up to what the requester has seen, run the plugin's `plan` and `validate`, save, and notify. This is because an edit by the person must go through the same checks and the same saving path as an edit by the AI.
 - **Plugins are called from one runner.** Logic runs inside QuickJS on WebAssembly, in a fresh context for each call, with no files, network, clock or random numbers.
 - **What the core is responsible for.** Works and participants, permissions, history and merging, finding conflicts, memos, work files, results and selections, plugin installation and versions, and external links. A plugin makes none of these ([010 section 3](../history/010_plugin_architecture_draft.md)).
-- **How it starts.** When an AI chat window starts, `aic bridge` starts the core in the background if it is off. The person can also start it with `aic start`. Details are in [install-and-cli.md](install-and-cli.md).
+- **How it starts.** When an AI chat window starts, `aic bridge` starts the core in the background if it is off. The person can also start it with `aic start`. Details are in [install-and-cli.md](install-and-cli.md). When the phone app connection is on, it opens one more port that takes only encrypted messages ([phone-link.md](phone-link.md)).
 
 ## 7. The host screen
 
@@ -156,6 +156,7 @@ The AI connects to the core over MCP from its own chat window. MCP is an HTTP co
 | [external-links-auth.md](external-links-auth.md) | Login for external links (OAuth and API keys), `secrets.json`, the security policy for outside text |
 | [plugin-system.md](plugin-system.md) | Plugin structure, manifest, runner, screen isolation, manuals |
 | [install-and-cli.md](install-and-cli.md) | Install package, the `aic` command, the order in which the core starts, new version notices |
+| [phone-link.md](phone-link.md) | The encrypted port a phone app uses at home, the message protocol, and `phone_request` (the app is not published yet) |
 | [registry.md](registry.md) | Plugin registry site, publishing, withdrawing, notices |
 | [relay.md](relay.md) | Relay: how a plugin screen exchanges data with the outside through the core (in 0.4.0) |
 | [work-folder.md](work-folder.md) | Work folder: the folder on this computer for material and result files, and what happens when it no longer matches AIC's record (design draft, planned for 1.0.0) |

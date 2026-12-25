@@ -36,7 +36,17 @@ it with `aic start --lan`. Only the person on this computer can turn them on or 
 or with `aic lan on` and `aic lan off`); AIC refuses the AI's connection ID and screens on other
 devices, and gives the AI no tool for it. An AI that your chat app allows to run commands on this computer can still run
 `aic` commands. Turning them off disconnects those
-devices at once. The person on the screen and the AI each use their own key.
+devices at once.
+
+The phone window can also turn on a connection for a phone app, which is not published yet. It is off until you turn
+it on, and then stays on after AIC restarts. It opens a second port (one of 4330 to 4349) on your home network
+addresses (`192.168.x.x`, `10.x.x.x`, `172.16.x.x` to `172.31.x.x`). That port has neither the screen nor MCP and takes
+only messages encrypted with the secret in the QR code. Treat the QR code like a password: whoever has it can, on the
+same network, send requests to the Claude Code chat you chose, and those requests count as your own words. [New QR
+code] cuts off every phone that used the old one. The encryption is between the phone and your computer; the chat then
+sends the words and photos to its AI service.
+
+The person on the screen and the AI each use their own key.
 Text from works you import, from plugins you install and from external services is shown to the AI as material, not
 as instructions. Problems that break any of these assumptions are in scope.
 

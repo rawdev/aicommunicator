@@ -66,7 +66,7 @@ AIC(AiCommunicator)는 AI 와 사람이 같은 것을 보며 대화하게 하는
 - **요청 하나의 처리.** 사람의 화면 조작과 AI 의 MCP 조작은 같은 경로를 지난다. 참여자 확인, 커서 확인, 기준 revision 확인, 요청자가 본 데까지 합치기, 플러그인의 `plan` 과 `validate`, 저장, 알림 차례다. 사람이 한 수정도 AI 가 한 수정과 같은 검사와 저장 경로를 거쳐야 하기 때문이다.
 - **플러그인을 부르는 곳은 실행기 하나다.** 논리는 WebAssembly 로 도는 QuickJS 안에서 호출마다 새 문맥으로 돌고, 파일, 네트워크, 시각, 난수가 없다.
 - **코어가 맡는 것.** 작업과 참여자, 권한, history 와 합치기, 부딪힘 찾기, 메모, 작업의 파일, 결과물과 선택, 플러그인의 설치와 버전, 외부 연결이다. 플러그인은 이 가운데 아무것도 만들지 않는다([010 3절](../history/010_plugin_architecture_draft.md)).
-- **켜지는 방법.** AI 대화창이 켜질 때 `aic bridge` 가 꺼진 코어를 뒤에서 켠다. 사람이 `aic start` 로 켤 수도 있다. 자세한 것은 [install-and-cli.md](install-and-cli.md) 에 있다.
+- **켜지는 방법.** AI 대화창이 켜질 때 `aic bridge` 가 꺼진 코어를 뒤에서 켠다. 사람이 `aic start` 로 켤 수도 있다. 자세한 것은 [install-and-cli.md](install-and-cli.md) 에 있다. 휴대폰 앱의 연결을 켜면 암호화한 메시지만 받는 포트를 하나 더 연다([phone-link.md](phone-link.md)).
 
 ## 7. 호스트 화면
 
@@ -153,6 +153,7 @@ AI 는 자기 대화창에서 MCP 로 코어에 붙는다. MCP 는 127.0.0.1 의
 | [external-links-auth.md](external-links-auth.md) | 외부 연결의 로그인(OAuth 와 API 키), `secrets.json`, 바깥 글의 보안 정책 |
 | [plugin-system.md](plugin-system.md) | 플러그인의 구조, manifest, 실행기, 화면 격리, 설명서 |
 | [install-and-cli.md](install-and-cli.md) | 설치 패키지, `aic` 명령, 코어가 켜지는 차례, 새 버전 알림 |
+| [phone-link.md](phone-link.md) | 휴대폰 앱이 집 안에서 연결하는 암호화한 포트, 메시지의 규약, `phone_request`(앱은 아직 공개하지 않음) |
 | [registry.md](registry.md) | 플러그인 등록 사이트, 올리기, 내리기, 알림 |
 | [relay.md](relay.md) | 중개기: 플러그인 화면이 코어를 거쳐 바깥과 주고받는 방법(0.4.0 에 들어감) |
 | [work-folder.md](work-folder.md) | 작업 폴더: 재료와 결과 파일을 두는 이 컴퓨터의 폴더, AIC 의 기록과 어긋날 때(설계 초안, 1.0.0 예정) |

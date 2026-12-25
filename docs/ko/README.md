@@ -37,6 +37,7 @@
   서비스로 보내고 고치고 관찰하기, OAuth 와 API 키.
 - [플러그인 구조](design/plugin-system.md): manifest, 논리가 도는 곳, 화면의 격리, 설명서.
 - [설치와 aic 명령](design/install-and-cli.md): 설치 패키지, 코어 시작, 새 버전과 내린 플러그인 알림.
+- [휴대폰 앱의 연결](design/phone-link.md): 휴대폰 앱이 집 안에서 이 컴퓨터의 AIC 에 연결하는 방법(앱은 아직 공개하지 않음).
 - [플러그인 등록 사이트](design/registry.md): 올리기, 버전, 내리기 절차.
 
 ## 플러그인
