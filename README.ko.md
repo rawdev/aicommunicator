@@ -217,6 +217,10 @@ Read https://aic.aiakiv.net/create.md and make an AIC plugin by following it. Wh
 질문, 아이디어, 만든 것은 [GitHub Discussions](https://github.com/rawdev/aicommunicator/discussions) 에 올려 주세요(영어). 플러그인을 만들었다면
 Show and tell 범주에 [플러그인 사이트](https://aic.aiakiv.net)의 그 플러그인 주소와 함께 올리면 됩니다.
 
+## 후원
+
+AIC 는 무료입니다. 도움이 되었다면 [GitHub Sponsors](https://github.com/sponsors/rawdev) 에서 개발자를 후원할 수 있습니다.
+
 ## 기여와 보안
 
 [CONTRIBUTING.ko.md](CONTRIBUTING.ko.md) 를 봅니다. 보안 문제는 공개 이슈로 올리지 말고
