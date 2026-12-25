@@ -55,7 +55,7 @@ import {
 import { copyStorage, TableDigest, type TableCopy } from './copy.ts';
 import { largeFileExtension } from './large-files.ts';
 import { ROW_ORDER_TABLES } from './sql.ts';
-import { currentPlugin, openStorage, RENAMED_PLUGINS, type OutputFileAsset, type Storage, type TableAppend, type TableBatch } from './store.ts';
+import { currentPlugin, openStorage, RENAMED_PLUGINS, storedPluginIds, type OutputFileAsset, type Storage, type TableAppend, type TableBatch } from './store.ts';
 import { MARKER_FILE, portablePathProblem, secretName, secretPathProblem } from '../files/folder.ts';
 import { counted } from '../plural.ts';
 
@@ -306,7 +306,8 @@ async function writeWork(
           for (const d of v.match(DIGEST) ?? []) digests.add(d);
           for (const p of allPlugins) {
             const id = p[pluginAt] as string;
-            if (!used.has(id) && v.includes(JSON.stringify(id))) used.add(id);
+            // 가져온 옛 작업의 줄에는 옛 id 가 그대로 있고 목록에는 새 id 가 있다
+            if (!used.has(id) && storedPluginIds(id).some((x) => v.includes(JSON.stringify(x)))) used.add(id);
           }
           for (const p of allPeople) {
             const id = p[personAt] as string;
@@ -1054,8 +1055,14 @@ async function importSqlite(into: Storage, file: string, opts: SqliteImportOptio
       if (text) placeOf.set(r[plAt] as string, text);
     }
     const targetPlugins = new Map((await target.select('storage_plugins', ['plugin', 'version'])).map((r) => [r[0] as string, r[1] as string]));
-    const plugins: ImportResult['plugins'] = sourcePlugins.rows.map((r) => {
+    // 파일에 옛 id 와 새 id 의 줄이 모두 있으면 높은 버전 하나로 합친다
+    const highest = new Map<string, string>();
+    for (const r of sourcePlugins.rows) {
       const [plugin, version] = [currentPlugin(r[plAt] as string), r[pvAt] as string];
+      const seen = highest.get(plugin);
+      if (seen === undefined || compareVersions(version, seen) > 0) highest.set(plugin, version);
+    }
+    const plugins: ImportResult['plugins'] = [...highest].map(([plugin, version]) => {
       const have = targetPlugins.get(plugin);
       return { plugin, version, action: have === undefined ? 'added' : compareVersions(version, have) > 0 ? 'raised' : 'kept' };
     });

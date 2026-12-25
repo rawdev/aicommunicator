@@ -76,6 +76,20 @@ test('이름을 바꾼 플러그인: 옛 id 의 화면이 새 id 로 열리고, 
     assert.deepEqual(got.plugins.map((p) => p.plugin), [NEW]);
     assert.deepEqual((await to.storagePlugins()).map((p) => p.plugin), [NEW]);
     assert.deepEqual(await to.screenPlugins(), [NEW]);
+    // 가져온 것을 다시 내보내도 그 작업의 플러그인만 든다. 이 저장소의 다른 플러그인은 들지 않는다
+    await to.transaction(got.works[0].id, (tx) => tx.notePlugin('company.private', '1.0.0'));
+    await exportWorkBundle(to, got.works[0].id, path.join(root, 'again.zip'));
+    // 옛 줄과 새 줄이 함께 있는 저장소에서 온 파일은 한 줄로 합친다
+    const both = await openStorage(`sqlite:${path.join(root, 'both.sqlite')}`);
+    try {
+      assert.deepEqual((await importStorage(both, path.join(root, 'again.zip'))).plugins, [{ plugin: NEW, version: '0.1.0', action: 'added' }]);
+      const copy = (await both.listDocuments())[0].id;
+      await both.transaction(copy, (tx) => tx.notePlugin(OLD, '0.1.0'));
+      await exportWorkBundle(both, copy, path.join(root, 'both.zip'));
+      assert.deepEqual((await importStorage(to, path.join(root, 'both.zip'), { check: true })).plugins, [{ plugin: NEW, version: '0.1.0', action: 'kept' }]);
+    } finally {
+      await both.close();
+    }
     assert.deepEqual(await to.transaction(got.works[0].id, async (tx) => (await tx.commonRecordsOfType('instance')).map((r) => (r.content as { package: string }).package)), [NEW, NEW, NEW]);
   } finally {
     await to.close();
@@ -101,6 +115,9 @@ test('이름을 바꾼 플러그인: 옛 id 의 화면이 새 id 로 열리고, 
   assert.match(JSON.stringify(await next.http(`/api/documents/${doc}/concept?instance=p1`)), /Before the rename/);
   await say(next, doc, 'p1', 'After the rename');
   assert.match(JSON.stringify(await next.http(`/api/documents/${doc}/concept?instance=p1`)), /Before the rename[^]*After the rename/);
+  // 옛 id 로 화면을 더한 기록도 새 id 로 말한다
+  const changes = JSON.stringify(await next.http(`/api/documents/${doc}/changes`));
+  assert.equal(changes.includes(`"package":"${OLD}"`), false);
   // 지운 화면을 되살릴 수 있다
   const active = async (on: boolean) => good(await next.http(`/api/documents/${doc}/instance-active`, { requestId: id(), base: (await instances(next, doc)).latest, instance: 'p2', active: on }));
   await active(false);

@@ -22,6 +22,7 @@ import {
 import { AIC_UPDATE_HINT, AIC_VERSION, aicNeeded, aicNeedText } from '../aic-version.ts';
 import { checkPluginDescription, pluginMaker, type PluginMaker } from '../engine/engine.ts';
 import { pluginRequires, runsOnThisOs, type PluginRunner } from '../runner/runner.ts';
+import { currentPlugin } from '../store/store.ts';
 import type { RegistryClient, VersionInfo } from './client.ts';
 import {
   pluginFolderName,
@@ -162,6 +163,10 @@ export async function planInstall(client: RegistryClient, env: PluginEnv, wanted
       break;
     }
     const id = queue.shift()!;
+    if (currentPlugin(id) !== id) {
+      plan.notes.push(`${id} is now ${currentPlugin(id)}, which comes with AIC, so it is not installed`);
+      continue;
+    }
     const ranges = constraints.get(id) ?? [];
     const need = ranges.map((c) => c.range);
     const now = cur.effective(id);

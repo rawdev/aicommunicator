@@ -61,7 +61,7 @@ import {
   type MemoContent,
 } from '../memo/memo.ts';
 import { READ_CONTENT_LIMITS } from '../concept/concept.ts';
-import { COMMON, pairKey, type ChangeRow, type DocTx, type RevisionRow, type StoredRecord } from '../store/store.ts';
+import { COMMON, currentPlugin, pairKey, type ChangeRow, type DocTx, type RevisionRow, type StoredRecord } from '../store/store.ts';
 import { counted } from '../plural.ts';
 import { TURN_READ } from '../turns/text.ts';
 import { writtenBeforeImport } from './imported.ts';
@@ -1770,7 +1770,7 @@ export class Reads {
       }
       if (q.guides) {
         const packages = [...new Set(instances.map((i) => i.package))].sort(compareCodeUnits);
-        const asked = q.guides === 'all' ? packages : [...new Set(q.guides.map((name) => instances.find((i) => i.id === name)?.package ?? name))];
+        const asked = q.guides === 'all' ? packages : [...new Set(q.guides.map((name) => instances.find((i) => i.id === name)?.package ?? currentPlugin(name)))];
         const unknown = asked.filter((pkg) => !packages.includes(pkg));
         const guides = asked.filter((pkg) => packages.includes(pkg)).map((pkg) => this.fullGuide(pkg));
         if (guides.some((g) => 'origin' in g && g.origin === 'installed')) uploaded = true;
@@ -2359,7 +2359,7 @@ export function revisionAbout(r: Pick<RevisionRow, 'kind' | 'cause' | 'summary'>
             ...(a.suggestedGroup === true ? { suggestedGroup: true as const } : {}),
           }
         : {};
-      return { kind: 'addInstance', instance: a.instance, package: a.package, title, ...(str(a.connection) ? { connection: a.connection } : {}), ...group };
+      return { kind: 'addInstance', instance: a.instance, package: currentPlugin(a.package), title, ...(str(a.connection) ? { connection: a.connection } : {}), ...group };
     }
     if (c.deactivateInstances && Array.isArray(c.deactivateInstances.instances)) {
       const d = c.deactivateInstances;
@@ -2422,7 +2422,7 @@ export function revisionAbout(r: Pick<RevisionRow, 'kind' | 'cause' | 'summary'>
       return { kind: 'restoreInstance', instance: a.instance, title: titleOf(changes.find((x) => x.record === a.instance)?.after) };
     }
     if (c.upgrade && str(c.upgrade.package) && str(c.upgrade.from) && str(c.upgrade.to)) {
-      return { kind: 'upgrade', instance: changes.find((x) => x.type === 'instance')?.record ?? null, package: c.upgrade.package, from: c.upgrade.from, to: c.upgrade.to };
+      return { kind: 'upgrade', instance: changes.find((x) => x.type === 'instance')?.record ?? null, package: currentPlugin(c.upgrade.package), from: c.upgrade.from, to: c.upgrade.to };
     }
     if (c.chooseOption && str(c.chooseOption.instance) && str(c.chooseOption.field)) {
       const o = c.chooseOption;

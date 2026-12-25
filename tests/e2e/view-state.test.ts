@@ -166,6 +166,21 @@ test('호스트 화면: 같은 플러그인, 작업, 인스턴스의 화면만 �
   assert.deepEqual(h.core, [], '보기 상태는 코어에 보내지 않는다');
 });
 
+test('호스트 화면: 이름을 바꾼 플러그인은 옛 id 의 열쇠에 남은 값을 읽고, 새로 쓰거나 지우면 옛 열쇠를 없앤다', async () => {
+  const doc = await work('이름을 바꾼 플러그인');
+  const ls = new FakeLocalStorage();
+  const h = host(doc, ls);
+  const old = keyOf('aic.chat-summary', doc, 'p1');
+  ls.setItem(old, '{"draft":"보내지 않은 의견"}');
+  h.run(`frameScreen = { plugin: 'aic.discussion', doc: ${JSON.stringify(doc)}, instance: 'p1' }`);
+  assert.deepEqual(await h.call('METHODS.readViewState()'), { ok: true, value: { draft: '보내지 않은 의견' } });
+  assert.deepEqual(await h.call('METHODS.saveViewState({ value: 1 })'), { ok: true, saved: true });
+  assert.deepEqual([ls.getItem(old), ls.getItem(keyOf('aic.discussion', doc, 'p1'))], [null, '1']);
+  ls.setItem(old, '2');
+  assert.deepEqual(await h.call('METHODS.saveViewState({ value: null })'), { ok: true, saved: true });
+  assert.deepEqual(await h.call('METHODS.readViewState()'), { ok: true, value: null });
+});
+
 test('호스트 화면: 모양이 틀린 부름과 16KB 를 넘는 값은 던지고 저장한 값을 바꾸지 않는다. 화면을 여는 중이면 읽고 쓰지 않는다', async () => {
   const doc = await work('보기 상태 거절');
   const ls = new FakeLocalStorage();

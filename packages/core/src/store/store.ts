@@ -617,6 +617,9 @@ export const RENAMED_PLUGINS: ReadonlyMap<string, { id: string; title: string }>
 /** 지금의 플러그인 id. 바꾼 적이 없으면 그대로다. */
 export const currentPlugin = (id: string): string => RENAMED_PLUGINS.get(id)?.id ?? id;
 
+/** 저장된 줄에 적혀 있을 수 있는 그 플러그인의 id 모두(지금 id 와 옛 id). */
+export const storedPluginIds = (id: string): string[] => [id, ...[...RENAMED_PLUGINS].filter(([, to]) => to.id === id).map(([old]) => old)];
+
 /**
  * 저장된 record 의 content 를 지금의 모양으로. 인스턴스 record 의 옛 플러그인 id 만 바꾼다. 코드의 지문은 옛 패키지의 것이라 빼고(없으면 견주지 않는다),
  * 화면을 더할 때 그대로 적힌 처음 제목도 빼서 지금 제목이 보이게 한다. 사람이나 AI 가 지은 이름은 그대로다.
