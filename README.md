@@ -222,6 +222,10 @@ Korean is the original language of the design documents. When the two differ, th
 Ask questions, share ideas and show what you made in [GitHub Discussions](https://github.com/rawdev/aicommunicator/discussions). If you made a plugin, post it in
 Show and tell with the address of its page on the [plugin site](https://aic.aiakiv.net).
 
+## Support
+
+AIC is free. If it helps you, you can sponsor its developer on [GitHub Sponsors](https://github.com/sponsors/rawdev).
+
 ## Contributing and security
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). To report a security problem, do not open a public issue; follow
