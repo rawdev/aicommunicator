@@ -1,4 +1,4 @@
-// 대화 요약의 조작과 거절, 읽기, HTML, 내보내기(docs/ko/design/turn-taking.md 9절). 실제 코어 엔진과 격리 실행기에 올려 돌린다. 글쓴이와 차례는
+// AI 토론의 조작과 거절, 읽기, HTML, 내보내기(docs/ko/design/turn-taking.md 9절). 실제 코어 엔진과 격리 실행기에 올려 돌린다. 글쓴이와 차례는
 // 코어가 turn 요청에 주는 모양 그대로 문맥에 준다. 진짜 차례를 지나는 흐름은 tests/e2e/chat-summary.test.ts 가 본다.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
@@ -336,7 +336,7 @@ test('가득 찬 화면: 글의 수와 글자의 한도에서 거절하고, 끝�
   // 사람에게는 사람이 할 일을 말한다
   assert.match(planOn(s, person, say('tp1', 'x')).summary, /This topic is full\. Tell the AI in its chat instead/);
   const f = long([600, 30], () => '가'.repeat(3930));
-  assert.match(planOn(f, answer, say('tp2', '가'.repeat(4000)))?.summary, /This screen is full\. Add another Chat Summary screen/);
+  assert.match(planOn(f, answer, say('tp2', '가'.repeat(4000)))?.summary, /This screen is full\. Add another AI Discussion screen/);
   assert.match(planOn(f, give, say('tp2', '가'.repeat(4000))).summary, /This screen is full\. Close the discussion with turn finish/);
   assert.equal(planOn(f, finish, say('tp2', '가'.repeat(4000))).error, undefined);
   assert.equal(planOn({ records: { ...f.records, '$~0': { id: '$~0', type: 'say', owner: 'p1', content: { topic: 'tp2', ...BY, text: 'The end', order: 99 } } } } as unknown as StateSnapshot, finish, summary('tp2', { conclusion: '가'.repeat(4000), agreed: Array(30).fill('가'.repeat(500)), open: Array(30).fill('가'.repeat(500)) })).error, undefined);

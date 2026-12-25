@@ -1,4 +1,4 @@
-// 대화 요약의 논리(docs/ko/design/turn-taking.md 9절). QuickJS 안에서 돌아가는 순수 함수들이다.
+// AI 토론(aic.chat-summary)의 논리(docs/ko/design/turn-taking.md 9절). QuickJS 안에서 돌아가는 순수 함수들이다.
 // record 는 넷이다: 주제(topic), 주제마다 하나인 요약(summary), 글(say), 글에 붙인 SVG 그림(pic). 글은 토론하는 AI 의 글과 사람의 의견이다. 요약은 AI 가 쓴다. 글쓴이, 합의,
 // 때는 코어가 준 ctx 로만 적는다. AI 가 적은 말로 이름을 정하면 한 AI 가 다른 AI 나 사람의 글을 지어낼 수 있다. 사람에게 하는 질문은 코어의 질문함이
 // 갖는다(docs/ko/design/questions.md).
@@ -298,7 +298,7 @@ const OPERATIONS: Record<string, Handler> = {
     if (opening && hasNewText(s)) throw state('Put topic.add before topic.say in steps, so that the opening text goes to the new topic. Nothing was saved, and it is still your turn');
     // 글이 없이 차례만 가면 깨어난 참가자가 읽을 것이 없다
     if (ctx.turn && ctx.lastStep && !hasNewText(s)) throw state('A request with turn needs your text. Put topic.say after topic.add in the same request, with the $name of topic.add in topic. Nothing was saved');
-    if (topics.length >= LIMITS.topics) throw state(`This screen has ${LIMITS.topics} topics, which is the limit. Add another Chat Summary screen for more`);
+    if (topics.length >= LIMITS.topics) throw state(`This screen has ${LIMITS.topics} topics, which is the limit. Add another AI Discussion screen for more`);
     const title = readText(input.title, 'title', LIMITS.title, true);
     return { changes: [{ id, type: 'topic', prefix: PREFIX.topic, after: { title, order: nextOrder(s, 'topic') } }], summary: `Added topic (${id}): ${title}` };
   },
@@ -394,7 +394,7 @@ function plan(s: S, op: { op: string; as?: string; input?: unknown }, ctx: CallC
     throw state(
       ctx.writer?.kind === 'human' ? 'This screen is full. Tell the AI in its chat instead'
       : ctx.turn?.do === 'give' ? 'This screen is full. Close the discussion with turn finish, which still has room for the closing text and the summary'
-      : 'This screen is full. Add another Chat Summary screen and go on there, or ask the person which old topic may be removed',
+      : 'This screen is full. Add another AI Discussion screen and go on there, or ask the person which old topic may be removed',
     );
   }
   return { ...out, summary: `${out.summary}.` };
@@ -773,7 +773,7 @@ const WORDS = {
   en: {
     decided: 'Decided', open: 'Still open', views: 'What each one thinks', opinions: 'Opinions of the person', fresh: 'Opinions not in the summary yet', isFresh: 'not in the summary yet', late: 'Written after the discussion was closed',
     texts: 'Original texts ({n})', none: 'No summary yet', by: 'Summary by {who}', after: '{n} texts came after this summary',
-    agree: 'Agrees with the AI that leads the discussion', agreed: 'Closed. Everyone who answered agreed to the text this AI wrote before this one', finish: 'Closed', cut: '(cut here. The rest is in the Chat Summary screen)', page: 'Chat summary',
+    agree: 'Agrees with the AI that leads the discussion', agreed: 'Closed. Everyone who answered agreed to the text this AI wrote before this one', finish: 'Closed', cut: '(cut here. The rest is in the AI Discussion screen)', page: 'AI Discussion',
     change: 'Change {n}', changePerson: 'Change {n}, made by the person', more: '{list} and {more} more', screen: 'screen "{title}"',
     ok: 'Checked change {n}: no problems', problems: 'Checked change {n}: problems found', not_checked: 'Change {n}: could not be checked',
     nowOk: 'Checked the present state: no problems', nowProblems: 'Checked the present state: problems found', nowNotChecked: 'The present state could not be checked', again: 'It changed again after this',
@@ -782,7 +782,7 @@ const WORDS = {
   ko: {
     decided: '정한 것', open: '남은 것', views: '참가자마다의 생각', opinions: '사람의 의견', fresh: '요약에 아직 없는 의견', isFresh: '요약에 아직 없음', late: '토론이 끝난 뒤에 씀',
     texts: '원문 {n}개', none: '아직 요약이 없습니다', by: '{who} 의 요약', after: '요약 뒤에 글 {n}개가 더 있습니다',
-    agree: '진행하는 AI 의 글에 동의함', agreed: '끝냄. 답한 AI 가 모두 이 AI 의 바로 앞 글에 동의함', finish: '끝냄', cut: '(여기서 줄임. 나머지는 대화 요약 화면에 있습니다)', page: '대화 요약',
+    agree: '진행하는 AI 의 글에 동의함', agreed: '끝냄. 답한 AI 가 모두 이 AI 의 바로 앞 글에 동의함', finish: '끝냄', cut: '(여기서 줄임. 나머지는 AI 토론 화면에 있습니다)', page: 'AI 토론',
     change: '변경 {n}', changePerson: '변경 {n}(사람이 고침)', more: '{list} 외 {more}개', screen: '화면 "{title}"',
     ok: '변경 {n} 확인: 문제 없음', problems: '변경 {n} 확인: 문제 있음', not_checked: '변경 {n}: 확인하지 못함',
     nowOk: '지금 상태 확인: 문제 없음', nowProblems: '지금 상태 확인: 문제 있음', nowNotChecked: '지금 상태: 확인하지 못함', again: '그 뒤에 다시 바뀌었습니다',
@@ -986,7 +986,7 @@ const AI_GUIDE = [
 const DESCRIPTION: Description = {
   id: PACKAGE_ID,
   version: VERSION,
-  title: 'Chat Summary',
+  title: 'AI Discussion',
   aiGuide: AI_GUIDE,
   markGuide: 'All fields are plain text. For a topic made in the same request, give a $name with "as" and use it in topic.',
   operations: [
@@ -1045,7 +1045,7 @@ const logic: PluginLogic = {
     { from: r.id, to: (r.content as SayContent).topic, kind: 'topic' },
     ...(r.type === 'pic' ? [{ from: r.id, to: (r.content as PicContent).say, kind: 'text' }] : []),
   ]),
-  prepareGeneration: () => ({ error: 'UNSUPPORTED_CAPABILITY', summary: 'Chat Summary does not make output for the AI to rewrite. Write the summary with summary.set, and save the screen as html' }),
+  prepareGeneration: () => ({ error: 'UNSUPPORTED_CAPABILITY', summary: 'AI Discussion does not make output for the AI to rewrite. Write the summary with summary.set, and save the screen as html' }),
   interpretSelection: () => ({ candidates: [] }),
   resolveTarget(s, target) {
     const label = labelOf(s, target.id);

@@ -1,4 +1,4 @@
-// 토론에서 차례를 받은 AI 의 read_changes 에 새 글의 그림이 이미지로 함께 실린다(turn-taking.md 9절). 실제 코어, MCP 연결, Chat Summary 플러그인을 지난다. 두
+// 토론에서 차례를 받은 AI 의 read_changes 에 새 글의 그림이 이미지로 함께 실린다(turn-taking.md 9절). 실제 코어, MCP 연결, AI Discussion 플러그인을 지난다. 두
 // 장까지, 한 차례에 한 번이고, 그리지 못하거나 늦어도 글과 차례는 그대로다. 그림의 저장과 검사는 packages/plugin-chat-summary/src/pictures.test.ts 가 본다.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';

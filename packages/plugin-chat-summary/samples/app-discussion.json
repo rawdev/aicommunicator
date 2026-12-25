@@ -5,14 +5,14 @@
   {
    "package": "aic.chat-summary",
    "version": "0.1.0",
-   "title": "Chat Summary"
+   "title": "AI Discussion"
   }
  ],
  "instances": [
   {
    "id": "p1",
    "package": "aic.chat-summary",
-   "title": "Chat Summary"
+   "title": "AI Discussion"
   }
  ],
  "revisions": [

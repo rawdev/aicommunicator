@@ -1,4 +1,4 @@
-// 대화 요약 화면(ui/index.html)의 스크립트를 통째로 돌리고 DOM 과 호스트만 바꿔 끼운다(작업 과정 기록의 screen.test.ts 와 같은 방식).
+// AI 토론 화면(ui/index.html)의 스크립트를 통째로 돌리고 DOM 과 호스트만 바꿔 끼운다(작업 과정 기록의 screen.test.ts 와 같은 방식).
 // 개념 읽기와 조작, 선택은 코어의 실제 Reads, Engine, ConceptScreens 가 답한다. 버튼의 누름은 화면이 단 click 처리기를 그대로 부른다.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
@@ -231,7 +231,7 @@ test('[저장]: 두 가지 모두 AI 에게 부탁하는 말이 된다. Process 
   await s.press('Save');
   await s.press('Save to a Process Log');
   assert.deepEqual(s.of('shareSelection').map((c) => [c.result.ok, c.params.said, [...c.params.records]]), [
-    [true, 'Save this Chat Summary screen as an HTML file.', ['tp1']],
+    [true, 'Save this AI Discussion screen as an HTML file.', ['tp1']],
     [true, 'Save these topics to a Process Log in this work.', ['tp1']],
   ]);
   assert.equal(s.of('applyOperation').length, 0);

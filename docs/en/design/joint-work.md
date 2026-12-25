@@ -158,7 +158,7 @@ The core puts `made` into `ctx.turn` of the operation that writes the text (`Tur
 | `check`, `of` | The result of the check and the number of the change that was checked |
 | `ran` | The commands that were run, with the exit codes the AI wrote |
 
-Chat Summary saves this with the record of the text and shows it small below that text. It is in the saved HTML too. If something changed after a check, the line of the check also says "It changed again after this". In the text an AI reads, there are lines that start with `Recorded by AIC:`. They are less indented than the text, so a text cannot imitate them.
+AI Discussion saves this with the record of the text and shows it small below that text. It is in the saved HTML too. If something changed after a check, the line of the check also says "It changed again after this". In the text an AI reads, there are lines that start with `Recorded by AIC:`. They are less indented than the text, so a text cannot imitate them.
 
 ## 11. Storage and old files
 

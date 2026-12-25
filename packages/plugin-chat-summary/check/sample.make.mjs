@@ -1,4 +1,4 @@
-// 대화 요약의 예제(세 AI 대화의 토론)를 실제 코어로 만든다. npm test 에는 넣지 않는다.
+// AI 토론의 예제(세 AI 대화의 토론)를 실제 코어로 만든다. npm test 에는 넣지 않는다.
 //   node --import tsx packages/plugin-chat-summary/check/sample.make.mjs
 // 코어는 이 프로세스 안에서 메모리 안의 SQLite 와 포트 0 으로 켠다. 글은 예제로 지은 것이고, 글쓴이와 차례는 코어가 turn 요청에 주는 모양 그대로
 // Engine.apply 의 문맥에 준다. 실제 차례(깨우기, [시작])는 tests/e2e/chat-summary.test.ts 가 본다.

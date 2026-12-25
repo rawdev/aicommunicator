@@ -1,4 +1,4 @@
-// 대화 요약(aic.chat-summary, turn-taking.md 9절)을 실제 코어의 차례와 함께 지난다. 토론을 묻고, 사람이 시작하고, 참가자가 답하고, 그 사이에 사람이
+// AI 토론(aic.chat-summary, turn-taking.md 9절)을 실제 코어의 차례와 함께 지난다. 토론을 묻고, 사람이 시작하고, 참가자가 답하고, 그 사이에 사람이
 // 의견을 쓰고, 합의로 끝나고, HTML 파일과 Process Log 로 저장한다. 두 번째 저장은 같은 메모를 고친다. 차례의 규칙은 turns.test.ts 가 본다.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
@@ -51,7 +51,7 @@ async function stage(t: TestContext) {
   return { core, http, chat, watch };
 }
 
-test('대화 요약: 묻기에서 합의까지, 토론 중에 쓴 사람의 의견, 거절된 차례, HTML 저장, Process Log 로 두 번 저장', { timeout: 120_000 }, async (t) => {
+test('AI 토론: 묻기에서 합의까지, 토론 중에 쓴 사람의 의견, 거절된 차례, HTML 저장, Process Log 로 두 번 저장', { timeout: 120_000 }, async (t) => {
   const s = await stage(t);
   const control = await s.chat(1);
   const started = await control('start_work', { client: 'claude-code' });
