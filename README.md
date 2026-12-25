@@ -103,6 +103,10 @@ Viewer keeps and shows snippets, but AIC is not a coding tool), or when you cann
 
 - AIC runs on your computer. Its screen opens in your browser at http://127.0.0.1:4320 by default, and the AI
   connects to the MCP server `aic` at the same address.
+- By default only your computer can connect. To open the screen on your phone, press the phone button in the top bar,
+  turn on [Allow connections from your phone] and scan the QR code. `aic lan on` and `aic lan off` do the same in a
+  terminal. It works on a home network with `192.168.x.x` addresses. Turn it on only on a network you trust, because
+  the connection is not encrypted. It is off again after you stop AIC and start it.
 - By default, your works are saved in one file on your computer (`aic.sqlite`). There is no automatic backup, so
   save a copy from the screen when it matters. You can also export one work to a file to give it to someone. If you
   want, you can keep works in PostgreSQL, MySQL or SQL Server instead.
