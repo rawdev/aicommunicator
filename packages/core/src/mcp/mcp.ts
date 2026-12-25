@@ -43,6 +43,8 @@ import { updateLines, type UpdateResult } from '../registry/updates.ts';
 import { TurnPictures } from './turn-pictures.ts';
 import { toolCallRecord, toolCallWireOf, type ToolUsageRecorder } from './tool-usage.ts';
 import { TOOL_GUIDE, toolGuideLine } from './tool-guide.ts';
+import type { Phone } from '../phone/phone.ts';
+import { phoneRequest } from '../phone/tool.ts';
 import { BRIEF_NOTES, cursorPassedNote, editingChangedNote, editingIn, JOIN_NOTES, JOIN_REFUSALS, type JoinedWhy, leadingJson, NOTES, NoteGate, situationsIn, startNext } from './notes.ts';
 import { WorkStarts, type StartMine, type StartView } from '../workstart/workstart.ts';
 import { CODEX_THREAD, codexThreadOf, coreLogFor, WORK_CLIENTS, wakeFor, type CodexWatchStart, type InboxState, type WorkClient } from '../host/start-guide.ts';
@@ -485,6 +487,8 @@ export function buildMcpServer(
     turns?: Turns;
     /** 질문함의 답과 질문을 전할 대화(questions.md 4절). turns 와 같다. */
     questions?: QuestionDeliveries;
+    /** 휴대폰 앱의 연결(phone-link.md). 코어에 하나이고 서버가 준다. 빼면(시험) phone_request 는 모두 거절한다. */
+    phone?: Phone;
     pluginManager?: PluginManager;
     starts?: WorkStarts;
     /** 화면의 언어(settings.json). 기본 저장소의 label 이 따른다. 빼면 한국어다. */
@@ -516,6 +520,8 @@ export function buildMcpServer(
       inbox?: () => InboxState;
       /** 이 연결을 열 때 그 머리글이 있었는가. 안내문의 지켜보기 글을 고른다. */
       inboxAtStart?: boolean;
+      /** 이 대화의 aic bridge 가 휴대폰의 요청을 아는가. 마지막 요청의 머리글이다. */
+      phoneBridge?: () => boolean;
       /** 이 Claude Code 대화의 번호. watch 명령의 --chat 과 같다. 없으면 null 이다. */
       chat?: () => string | null;
       /** AI 가 작업 도구를 부른 작업. 서버가 이 연결의 마지막 작업으로 적어 두고, 나중에 watcher 를 이 연결에 이을 때 그 작업을 따르게 한다. */
@@ -2440,6 +2446,35 @@ export function buildMcpServer(
           ...(generation !== undefined ? { generation } : {}),
         }),
       ),
+  );
+
+  // 휴대폰 앱의 요청(phone-link.md). 작업을 받지 않는다. 등록한 Claude Code 대화 하나만 읽고 답한다
+  registerTool(
+    'phone_request',
+    {
+      description:
+        "Requests your user writes in the AIC phone app. register: this chat takes them, only when your user asks for it here. When AIC wakes you for one, call read first, then answer or fail.",
+      inputSchema: {
+        action: z.enum(['register', 'read', 'answer', 'fail']),
+        id: z.string().optional().describe('Phone request id; read without it takes the oldest'),
+        text_from: z.number().int().optional().describe('read: more of a long note, from this character'),
+        photo: z.number().int().optional().describe('read: only this photo, 1 for the first'),
+        crop: z.strictObject({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }).optional().describe('With photo: this part in full size, in pixels'),
+        say: z.string().optional().describe('answer: words for your user'),
+        steps: z
+          .array(z.strictObject({ op: z.string(), as: z.string().optional(), input: z.record(z.string(), z.unknown()) }))
+          .optional()
+          .describe('answer: changes of the note; read gives the forms'),
+        pictures: z.array(z.string()).optional().describe('answer: paths of PNG or JPEG files, used in steps as $picture1, $picture2'),
+        reason: z.string().optional().describe('fail: why, for your user'),
+      },
+    },
+    async (args) =>
+      answered(async () => {
+        if (!opts?.phone) throw new AicError('UNSUPPORTED_CAPABILITY', 'This core has no phone app connection');
+        const who = { local, claude: appKind(appName(server.server.getClientVersion()?.name)) === 'claude', chat: opts.session?.chat?.() ?? null, inbox: inboxNow(), bridge: opts.session?.phoneBridge?.() ?? false };
+        return new ContentAnswer(contentReply(await phoneRequest(engine, opts.phone, who, args)));
+      }),
   );
 
   // 도구의 자세한 규칙(tool-guide.ts, rawdev 2026-12-19). 도구 설명과 칸 설명을 짧게 두고, AI 가 모호할 때 그 도구의 절만 읽는다. 작업을 받지 않는

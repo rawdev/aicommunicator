@@ -88,6 +88,29 @@ export function lanPeerAllowed(address: string | undefined): boolean {
   return p !== null && (p[0] === 127 || (p[0] === 192 && p[1] === 168));
 }
 
+/** 집 안의 망에서 쓰는 주소의 차례. 휴대폰 앱은 QR 코드에 적힌 차례로 붙어 본다. 집 안의 망이 아니면 -1 이다. */
+function privateRank(ip: string): number {
+  const p = ipv4Parts(ip);
+  if (p === null) return -1;
+  if (p[0] === 192 && p[1] === 168) return 0;
+  if (p[0] === 10) return 1;
+  return p[0] === 172 && p[1] >= 16 && p[1] <= 31 ? 2 : -1;
+}
+
+/** 휴대폰 앱이 붙을 이 컴퓨터의 주소(phone/link.ts). 공유기가 주는 10.x 와 172.16~31.x 도 받는다. 브라우저의 내부망 연결은 192.168.x.x 만 받는 그대로다. */
+export function phoneAddresses(interfaces: NodeJS.Dict<os.NetworkInterfaceInfo[]> = os.networkInterfaces()): string[] {
+  const found = Object.values(interfaces)
+    .flatMap((list) => list ?? [])
+    .filter((a) => a.family === 'IPv4' && !a.internal && privateRank(a.address) >= 0)
+    .map((a) => a.address);
+  return [...new Set(found)].sort((a, b) => privateRank(a) - privateRank(b));
+}
+
+/** 휴대폰 앱의 포트가 연결을 받는 상대 주소. 집 안의 망과 이 컴퓨터다. */
+export function phonePeerAllowed(address: string | undefined): boolean {
+  return lanPeerAllowed(address) || (!!address && privateRank(address.replace(/^::ffff:/i, '')) >= 0);
+}
+
 /** Host 나 Origin 의 host 가 192.168.0.0/16 의 IP 글자 그대로와 이 코어의 포트인가(192.168.a.b:<port>). 이름은 받지 않는다. */
 function lanHost(host: string, port: number): boolean {
   const colon = host.lastIndexOf(':');

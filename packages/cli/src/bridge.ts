@@ -16,7 +16,7 @@ import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from '@modelcontextprotocol/sdk/shared/stdio.js';
 import { toolCallWires, WIRE_META_KEY, type ToolCallWire } from '../../core/src/mcp/tool-usage.ts';
 import { codexThreadId } from '../../core/src/data-folder.ts';
-import { CHAT_HEADER, chatOf, CODEX_THREAD_HEADER, codexThreadOf, PID_HEADER, pidOf, WAKE_ENDED, WAKE_HEADER, WAKE_INBOX, WINDOW_HEADER } from '../../core/src/host/start-guide.ts';
+import { CHAT_HEADER, chatOf, CODEX_THREAD_HEADER, codexThreadOf, PHONE_HEADER, PID_HEADER, pidOf, WAKE_ENDED, WAKE_HEADER, WAKE_INBOX, WINDOW_HEADER } from '../../core/src/host/start-guide.ts';
 import { BridgeWake, wakesByInbox, type BridgeWakeOptions } from './bridge-wake.ts';
 import { dropInboxEnv } from './claude-inbox.ts';
 
@@ -299,6 +299,7 @@ export async function runBridge(source: string | BridgeTarget, key?: string, wak
     const chat = headers[CHAT_HEADER];
     if (!wake || !chat || !wakesByInbox(client)) return;
     headers[WAKE_HEADER] = WAKE_INBOX;
+    headers[PHONE_HEADER] = '1';
     waker = new BridgeWake({ ...wake, chat, pid: extra[PID_HEADER], window: headers[WINDOW_HEADER], onEnd: () => (headers[WAKE_HEADER] = WAKE_ENDED), log: (l) => console.error(l) });
     if (headers[WINDOW_HEADER]) void waker.opened();
   };

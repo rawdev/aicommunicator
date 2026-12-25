@@ -1,14 +1,14 @@
 // aic bridge 가 Claude Code 대화를 스스로 깨운다(turn-taking.md 5절). Claude Code 는 자기가 켠 MCP 서버(이 bridge)에도 받은 편지함의 주소와 토큰을 준다.
 // 그 대화가 AIC 의 도구를 처음 부르면(다시 연 대화는 기다리는 일이 있으면 열자마자) 코어의 알림을 듣기 시작하고, 이 대화에 온 것(토론의 차례, 질문함의 답, 넘어온 커서, 옮기기 제안, 사람의 선택,
-// 시작할 작업의 결과)을 짧은 글로 편지함에 넣는다. AI 가 aic watch 를 켜고 다시 켤 일이 없다.
+// 시작할 작업의 결과, 휴대폰 앱의 요청)을 짧은 글로 편지함에 넣는다. AI 가 aic watch 를 켜고 다시 켤 일이 없다.
 // 코어를 켜지 않고, 코어가 꺼지면 대화가 닫힐 때까지 다시 잇는다. 넣지 못하거나 넣어도 대화가 움직이지 않으면 그만두고, 그 뒤에는 코어가 AI 에게
 // aic watch 를 알린다. 여기의 오류가 bridge 의 메시지 옮기기를 막지 않게 모두 안에서 잡는다. 편지함의 주소와 토큰은 어디에도 적지 않는다.
 import type { ChatWatchView } from '@aic/protocol';
-import { selectionWakeText } from '../../core/src/activity/wake-words.ts';
+import { phoneWakeText, selectionWakeText } from '../../core/src/activity/wake-words.ts';
 import { questionWakeText } from '../../core/src/questions/text.ts';
 import { turnWakeText } from '../../core/src/turns/text.ts';
 import type { ClaudeInbox } from './claude-inbox.ts';
-import { followFocus, observeChat, plainId, readChatWakes, readChatWorks, type WatchWake } from './watch.ts';
+import { followFocus, observeChat, plainId, readChatWakes, readChatWorks, type BridgeNotice } from './watch.ts';
 
 /** 도구를 부른 작업 가운데 지켜보는 수. 토론이나 받을 답이 있는 작업은 여기에 넣지 않고 늘 더한다. */
 export const WATCHED_WORKS_MAX = 5;
@@ -57,7 +57,7 @@ export interface BridgeWakeOptions {
  * 편지함에 넣는 글. 글마다 혼자 읽어도 되게 쓴다. /clear 뒤에도 같은 대화로 이어지고, 일하는 중에 닿을 수 있다. 이 컴퓨터의 사람이
  * 화면에 쓴 말은 따옴표에 넣어 싣고, 이유, 제목, 이름, 다른 사람과 AI 의 글처럼 다른 곳에서 온 글은 싣지 않고 도구로 읽게 한다. id 의 모양이 다르면 null 이고, 그러면 넣지 않는다.
  */
-export function bridgeWakeText(w: WatchWake): string | null {
+export function bridgeWakeText(w: BridgeNotice): string | null {
   if (!plainId(w.id) || (w.document !== undefined && !plainId(w.document))) return null;
   const work = w.document;
   const open = `If you have not opened work ${work} in this conversation, call describe_document for it first.`;
@@ -73,6 +73,8 @@ export function bridgeWakeText(w: WatchWake): string | null {
       return `AIC: switch proposal ${w.id} in work ${work} waits for your answer. ${open} Read the person's changes with read_changes, get the base with read_concept, then answer with answer_switch. ${done}`;
     case 'selection':
       return `${selectionWakeText(work!, w.selection ?? { id: w.id, ...(w.remote ? { remote: true } : {}) }, open)} ${done}`;
+    case 'phone':
+      return `${phoneWakeText(w.id, w.words)} ${done}`;
     case 'start':
       if (w.status === 'created' && work) return `AIC: the person created work ${work} for the start ${w.id} you opened. Call describe_document for it and start working. ${done}`;
       if (w.status === 'resumed' && work) return `AIC: the person chose the existing work ${work} for the start ${w.id} you opened. Nothing new was created. ${open} Then call read_changes and read_concept. ${done}`;
@@ -200,7 +202,7 @@ export class BridgeWake {
       .catch(() => this.end('watching the core failed'));
   }
 
-  /** 이 대화가 연 시작할 작업의 결과. 아직 쓴 작업이 없어도 기다린다. 읽지 못하면 곧 다시 읽는다. */
+  /** 이 대화가 연 시작할 작업의 결과와 휴대폰의 요청. 아직 쓴 작업이 없어도 기다린다. 읽지 못하면 곧 다시 읽는다. */
   private async readStart(): Promise<void> {
     if (this.startAgain) clearTimeout(this.startAgain);
     this.startAgain = null;
@@ -212,7 +214,7 @@ export class BridgeWake {
     }
   }
 
-  private async read(document: string | undefined, takeStart = false): Promise<WatchWake[]> {
+  private async read(document: string | undefined, takeStart = false): Promise<BridgeNotice[]> {
     const url = this.o.address();
     const key = this.o.key();
     if (url === null || key === null) throw new Error('The core is not up yet');
@@ -221,7 +223,7 @@ export class BridgeWake {
 
   // ---- 넣기 ----
 
-  private take(wakes: WatchWake[]): void {
+  private take(wakes: BridgeNotice[]): void {
     for (const w of wakes) {
       if (this.stopped || this.taken.has(w.key)) continue;
       this.taken.add(w.key);
@@ -229,13 +231,13 @@ export class BridgeWake {
     }
   }
 
-  private async put(w: WatchWake): Promise<void> {
+  private async put(w: BridgeNotice): Promise<void> {
     if (this.stopped) return;
     // 줄에서 기다리는 사이에 처리됐거나 바뀌었을 수 있다. 맞지 않거나 읽지 못했으면 놓는다. 아직 온 것이면 다시 읽을 때 새로 넣는다
     const now = await this.read(w.kind === 'start' ? undefined : w.document).then(
       (wakes) => wakes.find((x) => x.key === w.key),
       () => {
-        if (w.kind === 'start' && !this.stopped) this.startAgain ??= setTimeout(() => void this.readStart(), this.timing.retryMs);
+        if ((w.kind === 'start' || w.kind === 'phone') && !this.stopped) this.startAgain ??= setTimeout(() => void this.readStart(), this.timing.retryMs);
         return undefined;
       },
     );
@@ -255,6 +257,8 @@ export class BridgeWake {
     // 작업이 없는 결과(취소)는 그 작업을 열어 받았다고 알 수 없다. 여기서 가져가지 않으면 대화를 다시 열 때마다 같은 글이 온다
     if (now.kind === 'start' && !now.document) await this.read(undefined, true).catch(() => undefined);
     if (this.stopped) return;
+    // 휴대폰의 요청은 코어가 따로 두 번까지 알리고 늦음으로 둔다. 그것으로 이 대화가 듣지 않는다고 보면 토론과 작업의 알림까지 끊긴다
+    if (w.kind === 'phone') return;
     if (this.waitingCall) this.sentMeanwhile = true;
     else this.awaitCall();
   }

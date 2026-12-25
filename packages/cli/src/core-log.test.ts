@@ -53,7 +53,7 @@ test('키, Bearer 값, 화면 주소의 #key=, 접속 주소의 비밀번호, pa
 });
 
 /** core-log.ts 를 켠 작은 스크립트를 따로 돌린다. body 는 기록을 켠 뒤에 돈다. */
-function runScript(body: string): { code: number | null; log: string; lines: string[] } {
+function runScript(body: string, secrets = `() => [${JSON.stringify(KEY)}]`): { code: number | null; log: string; lines: string[] } {
   const dir = tmp();
   const file = path.join(dir, 'core.log');
   const script = path.join(dir, 'script.ts');
@@ -61,7 +61,7 @@ function runScript(body: string): { code: number | null; log: string; lines: str
     script,
     [
       `import { installCoreLog, noteExitReason } from ${JSON.stringify(pathToFileURL(path.join(here, 'core-log.ts')).href)};`,
-      `installCoreLog(${JSON.stringify(file)}, { version: '9.9.9', port: 4999, data: ${JSON.stringify(dir)}, secrets: () => [${JSON.stringify(KEY)}] });`,
+      `installCoreLog(${JSON.stringify(file)}, { version: '9.9.9', port: 4999, data: ${JSON.stringify(dir)}, secrets: ${secrets} });`,
       'void noteExitReason;',
       body,
     ].join('\n'),
@@ -71,6 +71,15 @@ function runScript(body: string): { code: number | null; log: string; lines: str
   const log = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
   return { code: r.status, log, lines: log.split('\n').filter((l) => l !== '') };
 }
+
+test('도는 동안 생기거나 바뀐 비밀 값(휴대폰 앱의 새 QR 코드)도 가린다', () => {
+  const r = runScript(
+    ["globalThis.known = ['first-key-1', 'phone-secret-1'];", "console.log('a phone-secret-1 b');", "globalThis.known = ['first-key-1', 'phone-secret-2'];", "console.log('c phone-secret-2 d first-key-1');"].join('\n'),
+    '() => globalThis.known ?? []',
+  );
+  const text = r.lines.map((l) => l.replace(STAMP, ''));
+  assert.deepEqual(text.slice(1, 3), ['a <key> b', 'c <key> d <key>'], r.log);
+});
 
 test('켤 때 한 줄, 끝날 때 까닭과 종료 코드 한 줄을 남기고, 모든 줄 앞에 시각이 있으며 키는 적지 않는다', () => {
   const r = runScript(

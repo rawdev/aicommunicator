@@ -74,7 +74,7 @@ import { FolderListError, listFolders } from '../store/folders.ts';
 import type { PickFolder } from './pick-folder.ts';
 import { Door, LanSwitch, type LanView } from './lan.ts';
 import { acceptEventSockets } from './socket-events.ts';
-import { CHAT_HEADER, chatOf, CODEX_THREAD, CODEX_THREAD_HEADER, codexThreadOf, newAiConnection, PID_HEADER, startGuideView, WAKE_ENDED, WAKE_HEADER, WAKE_INBOX, WINDOW_HEADER, windowOf, type AiConnection, type InboxState, type SessionHooks } from './start-guide.ts';
+import { CHAT_HEADER, chatOf, CODEX_THREAD, CODEX_THREAD_HEADER, codexThreadOf, newAiConnection, PHONE_HEADER, PID_HEADER, startGuideView, WAKE_ENDED, WAKE_HEADER, WAKE_INBOX, WINDOW_HEADER, windowOf, type AiConnection, type InboxState, type SessionHooks } from './start-guide.ts';
 import { StorageUnavailableError } from '../store/routing.ts';
 import { checkHandoff, exportHandoffWork, importHandoff, type HandoffDeps } from './handoff.ts';
 import { BUNDLE_MAX_BYTES } from '../store/bundle.ts';
@@ -103,6 +103,7 @@ import { talkRows, talkViews } from '../talks/view.ts';
 import { turnSetup } from '../turns/setup.ts';
 import { Teams } from '../turns/teams.ts';
 import { JOINT_NOTE_MS, personRounds, TURN_REMIND_MS, Turns, type PickedChat } from '../turns/turns.ts';
+import { Phone, type PhoneOptions } from '../phone/phone.ts';
 import { Undos } from '../undo/undo.ts';
 import { WorkStarts, type StartMine, type StartView } from '../workstart/workstart.ts';
 
@@ -217,6 +218,8 @@ interface Chat {
   waked: boolean;
   /** 그 머리글이 있는 대화가 도구를 처음 부른 때(ms). 이때부터 지켜보기 연결을 기다린다. */
   wakeSince: number | null;
+  /** 그 bridge 가 휴대폰의 요청을 아는가(PHONE_HEADER). */
+  phone: boolean;
 }
 
 /** 머리글이 있는데 지켜보기 연결이 이만큼 오지 않으면 깨우지 못하는 대화로 보고 AI 에게 aic watch 를 알린다. */
@@ -352,6 +355,8 @@ export function startCoreServer(opts: {
    * 192.168 주소에서도 받고, 192.168.a.b:<port> 의 Host 와 Origin 도 받는다(lan.ts).
    */
   lan?: boolean;
+  /** 휴대폰 앱의 연결의 시험이 바꿔 넣는 것(phone/link.ts). */
+  phoneTest?: PhoneOptions['test'];
   /** 내부망 연결을 켜거나 끄거나 받는 주소가 바뀔 때마다 부른다. aic 가 run.json 에 적는다. */
   onLanChange?: (view: LanView) => void | Promise<void>;
   /** 이 컴퓨터의 192.168 주소. 빼면 이 컴퓨터의 망 장치에서 읽는다. 시험이 바꿔 넣는다. */
@@ -443,7 +448,7 @@ export function startCoreServer(opts: {
    * 알림 연결에 보내지 않는다(rawdev 2026-12-09). 작업을 가진 watch 는 화면을 따라 옮기지 않으므로 들을 것이 없고, 옛 aic watch 가 그것을 듣고
    * 다른 AI 대화가 연 작업으로 옮기지 않게 한다.
    */
-  const broadcast = (kind: 'start' | 'storages' | 'ai' | 'advisories' | 'settings' | 'tips' | 'focus' | 'network', id: string) => {
+  const broadcast = (kind: 'start' | 'storages' | 'ai' | 'advisories' | 'settings' | 'tips' | 'focus' | 'network' | 'phone', id: string) => {
     const line = `event: ${kind}\ndata: ${id || '-'}\n\n`;
     for (const res of globalListeners) if (!res.writableEnded) res.write(line);
     if (kind === 'start') for (const set of listeners.values()) for (const res of set) if (!res.writableEnded) res.write(line);
@@ -568,8 +573,8 @@ export function startCoreServer(opts: {
    * 그 대화의 bridge 에만 볼 작업을 다시 읽게 한다. 대화의 번호를 아는 프로그램은 그 대화의 알림을 읽을 수 있으므로, Claude Code 대화의 번호는
    * broadcast 로 다른 참여자와 다른 대화의 연결에 보내지 않는다.
    */
-  const tellBridge = (chat: string) => {
-    for (const res of bridgeGlobals.get(chat) ?? []) if (!res.writableEnded) res.write(`event: focus\ndata: ${chat}\n\n`);
+  const tellBridge = (chat: string, kind: 'focus' | 'start' = 'focus') => {
+    for (const res of bridgeGlobals.get(chat) ?? []) if (!res.writableEnded) res.write(`event: ${kind}\ndata: ${chat}\n\n`);
   };
   const coreStartedAt = Date.now();
   /** 이 코어에 세션이나 bridge 의 지켜보기로 붙은 대화. 붙은 적이 없으면 닫혔는지 알 수 없다. 끝나는 것이 보통인 aic watch 와 Codex 의 watcher 는 넣지 않는다. */
@@ -603,7 +608,7 @@ export function startCoreServer(opts: {
   windows.connected = (own) => sessionOf(own) || [...(windowStreams.get(own)?.values() ?? [])].some((w) => w.inbox);
   windows.waits = (own) => {
     const chat = `claude:${own}`;
-    return Date.now() - coreStartedAt <= BRIDGE_RETURN_MS && (turns.worksOf(chat).length > 0 || questions.holds(chat) || receivers.holds(chat));
+    return Date.now() - coreStartedAt <= BRIDGE_RETURN_MS && (turns.worksOf(chat).length > 0 || questions.holds(chat) || receivers.holds(chat) || phone.isMine(own));
   };
   windows.onTaken = (chat, now, before, again) => {
     // 번호를 먼저 바꾼다. 앞 창의 세션과 연결이 닫히면서 새 창의 것을 지우지 않는다
@@ -624,6 +629,7 @@ export function startCoreServer(opts: {
     turns.adopt(own, `claude:${chat}`);
     questions.adopt(own, `claude:${chat}`);
     receivers.adopt(own, `claude:${chat}`);
+    phone.adopt(now.own, chat);
     const works = chatWorks.get(now.own);
     if (works) {
       chatWorks.set(chat, [...new Set([...works, ...(chatWorks.get(chat) ?? [])])].slice(0, CHAT_WORKS_MAX));
@@ -633,6 +639,21 @@ export function startCoreServer(opts: {
     tellBridge(chat);
     receiverSoon();
   };
+  /**
+   * 휴대폰 앱의 연결(phone-link.md). 화면과 MCP 와 따로 연 포트에서 암호화한 메시지만 받고, 요청을 Claude Code 대화 하나에 전한다. 그 대화의 bridge 는
+   * start 알림을 받으면 작업에 매이지 않는 것(/api/watch-waiting)을 다시 읽는다. 화면에 보내는 알림에는 비밀 값을 싣지 않는다.
+   */
+  const phone = new Phone({
+    engine,
+    data: opts.data,
+    version: opts.version ?? '',
+    corePort: () => port,
+    reachable: (chat) => bridges.alive(chat),
+    tell: (chat) => tellBridge(chat, 'start'),
+    onChange: () => broadcast('phone', ''),
+    log,
+    test: opts.phoneTest,
+  });
   /**
    * 그 번호의 Claude Code 대화가 아직 붙어 있는가. bridge 가 다시 이으면 세션은 바뀌어도 번호는 같다. 코어를 다시 켠 뒤 쉬는 대화는 세션이 없지만
    * bridge 의 지켜보기 연결이 있으면 붙어 있다.
@@ -650,6 +671,7 @@ export function startCoreServer(opts: {
     if (chat.wake && !wake) bridges.forget(chat.id);
     if (wake || req.headers[WAKE_HEADER] === WAKE_ENDED) chat.waked = true;
     chat.wake = wake;
+    chat.phone = wake && req.headers[PHONE_HEADER] === '1';
   };
   const noteMet = (chat: Chat) => {
     const known = turnChatOf(chat);
@@ -972,6 +994,7 @@ export function startCoreServer(opts: {
   bridges.onReach = (chat) => {
     turnReachChanged((c) => c.chat === `claude:${chat}`);
     receiverSoon();
+    phone.reachChanged(chat);
   };
   // 사람의 선택과 옮기기 제안을 자동으로 받을 차례(chat-receiver.md 2절). 받겠다고 등록한 대화가 먼저고, 그다음이 그 작업의 도구를 가장 나중에 부른 대화다.
   // Codex 와 aic watch 의 대화도 함께 고른다. 등록하고 닫힌 대화는 뺀다. 두면 화면이 늘 그 대화를 지나쳤다고 말하고, 코어가 watcher 를 켤 수 있는 닫힌
@@ -1668,7 +1691,7 @@ export function startCoreServer(opts: {
     const kind = bridgeThread ? 'codex' : appKind(appName(clientName));
     const sent = local && kind === 'claude' ? chatOf(req.headers[CHAT_HEADER]) : null;
     const window = sent ? windowOf(req.headers[WINDOW_HEADER]) : null;
-    const chat: Chat = { client: null, codexThread: null, work: null, kind, id: sent && windows.resolve(sent, window), own: window?.own ?? null, wake: false, waked: false, wakeSince: null };
+    const chat: Chat = { client: null, codexThread: null, work: null, kind, id: sent && windows.resolve(sent, window), own: window?.own ?? null, wake: false, waked: false, wakeSince: null, phone: false };
     noteWake(chat, req);
     // 밀린 창에 세션이 없는 동안 원래 번호로 이은 aic watch 가 있으면 이 창의 번호로 다시 잇게 한다
     if (chat.own && chat.id) reconnectWatches(chat.own, chat.id);
@@ -1682,6 +1705,7 @@ export function startCoreServer(opts: {
       tips,
       workFiles,
       showings,
+      phone,
       pluginManager: opts.pluginManager,
       starts,
       language: () => languages.language,
@@ -1713,6 +1737,7 @@ export function startCoreServer(opts: {
         },
         inbox: () => inboxState(chat),
         inboxAtStart: chat.wake,
+        phoneBridge: () => chat.phone,
         sessionOpen: (id: string) => sessions.has(id),
         chatOpen,
         joinWork,
@@ -1744,6 +1769,8 @@ export function startCoreServer(opts: {
         bridges.left(known);
         if (chat.id) bridges.forget(chat.id);
         if (!shutting) turnReachChanged((c) => c.chat === known);
+        // 코어를 끄는 것이면 대화는 그대로이고 다시 붙는다
+        if (chat.id && !shutting) phone.ended(chat.id);
       }
       receiverSoon();
     };
@@ -2796,6 +2823,20 @@ export function startCoreServer(opts: {
       await lan.set(b.on);
       return answer({ changed });
     }
+    // 휴대폰 앱의 연결(phone-link.md). 답에 QR 코드의 비밀 값이 들어 있어 읽기도 내부망 연결을 켜고 끄는 것과 같은 조건으로만 받는다. POST { on } 으로 켜고
+    // 끄고, { renew: true } 로 새 QR 코드를 만든다. AI 에게는 도구가 없다
+    if (url.pathname === '/api/phone') {
+      if (!localCaller(req, participant)) return localOnly(res);
+      const refused = lanSwitchRefusal(participant, req.socket.remoteAddress, { origin: req.headers.origin, host: req.headers.host }, port);
+      if (refused) return json(res, 403, { error: refused });
+      if (req.method === 'POST') {
+        const b = (await body(req)) as { on?: unknown; renew?: unknown } | null;
+        if (b?.renew === true) await phone.renew();
+        else if (typeof b?.on === 'boolean') await phone.set(b.on);
+        else throw new AicError('INVALID_INPUT', 'on is true or false, or renew is true');
+      } else if (req.method !== 'GET') return json(res, 405, { error: 'GET, POST' });
+      return json(res, 200, { ok: true, ...phone.view() });
+    }
     if (url.pathname === '/api/watch-focus' && req.method === 'GET') {
       // 그 Codex 대화의 AI 가 지금 일하는 작업(from: ai). 아직 작업 도구를 부르지 않았거나 대화 번호가 없으면(--document 없이 켠 aic watch) 사람이
       // 화면에서 마지막으로 연 작업이고(from: screen, rawdev 2026-12-07), 그것도 없으면 null 이다. 사람의 화면은 이 컴퓨터의 참여자에게만 알린다.
@@ -2827,7 +2868,7 @@ export function startCoreServer(opts: {
       if (chat && !inbox && bridges.alive(chat)) return json(res, 200, { ok: true, start: null, waiting: null, inbox: true });
       // bridge 에는 그 대화가 연 것만 준다. 연 대화가 닫혔어도 다른 대화에 주지 않는다
       const mine: StartMine = inbox ? (opener) => opener?.chat === chat : startOwner(thread, chat);
-      return json(res, 200, { ok: true, start: startFor(starts.outcomeFor(participant, url.pathname === '/api/waiting', mine), local), waiting: startFor(starts.waitingFor(participant, mine), local) });
+      return json(res, 200, { ok: true, start: startFor(starts.outcomeFor(participant, url.pathname === '/api/waiting', mine), local), waiting: startFor(starts.waitingFor(participant, mine), local), ...(inbox && phone.isMine(chat) ? { phone: phone.requests.waiting() } : {}) });
     }
     // 원격 참여자에게는 들어올 수 있는 작업만 싣는다(cursor.md 13절 10번)
     if (url.pathname === '/api/documents' && req.method === 'GET') return json(res, 200, await enterable(participant, await engine.storage.listDocuments()));
@@ -3839,12 +3880,13 @@ export function startCoreServer(opts: {
           showings.close();
           if (!opts.relays) await relays.close();
           if (!opts.links) await links.close();
-          await Promise.all([lan.close(), door.close()]);
+          await Promise.all([lan.close(), phone.close(), door.close()]);
         },
       };
       // 내부망 쪽을 열지 못해도 코어는 켜진다. 까닭은 lan() 과 GET /api/network 가 준다
       const lanReady = opts.lan ? lan.set(true) : null;
-      resumeTurns().then(() => lanReady).then(() => resolve(opened), reject);
+      const phoneReady = phone.start();
+      resumeTurns().then(() => Promise.all([lanReady, phoneReady])).then(() => resolve(opened), reject);
     });
   }));
 }

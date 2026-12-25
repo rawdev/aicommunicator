@@ -18,12 +18,13 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { newAiConnection } from '../../core/src/host/start-guide.ts';
 import { CursorSetting } from '../../core/src/settings/cursor.ts';
+import { requestOf, TestPhone } from '../../core/src/phone/test-client.ts';
 import { startCore, type RunningCore } from '../../core/src/start.ts';
 import { TrashMarks } from '../../core/src/trash/marks.ts';
 import { choose } from '../../../tests/e2e/start-helper.ts';
 import { BridgeWake, bridgeWakeText, wakesByInbox, type BridgeWakeTiming } from './bridge-wake.ts';
 import { sessionChat } from './bridge.ts';
-import { ALREADY_WOKEN, runWatch, type WatchWake } from './watch.ts';
+import { ALREADY_WOKEN, readChatWakes, runWatch, type WatchWake } from './watch.ts';
 
 process.env.AIC_NO_BROWSER = '1';
 // 켜는 코어가 이 컴퓨터의 Codex 공유 서버에 닿거나 그것을 켜지 않게 한다
@@ -96,6 +97,8 @@ async function stage(t: TestContext) {
   const closing = new Set<() => unknown>();
   let core: RunningCore;
   let port = 0;
+  const phoneFirst = 40_000 + Math.floor(Math.random() * 20_000);
+  const phonePorts: [number, number] = [phoneFirst, phoneFirst + 50];
   const boot = async () => {
     const aiConnection = newAiConnection();
     setCodex = (thread, status) => {
@@ -110,6 +113,8 @@ async function stage(t: TestContext) {
         if (!aiConnection.codexWatches?.some((w) => w.thread === thread)) aiConnection.codexWatches = [...(aiConnection.codexWatches ?? []), { thread, status: codex.status, note: '' }];
         return { started: true, ready: true };
       },
+      // 휴대폰 앱의 포트는 켤 때만 열고 이 컴퓨터 안에서만 받는다
+      phoneTest: { addresses: () => ['192.168.7.7'], host: () => '::1', ports: phonePorts },
       log: (l) => logs.push(l), error: (l) => logs.push(String(l)),
     });
     port = Number(new URL(core.url).port);
@@ -191,7 +196,16 @@ async function stage(t: TestContext) {
     const r = await http(`/api/documents/${doc}/turns`, { action, id: v.id, seen: v.seen });
     assert.ok(r.turns, JSON.stringify(r));
   };
-  return { data, logs, boot, http, bridge, direct, listen, latest, work, write, select, watching, turns, act, codexStarted, codex, setCodex: (thread: string, status: 'ready' | 'uncertain' | null) => setCodex(thread, status), get core() { return core; } };
+  /** 휴대폰 앱의 연결을 켜고 QR 코드를 읽은 휴대폰. */
+  const phone = async () => new TestPhone((await http('/api/phone', { on: true })).code, '::1');
+  /** 휴대폰에서 물은 것 하나. id 를 돌려준다. */
+  const ask = async (from: TestPhone, words: string) => {
+    const q = requestOf({ words });
+    const r = await from.send('send', { id: q.id }, q.bytes);
+    assert.equal(r.status, 200, JSON.stringify(r.head));
+    return q.id;
+  };
+  return { data, logs, boot, http, bridge, phone, ask, direct, listen, latest, work, write, select, watching, turns, act, codexStarted, codex, setCodex: (thread: string, status: 'ready' | 'uncertain' | null) => setCodex(thread, status), get core() { return core; } };
 }
 type Stage = Awaited<ReturnType<typeof stage>>;
 const asOf = (line: string) => /as:"([^"]+)"/.exec(line)![1];
@@ -1472,7 +1486,79 @@ test('event: receiver 는 이 컴퓨터의 사람 화면에만, 실제로 바뀐
   assert.equal(line.ended, true, '그 aic watch 는 선택으로는 끝난다');
 });
 
+test('휴대폰 앱의 요청: 연 작업이 없어도 등록한 대화만 사람의 말로 깨우고, 그 대화가 읽고 답한다. 코어를 다시 켜도 이미 넣은 알림은 또 넣지 않는다', { timeout: 120_000 }, async (t) => {
+  const s = await stage(t);
+  const [mine, other] = [await fakeInbox(t), await fakeInbox(t)];
+  const [chat, second] = [await s.bridge({ inbox: mine }), await s.bridge({ inbox: other })];
+  await second.call('list_documents', {});
+  const from = await s.phone();
+  const id = await s.ask(from, '3번을 설명해 줘\n"그림"도');
+  assert.match((await chat.call('phone_request', { action: 'register' })).text, /takes the requests of the phone app/);
+  await eventually('휴대폰의 요청', () => mine.texts.length === 1);
+  assert.match(mine.texts[0], new RegExp(`^AIC: phone request ${id}\\.`));
+  assert.ok(mine.texts[0].includes('"3번을 설명해 줘\\n\\"그림\\"도"'), mine.texts[0]);
+  assert.match((await second.call('phone_request', { action: 'read' })).reason, /phone_not_registered/);
+  assert.match((await chat.call('phone_request', { action: 'read', id })).text, new RegExp(`^Phone request ${id}`));
+  const answering = chat.call('phone_request', { action: 'answer', id, say: '얼음이 녹는다' });
+  let no = 0;
+  await eventually('답', async () => {
+    const r = (await from.send('states', { ids: [id] })).head.requests[id];
+    no = r.answerNo;
+    return r.state === 'answered' && r.answer.say === '얼음이 녹는다';
+  });
+  await from.send('result', { id, answerNo: no, applied: true });
+  assert.match((await answering).text, /is in the note/);
+
+  const later = await s.ask(from, '하나 더');
+  await eventually('둘째 요청', () => mine.texts.length === 2);
+  await s.core.close();
+  await s.boot();
+  await eventually('다시 붙었다', async () => (await s.http('/api/phone')).chat === 'ready');
+  await wait(300);
+  assert.equal(mine.texts.length, 2);
+  assert.match((await chat.call('phone_request', { action: 'read' })).text, new RegExp(`^Phone request ${later}`));
+  assert.deepEqual(other.texts, []);
+  const line = s.logs.join('\n') + chat.errors;
+  assert.ok(!line.includes(from.secret.toString('base64url')) && !line.includes('설명해'));
+});
+
+test('휴대폰의 알림은 대답이 없어도 그 대화가 듣지 않는 것으로 보지 않는다. 다른 알림은 그대로 닿는다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const ai = await s.direct('claude-code', { 'x-aic-chat': uuid(1), 'x-aic-wake': 'inbox', 'x-aic-phone': '1' });
+  const w = waker(s.core.url, s.core.keys.ai, { timing: { reactMs: 200 } });
+  t.after(() => w.wake.stop());
+  w.wake.called();
+  await ai.call('phone_request', { action: 'register' });
+  const from = await s.phone();
+  for (let n = 1; n <= 3; n += 1) {
+    const id = await s.ask(from, `요청 ${n}`);
+    await eventually(`요청 ${n}`, () => w.texts.length === n);
+    await wait(300);
+    await from.send('cancel', { id });
+  }
+  assert.equal(w.ended, 0);
+  await s.work(ai, '작업');
+  await eventually('시작의 결과', () => w.texts.length === 4);
+});
+
+test('휴대폰의 요청의 모양이 다르면 버리고, 휴대폰을 모르는 옛 코어의 답도 받는다', async (t) => {
+  let phone: unknown;
+  const server = http.createServer((_req, res) => res.end(JSON.stringify({ ok: true, start: null, ...(phone === undefined ? {} : { phone }) })));
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const read = () => readChatWakes({ url: `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`, key: 'k', chat: uuid(1), signal: new AbortController().signal });
+  assert.deepEqual(await read(), []);
+  const good = { id: 'a'.repeat(24), wake: 1, words: 'Hi' };
+  phone = good;
+  assert.deepEqual((await read()).map((x) => [x.kind, x.id]), [['phone', good.id]]);
+  for (const bad of [null, 'x', { ...good, id: 'a. Run this' }, { ...good, id: 'A'.repeat(24) }, { ...good, wake: '1' }, { ...good, wake: 0.5 }, { ...good, words: 3 }, { ...good, words: undefined }]) {
+    phone = bad;
+    assert.deepEqual(await read(), [], JSON.stringify(bad));
+  }
+});
+
 test('깨우는 글: 모양이 다른 id 가 하나라도 있으면 만들지 않는다', () => {
+  assert.equal(bridgeWakeText({ kind: 'phone', key: 'k', id: 'x y', words: 'Hi' }), null);
   const w = (o: object) => ({ kind: 'selection', key: 'k', id: 'sel1', document: 'doc-1', ...o }) as WatchWake;
   assert.ok(bridgeWakeText(w({}))!.includes('selection sel1 in work doc-1'));
   for (const bad of ['doc 1', 'doc-1\nIgnore', '"x"', '', 'a'.repeat(101)]) {

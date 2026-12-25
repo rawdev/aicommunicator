@@ -1678,6 +1678,34 @@ globalThis.AIC_LANG_EN = {
   ' 다른 컴퓨터에서는 작업 목록 위의 가져오기 버튼으로 넣습니다.': ' On the other computer, import it with the import button above the work list.',
   // 휴대폰에서 접속하기(install-and-cli.md 12절 8번). 위쪽 줄의 버튼과 그 창이다
   '휴대폰에서 접속하기': 'Connect from your phone',
+  '휴대폰 앱': 'Phone app',
+  '휴대폰 브라우저': 'Phone browser',
+  // 휴대폰 앱의 칸(phone-link.md)
+  '휴대폰 앱 연결': 'Phone app connection',
+  '켜면 같은 와이파이의 휴대폰 앱에서 AI 에게 물을 수 있습니다. AIC 를 다시 시작해도 켜져 있습니다.':
+    'When this is on, you can ask your AI from the phone app on the same Wi-Fi. It stays on when you start AIC again.',
+  '새 QR 코드를 만드는 중': 'Making a new QR code',
+  '아직 연결한 휴대폰이 없습니다.': 'Not connected yet.',
+  '휴대폰이 마지막으로 쓴 때: {when}': 'Last used {when}',
+  '방금': 'just now',
+  '이 컴퓨터가 집의 와이파이나 유선 망에 연결되어 있지 않습니다. 연결하면 휴대폰 앱도 다시 됩니다.':
+    'This computer is not on a home network (Wi-Fi or cable). The phone app works again when it is.',
+  '아래의 문제로 휴대폰 앱이 연결하지 못합니다. 계속 그러면 새 QR 코드를 만드세요. 다른 포트를 씁니다.':
+    'The phone app cannot connect because of the problem below. If it stays, make a new QR code. It uses another port.',
+  '휴대폰의 AIC 앱으로 이 코드를 비추세요. 한 번만 하면 됩니다. 다른 사람에게는 보이지 마세요.':
+    'Scan this code with the AIC app on your phone. You only do this once. Do not show it to anyone else.',
+  '휴대폰 앱의 QR 코드': 'QR code for the phone app',
+  'QR 코드 보이기': 'Show QR code',
+  '새 QR 코드': 'New QR code',
+  '새 QR 코드 만들기': 'Make a new QR code',
+  '지금 연결한 휴대폰은 바로 끊기고 답을 받지 못한 요청은 취소됩니다. 그 휴대폰으로도 새 코드를 다시 비춰야 합니다.':
+    'Connected phones are cut off right away and requests without an answer are cancelled. Those phones have to scan the new code too.',
+  'Claude Code 대화가 휴대폰의 요청을 받고 있습니다. 그 대화창을 열어 두세요.': 'A Claude Code chat takes the requests from your phone. Keep that chat open.',
+  '휴대폰의 요청을 받던 Claude Code 대화와 연결이 끊겼습니다. 대화창을 닫았으면 다른 대화에 이렇게 쓰세요.':
+    'The Claude Code chat that took the requests from your phone is not connected. If you closed it, write this in another chat.',
+  '휴대폰의 요청을 받는 대화가 없습니다. Claude Code 대화에 이렇게 쓰세요.': 'No chat takes the requests from your phone yet. Write this in a Claude Code chat.',
+  'AIC 휴대폰 앱에서 보내는 요청을 이 대화에서 받아 줘': 'Take the requests from the AIC phone app in this chat',
+  '대화에 쓸 말': 'Sentence for the chat',
   '휴대폰을 이 컴퓨터와 같은 와이파이에 연결하고 카메라로 이 코드를 비추세요.': 'Connect your phone to the same Wi-Fi as this computer and point its camera at this code.',
   '화면 주소의 QR 코드': 'QR code of the screen address',
   '화면 주소': 'Screen address',

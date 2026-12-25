@@ -758,11 +758,15 @@
     .turn-part > .turn-said { grid-column: 1 / -1; order: 1; }
   }
   /* 휴대폰에서 접속하기(install-and-cli.md 12절 8번). 작은 창이다. QR 코드는 어두운 화면에서도 흰 바탕에 검은 모듈로 그린다(카메라가 읽도록) */
-  #phoneDialog .box { width: min(94vw, 440px); }
+  /* 내용의 높이가 바뀌어도 두 칸의 버튼이 움직이지 않게 위에 붙인다 */
+  #phoneDialog { align-items: flex-start; }
+  #phoneDialog .box { width: min(94vw, 440px); margin-top: 6vh; max-height: 88vh; }
   #phoneDialog p { margin: 6px 0; overflow-wrap: anywhere; }
   #phoneDialog .actions { justify-content: flex-end; margin-top: 10px; }
   .phone-qr { display: block; width: min(70vw, 240px); height: auto; margin: 8px auto; shape-rendering: crispEdges; }
   .phone-warn { color: var(--warn); }
+  .phone-renew { margin: 10px 0; }
+  .phone-renew .btn + .btn { margin-left: 6px; }
   /* 전체 설정의 제목 바로 아래, 이 코어의 aicommunicator 버전 한 줄(rawdev 2026-12-16) */
   #settingsDialog .st-version { margin: 0 0 6px; }
   #startDialog h3, #settingsDialog h3, #statsDialog h3 { font-size: 13px; margin: 12px 0 4px; color: var(--muted); font-weight: 600; }
@@ -1112,7 +1116,13 @@
 <div id="phoneDialog" role="dialog" aria-modal="true" aria-labelledby="phoneTitle" hidden>
   <div class="box">
     <h2 id="phoneTitle">휴대폰에서 접속하기</h2>
-    <div id="phoneBody"></div>
+    <div class="tabs" role="tablist" aria-labelledby="phoneTitle">
+      <button type="button" role="tab" id="phoneTabApp" aria-controls="phoneApp" aria-selected="true">휴대폰 앱</button>
+      <button type="button" role="tab" id="phoneTabBrowser" aria-controls="phoneBody" aria-selected="false">휴대폰 브라우저</button>
+    </div>
+    <div id="phoneApp" role="tabpanel" aria-labelledby="phoneTabApp"></div>
+    <div id="phoneBody" role="tabpanel" aria-labelledby="phoneTabBrowser" hidden></div>
+    <div class="actions"><button type="button" class="btn" id="phoneClose" data-phone-action="close">닫기</button></div>
   </div>
 </div>
 <!-- 다른 작업을 기다리는 표시. 글은 host.js 가 넣는다(renderBusyNote) -->

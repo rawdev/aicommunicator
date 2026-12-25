@@ -38,6 +38,7 @@ import { askCoreForCodexWatch, inspectCodexConnection, queueCodexWake, resolveCo
 import { codexSandboxAccount, codexShellNextSteps, codexThreadId } from '../../core/src/data-folder.ts';
 import { askCoreToEnsureCodexServer } from './codex-server.ts';
 import { chatOf, CODEX_THREAD, windowOf } from '../../core/src/host/start-guide.ts';
+import { phoneSecretOf } from '../../core/src/phone/link.ts';
 import {
   advisoryNoticeLines,
   advisoryQuestionLines,
@@ -276,7 +277,8 @@ async function cmdStart(l: Layout, args: string[]) {
       data,
       secrets: () => {
         const keys = readKeys(data);
-        return keys ? [keys.human, keys.ai] : [];
+        const phone = phoneSecretOf(data);
+        return [...(keys ? [keys.human, keys.ai] : []), ...(phone ? [phone] : [])];
       },
     });
   }

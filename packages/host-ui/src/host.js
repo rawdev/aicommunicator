@@ -6206,8 +6206,9 @@ document.addEventListener('keydown', (ev) => {
 });
 // ---- 사용 통계 보내기 끝 ----
 
-// ---- 휴대폰에서 접속하기(install-and-cli.md 12절 8번, host-screen.md 2.1절) ----
-// 위쪽 줄의 휴대폰 버튼 하나가 작은 창을 연다. 맨 위에 경고와 내부망 연결을 켜고 끄는 스위치가 있다(rawdev 2026-12-25). 브라우저는 이 컴퓨터의 내부망
+// ---- 휴대폰에서 접속하기(install-and-cli.md 12절 8번, host-screen.md 2.1절, phone-link.md) ----
+// 위쪽 줄의 휴대폰 버튼 하나가 작은 창을 연다. 휴대폰 앱과 휴대폰 브라우저의 두 칸이 있고 한 번에 하나만 그린다. QR 코드 둘이 함께 보이면 다른 것을
+// 비추기 쉽다. 휴대폰 앱은 이 칸의 끝에 있고, 여기부터는 휴대폰 브라우저다. 맨 위에 경고와 내부망 연결을 켜고 끄는 스위치가 있다(rawdev 2026-12-25). 브라우저는 이 컴퓨터의 내부망
 // 주소를 모르므로 사람 키만 받는 GET /api/network 로 읽고, 켜고 끄는 것은 같은 주소의 POST 다. 켜져 있고 받는 192.168 주소가 있으면 그 주소의 화면
 // 주소(이 화면이 가진 사람의 접속 구분자를 붙인 것)를 QR 코드와 글로 보이고, 주소가 여럿이면 고른다. 주소나 포트 때문에 받지 못하면 까닭을 보인다. QR
 // 코드는 이 브라우저 안에서 만들고(qr.js) 창이 열리고 켜져 있는 동안만 보이며 아무 데도 적지 않는다. 다른 창이나 aic lan 이 켜고 끄거나 주소가 바뀌면
@@ -6215,6 +6216,8 @@ document.addEventListener('keydown', (ev) => {
 const phoneBtn = document.getElementById('phoneOpen');
 const phoneDialog = document.getElementById('phoneDialog');
 const phoneBody = document.getElementById('phoneBody');
+const phoneApp = document.getElementById('phoneApp');
+let phonePart = 'app'; // 보이는 칸: app 또는 browser
 let phoneState = null; // GET /api/network 의 답 { lan, port, addresses, problems }
 let phoneError = '';
 let phoneAddress = null; // 고른 192.168 주소
@@ -6279,11 +6282,10 @@ function renderPhone() {
   const focused = Boolean(document.activeElement?.hasAttribute?.('data-phone-switch'));
   const parts = [];
   if (phoneError) parts.push(h('p', { class: 'pl-notice', role: 'alert' }, phoneError));
-  const close = h('div', { class: 'actions' }, button(t('닫기'), closePhone, 'btn', { 'data-phone-action': 'close' }));
   const warning = h('p', { class: 'meta phone-warn', 'data-phone-warning': '' }, PHONE_WARNING());
   if (!s) {
     if (!phoneError) parts.push(h('p', { class: 'empty' }, t('불러오는 중')));
-    phoneBody.replaceChildren(...parts, close);
+    phoneBody.replaceChildren(...parts);
     return;
   }
   parts.push(warning, ...phoneSwitch(s));
@@ -6315,15 +6317,17 @@ function renderPhone() {
     );
   }
   // replaceChildren 은 null 을 "null" 글로 넣으므로 빈 칸(주소가 하나면 고르는 칸)을 뺀다
-  phoneBody.replaceChildren(...parts.filter(Boolean), close);
+  phoneBody.replaceChildren(...parts.filter(Boolean));
   if (focused) phoneBody.querySelector('[data-phone-switch]')?.focus();
 }
 
 const phoneAnswer = (r) => (r && typeof r.lan === 'boolean' && Array.isArray(r.addresses) ? r : null);
 
-/** 창이 열려 있으면 다시 읽는다. 창을 열 때, 켜거나 끄거나 주소가 바뀌었다는 network 알림이 왔을 때, 끊긴 알림 연결을 다시 이었을 때 부른다. */
+const phoneShows = (part) => !phoneDialog.hidden && phonePart === part;
+
+/** 창의 이 칸이 보이면 다시 읽는다. 칸을 열 때, 켜거나 끄거나 주소가 바뀌었다는 network 알림이 왔을 때, 끊긴 알림 연결을 다시 이었을 때 부른다. */
 async function refreshPhone() {
-  if (phoneDialog.hidden) return;
+  if (!phoneShows('browser')) return;
   const mine = ++phoneSeq;
   let r = null;
   let error = '';
@@ -6334,7 +6338,7 @@ async function refreshPhone() {
     error = e.message;
     r = null;
   }
-  if (mine !== phoneSeq || phoneDialog.hidden) return;
+  if (mine !== phoneSeq || !phoneShows('browser')) return;
   phoneState = phoneAnswer(r);
   phoneError = error || (phoneState ? '' : t('코어가 이 기능을 알지 못합니다. AIC 를 새 버전으로 다시 켜세요.'));
   renderPhone();
@@ -6356,10 +6360,10 @@ async function switchPhone(on) {
     error = e.message;
   }
   phoneBusy = null;
-  if (phoneDialog.hidden) return;
+  if (!phoneShows('browser')) return;
   if (error) {
     await refreshPhone();
-    if (phoneDialog.hidden) return;
+    if (!phoneShows('browser')) return;
     phoneError = error;
   } else {
     // 이 답보다 먼저 보낸 읽기의 답은 버린다
@@ -6369,25 +6373,182 @@ async function switchPhone(on) {
   renderPhone();
 }
 
-function openPhone() {
-  phoneDialog.hidden = false;
+// 휴대폰 앱의 칸. 코어가 따로 여는 포트로 앱이 연결한다. GET /api/phone 이 QR 코드의 글을 주고, 바뀌면 phone 알림이 온다. QR 코드는 아직 아무 휴대폰도 쓰지
+// 않았을 때만 바로 보이고, 그 뒤에는 [QR 코드 보이기] 를 누른 동안만 보인다.
+let appState = null; // GET /api/phone 의 답 { on, addresses, problems, port, code, used, chat }
+let appError = '';
+let appSeq = 0;
+let appBusy = null; // 답을 기다리는 POST 의 몸: { on } 또는 { renew: true }
+let appShown = false; // 이미 쓴 QR 코드를 보이는가
+let appAsking = false; // 새 QR 코드를 만들지 다시 묻는 중인가
+
+/** 마지막으로 쓴 때를 가장 큰 단위 하나로 적는다. */
+function usedText(at) {
+  const minutes = Math.floor(Math.max(0, Date.now() - at) / 60_000);
+  if (minutes < 1) return t('방금');
+  const [n, unit] = minutes < 60 ? [minutes, 'minute'] : minutes < 48 * 60 ? [Math.floor(minutes / 60), 'hour'] : [Math.floor(minutes / 1440), 'day'];
+  return new Intl.RelativeTimeFormat(lang).format(-n, unit);
+}
+
+/** 요청을 받는 Claude Code 대화. 닿지 않는 대화도 다시 등록하면 되므로 쓸 말을 함께 보인다. */
+function appChat(s) {
+  if (s.chat === 'ready') return [h('p', { 'data-phone-chat': 'ready' }, t('Claude Code 대화가 휴대폰의 요청을 받고 있습니다. 그 대화창을 열어 두세요.'))];
+  return [
+    h('p', { 'data-phone-chat': s.chat }, s.chat === 'away' ? t('휴대폰의 요청을 받던 Claude Code 대화와 연결이 끊겼습니다. 대화창을 닫았으면 다른 대화에 이렇게 쓰세요.') : t('휴대폰의 요청을 받는 대화가 없습니다. Claude Code 대화에 이렇게 쓰세요.')),
+    ...phoneLine(t('AIC 휴대폰 앱에서 보내는 요청을 이 대화에서 받아 줘'), t('대화에 쓸 말'), 'chat'),
+  ];
+}
+
+function appCode(s) {
+  if (s.used !== null && !appShown) return [button(t('QR 코드 보이기'), () => { appShown = true; renderPhoneApp(); }, 'btn', { 'data-phone-action': 'show' })];
+  return [
+    h('p', {}, t('휴대폰의 AIC 앱으로 이 코드를 비추세요. 한 번만 하면 됩니다. 다른 사람에게는 보이지 마세요.')),
+    qrSvg(s.code, t('휴대폰 앱의 QR 코드')),
+  ];
+}
+
+/** 새 QR 코드. 한 번 누르면 무엇이 달라지는지 말하고, 다시 눌러야 만든다. */
+function appRenew() {
+  const ask = (on) => () => { appAsking = on; renderPhoneApp(); };
+  if (!appAsking) return [button(t('새 QR 코드'), ask(true), 'btn', { 'data-phone-action': 'renew' })];
+  return [
+    h('p', { class: 'pl-notice', role: 'alert' }, t('지금 연결한 휴대폰은 바로 끊기고 답을 받지 못한 요청은 취소됩니다. 그 휴대폰으로도 새 코드를 다시 비춰야 합니다.')),
+    button(t('새 QR 코드 만들기'), () => changePhoneApp({ renew: true }), 'btn primary', { 'data-phone-action': 'renew-yes' }),
+    button(t('취소'), ask(false), 'btn', { 'data-phone-action': 'renew-no' }),
+  ];
+}
+
+function renderPhoneApp() {
+  const s = appState;
+  // 다시 그려도 스위치의 초점이 남게 한다
+  const focused = Boolean(document.activeElement?.hasAttribute?.('data-phone-app-switch'));
+  const parts = [];
+  if (appError) parts.push(h('p', { class: 'pl-notice', role: 'alert' }, appError));
+  if (!s) {
+    if (!appError) parts.push(h('p', { class: 'empty' }, t('불러오는 중')));
+    phoneApp.replaceChildren(...parts);
+    return;
+  }
+  const on = appBusy?.on ?? s.on;
+  const state = (name, ...text) => h('p', { 'data-phone-app-state': name }, ...text);
+  parts.push(
+    h(
+      'label',
+      { class: 'st-label' },
+      h('input', { type: 'checkbox', role: 'switch', 'data-phone-app-switch': '', 'aria-describedby': 'phoneAppHelp', ...(on ? { checked: true } : {}), on: { change: (ev) => changePhoneApp({ on: ev.target.checked }) } }),
+      t('휴대폰 앱 연결'),
+    ),
+    h('p', { class: 'meta', id: 'phoneAppHelp' }, t('켜면 같은 와이파이의 휴대폰 앱에서 AI 에게 물을 수 있습니다. AIC 를 다시 시작해도 켜져 있습니다.')),
+  );
+  if (appBusy) parts.push(state('busy', appBusy.renew ? t('새 QR 코드를 만드는 중') : appBusy.on ? t('켜는 중') : t('끄는 중')));
+  else if (s.on) {
+    if (s.code) parts.push(state('on', s.used === null ? t('아직 연결한 휴대폰이 없습니다.') : t('휴대폰이 마지막으로 쓴 때: {when}', { when: usedText(s.used) })), ...appCode(s));
+    else if (s.problems.length === 0) parts.push(state('no-address', t('이 컴퓨터가 집의 와이파이나 유선 망에 연결되어 있지 않습니다. 연결하면 휴대폰 앱도 다시 됩니다.')));
+    else parts.push(state('not-open', t('아래의 문제로 휴대폰 앱이 연결하지 못합니다. 계속 그러면 새 QR 코드를 만드세요. 다른 포트를 씁니다.')));
+    parts.push(...s.problems.map((p) => h('p', { class: 'pl-notice', 'data-phone-problem': p.address }, phoneProblem(p, s.port))), h('div', { class: 'phone-renew' }, ...appRenew()), ...appChat(s));
+  }
+  phoneApp.replaceChildren(...parts);
+  if (focused) phoneApp.querySelector('[data-phone-app-switch]')?.focus();
+}
+
+const appAnswer = (r) => (r && typeof r.on === 'boolean' && Array.isArray(r.addresses) ? r : null);
+
+/** 창의 이 칸이 보이면 다시 읽는다. 칸을 열 때, phone 알림이 왔을 때, 끊긴 알림 연결을 다시 이었을 때 부른다. */
+async function refreshPhoneApp() {
+  if (!phoneShows('app')) return;
+  const mine = ++appSeq;
+  let r = null;
+  let error = '';
+  try {
+    r = await api('/api/phone');
+    if (r.ok === false) throw new Error(refusalText(r));
+  } catch (e) {
+    error = e.message;
+    r = null;
+  }
+  if (mine !== appSeq || !phoneShows('app')) return;
+  appState = appAnswer(r);
+  appError = error || (appState ? '' : t('코어가 이 기능을 알지 못합니다. AIC 를 새 버전으로 다시 켜세요.'));
+  renderPhoneApp();
+}
+
+/** 휴대폰 앱의 연결을 켜거나 끄거나 새 QR 코드를 만든다. 실패하면 까닭을 보이고 지금 상태를 다시 읽는다. */
+async function changePhoneApp(body) {
+  // 앞의 답을 기다리는 동안 누른 것은 받지 않는다(switchPhone)
+  if (appBusy) return renderPhoneApp();
+  appBusy = body;
+  appError = '';
+  appShown = false;
+  appAsking = false;
+  renderPhoneApp();
+  let r = null;
+  let error = '';
+  try {
+    r = await api('/api/phone', { method: 'POST', body: JSON.stringify(body) });
+    if (r.ok === false) throw new Error(refusalText(r));
+  } catch (e) {
+    error = e.message;
+  }
+  appBusy = null;
+  if (!phoneShows('app')) return;
+  if (error) {
+    await refreshPhoneApp();
+    if (!phoneShows('app')) return;
+    appError = error;
+  } else {
+    appSeq += 1;
+    appState = appAnswer(r);
+  }
+  renderPhoneApp();
+}
+
+/** 두 칸에서 QR 코드와 주소와 읽은 것을 지운다. */
+function clearPhone() {
+  phoneSeq += 1;
   phoneState = null;
   phoneError = '';
-  renderPhone();
+  phoneBody.replaceChildren();
+  appSeq += 1;
+  appState = null;
+  appError = '';
+  appShown = false;
+  appAsking = false;
+  phoneApp.replaceChildren();
+}
+
+/** 두 칸 가운데 하나를 연다. 다른 칸은 비운다. */
+function showPhonePart(part) {
+  clearPhone();
+  phonePart = part;
+  document.getElementById('phoneTabApp').setAttribute('aria-selected', String(part === 'app'));
+  document.getElementById('phoneTabBrowser').setAttribute('aria-selected', String(part === 'browser'));
+  phoneApp.hidden = part !== 'app';
+  phoneBody.hidden = part !== 'browser';
   // 주소는 열 때마다 새로 읽는다(망을 바꿨을 수 있다)
-  refreshPhone();
+  if (part === 'app') {
+    renderPhoneApp();
+    refreshPhoneApp();
+  } else {
+    renderPhone();
+    refreshPhone();
+  }
+}
+
+function openPhone() {
+  phoneDialog.hidden = false;
+  showPhonePart('app');
 }
 
 /** 닫으면 QR 코드와 주소를 화면에서 지운다. */
 function closePhone() {
   phoneDialog.hidden = true;
-  phoneSeq += 1;
-  phoneState = null;
-  phoneError = '';
-  phoneBody.replaceChildren();
+  clearPhone();
 }
 
 phoneBtn.addEventListener('click', openPhone);
+document.getElementById('phoneClose').addEventListener('click', closePhone);
+document.getElementById('phoneTabApp').addEventListener('click', () => showPhonePart('app'));
+document.getElementById('phoneTabBrowser').addEventListener('click', () => showPhonePart('browser'));
 closeOnBackdrop(phoneDialog, closePhone);
 document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape' && !phoneDialog.hidden) closePhone();
@@ -9491,6 +9652,7 @@ async function listenGlobal() {
       refreshSettings();
       // 다시 켜진 코어는 휴대폰 접속이 꺼져 있을 수 있다. 창이 열려 있을 때만 읽는다
       refreshPhone();
+      refreshPhoneApp();
       // 새 버전 알림(035 14절). 코어를 다시 켜면 이 연결도 다시 이으므로 그때도 다시 읽는다
       refreshUpdates();
       // 사용 통계 버튼(registry.md 6절). 켜졌는지를 버튼에 보인다
@@ -9526,6 +9688,8 @@ async function listenGlobal() {
           else if (kind === 'settings') refreshSettings();
           // 다른 창이나 aic lan 이 휴대폰 접속을 켜거나 껐다. 이 컴퓨터의 주소가 바뀌었을 때도 온다
           else if (kind === 'network') refreshPhone();
+          // 휴대폰 앱의 연결이 바뀌었거나, 휴대폰이 처음 썼거나, 받는 대화가 바뀌었다
+          else if (kind === 'phone') refreshPhoneApp();
           // AI 가 팁을 적었다
           else if (kind === 'tips') refreshTips(true);
         }

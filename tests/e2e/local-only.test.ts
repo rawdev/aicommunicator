@@ -261,6 +261,8 @@ test('HTTP: 이 컴퓨터의 경로, 폴더, 저장소, 설치한 코드에 닿�
     ['GET', '/api/usage-stats'],
     ['GET', '/api/process'],
     ['GET', '/api/network'],
+    ['GET', '/api/phone'],
+    ['POST', '/api/phone', { on: false }],
     ['GET', `/api/documents/${doc}/folder`],
     ['POST', `/api/documents/${doc}/folder`, { path: project }],
     ['POST', `/api/documents/${doc}/folder/resolve`, { kind: 'file', id: 'file-1', action: 'accept' }],
@@ -329,6 +331,9 @@ test('MCP: 원격 AI 의 add_file, set_work_folder, save_output 의 폴더 쓰�
     const r = await call(remoteAi, tool, args);
     assert.deepEqual([r.ok, r.error, r.reason, r.summary], [false, 'PERMISSION_DENIED', 'local_only', LOCAL_ONLY_TEXT], `${tool} ${JSON.stringify(args)}`);
   }
+  // 휴대폰 앱의 요청(phone-link.md)도 이 컴퓨터의 대화만 받는다
+  assert.equal((await call(remoteAi, 'phone_request', { action: 'register' })).reason, 'phone_remote');
+  assert.equal((await call(remoteAi, 'phone_request', { action: 'read' })).reason, 'phone_not_registered');
   // 막은 요청은 아무것도 하지 않았다
   assert.equal((await api(`/api/documents/${doc}/folder`)).body.folder, null);
   assert.equal((await api(`/api/documents/${doc}/files`)).body.files.length, 0);

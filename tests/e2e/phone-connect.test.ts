@@ -102,34 +102,35 @@ test('화면 파일 qr.js: index.html 이 lang-en.js 뒤, host.js 앞에 읽고,
   }
 });
 
-/** host.js 의 휴대폰에서 접속하기 칸을 가짜 요소로 돌린다. h 는 { tag, props, children } 을 만들고, 창의 몸통에 넣은 것을 그대로 받아 둔다. */
-function phoneScreen(language: 'ko' | 'en', network: unknown | ((path: string, init?: { method?: string; body?: string }) => unknown)) {
+/** host.js 의 휴대폰에서 접속하기 칸을 가짜 요소로 돌린다. h 는 { tag, props, children } 을 만들고, 창의 몸통에 넣은 것을 그대로 받아 둔다. 창은 휴대폰 브라우저 칸으로 연다(app 이면 처음 열리는 휴대폰 앱 칸). */
+function phoneScreen(language: 'ko' | 'en', network: unknown | ((path: string, init?: { method?: string; body?: string }) => unknown), part: 'app' | 'browser' = 'browser') {
   const from = HOST.indexOf('// ---- 휴대폰에서 접속하기(');
   const to = HOST.indexOf('// ---- 휴대폰에서 접속하기 끝 ----');
   assert.ok(from > 0 && to > from, 'host.js 에서 휴대폰에서 접속하기 칸을 찾는다');
   type Node = { tag: string; props: Record<string, unknown>; children: unknown[] };
-  const el = () => ({ hidden: true, children: [] as unknown[], addEventListener: () => undefined, replaceChildren(...c: unknown[]) { this.children = c; } });
+  const el = () => ({ hidden: true, children: [] as unknown[], addEventListener: () => undefined, setAttribute: () => undefined, querySelector: () => null, replaceChildren(...c: unknown[]) { this.children = c; } });
   const svgEl = (tag: string) => ({ tag, attrs: {} as Record<string, string>, kids: [] as unknown[], setAttribute(k: string, v: string) { this.attrs[k] = v; }, append(...k: unknown[]) { this.kids.push(...k); } });
-  const els: Record<string, ReturnType<typeof el>> = { phoneOpen: el(), phoneDialog: el(), phoneBody: el() };
+  const els: Record<string, ReturnType<typeof el>> = { phoneOpen: el(), phoneDialog: el(), phoneBody: el(), phoneApp: el(), phoneClose: el(), phoneTabApp: el(), phoneTabBrowser: el() };
   const l = hostLang(language);
   const env = vm.createContext({
     ...l,
     lang: language,
     TextEncoder,
+    Date,
     key: 'ab'.repeat(32),
     SVG_NS: 'http://www.w3.org/2000/svg',
     document: { getElementById: (id: string) => els[id], createElementNS: (_ns: string, tag: string) => svgEl(tag), addEventListener: () => undefined },
     h: (tag: string, props: Record<string, unknown> | null, ...children: unknown[]): Node => ({ tag, props: props ?? {}, children: children.flat(Infinity) }),
-    button: (label: string, _fn: unknown, _cls: string, extra: Record<string, unknown> = {}) => ({ tag: 'button', props: extra, children: [label] }),
+    button: (label: string, fn: unknown, _cls: string, extra: Record<string, unknown> = {}) => ({ tag: 'button', props: extra, children: [label], fn }),
     copyRow: (text: string, _field: unknown, label: string) => ({ tag: 'copy', props: { text, label }, children: [] }),
     closeOnBackdrop: () => undefined,
     refusalText: (r: { summary?: string }) => r.summary ?? '',
-    api: async (path: string, init?: { method?: string; body?: string }) => (typeof network === 'function' ? network(path, init) : network),
+    api: async (path: string, init?: { method?: string; body?: string }) => (path === '/api/phone' && part === 'browser' ? { ok: false, summary: '' } : typeof network === 'function' ? network(path, init) : network),
   });
   vm.runInContext(QR_JS, env);
-  vm.runInContext(`${HOST.slice(from, to)}\nthis.out = { openPhone, closePhone, refreshPhone };`, env);
-  const out = (env as unknown as { out: { openPhone: () => void; closePhone: () => void; refreshPhone: () => Promise<void> } }).out;
-  const body = els.phoneBody;
+  vm.runInContext(`${HOST.slice(from, to)}\nthis.out = { openPhone, closePhone, refreshPhone, refreshPhoneApp, showPhonePart };`, env);
+  const out = (env as unknown as { out: { openPhone: () => void; closePhone: () => void; refreshPhone: () => Promise<void>; refreshPhoneApp: () => Promise<void>; showPhonePart: (part: string) => void } }).out;
+  const body = part === 'app' ? els.phoneApp : els.phoneBody;
   /** 몸통 안의 모든 것을 펼친다. */
   const all = () => {
     const list: unknown[] = [];
@@ -145,10 +146,20 @@ function phoneScreen(language: 'ko' | 'en', network: unknown | ((path: string, i
   const qr = () => all().find((n) => n && typeof n === 'object' && (n as { tag?: string }).tag === 'svg') as ReturnType<typeof svgEl> | undefined;
   /** 스위치. press 는 사람이 누른 것이다. */
   const toggle = () => {
-    const box = find('data-phone-switch')[0];
+    const box = find(part === 'app' ? 'data-phone-app-switch' : 'data-phone-switch')[0];
     return { on: 'checked' in box.props, press: () => (box.props.on as { change: (ev: unknown) => Promise<void> }).change({ target: { checked: !('checked' in box.props) } }) };
   };
-  return { ...out, body, dialog: els.phoneDialog, text, find, qr, toggle, warnings: l.warnings };
+  const openPhone = () => {
+    out.openPhone();
+    if (part === 'browser') out.showPhonePart('browser');
+  };
+  /** 휴대폰 앱 칸의 버튼을 누른다. */
+  const click = (action: string) => {
+    const b = all().find((n) => n && typeof n === 'object' && (n as Node).props?.['data-phone-action'] === action) as (Node & { fn: () => unknown }) | undefined;
+    assert.ok(b, action);
+    return b.fn();
+  };
+  return { ...out, openPhone, click, els, body, dialog: els.phoneDialog, text, find, qr, toggle, warnings: l.warnings };
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -274,4 +285,98 @@ test('화면: 스위치로 켜면 창을 다시 열지 않아도 QR 코드가 �
   await s.refreshPhone();
   assert.deepEqual(s.body.children, []);
   assert.match(HOST, /kind === 'network'\) refreshPhone\(\);/);
+});
+
+const APP = { ok: true, on: true, addresses: ['192.168.0.39'], problems: [] as unknown[], port: 4330, code: `aicphone:1/4330/${'A'.repeat(43)}/192.168.0.39`, used: null as number | null, chat: 'none' };
+
+test('휴대폰 앱 칸: 처음 열리고, 두 칸을 함께 그리지 않는다. 아무도 쓰지 않은 QR 코드는 바로, 쓴 것은 [QR 코드 보이기] 를 눌러야 보인다. 받는 대화와 문제를 말한다', async () => {
+  for (const language of ['ko', 'en'] as const) {
+    const ko = language === 'ko';
+    let now: Record<string, unknown> = { ...APP, on: false, addresses: [], code: null, port: null };
+    const s = phoneScreen(language, (path: string) => (path === '/api/network' ? { ok: true, lan: true, port: 4320, addresses: ['192.168.0.39'], problems: [] } : now), 'app');
+    const show = async (more: Record<string, unknown>) => {
+      now = { ...APP, ...more };
+      await s.refreshPhoneApp();
+    };
+    s.openPhone();
+    assert.match(s.text(), ko ? /불러오는 중/ : /Loading/);
+    await flush();
+    assert.deepEqual([s.toggle().on, s.qr(), s.find('data-phone-chat').length, s.els.phoneBody.hidden, s.els.phoneApp.hidden], [false, undefined, 0, true, false]);
+
+    await show({});
+    assert.ok(s.qr());
+    assert.match(s.text(), ko ? /아직 연결한 휴대폰이 없습니다/ : /Not connected yet/);
+    assert.equal(s.find('data-phone-chat')[0].props['data-phone-chat'], 'none');
+    assert.equal(s.find('data-phone-text')[0].props.value, ko ? 'AIC 휴대폰 앱에서 보내는 요청을 이 대화에서 받아 줘' : 'Take the requests from the AIC phone app in this chat');
+    assert.ok(!s.text().includes('aicphone:'), 'QR 코드의 글은 글로 보이지 않는다');
+
+    // 휴대폰이 비추면 QR 코드가 사라진다
+    await show({ used: Date.now(), chat: 'ready' });
+    assert.equal(s.qr(), undefined);
+    assert.match(s.text(), ko ? /마지막으로 쓴 때: 방금/ : /Last used just now/);
+    assert.deepEqual([s.find('data-phone-chat')[0].props['data-phone-chat'], s.find('data-phone-text').length], ['ready', 0]);
+    for (const [ago, text] of [[125_000, ko ? '2분 전' : '2 minutes ago'], [3 * 3600_000, ko ? '3시간 전' : '3 hours ago'], [72 * 3600_000, ko ? '3일 전' : '3 days ago']] as const) {
+      await show({ used: Date.now() - ago });
+      assert.ok(s.text().includes(text), s.text());
+    }
+    s.click('show');
+    assert.ok(s.qr());
+
+    await show({ code: null, addresses: [], problems: [{ address: '192.168.0.39', code: 'EADDRINUSE' }], chat: 'away' });
+    assert.deepEqual([s.qr(), s.find('data-phone-app-state')[0].props['data-phone-app-state'], s.find('data-phone-chat')[0].props['data-phone-chat']], [undefined, 'not-open', 'away']);
+    assert.match(s.text(), /4330/);
+    await show({ code: null, addresses: [] });
+    assert.equal(s.find('data-phone-app-state')[0].props['data-phone-app-state'], 'no-address');
+
+    // 다른 칸을 열면 이 칸은 비고, 그동안 온 알림으로 다시 그리지 않는다
+    await show({});
+    s.showPhonePart('browser');
+    await flush();
+    await s.refreshPhoneApp();
+    assert.deepEqual([s.els.phoneApp.hidden, s.els.phoneApp.children.length, s.els.phoneBody.hidden, s.els.phoneBody.children.length > 0], [true, 0, false, true]);
+    s.showPhonePart('app');
+    await flush();
+    assert.deepEqual([s.els.phoneBody.children.length, Boolean(s.qr())], [0, true]);
+    s.closePhone();
+    assert.deepEqual([s.els.phoneApp.children, s.els.phoneBody.children], [[], []]);
+    assert.deepEqual(s.warnings, []);
+  }
+  assert.match(HOST, /kind === 'phone'\) refreshPhoneApp\(\);/);
+});
+
+test('휴대폰 앱 칸: 스위치로 켜고 끄고, 새 QR 코드는 다시 물은 뒤에만 만든다. 실패하면 까닭을 보이고 지금 상태로 돌아간다', async () => {
+  const asked: unknown[] = [];
+  let now = { ...APP, on: false, code: null as string | null };
+  let fail = '';
+  const s = phoneScreen('ko', async (path: string, init?: { method?: string; body?: string }) => {
+    assert.equal(path, '/api/phone');
+    if (init?.method !== 'POST') return now;
+    const body = JSON.parse(init.body!) as { on?: boolean; renew?: true };
+    asked.push(body);
+    if (fail) return { ok: false, summary: fail };
+    now = body.renew ? { ...now, used: null } : { ...APP, on: body.on!, code: body.on ? APP.code : null, used: 1 };
+    return now;
+  }, 'app');
+  s.openPhone();
+  await flush();
+  const pressed = s.toggle().press();
+  assert.equal(s.find('data-phone-app-state')[0].props['data-phone-app-state'], 'busy');
+  await s.toggle().press();
+  await pressed;
+  assert.deepEqual([asked, s.toggle().on], [[{ on: true }], true]);
+  s.click('renew');
+  assert.match(s.text(), /연결한 휴대폰은 바로 끊기고/);
+  assert.equal(asked.length, 1, '한 번 눌러서는 만들지 않는다');
+  s.click('renew-no');
+  assert.doesNotMatch(s.text(), /바로 끊기고/);
+  s.click('renew');
+  await s.click('renew-yes');
+  assert.deepEqual(asked[1], { renew: true });
+  assert.ok(s.qr(), '새 코드는 아직 아무도 쓰지 않아 바로 보인다');
+  fail = '거절한 까닭';
+  await s.toggle().press();
+  assert.match(s.text(), /거절한 까닭/);
+  assert.equal(s.toggle().on, true);
+  s.closePhone();
+  assert.deepEqual(s.body.children, []);
 });

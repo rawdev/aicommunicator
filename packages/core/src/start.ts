@@ -4,6 +4,7 @@ import path from 'node:path';
 import { AI_ID, Auth, Engine, FileConnectionBook, FileRelayApprovals, FileRelayLog, FileSecretStore, HUMAN_ID, Links, loadPluginPackages, openStorage, PluginRunner, Relays, RelayStderrLog, type LoadedPlugin } from './index.ts';
 import { assertDataWritable, ownerOnly } from './data-folder.ts';
 import type { LanView } from './host/lan.ts';
+import type { PhoneOptions } from './phone/phone.ts';
 import { startCoreServer, type CoreServer } from './host/server.ts';
 import { ExchangeState } from './exchange/exchange.ts';
 import { computerId, WorkFolders } from './files/folder.ts';
@@ -122,6 +123,8 @@ export interface StartOptions {
   lan?: boolean;
   /** 내부망 연결을 켜거나 끄거나 받는 주소가 바뀔 때마다 부른다. aic 가 run.json 에 적는다. */
   onLanChange?: (view: LanView) => void | Promise<void>;
+  /** 휴대폰 앱의 연결의 시험이 바꿔 넣는 것(phone/link.ts). */
+  phoneTest?: PhoneOptions['test'];
 }
 
 export interface RunningCore {
@@ -671,6 +674,7 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
       language: opts.language,
       lan: opts.lan === true,
       ...(opts.onLanChange ? { onLanChange: opts.onLanChange } : {}),
+      ...(opts.phoneTest ? { phoneTest: opts.phoneTest } : {}),
       log,
     });
 
