@@ -1,4 +1,4 @@
-// 시험이 쓰는 대화 요약 플러그인. 루트의 pretest 가 빌드하지만, 이 파일만 돌려도 되게 여기서 논리를 빌드해 올린다(트리의 load.ts 와 같다).
+// 시험이 쓰는 AI 토론 플러그인. 루트의 pretest 가 빌드하지만, 이 파일만 돌려도 되게 여기서 논리를 빌드해 올린다(트리의 load.ts 와 같다).
 // node --test 는 시험 파일마다 따로 프로세스를 띄워 함께 돌리므로, 빌드 결과가 다를 때만 임시 파일을 거쳐 바꾼다.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -35,4 +35,4 @@ if (!fs.existsSync(out) || fs.readFileSync(out, 'utf8') !== code) {
     if (fs.readFileSync(out, 'utf8') !== code) throw e;
   }
 }
-export const chatSummary = runner.load(pluginDir);
+export const discussion = runner.load(pluginDir);

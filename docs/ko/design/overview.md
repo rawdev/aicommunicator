@@ -142,7 +142,7 @@ AI 는 자기 대화창에서 MCP 로 코어에 붙는다. MCP 는 127.0.0.1 의
 | [cursor.md](cursor.md) | 누가 지금 고치는지 정하는 커서 |
 | [host-screen.md](host-screen.md) | 호스트 화면의 구성, 언어, 팁, 사람만 하는 일 |
 | [ai-tools.md](ai-tools.md) | MCP 도구와 안내문, 작업 순서, 깨우기 |
-| [turn-taking.md](turn-taking.md) | 여러 AI 대화가 번갈아 쓰는 토론과 `aic.chat-summary` |
+| [turn-taking.md](turn-taking.md) | 여러 AI 대화가 번갈아 쓰는 토론과 `aic.discussion` |
 | [discussion-context.md](discussion-context.md) | 사람의 처음 말과 앞 토론의 결론을 다음 토론에 전하는 방법 |
 | [discussion-teams.md](discussion-teams.md) | 토론의 역할마다 맡은 일과 저장한 팀 |
 | [joint-work.md](joint-work.md) | 여러 AI 대화가 파일이나 AIC 화면을 번갈아 만들고 확인하는 AI 공동 작업 |

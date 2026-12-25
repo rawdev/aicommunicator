@@ -23,7 +23,7 @@ import { registrySource, type PluginSource } from './registry/source.ts';
 import type { Language } from './settings/language.ts';
 import { highestPlugins, type StorageSlot } from './store/routing.ts';
 import { StorageCatalog, type StorageNote } from './store/storages.ts';
-import type { StoragePluginRow } from './store/store.ts';
+import { currentPlugin, type StoragePluginRow } from './store/store.ts';
 import { LINK_PACKAGE } from './switch/editing.ts';
 import { ChatTitles, type TitleFolders } from './activity/chat-titles.ts';
 import { FileReceiverStore, Receivers } from './activity/receivers.ts';
@@ -173,6 +173,12 @@ export function loadPluginDirs(runner: PluginRunner, dirs: string[], installedDi
     for (const [id, plugin] of found.plugins) {
       plugin.origin = origin;
       const where = `${id} ${plugin.manifest.version}(${plugin.dir ?? dir})`;
+      // 이름을 바꾼 공식 플러그인의 옛것이 설치되어 있어도 올리지 않는다. 그 화면은 새 id 로 읽는다(store.ts 의 RENAMED_PLUGINS)
+      const now = currentPlugin(id);
+      if (now !== id) {
+        skipped.push(`Not using plugin ${where}: it is now ${now}`);
+        continue;
+      }
       const protocol = plugin.manifest.protocol;
       if (protocol !== undefined && !protocolAccepts(protocol, PROTOCOL_VERSION)) {
         skipped.push(`Skipped plugin ${where}: it was made for core contract version ${protocol}, and the contract version of this core is ${PROTOCOL_VERSION}`);

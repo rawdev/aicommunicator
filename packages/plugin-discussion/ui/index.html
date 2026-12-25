@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Chat Summary</title>
+<title>AI Discussion</title>
 <style>
   :root {
     color-scheme: light dark;
@@ -110,7 +110,7 @@
 </div>
 <div id="toast" role="status" hidden></div>
 <script>
-// 대화 요약의 화면(docs/ko/design/turn-taking.md 9절). 호스트 연결로만 코어와 이야기한다. AI 가 쓴 글은 모두 글자로만 넣는다(el 이 append 로 넣는다).
+// AI 토론(aic.discussion)의 화면(docs/ko/design/turn-taking.md 9절). 호스트 연결로만 코어와 이야기한다. AI 가 쓴 글은 모두 글자로만 넣는다(el 이 append 로 넣는다).
 // 사람이 쓰는 것은 주제의 의견과 토론할 주제뿐이다. 요약과 토론의 글은 AI 가 쓴다. 토론은 AIC 의 창에서 사람이 시작하고 이 화면은 그 창을 열어 달라고만 한다. 저장은 이 화면이 하지 않고 AI 에게 부탁하는 말을 보낸다.
 'use strict';
 // AI 가 보인 곳(show)의 메시지 읽기. build.mjs 가 @aic/plugin-sdk/show 의 표시 사이 글을 넣는다
@@ -202,7 +202,7 @@ const quickSaidEl = document.getElementById('quickSaid');
 const quickCountEl = document.getElementById('quickCount');
 const quickSendEl = document.getElementById('quickSend');
 // 고른 것을 보낼 때의 모양과 의견의 글자 한도. 논리의 SELECTION_FORMAT, LIMITS.text 와 같다
-const SELECTION_FORMAT = 'aic.chat-summary/selection-1';
+const SELECTION_FORMAT = 'aic.discussion/selection-1';
 const OPINION_MAX = 4000;
 // 토론할 주제의 글자 한도. 논리의 LIMITS.title 과 같다
 const TOPIC_MAX = 200;
@@ -269,7 +269,7 @@ const KO = {
   'Save as an HTML file': 'HTML 파일로 저장',
   'Save to a Process Log': 'Process Log 에 저장',
   'Sends a request to the AI. The content also stays in this work without saving': 'AI 에게 저장해 달라고 보냅니다. 저장하지 않아도 내용은 이 작업에 남습니다',
-  'Save this Chat Summary screen as an HTML file.': '이 대화 요약 화면을 HTML 파일로 저장해 줘.',
+  'Save this AI Discussion screen as an HTML file.': '이 AI 토론 화면을 HTML 파일로 저장해 줘.',
   'Save these topics to a Process Log in this work.': '이 주제들을 이 작업의 Process Log 에 저장해 줘.',
   'Asked the AI to save it': 'AI 에게 저장해 달라고 보냈습니다',
   'Nothing here yet. Ask the AI to summarize a conversation, or to discuss something with several AI chats.': '아직 내용이 없습니다. AI 에게 대화를 요약해 달라고 하거나, 여러 AI 대화와 토론해 달라고 말하세요.',
@@ -926,7 +926,7 @@ function render() {
     (pickOn || canDiscuss) && topics.length
       ? el('div', { class: 'row top' },
           canDiscuss ? btn(t('New discussion'), () => showDiscuss(!discussOpen), 'btn', { 'aria-expanded': discussOpen ? 'true' : 'false', 'data-field': 'new-discussion' }) : null,
-          pickOn && saveOpen ? btn(t('Save as an HTML file'), () => askSave(t('Save this Chat Summary screen as an HTML file.'), all)) : null,
+          pickOn && saveOpen ? btn(t('Save as an HTML file'), () => askSave(t('Save this AI Discussion screen as an HTML file.'), all)) : null,
           pickOn && saveOpen && topics.some((x) => x.summary) ? btn(t('Save to a Process Log'), () => askSave(t('Save these topics to a Process Log in this work.'), pickedTopics.length ? pickedTopics : all)) : null,
           pickOn ? btn(saveOpen ? t('Cancel') : t('Save'), () => { saveOpen = !saveOpen; render(); }, 'btn', { 'aria-expanded': saveOpen ? 'true' : 'false', title: t('Sends a request to the AI. The content also stays in this work without saving') }) : null)
       : null,

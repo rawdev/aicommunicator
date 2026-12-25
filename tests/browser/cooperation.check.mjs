@@ -1,6 +1,6 @@
 // 여러 AI 대화와 사람의 협업을 한 흐름으로 본다(turn-taking.md, questions.md, cursor.md 6절 8번). npm test 에는 넣지 않는다.
 //   node --import tsx tests/browser/cooperation.check.mjs
-// 임시 데이터 폴더와 포트 0 의 실제 코어, 실제 Chat Summary, 대화마다 실제 aic watch 프로세스를 쓴다. AI 대화 셋은 흉내(MCP 연결)이고 실제 Claude 와
+// 임시 데이터 폴더와 포트 0 의 실제 코어, 실제 AI Discussion, 대화마다 실제 aic watch 프로세스를 쓴다. AI 대화 셋은 흉내(MCP 연결)이고 실제 Claude 와
 // Codex 는 부르지 않는다. watch 가 끝나면(깨어나면) 그 글에 적힌 명령대로 곧바로 다시 켜고, 누가 언제 깨어났는지를 모두 적어 끝에 낸다. 사람이 하는 일은
 // 화면을 눌러 한다. 앞의 일이 뒤의 바탕이라 하나가 실패하면 멈춘다. 2분 반쯤 걸린다. Edge 나 Chrome 이 필요하다. 다른 곳에 있으면 AIC_BROWSER 에 경로를
 // 적는다. 화면 사진은 AIC_SHOTS 폴더에 남긴다.
@@ -265,7 +265,7 @@ try {
   await step('1. 진행 대화가 작업을 만들고 토론을 요청한다. 사람이 화면에서 작업을 확인하고 한 줄씩 복사해 둘을 들이고 횟수를 고쳐 [시작] 을 누른다', async () => {
     const work = await chats[1]('start_work', { client: 'claude-code' });
     assert.match(said(work), new RegExp(`aic-test watch --chat ${uuid(1)}`));
-    await chats[1]('create_document', { title: '모바일 앱 검토', plugin: 'aic.chat-summary' });
+    await chats[1]('create_document', { title: '모바일 앱 검토', plugin: 'aic.discussion' });
     watch(1, ['--chat', uuid(1)]);
     await click('[data-start-go]');
     await waitFor(() => since(0).join() === '진행 시작', '만든 작업으로 깨어남', 60000);

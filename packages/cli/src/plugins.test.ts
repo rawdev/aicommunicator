@@ -213,7 +213,7 @@ test('pack 은 소스를 빼고 묶으며 사이트에 올릴 때 모자란 것�
   const noProtocol = packPlugin(pluginDir({ id: 'rawdev.alpha', version: '1.0.0', protocol: undefined }), runner);
   assert.equal(noProtocol.registryProblem, 'To upload to the site, the manifest needs the field(s) protocol');
   // 함께 든 플러그인 넷도 사이트에 올린다(036 12절 4번)
-  for (const name of ['plugin-story', 'plugin-plan', 'plugin-tree', 'plugin-html-design', 'plugin-svg', 'plugin-process-log', 'plugin-chat-summary']) {
+  for (const name of ['plugin-story', 'plugin-plan', 'plugin-tree', 'plugin-html-design', 'plugin-svg', 'plugin-process-log', 'plugin-discussion']) {
     const p = packPlugin(path.join(packages, name), runner);
     assert.equal(p.registryProblem, null, name);
   }
@@ -860,6 +860,18 @@ test('설치 전 확인 안내: 계획의 항목마다 만든 곳이 있고, 새
   assert.ok(s.lines.includes('    aic plugin inspect other.noticedep@1.1.0'), s.lines.join('\n'));
   assert.ok(s.lines.includes('    aic plugin inspect rawdev.noticetop@1.0.0'), s.lines.join('\n'));
   assert.equal(s.lines.some((x) => x.includes('inspect aic.noticebase')), false, '공식은 안내하지 않는다');
+});
+
+test('이름을 바꾼 플러그인의 옛 id 는 설치하지 않고 새 이름을 알린다. 이미 있는 옛것은 쓰지 않는다고 적는다', async () => {
+  await publishPlugin(client, pluginDir({ id: 'aic.chat-summary', version: '0.1.0' }), runner);
+  const data = tmp();
+  const plan = await planInstall(client, envOf(data), [{ id: 'aic.chat-summary' }]);
+  assert.deepEqual([plan.items, plan.problems], [[], []]);
+  assert.match(plan.notes.join('\n'), /aic\.chat-summary is now aic\.discussion/);
+  fs.cpSync(pluginDir({ id: 'aic.chat-summary', version: '0.1.0' }), path.join(data, 'plugins', 'plugin-aic.chat-summary'), { recursive: true });
+  const row = (await listPlugins(envOf(data), null)).rows.find((r) => r.id === 'aic.chat-summary')!;
+  assert.equal(row.used, false);
+  assert.match(row.notes.join('\n'), /It is now aic\.discussion/);
 });
 
 test('사이트가 모양이 틀린 버전을 주면 계획에서 거절한다. 받아도 묶음 확인에서 맞지 않고, 화면과 명령이 그 글로 복사할 명령을 만들기 때문이다', async () => {

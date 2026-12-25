@@ -1,5 +1,5 @@
-// 토론에서 차례를 받은 AI 의 read_changes 에 새 글의 그림이 이미지로 함께 실린다(turn-taking.md 9절). 실제 코어, MCP 연결, Chat Summary 플러그인을 지난다. 두
-// 장까지, 한 차례에 한 번이고, 그리지 못하거나 늦어도 글과 차례는 그대로다. 그림의 저장과 검사는 packages/plugin-chat-summary/src/pictures.test.ts 가 본다.
+// 토론에서 차례를 받은 AI 의 read_changes 에 새 글의 그림이 이미지로 함께 실린다(turn-taking.md 9절). 실제 코어, MCP 연결, AI Discussion 플러그인을 지난다. 두
+// 장까지, 한 차례에 한 번이고, 그리지 못하거나 늦어도 글과 차례는 그대로다. 그림의 저장과 검사는 packages/plugin-discussion/src/pictures.test.ts 가 본다.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -47,7 +47,7 @@ async function stage(t: TestContext) {
     return async (tool, args) => ((await client.callTool({ name: tool, arguments: args })) as { content: Item[] }).content;
   };
   const chats = [await chat(1), await chat(2), await chat(3)];
-  const doc = (await choose(core.url, core.keys.human, JSON.parse(textOf(await chats[0]('create_document', { title: 'Pictures', plugin: 'aic.chat-summary' }))))).documentId as string;
+  const doc = (await choose(core.url, core.keys.human, JSON.parse(textOf(await chats[0]('create_document', { title: 'Pictures', plugin: 'aic.discussion' }))))).documentId as string;
   const names = ['Lead', 'Review', 'Design'];
   for (const [i, call] of chats.entries()) {
     await call('join_work', { document: doc, name: names[i] });

@@ -10,6 +10,8 @@ import { readStoredPlace, siteReplacesFile } from '../registry/place.ts';
 import { listBytes as rowsBytes, MARK_ROWS_MAX_BYTES, MARK_ROWS_ONE_MAX_BYTES, markRowsBytes, type StorageCache, type VersionMark } from './cache.ts';
 import {
   COMMON,
+  currentContent,
+  currentPlugin,
   instancePlugin,
   pairKey,
   type ArtifactRow,
@@ -721,11 +723,18 @@ export async function workAccessRows(c: SqlConn): Promise<Array<{ document: stri
 
 /** 저장소의 플러그인 목록. 받은 곳은 읽을 수 있는 것만 place 에 담는다(저장소를 함께 쓰는 사람이 적은 값이라 registry/place.ts 가 검사한다). */
 export async function storagePlugins(c: SqlConn): Promise<StoragePluginRow[]> {
-  return (await c.all('SELECT plugin, version, place FROM storage_plugins ORDER BY plugin')).map((r) => {
-    // 곳은 그 줄의 버전의 것만 쓴다. 옛 AIC 가 버전만 올렸으면 곳은 옛 버전의 것이라 버린다
-    const place = readStoredPlace(r.place);
-    return { plugin: r.plugin as string, version: r.version as string, ...(place && place.version === r.version ? { place } : {}) };
-  });
+  const rows = new Map<string, StoragePluginRow>();
+  for (const r of await c.all('SELECT plugin, version, place FROM storage_plugins ORDER BY plugin')) {
+    const [plugin, version] = [currentPlugin(r.plugin as string), r.version as string];
+    // 곳은 그 줄의 버전의 것만 쓴다. 옛 AIC 가 버전만 올렸으면 곳은 옛 버전의 것이라 버린다. 옛 id 의 곳은 옛 플러그인의 것이라 버린다
+    const place = plugin === r.plugin ? readStoredPlace(r.place) : null;
+    const row = { plugin, version, ...(place && place.version === version ? { place } : {}) };
+    // 옛 id 와 새 id 의 줄이 모두 있으면 높은 버전 하나만 준다. 같으면 새 id 의 줄이다
+    const have = rows.get(plugin);
+    const order = have ? compareVersions(version, have.version) : 1;
+    if (order > 0 || (order === 0 && plugin === r.plugin)) rows.set(plugin, row);
+  }
+  return [...rows.values()].sort((a, b) => (a.plugin < b.plugin ? -1 : a.plugin > b.plugin ? 1 : 0));
 }
 
 /**
@@ -1471,8 +1480,8 @@ export class SqlDocTx implements DocTx {
       record: c.record as string,
       type: c.type as string,
       owner: (c.owner as string | null) ?? null,
-      before: parse(c.before as string | null),
-      after: parse(c.after as string | null),
+      before: currentContent(c.type as string, parse(c.before as string | null)),
+      after: currentContent(c.type as string, parse(c.after as string | null)),
       position: parse(c.position as string | null) as ChangeRow['position'],
       sourceRevision: (c.source_revision as string | null) ?? null,
     };
@@ -1558,7 +1567,7 @@ export class SqlDocTx implements DocTx {
       id: r.id as string,
       type: r.type as string,
       owner: (r.owner as string | null) ?? null,
-      content: JSON.parse(r.content as string),
+      content: currentContent(r.type as string, JSON.parse(r.content as string)),
       rev: r.rev as string,
     };
   }
@@ -1664,7 +1673,7 @@ export class SqlDocTx implements DocTx {
       id: r.id as string,
       type: r.type as string,
       owner: (r.owner as string | null) ?? null,
-      content: parse(r.content as string | null),
+      content: currentContent(r.type as string, parse(r.content as string | null)),
       rev: r.rev as string,
     };
   }

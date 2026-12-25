@@ -27,6 +27,7 @@ import {
   checkPluginDescription,
   cliAiName,
   collectPluginFiles,
+  currentPlugin,
   defaultKeyName,
   downloadClientHeader,
   downloadIndexPackage,
@@ -847,7 +848,8 @@ export async function listPlugins(env: PluginEnv, client: RegistryClient | null,
   }
   for (const f of env.bundled) rows.push({ id: f.manifest.id, version: f.manifest.version, where: 'bundled', used: false, notes: [] });
   // 같은 버전이면 설치 패키지의 것이 쓰인다
-  for (const row of rows) row.used = best.get(row.id) === row.version && !(row.where !== 'bundled' && rows.some((o) => o !== row && o.id === row.id && o.where === 'bundled' && o.version === row.version));
+  for (const row of rows) if (currentPlugin(row.id) !== row.id) row.notes.push(`It is now ${currentPlugin(row.id)}, which comes with AIC. Remove this one with aic plugin remove ${row.id}`);
+  for (const row of rows) row.used = currentPlugin(row.id) === row.id && best.get(row.id) === row.version && !(row.where !== 'bundled' && rows.some((o) => o !== row && o.id === row.id && o.where === 'bundled' && o.version === row.version));
   let siteError: string | undefined;
   if (client) {
     // 설치 기록의 곳이 목록 파일이나 다른 등록 사이트면 그곳에서 읽는다(plugin-source-updates 3절). 이 컴퓨터의 사이트에 같은 id 가 있어도 묻지 않는다

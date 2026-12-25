@@ -2120,10 +2120,18 @@ const VIEW_STATE_PREFIX = 'aic.viewState/';
 const VIEW_STATE_ORDER = 'aic.viewStateOrder';
 const VIEW_STATE_MAX_BYTES = 16 * 1024;
 const VIEW_STATE_KEEP = 200;
+// 이름을 바꾼 플러그인의 옛 id(코어의 store.ts RENAMED_PLUGINS 와 같다). 바꾸기 앞에 쓰던 글이 옛 열쇠에 남아 있다
+const VIEW_STATE_OLD_IDS = { 'aic.discussion': 'aic.chat-summary' };
 
 /** 한 화면의 열쇠. screen 은 { plugin, doc, instance } 다. */
 function viewStateKey(screen) {
   return VIEW_STATE_PREFIX + [screen.plugin, screen.doc, screen.instance].map((x) => encodeURIComponent(String(x))).join('/');
+}
+
+/** 이름을 바꾸기 앞의 열쇠. 바꾼 적이 없으면 null 이다. */
+function oldViewStateKey(screen) {
+  const old = Object.hasOwn(VIEW_STATE_OLD_IDS, screen.plugin) ? VIEW_STATE_OLD_IDS[screen.plugin] : null;
+  return old && viewStateKey({ ...screen, plugin: old });
 }
 
 /** 주 화면의 iframe 이 올린 화면. 새 화면이 ready 를 보내기 전에는 앞 화면이 늦게 부른 것일 수 있어 null 이다. */
@@ -2166,7 +2174,8 @@ function viewStateOrder() {
 /** 그 화면의 보기 상태. 둔 것이 없거나 이 브라우저가 읽게 하지 않으면 value 가 null 이다. */
 function readViewStateOf(screen) {
   try {
-    const text = localStorage.getItem(viewStateKey(screen));
+    const old = oldViewStateKey(screen);
+    const text = localStorage.getItem(viewStateKey(screen)) ?? (old && localStorage.getItem(old));
     return { ok: true, value: text === null ? null : JSON.parse(text) };
   } catch {
     return { ok: true, value: null };
@@ -2194,9 +2203,12 @@ function saveViewStateOf(screen, params) {
     if (bytes > VIEW_STATE_MAX_BYTES) throw new Error(t('보기 상태가 너무 큽니다(JSON 으로 {bytes}바이트). {max}바이트까지 저장합니다', { bytes, max: VIEW_STATE_MAX_BYTES }));
   }
   const key = viewStateKey(screen);
-  const order = viewStateOrder().filter((k) => k !== key);
+  const old = oldViewStateKey(screen);
+  const order = viewStateOrder().filter((k) => k !== key && k !== old);
   let saved = true;
   try {
+    // 새 값이나 지운 것이 옛 열쇠의 글에 가려지지 않게 한다
+    if (old) localStorage.removeItem(old);
     if (text !== null) {
       order.push(key);
       while (order.length > VIEW_STATE_KEEP) localStorage.removeItem(order.shift());

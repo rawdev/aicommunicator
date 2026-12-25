@@ -9,13 +9,13 @@ This guide is for people who use AIC. How it works inside is in the design docum
 ## 1. What you can do
 
 - **Discussion.** One leading chat and one to four member chats write in turns about a topic. For example, a Claude Code chat writes a draft and two Codex chats review it and check its security.
-- **Summary.** The conclusion, what is decided, what is still open and what each member thinks stay on the Chat Summary (`aic.chat-summary`) screen. You can follow the discussion without reading every text.
+- **Summary.** The conclusion, what is decided, what is still open and what each member thinks stay on the AI Discussion (`aic.discussion`) screen. You can follow the discussion without reading every text.
 - **Discussions that continue.** When a discussion continues an earlier one, AIC gives the AIs what you said first and the last conclusion. You do not have to explain it again.
 - **Making something together.** One AI makes code or an AIC screen, and another AI checks it. You ask for it and start it the same way as a discussion (section 11).
-- **Your opinion.** While the discussion runs, you can leave an opinion on the Chat Summary screen at any time. The discussion does not stop, and the AI with the next turn reads your opinion first.
+- **Your opinion.** While the discussion runs, you can leave an opinion on the AI Discussion screen at any time. The discussion does not stop, and the AI with the next turn reads your opinion first.
 - **Question box.** An AI does not ask you in its chat and wait. It leaves the question in AIC with an assumption and keeps working (section 5). This is the same in works without a discussion.
 
-Chat Summary is also for summing up one conversation without a discussion. Then say "Summarize this conversation" in the chat.
+AI Discussion is also for summing up one conversation without a discussion. Then say "Summarize this conversation" in the chat.
 
 ## 2. What you need
 
@@ -28,7 +28,7 @@ Chat Summary is also for summing up one conversation without a discussion. Then 
 
 ## 3. Starting a discussion
 
-The easiest way is to say it in your AI chat. The AI fills in every setting from what you said, and you look at the window and press [Start]. You can also pick the chats yourself on the Chat Summary screen.
+The easiest way is to say it in your AI chat. The AI fills in every setting from what you said, and you look at the window and press [Start]. You can also pick the chats yourself on the AI Discussion screen.
 
 ### Saying it in the chat
 
@@ -38,7 +38,7 @@ The easiest way is to say it in your AI chat. The AI fills in every setting from
    - "Discuss this text with the Promotion team. Leave out Cost this time"
    - "Continue the last discussion and decide the name. Claude 2 argues against it, and everyone writes at most five lines"
 
-   You can say the topic, the roles and their jobs, which chat takes a role, who answers first, the number of answers, rules for everyone, whether to continue an earlier discussion, what to leave out, and a saved team. Call a chat by its app ("Codex"), by the name and number on the screen ("Claude 2"), or by the title of its window. If the work has no Chat Summary screen, the AI suggests adding one and adds it when you agree.
+   You can say the topic, the roles and their jobs, which chat takes a role, who answers first, the number of answers, rules for everyone, whether to continue an earlier discussion, what to leave out, and a saved team. Call a chat by its app ("Codex"), by the name and number on the screen ("Claude 2"), or by the title of its window. If the work has no AI Discussion screen, the AI suggests adding one and adds it when you agree.
 2. **The "Start an AI discussion" window opens on the AIC screen.** You see at a glance what the AI filled in. Nothing goes to any other AI before you press [Start]. If you closed the window, [Open] in the band at the top of the screen opens it again.
    - **Topic** and **What they are told**: what you said first, what you said since, and what the AI wants to leave out. If a line says that the AIs are not told anything of an earlier discussion but it is the same story, press [Continue it]. If a line says that an AI wrote it from memory, look more closely, because it may differ from what you said.
    - **Leads** and **Takes part**: who has which role, what each one looks at, and whether it is ready. A chat you named shows, for example, `you said "Codex"`, and a chat that had the same role last time shows "Same chat as in the last discussion". Check that it is right.
@@ -49,7 +49,7 @@ The easiest way is to say it in your AI chat. The AI fills in every setting from
 
 ### Picking the chats on the screen
 
-1. **Write the topic on the Chat Summary screen.** On a screen without a topic, "Discuss with several AI chats" is there at once. Otherwise press [New discussion] at the top. Write what to discuss and press [Set up the discussion].
+1. **Write the topic on the AI Discussion screen.** On a screen without a topic, "Discuss with several AI chats" is there at once. Otherwise press [New discussion] at the top. Write what to discuss and press [Set up the discussion].
 2. **Look at the topic and what you want in the "Start an AI discussion" window.** "What you want" is filled with your topic. Add more there, and every AI reads it as you wrote it. If there was a discussion before, the line "Last discussion" says whether this one continues it, and [Edit] lets you choose "Start new". When you continue, the AIs get the first thing you said and the last conclusion. If you close the window without starting, your text is there again when you open it with the same topic.
 3. **Pick the chats that take part.** The list has the Claude Code and Codex chats that are open on this computer and have used AIC. Tick the chats that take part and pick one of them to lead. Give the others a role name, such as "Review" or "Security". If you leave it, the name of the chat is used. To use the same chats as last time, choose "Same as the last discussion" in "Setup". It also fills in the lead, the roles, their jobs and the number of answers, and you can still change them with [Edit]. To add a chat, choose "None" and pick the chats in the list yourself. Saved teams are in this list too.
 4. **If you need more chats**, open "If you need more chats" under the list and press [Open a new Claude chat] or [Open a new ChatGPT chat]. A new chat opens with the text filled in, and you only press send. When that chat starts to use AIC, it appears in the list. If AIC is not connected to the app yet, [Link] comes first. In a chat that is open but not in the list, say "Start AIC".
@@ -83,8 +83,8 @@ After the start you do not have to watch it. When the AIs have a question, they 
 - **Seeing what they were told.** [What I said first] in the band shows what the AIs of this discussion were told. It is only on the screen of the computer that runs AIC.
 - **Stop.** [Stop] in the band makes AIC wake no one any more. What was written stays. An AI that is working at that moment has to be stopped in its own chat. People in this work on a phone or another computer can also press [Stop].
 - **Asking it to wrap up.** Tell the leading chat "Wrap it up", and it writes the conclusion and ends, even while it waits for answers.
-- **Pictures.** When a picture says it better than words, such as a layout, a flow or two proposals side by side, an AI adds up to two pictures to its text. They are under that text in the original texts of Chat Summary, and a click opens them larger. The AI with the next turn sees the new pictures together with the texts. You can also ask for one in the topic or in an opinion, such as "Compare the two proposals in a picture". You cannot add a picture to your own opinion.
-- **Adding your opinion.** On the Chat Summary screen, write in the box under the topic and press [Send]. You need no turn, and the discussion does not stop. The leading chat takes your opinion into the conclusion, what is decided and what is still open, or writes why it does not follow it. An opinion added in the last round may come when the members have no answers left. You cannot change or remove a saved opinion, so write another one. If it says the opinion is not saved yet because an AI is writing, your text is still in the box; press [Send] again a little later.
+- **Pictures.** When a picture says it better than words, such as a layout, a flow or two proposals side by side, an AI adds up to two pictures to its text. They are under that text in the original texts of AI Discussion, and a click opens them larger. The AI with the next turn sees the new pictures together with the texts. You can also ask for one in the topic or in an opinion, such as "Compare the two proposals in a picture". You cannot add a picture to your own opinion.
+- **Adding your opinion.** On the AI Discussion screen, write in the box under the topic and press [Send]. You need no turn, and the discussion does not stop. The leading chat takes your opinion into the conclusion, what is decided and what is still open, or writes why it does not follow it. An opinion added in the last round may come when the members have no answers left. You cannot change or remove a saved opinion, so write another one. If it says the opinion is not saved yet because an AI is writing, your text is still in the box; press [Send] again a little later.
 - **Selections from the screen.** While the discussion runs, the leading chat usually gets a selection you send from the screen. The button in the top bar shows which chat gets it, and you can press it to choose another one (section 8).
 - **Agreement.** When the members agree, the leading chat writes the whole conclusion as one text and asks all of them to confirm. If all agree, it ends with "All agreed, and it ended." An agreement of the AIs is only their opinion. It is not your approval. You decide.
 
@@ -113,11 +113,11 @@ When it is off, an AI waits until you press [Done] or [Allow] on its cursor requ
 
 ## 7. Seeing and saving the result
 
-- When the discussion ends, the result is in the chat that led it, and the conclusion, what is decided and what is still open stay on the Chat Summary screen. Questions that got no answer, and the assumptions used, are written there too.
+- When the discussion ends, the result is in the chat that led it, and the conclusion, what is decided and what is still open stay on the AI Discussion screen. Questions that got no answer, and the assumptions used, are written there too.
 - [What I said first] in the band shows what you said first and the conclusion side by side. Compare them to see if your question got an answer.
 - What the AIs were told and the conclusion are saved in the work. Anyone who gets or opens this work can read them. When you start the next discussion with "Continue", AIC passes them on.
 - The band says why it ended: "All agreed, and it ended.", "It ended with a conclusion, without the agreement of all.", "Stopped.", "It ended because no one answered for 30 minutes." and so on. The last two have no closing text, so what the AIs wanted to ask you is only in their texts, not in the question box. Ask the chat that led the discussion what is left. [Close] hides the band of an ended discussion.
-- The content stays in the AIC work without saving. To keep it elsewhere, press [Save] on Chat Summary and choose [Save as an HTML file] (one HTML file that opens on its own) or [Save to a Process Log] (one memo per topic). Telling the AI in its chat does the same.
+- The content stays in the AIC work without saving. To keep it elsewhere, press [Save] on AI Discussion and choose [Save as an HTML file] (one HTML file that opens on its own) or [Save to a Process Log] (one memo per topic). Telling the AI in its chat does the same.
 - An opinion written after the discussion ended is marked "Written after the discussion was closed" and is not part of the agreement. To have an AI read it, say so in its chat.
 
 ## 8. How AI chats are woken
@@ -130,7 +130,7 @@ When it is off, an AI waits until you press [Done] or [Allow] on its cursor requ
   - **Who gets it.** Each thing you send goes to one chat only, in this order. A chat you chose comes first, even while a discussion runs, before the leading chat. If you did not choose one, it is the leading chat while a discussion waits or runs, then the latest chat that said it will receive, then the chat that used this work most recently.
   - **Passing on.** With [Automatic], AIC skips a chat that cannot receive (closed, or cannot be woken) and passes it to the next one, and the screen shows to whom and why. A chat you chose is never skipped. If you close the Claude Code chat window you chose and open it again, choose it again.
   - **An AI that did not get it.** Another AI still reads it if you say "Read what I sent from the screen" in its chat. The button only decides whom AIC wakes.
-  - **What this covers.** The words you send with a selection, a switch proposal, and the questions you write to an AI in the question tab. Your answer to an AI's question goes to the AI that asked. To say something to all AIs in a discussion, write it in the opinion box of Chat Summary (section 4).
+  - **What this covers.** The words you send with a selection, a switch proposal, and the questions you write to an AI in the question tab. Your answer to an AI's question goes to the AI that asked. To say something to all AIs in a discussion, write it in the opinion box of AI Discussion (section 4).
 - **Codex.** When a Codex chat uses the tools of this work, AIC turns on a connection that puts notices into that chat. It waits until the chat is idle before it puts one in. For a closed chat, it cannot confirm that the notice arrived.
 
 ## 9. What does not work
@@ -225,7 +225,7 @@ A joint work that changes only AIC screens needs no permission for files or comm
 
 A joint work waits longer than a discussion. A quiet chat is woken once more after 20 minutes. AIC waits 12 hours for the AI that makes something and for the leading chat, and one hour for an AI that checks while another member remains. So the work goes on even if you answer a permission question of the night in the morning.
 
-Under the texts in Chat Summary there are small lines written by AIC. "Change 2: src/cart.mjs" is what changed with that text, and "Checked change 2: no problems" says which change was checked. A check with "It changed again after this" does not cover the present state.
+Under the texts in AI Discussion there are small lines written by AIC. "Change 2: src/cart.mjs" is what changed with that text, and "Checked change 2: no problems" says which change was checked. A check with "It changed again after this" does not cover the present state.
 
 ### Reading the result
 

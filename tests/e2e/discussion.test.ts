@@ -1,4 +1,4 @@
-// 대화 요약(aic.chat-summary, turn-taking.md 9절)을 실제 코어의 차례와 함께 지난다. 토론을 묻고, 사람이 시작하고, 참가자가 답하고, 그 사이에 사람이
+// AI 토론(aic.discussion, turn-taking.md 9절)을 실제 코어의 차례와 함께 지난다. 토론을 묻고, 사람이 시작하고, 참가자가 답하고, 그 사이에 사람이
 // 의견을 쓰고, 합의로 끝나고, HTML 파일과 Process Log 로 저장한다. 두 번째 저장은 같은 메모를 고친다. 차례의 규칙은 turns.test.ts 가 본다.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,7 +17,7 @@ const uuid = (n: number) => `00000000-0000-4000-8000-0000000000${String(n).padSt
 type Call = (tool: string, args: Record<string, unknown>) => Promise<any>;
 
 async function stage(t: TestContext) {
-  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-chat-summary-'));
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-discussion-'));
   const core = await startCore({ port: 0, data, language: 'en', pluginDirs: [packages], watchCommand: 'aic-test watch --port 1', aiConnection: newAiConnection(), openScreen: () => true, log: () => {}, error: () => {} });
   const clients: Client[] = [];
   const watches: AbortController[] = [];
@@ -51,16 +51,16 @@ async function stage(t: TestContext) {
   return { core, http, chat, watch };
 }
 
-test('대화 요약: 묻기에서 합의까지, 토론 중에 쓴 사람의 의견, 거절된 차례, HTML 저장, Process Log 로 두 번 저장', { timeout: 120_000 }, async (t) => {
+test('AI 토론: 묻기에서 합의까지, 토론 중에 쓴 사람의 의견, 거절된 차례, HTML 저장, Process Log 로 두 번 저장', { timeout: 120_000 }, async (t) => {
   const s = await stage(t);
   const control = await s.chat(1);
   const started = await control('start_work', { client: 'claude-code' });
   assert.match(started.notes.join(' '), /discussion screen in list_plugins.*read_tool_guide \{ tools: \["apply_operation"\] \}/);
   assert.doesNotMatch(started.notes.join(' '), /aic\./, '코어의 글에 플러그인의 이름이 없다');
   const found = (await control('list_plugins', {})).plugins.find((p: any) => /discuss/i.test(JSON.stringify([p.purpose, p.asks])));
-  assert.equal(found.package, 'aic.chat-summary');
+  assert.equal(found.package, 'aic.discussion');
 
-  const doc = (await choose(s.core.url, s.core.keys.human, await control('create_document', { title: 'App plan', plugin: 'aic.chat-summary' }))).documentId as string;
+  const doc = (await choose(s.core.url, s.core.keys.human, await control('create_document', { title: 'App plan', plugin: 'aic.discussion' }))).documentId as string;
   await s.watch(doc, 1);
   let n = 0;
   const latest = async () => (await s.http(`/api/documents/${doc}/instances`)).latest as string;
@@ -156,7 +156,7 @@ test('대화 요약: 묻기에서 합의까지, 토론 중에 쓴 사람의 의�
 /** 토론 하나를 시작까지 한다. members 는 이름 차례의 대화다. */
 async function discussion(s: Awaited<ReturnType<typeof stage>>, names: string[]) {
   const control = await s.chat(1);
-  const doc = (await choose(s.core.url, s.core.keys.human, await control('create_document', { title: 'Plan', plugin: 'aic.chat-summary' }))).documentId as string;
+  const doc = (await choose(s.core.url, s.core.keys.human, await control('create_document', { title: 'Plan', plugin: 'aic.discussion' }))).documentId as string;
   await s.watch(doc, 1);
   let n = 0;
   const latest = async () => (await s.http(`/api/documents/${doc}/instances`)).latest as string;

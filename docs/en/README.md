@@ -29,7 +29,7 @@ These documents describe how each feature works today. If you are new, start wit
 - [Host screen](design/host-screen.md): screen layout, the waiting box, language, tips.
 - [AI tools](design/ai-tools.md): the MCP tools the AI uses, starting work, waking the AI.
 - [Taking turns](design/turn-taking.md): how several AI chats write in turns in a discussion the person started, and
-  the Chat Summary plugin.
+  the AI Discussion plugin.
 - [Opening a new chat in an AI app](design/new-chat.md): how AIC opens a new Claude or ChatGPT chat when a discussion needs
   more chats.
 - [What a discussion is told](design/discussion-context.md): how AIC passes the person's first words and the last

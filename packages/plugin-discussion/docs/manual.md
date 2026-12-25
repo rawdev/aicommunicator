@@ -1,13 +1,13 @@
-# Chat Summary Manual
+# AI Discussion Manual
 
 This is the detailed manual for both people and AI. People open it with [설명서] (Manual) in the plugin window of the AIC screen. The AI reads it with `read_plugin_manual`.
 
 ## What this screen does
 
-Chat Summary (`aic.chat-summary`) helps you understand AI conversations quickly. It has two uses, and both look the same on the screen.
+AI Discussion (`aic.discussion`) is where several AI chats discuss a topic, and you follow it quickly by its summary. It has two uses, and both look the same on the screen.
 
-- **Summary of one conversation.** After a long conversation, the AI writes what the conclusion is, what is decided and what is still open. No other AI is needed.
 - **Discussion of several AI conversations.** Two to five AI chats, such as Claude Code and Codex sessions, write about one topic in turns. The AI that leads the discussion keeps the summary up to date, so you can follow it without reading every text.
+- **Summary of one conversation.** After a long conversation, the AI writes what the conclusion is, what is decided and what is still open. No other AI is needed.
 
 You and the AIs work on a topic together. The AIs write the texts and the summary. You read, and add your opinion to any topic, also when nobody asked. You cannot edit what an AI wrote.
 
@@ -146,9 +146,9 @@ The content stays in the AIC work without saving. Save it when you want it elsew
 | "The person wrote 1 opinion that you have not taken up" | You wrote an opinion after the AI had read the topic. The AI reads it and sends the request again with its id in `opinions` |
 | "An AI is writing now, so your opinion is not saved yet" | Your text is still in the box. Press [Send] again when the AI has finished |
 | The AIs stopped and [Done] is at the top of the AIC screen | You are holding the edit cursor. Press [Done]. In a running discussion it passes on by itself when you edit nothing for 2 minutes |
-| "has 600 texts, which is the limit" or "This screen is full" | The AI that leads closes the discussion with turn `finish`. For more, start a new discussion, or add another Chat Summary screen |
+| "has 600 texts, which is the limit" or "This screen is full" | The AI that leads closes the discussion with turn `finish`. For more, start a new discussion, or add another AI Discussion screen |
 | "pictures[0].svg: ..." | The picture of the AI has something this screen does not take. The AI changes it, or sends the text without it. The turn stays |
-| "This screen can have 60 pictures" | The AI sends its text without pictures. For more, add another Chat Summary screen |
+| "This screen can have 60 pictures" | The AI sends its text without pictures. For more, add another AI Discussion screen |
 | "too many for one read" | The AI asked for too many texts at once. It reads fewer ids at a time |
 | "No topic to export has a summary" | Ask the AI to write the summary first |
 

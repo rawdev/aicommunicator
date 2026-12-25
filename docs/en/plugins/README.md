@@ -37,7 +37,7 @@ The official plugins that rawdev makes have ids starting with `aic.` and live in
 | `aic.html-design` | `packages/plugin-html-design` | [HTML design plugin design](html-design.md) |
 | `aic.html-slides` | `packages/plugin-html-slides` | [HTML slides plugin design](html-slides.md) |
 | `aic.camera` | `packages/plugin-camera` | No design document; see the package [README](../../../packages/plugin-camera/README.md) and [manual](../../../packages/plugin-camera/docs/manual.md) |
-| `aic.chat-summary` | `packages/plugin-chat-summary` | Section 9 of [turn-taking](../design/turn-taking.md); see also the package [README](../../../packages/plugin-chat-summary/README.md) and [manual](../../../packages/plugin-chat-summary/docs/manual.md) |
+| `aic.discussion` | `packages/plugin-discussion` | Section 9 of [turn-taking](../design/turn-taking.md); see also the package [README](../../../packages/plugin-discussion/README.md) and [manual](../../../packages/plugin-discussion/docs/manual.md) |
 | `aic.log` | `packages/plugin-log` | No design document; see the package [README](../../../packages/plugin-log/README.md) and [manual](../../../packages/plugin-log/docs/manual.md) |
 | `aic.markdown` | `packages/plugin-markdown` | [Draft design for a Markdown plugin](../history/draft_plugin_markdown.md) |
 | `aic.note` | `packages/plugin-note` | No design document; see the package [README](../../../packages/plugin-note/README.md) and [manual](../../../packages/plugin-note/docs/manual.md) |

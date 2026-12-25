@@ -1,6 +1,6 @@
 // 사람이 플러그인 화면에 글을 쓰는 동안 커서가 AI 에게 가도 쓰던 글이 남는지(cursor.md 14절 3번) 실제 코어와 브라우저로 본다. npm test 에는 넣지 않는다.
 //   node --import tsx tests/browser/cursor-writing.check.mjs
-// 이야기, Process Log, Chat Summary 의 화면에서 칸을 눌러 쓰고, AI 가 커서를 가져가 두 번 저장하고 돌려준 뒤 그 글을 저장한다. 다시 올려야 하는 때([완료],
+// 이야기, Process Log, AI Discussion 의 화면에서 칸을 눌러 쓰고, AI 가 커서를 가져가 두 번 저장하고 돌려준 뒤 그 글을 저장한다. 다시 올려야 하는 때([완료],
 // [허락], 화면 안에 들어간 적 없음)도 본다. 임시 데이터 폴더와 포트 0 으로 코어를 이 프로세스에 켠다. AI 대화는 흉내(MCP 연결)다. Edge 나 Chrome 이
 // 필요하다. 다른 곳에 있으면 AIC_BROWSER 에 경로를 적는다. 화면 사진은 AIC_SHOTS 폴더에 남긴다.
 import '../test-env.mjs';
@@ -216,7 +216,7 @@ try {
       more: async () => { await press(`document.querySelector('[data-field="decided"]')`); await send('Input.insertText', { text: '사람이 정한 것' }); },
     },
     {
-      name: 'Chat Summary', id: 'aic.chat-summary',
+      name: 'AI Discussion', id: 'aic.discussion',
       setup: [{ op: 'topic.add', as: '$t', input: { title: '모바일 앱' } }, { op: 'summary.set', input: { topic: '$t', conclusion: '아직 없음', agreed: [] } }],
       start: async () => {}, field: `document.querySelector('.opinion textarea')`,
       save: async () => press(button('보내기')),

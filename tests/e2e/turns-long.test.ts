@@ -1,4 +1,4 @@
-// 가장 긴 토론(turn-taking.md 6절): 진행 대화와 참가자 넷이 100회를 끝까지 돈다. 실제 코어, MCP 연결, Chat Summary 플러그인을 지나며, AI 만 정해진 글을 쓰는
+// 가장 긴 토론(turn-taking.md 6절): 진행 대화와 참가자 넷이 100회를 끝까지 돈다. 실제 코어, MCP 연결, AI Discussion 플러그인을 지나며, AI 만 정해진 글을 쓰는
 // 가짜다. 차례마다 읽는 글과 turns.json 이 회차와 함께 늘지 않는지 본다. AIC_LONG_SHOW=1 이면 잰 수를 보인다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -40,7 +40,7 @@ test('100회 토론: 참가자 넷이 끝까지 답하고 합의로 끝난다. �
   const chats: Array<Awaited<ReturnType<typeof chat>>> = [];
   for (let i = 1; i <= NAMES.length + 1; i += 1) chats.push(await chat(i));
   const [lead, ...members] = chats;
-  const made = JSON.parse(await lead('create_document', { title: '긴 토론', plugin: 'aic.chat-summary' }));
+  const made = JSON.parse(await lead('create_document', { title: '긴 토론', plugin: 'aic.discussion' }));
   const doc = (await choose(core.url, core.keys.human, made)).documentId as string;
   for (const [i, call] of chats.entries()) {
     await call('join_work', { document: doc, name: i === 0 ? '진행' : NAMES[i - 1] });

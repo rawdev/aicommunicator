@@ -83,7 +83,7 @@ try {
   await send('Page.enable');
   const make = async (title, plugin) => (await (await fetch(`${core.url}/api/documents`, { method: 'POST', headers: { authorization: `Bearer ${core.keys.human}`, 'content-type': 'application/json' }, body: JSON.stringify({ title, plugin }) })).json()).documentId;
   const first = await make('앞 작업', 'aic.process-log');
-  const second = await make('새 작업', 'aic.chat-summary');
+  const second = await make('새 작업', 'aic.discussion');
   const go = (url) => send('Page.navigate', { url });
   const screen = `${core.url}/#key=${core.keys.human}`;
   const shown = (doc) => waitFor(() => hostEval(`documentId === ${JSON.stringify(doc)} && frameReady && frame.getAttribute('data-for') === ${JSON.stringify(`${doc} p1`)}`), '플러그인 화면', 5000);
@@ -108,7 +108,7 @@ try {
 
   await step('앞 작업의 화면이 올라오는 동안 다른 작업을 열어도 새 작업의 화면이 나온다', async () => {
     for (let i = 0; i < 40; i++) {
-      const [from, to, name] = i % 2 ? [second, first, 'process-log'] : [first, second, 'chat-summary'];
+      const [from, to, name] = i % 2 ? [second, first, 'process-log'] : [first, second, 'discussion'];
       await hostEval(`new Promise((done) => { frame.removeAttribute('data-for'); openDocument('${from}'); const look = () => (frame.getAttribute('data-for') === '${from} p1' ? setTimeout(() => done(openDocument('${to}')), ${(i * 7) % 130}) : setTimeout(look, 0)); look(); })`);
       await shown(to);
       const urls = (await send('Target.getTargets')).targetInfos.filter((x) => x.type === 'iframe').map((x) => x.url);

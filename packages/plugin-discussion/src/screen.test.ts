@@ -1,4 +1,4 @@
-// 대화 요약 화면(ui/index.html)의 스크립트를 통째로 돌리고 DOM 과 호스트만 바꿔 끼운다(작업 과정 기록의 screen.test.ts 와 같은 방식).
+// AI 토론 화면(ui/index.html)의 스크립트를 통째로 돌리고 DOM 과 호스트만 바꿔 끼운다(작업 과정 기록의 screen.test.ts 와 같은 방식).
 // 개념 읽기와 조작, 선택은 코어의 실제 Reads, Engine, ConceptScreens 가 답한다. 버튼의 누름은 화면이 단 click 처리기를 그대로 부른다.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,7 +8,7 @@ import { world } from '../../../tests/conformance/helpers.ts';
 import { ConceptScreens } from '../../core/src/concept/concept.ts';
 // @ts-expect-error 형이 없는 확인용 파일이다
 import { discuss, joint, long } from '../check/discussion.mjs';
-import { chatSummary } from './load.ts';
+import { discussion } from './load.ts';
 
 const html = fs.readFileSync(new URL('../ui/index.html', import.meta.url), 'utf8');
 const SCRIPT = html.slice(html.lastIndexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>'));
@@ -64,7 +64,7 @@ function findAll(n: unknown, pred: (e: FakeEl) => boolean, out: FakeEl[] = []): 
 /** 지어낸 토론(check/discussion.mjs)이 있는 작업의 화면. extra 이면 요약 뒤에 글 둘이 더 있다. */
 async function setup(t: TestContext, opts: { build?: (w: Awaited<ReturnType<typeof world>>) => Promise<unknown>; edit?: boolean; caps?: Record<string, unknown>; view?: { value: unknown }; refuse?: Record<string, unknown>; empty?: boolean; extra?: boolean; discussion?: Record<string, unknown> } = {}) {
   const edit = opts.edit ?? true;
-  const w = await world('sqlite::memory:', [chatSummary]);
+  const w = await world('sqlite::memory:', [discussion]);
   t.after(() => w.storage.close());
   if (opts.build) await opts.build(w);
   else if (!opts.empty) await discuss({ engine: w.engine, storage: w.storage, documentId: w.documentId, ai: w.ai.participant, human: w.human.participant, extra: opts.extra });
@@ -231,7 +231,7 @@ test('[저장]: 두 가지 모두 AI 에게 부탁하는 말이 된다. Process 
   await s.press('Save');
   await s.press('Save to a Process Log');
   assert.deepEqual(s.of('shareSelection').map((c) => [c.result.ok, c.params.said, [...c.params.records]]), [
-    [true, 'Save this Chat Summary screen as an HTML file.', ['tp1']],
+    [true, 'Save this AI Discussion screen as an HTML file.', ['tp1']],
     [true, 'Save these topics to a Process Log in this work.', ['tp1']],
   ]);
   assert.equal(s.of('applyOperation').length, 0);

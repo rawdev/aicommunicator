@@ -480,7 +480,7 @@ try {
   });
 
   await step('플러그인 화면의 버튼으로 AIC 의 창을 열고, 열린 대화를 골라 진행과 역할을 정해 바로 시작한다', async () => {
-    const made = await control('create_document', { title: '가게 회의', plugin: 'aic.chat-summary' });
+    const made = await control('create_document', { title: '가게 회의', plugin: 'aic.discussion' });
     const work = (await http(`/api/starts/${encodeURIComponent(made.start)}/choose`, { title: made.title })).start.document;
     for (const c of [control, review]) await c('read_changes', { document: work });
     const [leads] = [await watch(work, 1), await watch(work, 2)];
@@ -729,7 +729,7 @@ try {
 
 
   await step('앞 토론 열 개와 참가자 넷과 긴 말이 있는 요청: 새 토론이면 전해지지 않는다고 알리고, 이어서 하기로 바꾸며, 넓은 창과 좁은 창에 들어간다', async () => {
-    const made = await control('create_document', { title: '홍보할 곳', plugin: 'aic.chat-summary' });
+    const made = await control('create_document', { title: '홍보할 곳', plugin: 'aic.discussion' });
     talks = (await http(`/api/starts/${encodeURIComponent(made.start)}/choose`, { title: made.title })).start.document;
     for (const n of [8, 9]) crew.push(await chat('claude-code', { 'x-aic-chat': uuid(n) }));
     for (const c of [control, ...crew]) await c('read_changes', { document: talks });
@@ -1029,7 +1029,7 @@ try {
 
   let other = null;
   await step('다른 작업에서 팀을 불러온다: 대화가 채워지고, 빈 역할이 시작을 막고, 이번에만 고친 일이 코어에 가고, 팀은 그대로다', async () => {
-    const made = await control('create_document', { title: '새 가게 홍보', plugin: 'aic.chat-summary' });
+    const made = await control('create_document', { title: '새 가게 홍보', plugin: 'aic.discussion' });
     other = (await http(`/api/starts/${encodeURIComponent(made.start)}/choose`, { title: made.title })).start.document;
     for (const n of [1, 2, 8, 9]) await watch(other, n);
     await show(other, '새 가게 홍보');

@@ -3,16 +3,16 @@
  "title": "Mobile app plan",
  "plugins": [
   {
-   "package": "aic.chat-summary",
+   "package": "aic.discussion",
    "version": "0.1.0",
-   "title": "Chat Summary"
+   "title": "AI Discussion"
   }
  ],
  "instances": [
   {
    "id": "p1",
-   "package": "aic.chat-summary",
-   "title": "Chat Summary"
+   "package": "aic.discussion",
+   "title": "AI Discussion"
   }
  ],
  "revisions": [
@@ -28,7 +28,7 @@
      "owner": null,
      "before": null,
      "after": {
-      "package": "aic.chat-summary",
+      "package": "aic.discussion",
       "version": "0.1.0",
       "digest": "5fabca01440156d6ef383ed3e02543ee7d6010b6316fb44cd0c140f99329a41d",
       "dataVersion": 1,

@@ -90,7 +90,7 @@ test('표시 사이는 import, export, DOM 없이 혼자 돌고, 화면 파일�
   const ctx = vm.createContext({});
   vm.runInContext(`${body}\nglobalThis.out = showRead({ event: 'show', id: 'v', targets: ['a'] }, []);`, ctx);
   assert.equal(JSON.stringify(ctx.out), JSON.stringify({ id: 'v', targets: ['a'], zoom: false }));
-  for (const plugin of ['plugin-mindmap', 'plugin-tree', 'plugin-flowchart', 'plugin-plan', 'plugin-process-log', 'plugin-story', 'plugin-html-design', 'plugin-html-slides', 'plugin-chat-summary']) {
+  for (const plugin of ['plugin-mindmap', 'plugin-tree', 'plugin-flowchart', 'plugin-plan', 'plugin-process-log', 'plugin-story', 'plugin-html-design', 'plugin-html-slides', 'plugin-discussion']) {
     const ui = fs.readFileSync(path.join(here, '../..', plugin, 'ui/index.html'), 'utf8');
     assert.equal(cut(ui), body, `${plugin} 의 ui/index.html 이 다르다. node packages/${plugin}/build.mjs 로 다시 넣는다`);
   }
