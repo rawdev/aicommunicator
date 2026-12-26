@@ -1700,10 +1700,10 @@ globalThis.AIC_LANG_EN = {
   '새 QR 코드 만들기': 'Make a new QR code',
   '지금 연결한 휴대폰은 바로 끊기고 답을 받지 못한 요청은 취소됩니다. 그 휴대폰으로도 새 코드를 다시 비춰야 합니다.':
     'Connected phones are cut off right away and requests without an answer are cancelled. Those phones have to scan the new code too.',
-  'Claude Code 대화가 휴대폰의 요청을 받고 있습니다. 그 대화창을 열어 두세요.': 'A Claude Code chat takes the requests from your phone. Keep that chat open.',
-  '휴대폰의 요청을 받던 Claude Code 대화와 연결이 끊겼습니다. 대화창을 닫았으면 다른 대화에 이렇게 쓰세요.':
-    'The Claude Code chat that took the requests from your phone is not connected. If you closed it, write this in another chat.',
-  '휴대폰의 요청을 받는 대화가 없습니다. Claude Code 대화에 이렇게 쓰세요.': 'No chat takes the requests from your phone yet. Write this in a Claude Code chat.',
+  'Claude Code 나 Codex 대화가 휴대폰의 요청을 받고 있습니다. 그 대화창을 열어 두세요.': 'A Claude Code or Codex chat takes the requests from your phone. Keep that chat open.',
+  '휴대폰의 요청을 받던 대화와 연결이 끊겼습니다. 대화창을 닫았으면 다른 Claude Code 나 Codex 대화에 이렇게 쓰세요.':
+    'The chat that took the requests from your phone is not connected. If you closed it, write this in another Claude Code or Codex chat.',
+  '휴대폰의 요청을 받는 대화가 없습니다. Claude Code 나 Codex 대화에 이렇게 쓰세요.': 'No chat takes the requests from your phone yet. Write this in a Claude Code or Codex chat.',
   'AIC 휴대폰 앱에서 보내는 요청을 이 대화에서 받아 줘': 'Take the requests from the AIC phone app in this chat',
   '대화에 쓸 말': 'Sentence for the chat',
   '휴대폰을 이 컴퓨터와 같은 와이파이에 연결하고 카메라로 이 코드를 비추세요.': 'Connect your phone to the same Wi-Fi as this computer and point its camera at this code.',

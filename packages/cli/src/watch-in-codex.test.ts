@@ -22,7 +22,7 @@ import { startHere } from './app.ts';
 import { askCoreToEnsureCodexServer } from './codex-server.ts';
 import { layout } from './paths.ts';
 import { askCoreForCodexWatch, runCodexWatch } from './watch-codex.ts';
-import type { WatchWake } from './watch.ts';
+import type { BridgeNotice } from './watch.ts';
 import { choose } from '../../../tests/e2e/start-helper.ts';
 
 const exec = promisify(execFile);
@@ -227,7 +227,7 @@ test('POST /api/codex-watch: codex_thread 없이 붙은 Codex 대화가 꼭 하�
   const T = '00000000-0000-4000-8000-0000000000e1';
   const OTHER = '00000000-0000-4000-8000-0000000000e2';
   const stop = new AbortController();
-  const sent: WatchWake[] = [];
+  const sent: BridgeNotice[] = [];
   const logs: string[] = [];
   let watcher = null as Promise<unknown> | null;
   // Codex 의 셸에서 켠 aic watch 가 코어에 부탁하면 코어가 켜는 watcher 를 이 프로세스 안에서 돌린다. T 만 켜고 다른 번호는 켠 것으로만 답한다

@@ -69,6 +69,27 @@ function stage(t: TestContext) {
   };
 }
 
+test('대화가 바빠 아직 넣지 못한 동안은 읽지 않은 시간으로 보지 않는다. 파일에는 이따금 적고, 쉬게 된 뒤부터 다시 5분을 기다린다', async (t) => {
+  const s = stage(t);
+  const id = s.send();
+  const saved = () => fs.readFileSync(path.join(s.dir, id, 'state.json'), 'utf8');
+  const first = saved();
+  s.advance(MINUTE - 1);
+  s.r.busy();
+  assert.equal(saved(), first, '1분에 한 번만 적는다');
+  for (let i = 0; i < 30; i += 1) {
+    s.advance(MINUTE);
+    s.r.busy();
+  }
+  assert.deepEqual([s.told.length, s.r.waiting()?.wake, s.state(id).late], [1, 1, undefined]);
+  s.advance(PHONE_TOLD_MS);
+  assert.deepEqual([s.told.length, s.r.waiting()?.wake], [2, 2]);
+  s.advance(PHONE_TOLD_MS);
+  assert.equal(s.state(id).late, true);
+  s.r.busy();
+  assert.equal(s.r.waiting(), null);
+});
+
 test('보내고, 알리고, 읽고, 답하고, 노트에 들어간다. 끝나면 id 와 상태만 남고 하루 뒤에 지운다', async (t) => {
   const s = stage(t);
   const photo = jpeg(1);

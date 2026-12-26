@@ -6390,11 +6390,11 @@ function usedText(at) {
   return new Intl.RelativeTimeFormat(lang).format(-n, unit);
 }
 
-/** 요청을 받는 Claude Code 대화. 닿지 않는 대화도 다시 등록하면 되므로 쓸 말을 함께 보인다. */
+/** 요청을 받는 Claude Code 나 Codex 대화. 닿지 않는 대화도 다시 등록하면 되므로 쓸 말을 함께 보인다. */
 function appChat(s) {
-  if (s.chat === 'ready') return [h('p', { 'data-phone-chat': 'ready' }, t('Claude Code 대화가 휴대폰의 요청을 받고 있습니다. 그 대화창을 열어 두세요.'))];
+  if (s.chat === 'ready') return [h('p', { 'data-phone-chat': 'ready' }, t('Claude Code 나 Codex 대화가 휴대폰의 요청을 받고 있습니다. 그 대화창을 열어 두세요.'))];
   return [
-    h('p', { 'data-phone-chat': s.chat }, s.chat === 'away' ? t('휴대폰의 요청을 받던 Claude Code 대화와 연결이 끊겼습니다. 대화창을 닫았으면 다른 대화에 이렇게 쓰세요.') : t('휴대폰의 요청을 받는 대화가 없습니다. Claude Code 대화에 이렇게 쓰세요.')),
+    h('p', { 'data-phone-chat': s.chat }, s.chat === 'away' ? t('휴대폰의 요청을 받던 대화와 연결이 끊겼습니다. 대화창을 닫았으면 다른 Claude Code 나 Codex 대화에 이렇게 쓰세요.') : t('휴대폰의 요청을 받는 대화가 없습니다. Claude Code 나 Codex 대화에 이렇게 쓰세요.')),
     ...phoneLine(t('AIC 휴대폰 앱에서 보내는 요청을 이 대화에서 받아 줘'), t('대화에 쓸 말'), 'chat'),
   ];
 }

@@ -39,7 +39,7 @@ interface LinkState {
   on: boolean;
   port: number | null;
   secret: string | null;
-  /** 휴대폰의 요청을 받는 대화(claude 의 대화 번호). */
+  /** 휴대폰의 요청을 받는 대화(claude:<번호> 나 codex:<번호>). */
   chat: string | null;
   used: number | null;
 }
@@ -82,6 +82,12 @@ export function phoneSecretOf(data: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** 파일에 적힌 받는 대화. 앞 글자가 없는 번호는 Codex 를 받기 전에 적은 Claude Code 대화다. 번호의 모양이 아니면 없는 것으로 본다. */
+function chatIn(value: unknown): string | null {
+  const [, app = 'claude', id] = /^(?:(claude|codex):)?([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})$/.exec(typeof value === 'string' ? value : '') ?? [];
+  return id ? `${app}:${id}` : null;
 }
 
 /** 다시 쓰다 멈춰 반만 남지 않게, 같은 폴더의 임시 파일에 소유자만 읽게 쓴 뒤 바꿔 넣는다. */
@@ -134,7 +140,7 @@ export class PhoneLink {
       const raw = JSON.parse(fs.readFileSync(this.file, 'utf8')) as Record<string, unknown>;
       const port = Number.isInteger(raw.port) && (raw.port as number) > 0 && (raw.port as number) < 65536 ? (raw.port as number) : null;
       if (raw.format !== FORMAT || !isPhoneSecret(raw.secret) || port === null) throw new Error('unknown format');
-      this.use({ on: raw.on === true, port, secret: raw.secret, chat: typeof raw.chat === 'string' ? raw.chat : null, used: typeof raw.used === 'number' ? raw.used : null });
+      this.use({ on: raw.on === true, port, secret: raw.secret, chat: chatIn(raw.chat), used: typeof raw.used === 'number' ? raw.used : null });
       this.usedSaved = this.state.used ?? 0;
     } catch (e) {
       // 글에 파일의 내용을 싣지 않는다. JSON.parse 의 오류에는 비밀 값의 일부가 들어 있을 수 있다
