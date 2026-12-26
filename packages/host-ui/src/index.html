@@ -672,7 +672,7 @@
   .turn-row[data-state="ready"] .state { color: var(--accent); font-weight: 600; }
   .turn-row[data-state="stuck"] .state { color: var(--warn); font-weight: 600; }
   .turn-edit:disabled { opacity: .45; cursor: default; }
-  .turn-acts { display: flex; flex-wrap: wrap; gap: 2px 10px; }
+  .turn-acts { display: flex; flex-wrap: wrap; gap: 4px 6px; }
   .turn-row .help, .turn-paste { flex: 1 1 100%; font-size: 13px; }
   #turnDialog .turn-row .help { margin: 0; }
   .turn-row textarea, .turn-new textarea { font-size: 12px; border-color: var(--line); }
@@ -714,6 +714,10 @@
   #turnBand { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 4px 16px 4px 13px; border-left: 3px solid var(--accent); border-bottom: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: 13px; }
   #turnBand .mark { font-weight: 600; color: var(--accent); white-space: nowrap; }
   #turnBand .text { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+  /* 실패해 멈춘 백그라운드 AI 의 까닭과 [다시 하기] */
+  .turn-retry { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; }
+  .turn-retry > div { flex: 1 1 200px; min-width: 0; }
+  .turn-retry .note { font-size: 12px; opacity: .85; }
   #turnBand.attention { background: var(--band); color: var(--band-text); border-color: var(--band-line); border-left-color: var(--warn); }
   #turnBand.attention .mark { color: inherit; }
   #turnBand textarea { box-sizing: border-box; min-height: 0; font-size: 12px; border-color: var(--line); color: var(--text); }
@@ -737,7 +741,9 @@
   .talk-line .talk-more-btn { flex: none; margin: 0; line-height: 16px; }
   .talk-brief { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
   .talk-more-btn { padding: 2px 0; margin-right: 8px; border: 0; background: none; color: var(--accent); font: inherit; font-size: 12px; cursor: pointer; }
-  .turn-edit { margin-right: 0; line-height: 16px; white-space: nowrap; }
+  /* 줄마다의 버튼. 상태의 글(준비됨)과 헷갈리지 않게 테두리와 바탕을 둔다(rawdev 2026-12-26) */
+  .turn-edit { margin-right: 0; padding: 1px 9px; border: 1px solid var(--muted); border-radius: 5px; background: var(--panel); color: var(--text); line-height: 16px; white-space: nowrap; }
+  .turn-edit:hover:not(:disabled), .turn-edit[aria-expanded="true"] { background: var(--bg); }
   #turnDialog .talk-after { width: 100%; max-width: 100%; }
   #turnDialog .talk-lost { padding: 6px 10px; border-left: 3px solid var(--warn); background: var(--bg); font-size: 13px; }
   .talk-fold { margin: 6px 0; font-size: 13px; }
@@ -822,6 +828,7 @@
   #guidePanel h3 { font-size: 13px; margin: 10px 0 4px; color: var(--muted); font-weight: 600; }
   #guidePanel p { margin: 4px 0; overflow-wrap: anywhere; }
   #guideBody { max-width: 960px; }
+  #guidePanel .watch-chat { font-weight: 600; }
   .guide-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0; }
   .guide-text { font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; border-color: var(--line); min-height: 7em; white-space: pre-wrap; overflow-wrap: anywhere; }
   .guide-cmd { width: 100%; min-width: 0; font: 12px ui-monospace, SFMono-Regular, Consolas, monospace; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; }

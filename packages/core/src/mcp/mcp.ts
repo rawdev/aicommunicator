@@ -32,6 +32,7 @@ import { isQuestionOp } from '../questions/operations.ts';
 import { mixedQuestions } from '../questions/questions.ts';
 import { QUESTION_NOTE_MAX, QUESTION_NOTES } from '../questions/text.ts';
 import { questionText } from '../questions/view.ts';
+import { RUN_APPLY_GUIDE, RUN_GUIDE, RUN_REFUSALS, RUN_TOOLS } from '../turns/background-text.ts';
 import { screenChanges } from '../turns/joint.ts';
 import { JOINT_GUIDE } from '../turns/joint-text.ts';
 import { LIST_IN_DISCUSSION, START_IN_DISCUSSION, START_NO_SCREEN, TURN_READ } from '../turns/text.ts';
@@ -487,6 +488,11 @@ export function buildMcpServer(
     turns?: Turns;
     /** 질문함의 답과 질문을 전할 대화(questions.md 4절). turns 와 같다. */
     questions?: QuestionDeliveries;
+    /**
+     * 토론의 백그라운드 참가자가 한 차례 동안 쓰는 연결이다(turns/background.ts). RUN_TOOLS 만 올리고, 그 작업만 읽고, 토론의 화면에 답 하나만 쓴다. 대화창과
+     * 사용자에게 하는 안내는 붙이지 않고, 다른 대화가 받을 질문을 가져가지 않는다.
+     */
+    run?: { document: string };
     /** 휴대폰 앱의 연결(phone-link.md). 코어에 하나이고 서버가 준다. 빼면(시험) phone_request 는 모두 거절한다. */
     phone?: Phone;
     pluginManager?: PluginManager;
@@ -566,7 +572,8 @@ export function buildMcpServer(
   const watchCommandNow = () => (['on', 'connecting'].includes(inboxNow()) ? undefined : opts?.watchCommand);
   const watch = !local ? [] : opts?.session?.inboxAtStart ? [INBOX_GUIDE] : opts?.watchCommand ? [watchGuideText(opts.watchCommand)] : [];
   // 플러그인의 요약본과 화면 사용법은 싣지 않는다(037 3절, 4절). 그 작업에 있는 화면의 사용법은 describe_document 가 준다.
-  const guide = [GUIDE, ...watch, PLUGINS_LINE].join('\n\n');
+  const run = opts?.run;
+  const guide = run ? RUN_GUIDE : [GUIDE, ...watch, PLUGINS_LINE].join('\n\n');
   const server = new McpServer({ name: 'aic-core', version: '0.0.1' }, { instructions: guide });
   const manuals = new Manuals(engine);
   // 그림 읽기(read_image)가 쓴다. 상태가 없어 연결마다 만들어도 된다(고르기만 한 것은 engine 이 지닌다)
@@ -621,7 +628,7 @@ export function buildMcpServer(
    * 없는 일이 있어, 이것이 있으면 먼저 쓴다. 이 컴퓨터의 Codex 연결이고 대화 번호의 모양일 때만 믿는다.
    */
   const noteMetaThread = (extra: unknown) => {
-    if (!local || appKind(appName(server.server.getClientVersion()?.name)) !== 'codex') return;
+    if (!local || run || appKind(appName(server.server.getClientVersion()?.name)) !== 'codex') return;
     const thread = codexThreadOf((extra as { _meta?: { threadId?: unknown } } | undefined)?._meta?.threadId);
     if (!thread || thread === threadNow()) return;
     codexThread = thread;
@@ -638,7 +645,7 @@ export function buildMcpServer(
    */
   const aiServers = (pkg: string, note: boolean) => {
     const external = engine.loadedPlugin(pkg)?.manifest.requires?.external ?? [];
-    if (!external.some((t) => t.ai) || engine.blockedLine(pkg)) return null;
+    if (run || !external.some((t) => t.ai) || engine.blockedLine(pkg)) return null;
     const clients = workClient ? [workClient] : AI_SERVER_CLIENTS;
     const command = opts?.pluginMcpCommand ?? defaultPluginMcpCommand;
     return external.flatMap((t) =>
@@ -721,8 +728,9 @@ export function buildMcpServer(
    * _meta 에 실었거나 서버가 HTTP 본문에서 잰 것)가 있으면 함께 적는다(toolCallWireOf).
    */
   const registerTool = <A extends z.ZodRawShape>(name: string, config: { description: string; inputSchema: A }, cb: ToolCallback<A>) => {
+    if (run && !(RUN_TOOLS as readonly string[]).includes(name)) return;
     registered.push(name);
-    return server.registerTool(name, { ...config, inputSchema: { ...config.inputSchema, tip: tipParam } }, (async (args: { tip?: string }, extra: unknown) => {
+    server.registerTool(name, { ...config, inputSchema: { ...config.inputSchema, ...(run ? {} : { tip: tipParam }) } }, (async (args: { tip?: string }, extra: unknown) => {
       noteMetaThread(extra);
       if (args.tip !== undefined) await noteTip(args.tip).catch(() => undefined);
       const usage = opts?.toolUsage;
@@ -770,7 +778,7 @@ export function buildMcpServer(
   const briefShown = new Set<string>();
   const noBriefNoted = new Set<string>();
   // 이 연결에서 Security 절을 read_changes 의 답에 실었는지. 연결마다 한 번이다
-  let securityShown = false;
+  let securityShown = run !== undefined;
   // 이 연결에서 작업마다 이미 목록으로 보이거나 수로 적은 내 변경(아직 공통에 들지 않은 것)의 revision(2026-12-10). read_changes 의 새 변경 줄과 "My
   // changes left from before", read_concept 의 내 변경 칸이 보인 것과, 작업 개요로 수만 적은 것(countedPending, rawdev 2026-12-10)이다. 다음 읽기는
   // 그것을 수만 적는다. 같은 대화에서 같은 목록을 부를 때마다 다시 싣지 않으려는 것이다
@@ -885,6 +893,8 @@ export function buildMcpServer(
       if (!local) out = remoteReply(out);
       releaseCursor(out);
       noteCursorWait(out);
+      const brought = await broughtInNote().catch(() => null);
+      if (run) return brought ? withNote(out, 'brought_in', brought, brought) : out;
       // 이 대화가 쥔 커서에 사람이 요청했다(032 47절 6-1번). 요청마다 한 번만 싣는다. AI 의 done 이 수락이다
       const asked = engine.cursors.deliver(participant, connection());
       if (asked.length > 0) {
@@ -892,7 +902,6 @@ export function buildMcpServer(
         const rows = asked.map(({ documentId, request }) => ({ document: documentId, participant: request.participant, name: request.name, at: request.at, text: text(request.name, documentId) }));
         out = withNote(out, 'cursorRequests', rows, rows.map((r) => r.text).join(' '));
       }
-      const brought = await broughtInNote().catch(() => null);
       if (brought) out = withNote(out, 'brought_in', brought, brought);
       const note = await watchOffNote().catch(() => null);
       if (note) out = withNote(out, 'watch_off', note, `Notice: ${note}`);
@@ -902,7 +911,7 @@ export function buildMcpServer(
   /** 글로 답하는 도구가 이 호출의 답에 안내 하나를 붙인다. 거절된 답에는 붙이지 않도록 읽기가 끝난 뒤에 부른다. */
   const noteForCall = (note: string) => {
     const store = callStore.getStore();
-    if (store) (store.notes ??= []).push(note);
+    if (store && !run) (store.notes ??= []).push(note);
   };
 
   /**
@@ -934,7 +943,7 @@ export function buildMcpServer(
    */
   const noteQuestions = async (documentId: string, reading: boolean): Promise<void> => {
     const chat = turnChat();
-    const given = questions.pendingFor(documentId, chat, reading);
+    const given = pendingQuestions(documentId, reading);
     if (given.size === 0) return;
     const views = (await reads.readQuestions({ documentId, participant })).questions.filter((q) => given.has(q.id));
     for (const [asked, note] of [[true, QUESTION_NOTES.asked], [false, QUESTION_NOTES.answered]] as const) {
@@ -955,9 +964,12 @@ export function buildMcpServer(
     questions.received(documentId, chat, given);
   };
 
+  /** 이 대화가 받을 질문함의 것. 백그라운드 참가자는 받지 않는다. */
+  const pendingQuestions = (documentId: string, reading: boolean) => (run ? new Map<string, string>() : questions.pendingFor(documentId, turnChat(), reading));
+
   /** 도구가 답에 넣는 상황 안내(draft_guide_split.md 3.3절). 붙일 때가 아니면 빈 목록이다. 작업에 매인 안내는 documentId 를 준다. */
   const notesFor = (topics: Array<keyof typeof NOTES>, documentId?: string): { notes?: string[] } => {
-    const notes = topics.flatMap((topic) => noteGate.pass(topic, NOTES[topic], documentId) ?? []);
+    const notes = run ? [] : topics.flatMap((topic) => noteGate.pass(topic, NOTES[topic], documentId) ?? []);
     return notes.length ? { notes } : {};
   };
 
@@ -969,13 +981,28 @@ export function buildMcpServer(
     return out;
   };
 
+  const notForRun = (text: string) => new AicError('PERMISSION_DENIED', text, 'run_not_allowed');
+  /** 백그라운드 참가자의 쓰기를 허락한 칸의 목록으로 막는다. 쓸 화면은 늘 토론의 화면이고 그 id 를 답한다. */
+  const runTarget = (documentId: string, o: { instance?: string; steps: Array<{ op: string }>; turn?: Record<string, unknown>; others: Record<string, unknown> }): string => {
+    const other = Object.entries(o.others).find(([, v]) => v !== undefined);
+    if (other) throw notForRun(RUN_REFUSALS.field(other[0]));
+    if (o.steps.some((s) => s.op.startsWith('core.'))) throw notForRun(RUN_REFUSALS.core);
+    if (o.turn?.do !== 'answer' || Object.keys(o.turn).some((k) => k !== 'do' && k !== 'agree')) throw notForRun(RUN_REFUSALS.turn);
+    const chat = turnChat();
+    const screen = chat && turns.screenFor(documentId, chat);
+    if (!screen) throw notForRun(RUN_REFUSALS.noTurn);
+    if (o.instance && o.instance !== screen) throw notForRun(RUN_REFUSALS.screen(screen));
+    return screen;
+  };
+
   /**
    * 모든 작업 도구가 부른다. 그래서 활동도 여기서 적는다. 활동은 보이기만 하므로 적지 못해도 도구는 그대로 돈다. quietTurn 이면 번갈아 쓰기의 차례가
    * 왔다는 안내를 붙이지 않는다. 답이 스스로 차례를 말하는 도구(turn 요청, read_changes)가 준다.
    */
   const ctx = async (document: string | undefined, call: { tool: string; doing?: string; done?: boolean; quietTurn?: boolean }): Promise<RequestContext> => {
     const startedAt = Date.now();
-    let documentId = document;
+    if (run && document && document !== run.document) throw notForRun(RUN_REFUSALS.document(run.document));
+    let documentId = document || run?.document;
     if (!documentId) {
       // 원격 참여자는 들어올 수 있는 작업 가운데서 고른다(cursor.md 13절 10번)
       const docs = await enterableDocs(await engine.storage.listDocuments());
@@ -1018,9 +1045,9 @@ export function buildMcpServer(
       }
       // 차례를 받은 대화가 이 작업의 도구를 불렀다(turn-taking.md 5절 5번). 차례가 왔다거나 토론이 끝났다는 안내를 한 번 붙인다
       const chat = turnChat();
-      const turnNote = chat ? turns.called(documentId, chat, startedAt, call.quietTurn) : null;
+      const turnNote = chat ? turns.called(documentId, chat, startedAt, call.quietTurn || run !== undefined) : null;
       if (turnNote) noteForCall(turnNote);
-      if (chat) questions.called(documentId, chat);
+      if (chat && !run) questions.called(documentId, chat);
       // read_concept 는 질문 칸에 싣고 스스로 적는다
       if (call.tool !== 'read_concept') await noteQuestions(documentId, call.tool === 'read_changes').catch(() => undefined);
     }
@@ -1322,7 +1349,7 @@ export function buildMcpServer(
         const folders = engine.workFolders;
         // 원격 AI 에게는 작업 폴더와 화면의 폴더를 싣지 않고 기본 폴더도 정하지 않는다. 이 컴퓨터의 폴더이고 원격은 add_file 과 폴더 쓰기를 하지 못한다
         // (draft_participant_cursor.md 2.3절)
-        if (!folders || !local) return fronted(described, notesFor(joinNote(c.documentId), c.documentId));
+        if (!folders || !local || run) return fronted(described, notesFor(joinNote(c.documentId), c.documentId));
         // 작업 폴더가 꼭 있어야 하는 화면이 있는 작업은 사람이 아직 고르지 않았으면 기본 폴더로 정해 AI 가 늘 실제 경로를 받게 한다(12절 32번).
         // 정하지 못하면(디스크 오류 같은 것) 지금처럼 기본 폴더를 알린다
         const placed = await folders.ensureRequired(c.documentId, true).catch(() => null);
@@ -1390,7 +1417,7 @@ export function buildMcpServer(
         // 있으면 그 revision 까지의 내 변경은 수만 싣는다(10.1절 13번)
         const listed = listedOf(c.documentId);
         const chat = turnChat();
-        const given = questions.pendingFor(c.documentId, chat, true);
+        const given = pendingQuestions(c.documentId, true);
         const read = await reads.readConcept(c, picked, instance ?? null, { ...(memos ? { memos } : {}), briefLine: !briefShown.has(c.documentId), brief: true, listed, ...recentOf(c.documentId), questions: { mine: given, others: questions.othersFor(c.documentId, chat) } });
         if (read.briefLine) briefShown.add(c.documentId);
         workedOn(c.documentId, read.instance);
@@ -1455,7 +1482,7 @@ export function buildMcpServer(
       const block = turns.jointFor(c.documentId, chat);
       const context = `${block ? `${block}\n\n` : ''}${talk && kept ? `${talkContext(talk, kept.talks, kept.questions)}\n\n` : ''}`;
       const listed = listedOf(c.documentId);
-      const reader = { mine: questions.pendingFor(c.documentId, chat, true), others: questions.othersFor(c.documentId, chat) };
+      const reader = { mine: pendingQuestions(c.documentId, true), others: questions.othersFor(c.documentId, chat) };
       // 새 글의 그림은 글을 읽는 동안 함께 그린다(turn-pictures.ts). 이 차례에 이미 주었으면 빈 목록이다
       const texts = reads.readTurn(c, held.posts, Math.max(TURN_TEXTS_MIN, TURN_TEXTS_MAX - context.length), { brief: true, listed, questions: reader }).catch(() => null);
       const [read, pictures] = await Promise.all([texts, turnPictures.read(c, key!, held.posts)]);
@@ -1570,7 +1597,8 @@ export function buildMcpServer(
             team: z.string().optional(),
             jobs: z.array(z.object({ name: z.string(), job: z.string() })).optional(),
             rules: z.string().optional(),
-            chats: z.array(z.object({ name: z.string(), chat: z.string() })).optional(),
+            chats: z.array(z.strictObject({ name: z.string(), chat: z.string().optional(), background: z.literal('Claude Code').optional() })).optional(),
+            folder: z.string().optional(),
             result: z.object({ answer: z.string(), aside: z.array(z.object({ what: z.string(), why: z.string() })).optional(), unchecked: z.string().optional() }).optional(),
             make: z.strictObject({ folder: z.string().optional(), commands: z.array(z.string()).optional() }).nullable().optional(),
             task: z.enum(['make', 'check']).optional(),
@@ -1588,6 +1616,7 @@ export function buildMcpServer(
       answered(async () => {
         const c = await ctx(document, { tool: 'apply_operation', doing, done, quietTurn: turn !== undefined });
         const chat = turnChat();
+        if (run) instance = runTarget(c.documentId, { instance, steps, turn, others: { human_words, resolves, take, chosen_by_human, selection, reports, artifact } });
         const save = async (facts: TurnFacts, onReplay?: RequestContext['onReplay']) => {
           await claimForWrite(c.documentId, selection);
           const saved = await engine.apply({ ...c, ...facts, ...(onReplay ? { onReplay } : {}) }, request);
@@ -2491,12 +2520,13 @@ export function buildMcpServer(
     },
     async ({ tools }) =>
       answered(async () => {
-        const known = [...registered, INSTRUCTIONS_SECTION, JOINT_SECTION];
+        const known = [...registered, INSTRUCTIONS_SECTION, ...(run ? [] : [JOINT_SECTION])];
+        const sectionOf = (n: string) => (run && n === 'apply_operation' ? RUN_APPLY_GUIDE : TOOL_GUIDE[n]);
         const lineOf = (name: string) => (name === INSTRUCTIONS_SECTION ? INSTRUCTIONS_LINE : name === JOINT_SECTION ? JOINT_LINE : toolGuideLine(name));
         if (!tools?.length) return `Sections of read_tool_guide\n${known.map((n) => `- ${n}: ${lineOf(n)}`).join('\n')}`;
         const unknown = tools.filter((n) => !known.includes(n));
         if (unknown.length === tools.length) throw new AicError('INVALID_INPUT', `No section for ${unknown.join(', ')}. The sections are ${known.join(', ')}`);
-        const parts = tools.filter((n) => known.includes(n)).map((n) => `## ${n}\n${n === INSTRUCTIONS_SECTION ? guide : n === JOINT_SECTION ? JOINT_GUIDE : TOOL_GUIDE[n]}`);
+        const parts = tools.filter((n) => known.includes(n)).map((n) => `## ${n}\n${n === INSTRUCTIONS_SECTION ? guide : n === JOINT_SECTION ? JOINT_GUIDE : sectionOf(n)}`);
         return [...parts, ...(unknown.length ? [`No section for ${unknown.join(', ')}.`] : [])].join('\n\n');
       }),
   );

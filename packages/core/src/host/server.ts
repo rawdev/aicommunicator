@@ -74,7 +74,7 @@ import { FolderListError, listFolders } from '../store/folders.ts';
 import type { PickFolder } from './pick-folder.ts';
 import { Door, LanSwitch, type LanView } from './lan.ts';
 import { acceptEventSockets } from './socket-events.ts';
-import { CHAT_HEADER, chatOf, CODEX_THREAD, CODEX_THREAD_HEADER, codexThreadOf, newAiConnection, PHONE_HEADER, PID_HEADER, startGuideView, WAKE_ENDED, WAKE_HEADER, WAKE_INBOX, WINDOW_HEADER, windowOf, type AiConnection, type InboxState, type SessionHooks } from './start-guide.ts';
+import { CHAT_HEADER, chatOf, CODEX_THREAD, CODEX_THREAD_HEADER, codexThreadOf, newAiConnection, PHONE_HEADER, PID_HEADER, startGuideView, WAKE_ENDED, WAKE_HEADER, WAKE_INBOX, WINDOW_HEADER, windowOf, type AiConnection, type CodexWatchChat, type InboxState, type SessionHooks } from './start-guide.ts';
 import { StorageUnavailableError } from '../store/routing.ts';
 import { checkHandoff, exportHandoffWork, importHandoff, type HandoffDeps } from './handoff.ts';
 import { BUNDLE_MAX_BYTES } from '../store/bundle.ts';
@@ -100,6 +100,7 @@ import { isQuestionOp } from '../questions/operations.ts';
 import { screenAnswerLog } from '../questions/questions.ts';
 import { talkChoice, writeTalk } from '../talks/talks.ts';
 import { talkRows, talkViews } from '../talks/view.ts';
+import { BackgroundRuns, isRunChat, type RunTicket } from '../turns/background.ts';
 import { turnSetup } from '../turns/setup.ts';
 import { Teams } from '../turns/teams.ts';
 import { JOINT_NOTE_MS, personRounds, TURN_REMIND_MS, Turns, type PickedChat } from '../turns/turns.ts';
@@ -220,6 +221,8 @@ interface Chat {
   wakeSince: number | null;
   /** 그 bridge 가 휴대폰의 요청을 아는가(PHONE_HEADER). */
   phone: boolean;
+  /** 토론의 백그라운드 참가자가 표로 연 세션이면 그 실행. 대화창이 아니므로 대화의 목록과 수, 받을 대화, 커서의 주인에 넣지 않는다. */
+  run: RunTicket | null;
 }
 
 /** 머리글이 있는데 지켜보기 연결이 이만큼 오지 않으면 깨우지 못하는 대화로 보고 AI 에게 aic watch 를 알린다. */
@@ -244,7 +247,7 @@ const CHATS_KEPT = 200;
 
 /** 번갈아 쓰기가 쓰는 그 대화의 번호(turn-taking.md 4절). 모르면 null 이다. start_work 가 받은 대화창은 보지 않는다. */
 const turnChatOf = (chat: Chat): string | null =>
-  chat.kind === 'codex' ? (chat.codexThread ? `codex:${chat.codexThread}` : null) : chat.id ? `claude:${chat.id}` : null;
+  chat.run ? chat.run.chat : chat.kind === 'codex' ? (chat.codexThread ? `codex:${chat.codexThread}` : null) : chat.id ? `claude:${chat.id}` : null;
 
 /** 그 MCP 대화가 Codex 인가. start_work 가 받은 대화창을 먼저 보고, 없으면 initialize 의 앱 이름에 codex 가 드는지 본다(Codex 는 codex-mcp-client). */
 const isCodexChat = (s: { ai?: unknown; chat?: Chat }) => (s.chat?.client ? s.chat.client === 'codex' : /codex/i.test(typeof s.ai === 'string' ? s.ai : ''));
@@ -439,7 +442,6 @@ export function startCoreServer(opts: {
    */
   // 화면의 언어(settings.json). 화면이 처음 그리기 전에 읽고, 사람이 바꾸면 열린 화면들이 settings 알림을 받고 다시 연다
   const languages = new LanguageSetting({ data: opts.data, fallback: opts.language });
-  turns.language = () => languages.language;
   // 사람이 쥔 커서를 AI 가 쓰려 할 때 바로 넘기는가(cursor.md 6절 8번)
   const cursorSetting = new CursorSetting({ data: opts.data });
   engine.cursorToAi = () => cursorSetting.toAi;
@@ -758,11 +760,11 @@ export function startCoreServer(opts: {
     (participant: ParticipantId, thread: string | null, chat: string | null = null) =>
     (session: string | null): boolean => {
       const s = session ? sessions.get(session) : undefined;
-      if (!s || s.participant !== participant) return false;
+      if (!s || s.participant !== participant || s.chat?.run) return false;
       if (thread) return s.chat?.codexThread === thread;
       if (chat && s.chat?.id) return s.chat.id === chat;
       if (isCodexChat(s)) return false;
-      return [...sessions.values()].filter((x) => x.participant === participant && !isCodexChat(x)).length === 1;
+      return [...sessions.values()].filter((x) => x.participant === participant && !x.chat?.run && !isCodexChat(x)).length === 1;
     };
   /**
    * 아직 작업이 없는 watch 가 사람의 화면에서 고를 작업(rawdev 2026-12-07, 2026-12-09). 마지막으로 연 것부터 보며, 다른 AI 대화가 create_document 로 열어
@@ -792,7 +794,7 @@ export function startCoreServer(opts: {
     const all = [...sessions.entries()];
     if (all.some(([, s]) => s.chat?.codexThread === thread)) return 'known';
     // 오래 요청이 없는 연결은 후보에서 뺀다(rawdev 2026-12-11). 세션을 닫지 않고 끝난 MCP 프로세스의 낡은 연결 때문에 several 이 되었다
-    const free = all.filter(([, s]) => s.participant === participant && s.local && s.chat && !s.chat.codexThread && isCodexChat(s) && !idleSession(s));
+    const free = all.filter(([, s]) => s.participant === participant && s.local && s.chat && !s.chat.run && !s.chat.codexThread && isCodexChat(s) && !idleSession(s));
     if (free.length !== 1) return free.length === 0 ? 'none' : 'several';
     const [id, s] = free[0];
     noteThread(id, thread, "from aic watch in Codex's shell");
@@ -912,7 +914,7 @@ export function startCoreServer(opts: {
     const chats = { codex: 0, other: 0 };
     for (const [id, s] of sessions) {
       // 같은 대화의 새 세션으로 이어진 옛 세션은 그 대화로 한 번만 센다(rawdev 2026-12-11)
-      if (s.participant !== participant || !liveSession(id)) continue;
+      if (s.participant !== participant || s.chat?.run || !liveSession(id)) continue;
       if (isCodexChat(s)) chats.codex += 1;
       else chats.other += 1;
     }
@@ -942,6 +944,7 @@ export function startCoreServer(opts: {
   // 번갈아 쓰기(turn-taking.md 5절). Claude Code 대화는 aic bridge 의 지켜보기가 살아 있거나 이 작업을 지켜보는 aic watch --chat 이 있어야, Codex 대화는
   // 코어가 켠 watcher 가 붙어 있어야 깨울 수 있다. bridge 와 Codex 의 watcher 는 다른 작업을 보고 있어도 된다. 차례가 오면 이 작업으로 온다(/api/watch-focus)
   turns.unreachable = (documentId, chat) => {
+    if (isRunChat(chat)) return runs.unreachable();
     if (chat.startsWith('claude:')) {
       const id = chat.slice('claude:'.length);
       return bridges.alive(id) || activity.chatWatch(documentId, id).watching ? null : 'watch_missing';
@@ -975,6 +978,7 @@ export function startCoreServer(opts: {
   const turnCodex = (exchange: string) => {
     const open = new Set(turns.chats().map((c) => c.chat));
     for (const chat of turns.chatsOf(exchange)) {
+      if (isRunChat(chat)) continue;
       if (!chat.startsWith('codex:')) {
         tellBridge(chat.slice('claude:'.length));
         continue;
@@ -988,9 +992,26 @@ export function startCoreServer(opts: {
       broadcast('focus', thread);
     }
   };
+  /** 백그라운드 참가자의 실행(turns/background.ts). 토론이 바뀔 때마다 지금 상태에 맞게 켜고 끈다. */
+  const runs = new BackgroundRuns({
+    runner: opts.session?.background ?? null,
+    turns,
+    url: () => `http://127.0.0.1:${port}/mcp`,
+    ended: (id) => {
+      for (const s of [...sessions.values()]) if (s.chat?.run?.id === id) void s.transport.close().catch(() => undefined);
+    },
+    changed: (documentId, exchange) => engine.onNotice(documentId, 'turn', exchange),
+    reached: () => turnReachChanged((c) => isRunChat(c.chat)),
+    log,
+  });
+  const backgroundNow = async (fresh = true) => (await runs.status(fresh)).find((s) => s.engine === 'claude') ?? null;
+  turns.background = () => backgroundNow(false);
+  turns.backgroundPays = () => runs.pays();
+  turns.runSince = (chat, at) => runs.since(chat, at);
   turns.onChange = (documentId, exchange) => {
     engine.onNotice(documentId, 'turn', exchange);
     turnCodex(exchange);
+    runs.sync();
     questions.turnsChanged();
     receiverSoon();
   };
@@ -1169,6 +1190,7 @@ export function startCoreServer(opts: {
   // 강제로 꺼진 창은 세션을 닫지 못하므로 알림 흐름으로 본다. 끊긴 지 얼마 되지 않았으면 다시 잇는 중이다
   const gone = (s: { lastAt: number; streams: number; streamEndedAt: number }) => s.streams === 0 && Date.now() - Math.max(s.lastAt, s.streamEndedAt) > BRIDGE_GAP_MS;
   turns.shut = (documentId, chat) => {
+    if (isRunChat(chat)) return false;
     const shut = unreached(documentId, chat);
     if (!shut || met.has(chat)) return shut;
     // 때가 지나면 닫힌 것으로 본다. 그때 화면이 다시 읽게 한다
@@ -1286,7 +1308,7 @@ export function startCoreServer(opts: {
       if (!before || before.at < at) open.set(chat, { work: work ?? last?.document ?? before?.work ?? null, at });
     };
     for (const [id, s] of sessions) {
-      const chat = s.local && s.chat ? turnChatOf(s.chat) : null;
+      const chat = s.local && s.chat && !s.chat.run ? turnChatOf(s.chat) : null;
       if (!chat || !liveSession(id) || !attached(s)) continue;
       if (s.chat!.client === null && s.chat!.work === null && !uses.some((u) => u.chat === chat)) continue;
       add(chat, s.chat!.work, s.lastAt);
@@ -1340,6 +1362,30 @@ export function startCoreServer(opts: {
         return { chat, view };
       })
       .sort((a, b) => (b.view.lastAt ?? '').localeCompare(a.view.lastAt ?? ''));
+  };
+  /**
+   * 알림 칸의 Codex 대화가 어느 창인가(rawdev 2026-12-26). 토론이 아닐 때도 쓴다. 닫힌 대화도 적는다. 알림을 받아 가지 않은 까닭이 그것일 수 있다.
+   */
+  const codexWatchChats = async (): Promise<Map<string, CodexWatchChat>> => {
+    const uses = receivers.uses();
+    const rows = (aiConnection.codexWatches ?? []).map(({ thread }) => {
+      const chat = `codex:${thread}`;
+      const used = uses.find((u) => u.chat === chat);
+      return { thread, chat, lastAt: used?.lastAt || null, work: turns.worksOf(chat)[0] ?? used?.document ?? null };
+    });
+    const works = [...new Set(rows.flatMap((r) => (r.work === null ? [] : [r.work])))];
+    const titles = works.length ? await titlesOf(works) : new Map<string, string | null>();
+    return new Map(rows.map(({ thread, chat, lastAt, work }) => {
+      const title = work === null ? null : (titles.get(work) ?? null);
+      const label = work === null ? { name: null, app: receiverApp(chat), number: null } : receivers.nameOf(work, chat);
+      return [thread, {
+        title: chatTitles.of(chat),
+        ...label,
+        work: work !== null && title !== null ? { id: work, title } : null,
+        discussion: work === null ? null : turns.partOf(work, chat),
+        lastAt: lastAt === null ? null : new Date(lastAt).toISOString(),
+      }];
+    }));
   };
   // 사용자가 부른 대화를 찾는 데만 쓴다. 제목과 작업의 이름은 turns 밖으로 나가지 않는다
   turns.openChats = async (documentId) =>
@@ -1666,11 +1712,13 @@ export function startCoreServer(opts: {
     return undefined;
   };
 
-  const handleMcp = async (req: http.IncomingMessage, res: http.ServerResponse, participant: ParticipantId) => {
+  const handleMcp = async (req: http.IncomingMessage, res: http.ServerResponse, participant: ParticipantId, run: RunTicket | null = null) => {
     const sessionId = req.headers['mcp-session-id'];
     const existing = typeof sessionId === 'string' ? sessions.get(sessionId) : undefined;
     if (typeof sessionId === 'string' && !existing) return json(res, 404, { jsonrpc: '2.0', error: { code: -32001, message: 'There is no session. Connect again' }, id: null });
     if (existing && existing.participant !== participant) return json(res, 403, { error: 'This is another participant\'s session' });
+    // 표의 세션은 그 표로만, 다른 세션은 표가 아닌 것으로만 쓴다
+    if (existing && existing.chat?.run?.id !== run?.id) return json(res, 403, { error: 'This is another session' });
     if (existing) {
       // 그 세션의 마지막 요청. 대화 번호를 모르는 Codex 연결을 짐작할 때 낡은 연결을 뺀다(rawdev 2026-12-11)
       existing.lastAt = Date.now();
@@ -1678,11 +1726,11 @@ export function startCoreServer(opts: {
         // 나중 창이 닫힌 것을 아직 모를 수 있다. 번호는 onTaken 이 바꾼다
         const sent = existing.chat.own && chatOf(req.headers[CHAT_HEADER]);
         if (sent) windows.resolve(sent, windowOf(req.headers[WINDOW_HEADER]));
-        noteMet(existing.chat);
+        if (!run) noteMet(existing.chat);
         noteWake(existing.chat, req);
       }
       // 어제 연결해 오늘도 쓰는 대화도 오늘의 AI 앱 이름에 든다. 꺼져 있으면 아무것도 적지 않는다
-      opts.usage?.sawAi(existing.ai);
+      if (!run) opts.usage?.sawAi(existing.ai);
       if (req.method === 'GET') {
         existing.streams += 1;
         res.once('close', () => {
@@ -1717,24 +1765,27 @@ export function startCoreServer(opts: {
     if (!isInitializeRequest(parsed)) return json(res, 400, { jsonrpc: '2.0', error: { code: -32000, message: 'Send initialize first' }, id: null });
     // 마지막으로 연결한 AI 앱 이름. 사용 통계를 켠 동안 화면에서 플러그인을 받을 때 X-AIC-Client 머리글에 넣는다(usage-stats.ts)
     const clientName: unknown = parsed.params.clientInfo?.name;
-    opts.pluginManager?.sawAiClient(clientName);
-    opts.usage?.sawAi(clientName);
+    if (!run) {
+      opts.pluginManager?.sawAiClient(clientName);
+      opts.usage?.sawAi(clientName);
+    }
     // 이 대화가 start_work 에 알린 대화창(2026-12-08). 화면의 눈 아이콘이 그 AI 의 대화가 모두 Codex 인지 본다. Codex 대화 번호와 마지막 작업은
     // Codex 의 셸에서 켠 watcher 를 이 대화에 잇는 데 쓴다(rawdev 2026-12-09)
     const local = localCaller(req, participant);
     // aic bridge 가 알린 이 대화의 Codex 대화 번호(rawdev 2026-12-11). bridge 는 자기 환경의 CODEX_THREAD_ID 를 머리글로 싣는다. 이 컴퓨터의 연결일
     // 때만 믿는다. 다른 컴퓨터의 연결이 같은 번호를 보내 이 컴퓨터의 대화 상태를 가져가지 않게 하려는 것이다
-    const bridgeThread = local ? codexThreadOf(req.headers[CODEX_THREAD_HEADER]) : null;
+    const bridgeThread = local && !run ? codexThreadOf(req.headers[CODEX_THREAD_HEADER]) : null;
     const kind = bridgeThread ? 'codex' : appKind(appName(clientName));
-    const sent = local && kind === 'claude' ? chatOf(req.headers[CHAT_HEADER]) : null;
+    const sent = local && !run && kind === 'claude' ? chatOf(req.headers[CHAT_HEADER]) : null;
     const window = sent ? windowOf(req.headers[WINDOW_HEADER]) : null;
-    const chat: Chat = { client: null, codexThread: null, work: null, kind, id: sent && windows.resolve(sent, window), own: window?.own ?? null, wake: false, waked: false, wakeSince: null, phone: false };
+    const chat: Chat = { client: null, codexThread: null, work: null, kind, id: sent && windows.resolve(sent, window), own: window?.own ?? null, wake: false, waked: false, wakeSince: null, phone: false, run };
     noteWake(chat, req);
     // 밀린 창에 세션이 없는 동안 원래 번호로 이은 aic watch 가 있으면 이 창의 번호로 다시 잇게 한다
     if (chat.own && chat.id) reconnectWatches(chat.own, chat.id);
     const server = buildMcpServer(engine, reads, generations, switches, links, participant, {
       // 대화의 번호를 알면 그 대화만 깨우는 명령을 준다(turn-taking.md 4절). 안내문, start_work, watch 꺼짐 알림이 모두 이 명령을 쓴다
-      watchCommand: opts.watchCommand && sent ? `${opts.watchCommand} --chat ${sent}${window ? ` --window ${window.own}.${window.at}` : ''}` : opts.watchCommand,
+      ...(run ? { run: { document: run.document } } : {}),
+      watchCommand: run ? undefined : opts.watchCommand && sent ? `${opts.watchCommand} --chat ${sent}${window ? ` --window ${window.own}.${window.at}` : ''}` : opts.watchCommand,
       turns,
       questions,
       ...(opts.pluginMcpCommand ? { pluginMcpCommand: opts.pluginMcpCommand } : {}),
@@ -1770,7 +1821,7 @@ export function startCoreServer(opts: {
         },
         noteWork: (document: string) => {
           chat.work = document;
-          if (local) noteCaller(chat, transport.sessionId, participant, document);
+          if (local && !run) noteCaller(chat, transport.sessionId, participant, document);
         },
         inbox: () => inboxState(chat),
         inboxAtStart: chat.wake,
@@ -1787,6 +1838,11 @@ export function startCoreServer(opts: {
       enableJsonResponse: true,
       onsessioninitialized: (id) => {
         sessions.set(id, { transport, server, participant, ai: clientName, local, chat, lastAt: Date.now(), streams: 0, streamEndedAt: 0 });
+        if (run) {
+          // 여는 사이에 실행이 끝났다
+          if (!runs.uses(run.id)) setImmediate(() => void transport.close().catch(() => undefined));
+          return;
+        }
         noteMet(chat);
         void noteMcpSession(participant);
         // Codex 의 연결이 열릴 때마다 코어의 기록에 한 줄 남긴다. 깨울 때 새 세션이 생기는지, 대화 번호를 알았는지를 rawdev 가 기록으로 본다
@@ -1800,6 +1856,7 @@ export function startCoreServer(opts: {
       if (!transport.sessionId) return;
       sessions.delete(transport.sessionId);
       engine.cursors.closed(transport.sessionId);
+      if (run) return;
       if (chat.own) windowClosed(chat.own);
       // 대화창이 닫혔다. 사람의 선택을 다음 대화가 받고, 코어는 다시 잇기를 기다리지 않는다
       const known = turnChatOf(chat);
@@ -2728,7 +2785,7 @@ export function startCoreServer(opts: {
       // 이 컴퓨터에서 AI 를 붙이는 명령(이 컴퓨터의 경로가 든다)이라 원격 참여자에게는 주지 않는다(draft_participant_cursor.md 2.3절)
       if (!localCaller(req, participant)) return localOnly(res);
       if (await isAi(participant)) return json(res, 403, { error: 'Only the person\'s screen reads the first words to the AI' });
-      return json(res, 200, { ok: true, ...startGuideView({ connection: aiConnection, port, watchCommand: opts.watchCommand, setupCommand: opts.setupCommand }) });
+      return json(res, 200, { ok: true, ...startGuideView({ connection: aiConnection, chats: await codexWatchChats(), port, watchCommand: opts.watchCommand, setupCommand: opts.setupCommand }) });
     }
     // 플러그인의 설명서와 예제(037 5.3절). 플러그인 창의 [설명서] 가 읽는다. 등록 사이트를 쓰지 않는 코어에서도 된다. 예제는 AI 의
     // read_plugin_manual 과 같은 읽기 좋은 글로 준다.
@@ -3397,9 +3454,11 @@ export function startCoreServer(opts: {
       }
       case 'turns': {
         // 여러 AI 대화의 번갈아 쓰기(turn-taking.md 6절, 9절). GET 은 { turns } 이고 토론이 없으면 null 이다.
-        // POST { action: start | decline | stop | drop | assign, id, rounds?, member?, chat?, seen? }. id 와 seen 은 GET 이 준 것이다. 모두 바뀐 뒤의 turns 를
+        // POST { action: start | decline | stop | drop | assign | retry, id, rounds?, member?, chat?, background?, seen? }. id 와 seen 은 GET 이 준 것이다. 모두 바뀐 뒤의 turns 를
         // 답한다. POST { action: open, instance, topic, lead, members: [{ ref, name }], rounds? } 는 사람이 고른 대화들로 바로 시작한다. lead, ref, chat 은
         // turn-chats 가 준 ref 다. start 의 make: true 는 함께 작업의 폴더와 명령을 보여 준 창이라는 표시다. start 와 open 의 talk 는 사람이 창에서 정한 맥락이고(protocol 의 TalkChoice), setup 은 창에 보인 맡은 일과 규칙이다(TurnSetup).
+        // assign 은 chat 대신 background: 'claude' 로 백그라운드 AI 를 넣는다. retry 는 실행이 실패해 멈춘 백그라운드 참가자를 다시 켠다.
+        // 백그라운드 참가자가 있는 start 와 retry 의 pays 는 화면이 보인 값을 내는 방법이다. 지금과 다르면 거절한다.
         // GET ?talks=1 은 끝난 토론의 기록까지 준다(TalksRead). 이 컴퓨터의 사람만이다
         // 사람만 읽고 누른다. AI 의 요청은 apply_operation 의 turn 이고, AI 가 스스로 시작하지 못하게 한다. 원격 사람은 줄인 모양(limited: true)을
         // 읽고 멈추기만 한다
@@ -3412,8 +3471,9 @@ export function startCoreServer(opts: {
         }
         if (req.method === 'GET') return view();
         if (req.method !== 'POST') return json(res, 405, { error: 'GET or POST' });
-        const b = (await body(req)) as { action?: unknown; talk?: unknown; setup?: unknown; id?: unknown; rounds?: unknown; member?: unknown; seen?: unknown; chat?: unknown; instance?: unknown; topic?: unknown; lead?: unknown; members?: unknown; make?: unknown };
+        const b = (await body(req)) as { action?: unknown; talk?: unknown; setup?: unknown; id?: unknown; rounds?: unknown; member?: unknown; seen?: unknown; chat?: unknown; instance?: unknown; topic?: unknown; lead?: unknown; members?: unknown; make?: unknown; background?: unknown; pays?: unknown };
         if (ctx.local === false && b.action !== 'stop') return localOnly(res);
+        const pays = typeof b.pays === 'string' ? { pays: b.pays } : {};
         const goodRounds = () => {
           const rounds = personRounds(b.rounds);
           return rounds === undefined ? {} : { rounds };
@@ -3472,7 +3532,8 @@ export function startCoreServer(opts: {
           const choice = talkChoice(b.talk);
           const setup = turnSetup(b.setup);
           const now = await engine.storage.transaction(ctx.documentId, async (tx) => ({ latest: (await tx.latestRevision())!, talks: choice ? await talkViews(tx) : [] }), { readOnly: true });
-          turns.start(ctx.documentId, { id: b.id, seen: b.seen, ...now, ...rounds, ...(choice ? { choice } : {}), ...(setup ? { setup } : {}), make: b.make === true });
+          const background = turns.view(ctx.documentId)?.background ? await backgroundNow() : null;
+          turns.start(ctx.documentId, { id: b.id, seen: b.seen, background, ...pays, ...now, ...rounds, ...(choice ? { choice } : {}), ...(setup ? { setup } : {}), make: b.make === true });
           usedTeam();
         } else if (b.action === 'decline') turns.decline(ctx.documentId, b.id);
         else if (b.action === 'stop') turns.stop(ctx.documentId, b.id);
@@ -3482,8 +3543,15 @@ export function startCoreServer(opts: {
         } else if (b.action === 'assign') {
           if (typeof b.member !== 'string') throw new AicError('INVALID_INPUT', 'member is the name of the role');
           if (typeof b.seen !== 'string') throw new AicError('INVALID_INPUT', 'seen is what GET turns gave');
-          turns.assign(ctx.documentId, { id: b.id, member: b.member, seen: b.seen, to: pickedChat(await turnChats(ctx.documentId), b.chat) });
-        } else throw new AicError('INVALID_INPUT', 'action is open, start, decline, stop, drop or assign');
+          if (b.background === undefined) turns.assign(ctx.documentId, { id: b.id, member: b.member, seen: b.seen, to: pickedChat(await turnChats(ctx.documentId), b.chat) });
+          else {
+            if (b.background !== 'claude' || b.chat !== undefined) throw new AicError('INVALID_INPUT', 'background is "claude", and is given instead of chat');
+            turns.assign(ctx.documentId, { id: b.id, member: b.member, seen: b.seen, to: 'background', background: await backgroundNow() });
+          }
+        } else if (b.action === 'retry') {
+          if (typeof b.member !== 'string') throw new AicError('INVALID_INPUT', 'member is the name of the background member to run again');
+          turns.retryRun(ctx.documentId, { id: b.id, member: b.member, background: await backgroundNow(), ...pays });
+        } else throw new AicError('INVALID_INPUT', 'action is open, start, decline, stop, drop, assign or retry');
         return view();
       }
       case 'turn-chats': {
@@ -3495,7 +3563,7 @@ export function startCoreServer(opts: {
         // 앞 토론의 대화 가운데 닫힌 것. 화면이 채우지 못한 역할을 말하는 데 쓴다
         const closed = receivers.lastTalk(ctx.documentId).filter((p) => !chats.some((c) => c.chat === p.chat)).map(partView);
         const team = url.searchParams.get('team');
-        return json(res, 200, { ok: true, chats: chats.map((c) => c.view), closed, ...(team === null ? {} : { fill: teamFill(ctx.documentId, team, chats) }) });
+        return json(res, 200, { ok: true, chats: chats.map((c) => c.view), closed, background: runs.choices(), ...(team === null ? {} : { fill: teamFill(ctx.documentId, team, chats) }) });
       }
       case 'receiver': {
         // 사람이 화면에서 보낸 것을 받을 대화(chat-receiver.md 5절). GET 은 ReceiverView, POST { chat } 은 목록의 열쇠를 고르거나 null 로 자동에 맡기고 같은 모양을
@@ -3790,7 +3858,10 @@ export function startCoreServer(opts: {
 
     const needsKey = url.pathname === '/mcp' || url.pathname.startsWith('/api/');
     if (!needsKey) return json(res, 404, { error: 'not found' });
-    const participant = await auth.identifyHeader(req.headers.authorization);
+    // 백그라운드 참가자의 표(turns/background.ts). MCP 에서, 이 컴퓨터의 연결로만 받는다
+    const run = runs.byTicket(/^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? '')?.[1] ?? '');
+    if (run && url.pathname === '/mcp' && localCaller(req, AI_ID)) return handleMcp(req, res, AI_ID, run);
+    const participant = run ? null : await auth.identifyHeader(req.headers.authorization);
     if (!participant) return json(res, 401, { error: 'A connection ID is required' });
     if (url.pathname === '/mcp') return handleMcp(req, res, participant);
     // 원격 참여자에게 가는 거절에는 이 컴퓨터의 폴더 경로를 싣지 않는다(draft_participant_cursor.md 2.3절)
@@ -3898,6 +3969,7 @@ export function startCoreServer(opts: {
       if (work === 'unknown' || (work && !work.trashed)) receivers.seed(talk);
     }
     for (const documentId of new Set(turns.chats().map((c) => c.documentId))) turnCodex(turns.view(documentId)!.id);
+    runs.begin();
   };
 
   return participantsReady.then(() => new Promise<CoreServer>((resolve, reject) => {
@@ -3929,6 +4001,7 @@ export function startCoreServer(opts: {
           if (receiverTimer) clearTimeout(receiverTimer);
           for (const set of listeners.values()) for (const r of set) r.end();
           for (const r of globalListeners) r.end();
+          await runs.close();
           for (const s of sessions.values()) await s.transport.close();
           receivers.close();
           showings.close();

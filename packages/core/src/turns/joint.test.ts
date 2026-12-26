@@ -11,11 +11,11 @@ import { AicError } from '../engine/engine.ts';
 import type { ShowClock } from '../show/show.ts';
 import { talkContext } from '../talks/text.ts';
 import type { EndedTalk } from '../talks/talks.ts';
-import { jointFolder, jointSettings, jointTurn, newJoint, type JointWant, type ScreenChanges } from './joint.ts';
-import { JOINT_GUIDE } from './joint-text.ts';
+import { backgroundFolder, jointFolder, jointSettings, jointTurn, newJoint, type JointWant, type ScreenChanges } from './joint.ts';
+import { JOINT_GUIDE, LONG_WORK } from './joint-text.ts';
 import * as jointText from './joint-text.ts';
 import { FileTurnStore, MemoryTurnStore, type TurnStore } from './store.ts';
-import { endedNote, endedText, pasteLine, TURN_GUIDE, TURN_NOTES, TURN_REFUSALS, TURN_RULES, turnWakeText, yourTurnNote } from './text.ts';
+import { endedNote, endedText, PASTE_LANGUAGE, pasteLine, TURN_GUIDE, TURN_NOTES, TURN_REFUSALS, TURN_RULES, turnWakeText, yourTurnNote } from './text.ts';
 import { turnRequest, Turns, type TurnFacts, type TurnReply } from './turns.ts';
 
 const DOC = 'doc-1';
@@ -157,6 +157,19 @@ test('폴더의 검사: 없는 폴더, 파일, 드라이브, 홈과 그 위, 데
   fs.symlinkSync(work, link, 'junction');
   assert.equal(jointFolder(link, data), work, '실제 경로를 적는다');
   if (windows) assert.equal(jointFolder(work.toUpperCase(), data), work, '크기가 다른 글자도 실제 이름으로 적는다');
+});
+
+test('백그라운드 참가자가 읽을 폴더: 폴더의 검사에 더해, 홈의 로그인과 키 폴더와 그 안은 거절한다', async (t) => {
+  const home = temp(t);
+  t.mock.method(os, 'homedir', () => home);
+  const [ssh, inside, work] = [path.join(home, '.ssh'), path.join(home, '.claude', 'projects'), path.join(home, 'work', '.claude', 'worktrees')];
+  for (const d of [ssh, inside, work]) fs.mkdirSync(d, { recursive: true });
+  const link = path.join(home, 'link');
+  fs.symlinkSync(ssh, link, 'junction');
+  const why = (w: string) => w;
+  for (const f of [ssh, inside, link, home]) await refused(() => backgroundFolder(f, null, why), 'turn_folder');
+  assert.equal(backgroundFolder(work, null, why), work, '프로젝트 안의 .claude 는 된다');
+  assert.equal(jointFolder(inside, null), inside, '함께 작업의 폴더는 그대로다');
 });
 
 test('명령의 검사와 git: 여섯 개, 잇는 글자, 줄바꿈, 같은 것, 폴더 없는 명령은 거절한다', async (t) => {
@@ -1395,7 +1408,7 @@ test('토론은 글자까지 전과 같다: 깨우는 글, note, 붙여 넣는 �
   const asked = turnOf(await s.send(CONTROL, ask(undefined, ['검토'])));
   assert.doesNotMatch(asked.note, /joint/i);
   assert.equal(
-    pasteLine(DOC, '검토', 'abc234'),
+    pasteLine(DOC, '검토', 'abc234').replace(` ${PASTE_LANGUAGE}`, ''),
     'Use AIC. Call start_work and follow its note, then join the discussion in work doc-1 with apply_operation, steps [] and turn {do:"join", as:"검토-abc234"}. When AIC tells you it is your turn, answer there, up to the number of rounds I start. Do not write before that. During the discussion, do not ask me anything in this chat or wait for me: take an assumption, say it in your text and go on. Besides the tools and commands of AIC, use nothing that needs my permission.',
   );
   turnOf(await s.join('codex:검토', '검토'));
@@ -1422,7 +1435,7 @@ test('토론은 글자까지 전과 같다: 깨우는 글, note, 붙여 넣는 �
   assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /"joint"|"halt"/);
 });
 
-test('토론의 글은 진행 대화의 규칙 하나(rawdev 2026-12-25)를 빼면 함께 작업이 생기기 전의 커밋(cf07581)이 만든 것과 한 글자도 다르지 않다', () => {
+test('토론의 글은 진행 대화의 규칙 하나(rawdev 2026-12-25)와 오래 걸리면 알리라는 말을 빼면 함께 작업이 생기기 전의 커밋(cf07581)이 만든 것과 한 글자도 다르지 않다', () => {
   const base = { exchange: 'turn-1', give: 1, wake: 1, round: 1, rounds: 3, role: 'member', name: '검토', posts: [{ instance: 'p1', records: ['say-11'] }] } as WaitingTurn;
   const turns: WaitingTurn[] = [
     base,
@@ -1446,14 +1459,18 @@ test('토론의 글은 진행 대화의 규칙 하나(rawdev 2026-12-25)를 빼�
     turnWakeText(DOC, base, { restart: 'aic watch' }),
     ...turns.flatMap((x) => (['read_changes', 'given', 'read_concept'] as const).map((from) => yourTurnNote(x, from))),
     ...(['agreed', 'finished', 'stopped', 'no_answer', 'declined', 'work_gone'] as const).flatMap((r) => [endedText(r), endedNote(r), TURN_REFUSALS.ended(r), TURN_NOTES.kept(r)]),
-    pasteLine(DOC, '검토', 'abc234'),
-    pasteLine(DOC, '검토', 'abc234', 'ko'),
+    pasteLine(DOC, '검토', 'abc234').replace(` ${PASTE_LANGUAGE}`, ''),
+    pasteLine(DOC, '검토', 'abc234').replace(PASTE_LANGUAGE, 'Talk to me and write in the discussion in Korean.'),
     JSON.stringify(TURN_RULES),
     JSON.stringify(refusals),
     talkContext({ talk, opening: false, full: true, roles } as never, [], []),
   ];
   const before = 'Decide disagreements yourself. If the rounds run out, close with your decision and the other views as still open.';
-  const text = JSON.stringify(texts).replaceAll(TURN_RULES.control[2], before);
+  // 오래 걸리면 알리라는 말(rawdev 2026-12-26)도 뺀다
+  const text = JSON.stringify(texts)
+    .replaceAll(TURN_RULES.control[2], before)
+    .replaceAll(`\\n${LONG_WORK}`, '')
+    .replaceAll('If you are still working on this turn, go on, and call read_changes with doing about every 10 minutes. ', '');
   assert.equal(createHash('sha256').update(text).digest('hex'), 'f5fd5f38cd43eeea29549b2fff86f2f060802ee0353187247bac76781a317978');
 });
 

@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 process.env.AIC_NO_UPDATE_CHECK = '1';
+// 시험이 켜는 코어가 이 컴퓨터의 실제 claude 를 부르지 않게 한다. 토론의 백그라운드 참가자를 보는 시험(packages/cli/src/background-ai.test.ts)은 가짜 프로그램을 쓴다
+process.env.AIC_NO_BACKGROUND = '1';
 // Codex 의 셸에서 시험을 돌려도 aic watch 와 데이터 폴더 확인이 Codex 의 셸에서 부른 것으로 보지 않게 한다(2026-12-08). Codex 의 셸을 보는 시험은
 // env 를 따로 준다
 delete process.env.CODEX_THREAD_ID;

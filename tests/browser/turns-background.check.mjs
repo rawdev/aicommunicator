@@ -1,0 +1,387 @@
+// 토론의 백그라운드 참가자를 고르고 시작하고 다시 하는 확인 창과 띠를 실제 코어와 브라우저로 본다. npm test 에는 넣지 않는다.
+//   node --import tsx tests/browser/turns-background.check.mjs
+// 임시 데이터 폴더와 포트 0 으로 코어를 이 프로세스에 켠다. 실제 claude 는 부르지 않는다. 가짜로 켜는 쪽(runner)이 코어가 준 표로 MCP 에 붙어 답하고, 언제 답하거나
+// 실패하는지는 단계마다 정한다. 사람이 하는 일은 화면에서 누른다. Edge 나 Chrome 이 필요하다(AIC_BROWSER). 화면 사진은 AIC_SHOTS 폴더에 남긴다.
+import '../test-env.mjs';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { newAiConnection } from '../../packages/core/src/host/start-guide.ts';
+import { startCore } from '../../packages/core/src/start.ts';
+
+process.env.AIC_NO_BROWSER = '1';
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const BROWSERS = [
+  process.env.AIC_BROWSER,
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+].filter(Boolean);
+const browserPath = BROWSERS.find((p) => fs.existsSync(p));
+if (!browserPath) {
+  console.error('Edge 나 Chrome 을 찾지 못했다. AIC_BROWSER 에 경로를 적는다');
+  process.exit(2);
+}
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-turns-background-check-'));
+const shots = process.env.AIC_SHOTS ?? path.join(tmp, 'shots');
+fs.mkdirSync(shots, { recursive: true });
+const project = path.join(fs.realpathSync.native(tmp), '아주-긴-프로젝트-폴더-이름-that-has-no-space-'.repeat(2), 'shop');
+fs.mkdirSync(project, { recursive: true });
+
+/** 코어가 켠 실행. 끝은 단계가 정한다. */
+const runs = [];
+const claude = { engine: 'claude', app: 'Claude Code', ready: true, why: null, pays: 'plan', account: 'hash-1' };
+const runner = {
+  status: async () => [{ ...claude }],
+  start: (start, onEnd) => {
+    const run = { ...start, ended: false, end: (e = { cause: null, note: '' }) => { if (!run.ended) { run.ended = true; onEnd(e); } } };
+    runs.push(run);
+  },
+  stop: (id) => runs.find((r) => r.id === id)?.end(),
+  stopAll: async () => runs.forEach((r) => r.end()),
+};
+const core = await startCore({ port: 0, data: path.join(tmp, 'data'), language: 'ko', pluginDirs: [path.join(root, 'packages')], watchCommand: 'aic-test watch', aiConnection: newAiConnection(), openScreen: () => true, background: runner, log: () => {}, error: () => {} });
+const profile = path.join(tmp, 'profile');
+const browser = spawn(browserPath, ['--headless=new', '--disable-gpu', '--no-first-run', '--disable-features=BackForwardCache', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--window-size=1300,900', 'about:blank'], { stdio: 'ignore' });
+
+let exitCode = 0;
+let passed = 0;
+let ws = null;
+let id = 0;
+const waiting = new Map();
+const problems = [];
+const watches = [];
+
+function send(method, params = {}) {
+  return new Promise((resolve, reject) => {
+    const i = ++id;
+    waiting.set(i, (m) => (m.error ? reject(new Error(`${method}: ${m.error.message}`)) : resolve(m.result)));
+    ws.send(JSON.stringify({ id: i, method, params }));
+  });
+}
+async function waitFor(fn, what, ms = 10000) {
+  const end = Date.now() + ms;
+  let last;
+  while (Date.now() < end) {
+    try {
+      const v = await fn();
+      if (v) return v;
+    } catch (e) {
+      last = e;
+    }
+    await sleep(60);
+  }
+  throw new Error(`기다리다 끝남: ${what}${last ? ` (${last.message})` : ''}`);
+}
+async function hostEval(expression) {
+  const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+  if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+  return r.result.value;
+}
+async function click(selector) {
+  await waitFor(() => hostEval(`document.querySelector(${JSON.stringify(selector)})?.getClientRects().length > 0`), selector);
+  await hostEval(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: 'nearest' })`);
+  const p = await hostEval(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', clickCount: 1 });
+}
+const text = (selector) => hostEval(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); return e && e.getClientRects().length ? e.innerText.replace(/\\s+/g, ' ').trim() : ''; })()`);
+const fits = () => hostEval(`document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('#turnBand *, #turnDialog *, #talkDialog *')].every((e) => { const r = e.getBoundingClientRect(); return !r.width || r.right <= innerWidth + 1; })`);
+async function shot(name) {
+  const r = await send('Page.captureScreenshot', { format: 'png' });
+  fs.writeFileSync(path.join(shots, `turns-background-${name}.png`), Buffer.from(r.data, 'base64'));
+}
+const WIDE = { width: 1300, height: 900, deviceScaleFactor: 1, mobile: false };
+const NARROW = { width: 375, height: 812, deviceScaleFactor: 2, mobile: true };
+const size = (s) => send('Emulation.setDeviceMetricsOverride', s);
+const scheme = (value) => send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] });
+async function step(name, fn) {
+  try {
+    await fn();
+    passed += 1;
+    console.log(`통과  ${name}`);
+  } catch (e) {
+    exitCode = 1;
+    console.log(`실패  ${name}: ${e.message}`);
+    await shot(`실패-${name.slice(0, 5)}`).catch(() => {});
+  }
+}
+
+/** 넓은 창과 휴대폰의 폭, 밝은 화면과 어두운 화면에서 찍는다. 어디에서도 옆으로 넘치지 않는다. at 이 있으면 그것이 보이게 내린다. */
+async function looks(name, at = null) {
+  for (const [where, s] of [['넓은', WIDE], ['좁은', NARROW]]) {
+    await size(s);
+    for (const theme of ['light', 'dark']) {
+      await scheme(theme);
+      if (at) await hostEval(`document.querySelector(${JSON.stringify(at)}).scrollIntoView({ block: 'center' })`);
+      await sleep(150);
+      assert.equal(await fits(), true, `${name} ${where} 창에서 넘친다`);
+      await shot(`${name}-${where}-${theme}`);
+    }
+  }
+  await size(WIDE);
+  await scheme('light');
+}
+
+const http = async (p, body, key = core.keys.human) => {
+  const res = await fetch(core.url + p, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  return res.json();
+};
+const uuid = (n) => `00000000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`;
+/** AI 대화 하나의 흉내. 대화의 번호는 머리글로 싣는다. */
+async function chat(name, extra) {
+  const headers = { authorization: `Bearer ${core.keys.ai}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...extra };
+  let n = 0;
+  const rpc = (method, params, note = false) => fetch(`${core.url}/mcp`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', ...(note ? {} : { id: ++n }), method, params }) });
+  const init = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name, version: '1' } });
+  headers['mcp-session-id'] = init.headers.get('mcp-session-id');
+  await init.text();
+  await (await rpc('notifications/initialized', {}, true)).text();
+  return async (tool, args) => {
+    const raw = await (await rpc('tools/call', { name: tool, arguments: args })).text();
+    const j = JSON.parse(raw.startsWith('{') ? raw : /^data: (.*)$/m.exec(raw)[1]);
+    const out = j.result.content.map((c) => c.text ?? '').join('\n');
+    return out.startsWith('{') ? JSON.parse(out) : out;
+  };
+}
+/** 그 대화의 aic watch 처럼 알림을 듣는다. 이것이 열려 있는 동안 코어는 그 대화를 깨울 수 있는 것으로 본다. */
+async function watch(doc, n) {
+  const stop = new AbortController();
+  watches.push(stop);
+  // 응답을 붙잡아 둔다. 놓으면 메모리를 정리할 때 연결이 닫혀 깨울 수 없는 대화가 된다
+  stop.response = await fetch(`${core.url}/api/documents/${doc}/events?chat=${uuid(n)}`, { headers: { authorization: `Bearer ${core.keys.ai}` }, signal: stop.signal });
+  return stop;
+}
+/** 고르는 칸에서 값을 고른다. */
+const choose = (selector, value) => hostEval(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); e.focus(); e.value = ${JSON.stringify(value)}; if (e.value !== ${JSON.stringify(value)}) throw new Error('고를 것이 없다'); e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+const valueOf = (selector) => hostEval(`document.querySelector(${JSON.stringify(selector)})?.value`);
+const optionOf = (role) => hostEval(`(() => { const o = [...document.querySelector('[data-turn-assign="${role}"]').options].at(-1); return [o.textContent, o.disabled]; })()`);
+const enabled = (name) => waitFor(() => hostEval(`document.querySelector('[data-turn="${name}"]')?.disabled === false`), `${name} 을 누를 수 있음`);
+let seq = 0;
+const base = async (doc) => (await http(`/api/documents/${doc}/instances`)).latest;
+const TEXT = [{ op: 'log.add', input: { title: '글', decided: '생각을 적었습니다' } }];
+const say = async (who, doc, turn, more = {}) => {
+  const r = await who('apply_operation', { document: doc, request_id: `c-${(seq += 1)}`, base_revision: await base(doc), steps: TEXT, turn, ...more });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  return r;
+};
+const turns = async (doc) => (await http(`/api/documents/${doc}/turns`)).turns;
+/** 백그라운드의 AI 처럼 표로 붙어 답 하나를 저장하고 끝난다. */
+const answer = async (run, doc) => {
+  const ai = await chat('claude-code', { authorization: `Bearer ${run.ticket}` });
+  await ai('read_changes', {});
+  await say(ai, doc, { do: 'answer' });
+  run.end();
+};
+const running = () => runs.filter((r) => !r.ended);
+const band = (re, what) => waitFor(async () => re.test(await text('#turnBand')), what);
+
+try {
+  const port = await waitFor(() => fs.existsSync(path.join(profile, 'DevToolsActivePort')) && fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0], '브라우저', 15000);
+  const tab = await waitFor(async () => (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((x) => x.type === 'page'), '탭');
+  ws = new WebSocket(tab.webSocketDebuggerUrl);
+  await new Promise((r) => (ws.onopen = r));
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.id) {
+      waiting.get(m.id)?.(m);
+      waiting.delete(m.id);
+    }
+    if (m.method === 'Runtime.exceptionThrown') problems.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
+  };
+  await send('Runtime.enable');
+  await send('Page.enable');
+  await size(WIDE);
+  await scheme('light');
+
+  const control = await chat('claude-code', { 'x-aic-chat': uuid(1) });
+  const opened = await control('create_document', { title: '모바일 앱 검토', plugin: 'aic.process-log' });
+  const doc = (await http(`/api/starts/${encodeURIComponent(opened.start)}/choose`, { title: opened.title })).start.document;
+  await watch(doc, 1);
+  const open = async (key, language = 'ko') => {
+    await http('/api/settings/language', { language });
+    await send('Page.navigate', { url: 'about:blank' });
+    await send('Page.navigate', { url: `${core.url}/#key=${key}` });
+    await waitFor(() => hostEval(`document.getElementById('workTitle')?.textContent === '모바일 앱 검토' && !document.getElementById('view').hidden`), '작업이 열림', 20000);
+    await sleep(700);
+  };
+  await open(core.keys.human);
+  const ask = (more = {}) => say(control, doc, { do: 'ask', topic: '모바일 앱을 먼저 만들지 정한다', after: 'new', words: ['처음 말씀'], members: ['검토', '보안'], rounds: 3, ...more });
+
+  await step('로그인하지 않았으면 까닭과 함께 고를 수 없고, 로그인하면 열린 대화가 없어도 고를 수 있다', async () => {
+    Object.assign(claude, { ready: false, why: 'signed_out' });
+    await ask();
+    await waitFor(() => hostEval(`document.querySelector('[data-turn-assign="검토"]')?.options.length > 1`), '고르는 칸');
+    // 처음에는 확인하는 중이다. 목록은 그것을 기다리지 않는다
+    await waitFor(async () => (await optionOf('검토'))[0] === '백그라운드 Claude Code, 로그인되어 있지 않음', '까닭');
+    assert.equal((await optionOf('검토'))[1], true);
+    assert.equal(await hostEval(`document.querySelector('[data-turn-assign="검토"]').disabled`), false, '펴서 까닭을 볼 수 있다');
+    await looks('01-고를-수-없음');
+    Object.assign(claude, { ready: true, why: null });
+    await waitFor(async () => (await optionOf('검토'))[1] === false, '고를 수 있음');
+    assert.equal(await text('[data-turn-part="background"]'), '');
+    await choose('[data-turn-assign="검토"]', 'background:claude');
+    await waitFor(() => text('[data-turn-part="background"]'), '백그라운드 칸');
+    assert.match(await text('[data-turn-row="검토"]'), /^검토 백그라운드 Claude Code 준비됨 빼기 고치기$/);
+    await choose('[data-turn-assign="보안"]', 'background:claude');
+    await waitFor(async () => /최대 6번 실행/.test(await text('[data-turn="background-runs"]')), '둘의 횟수');
+    await looks('02-고름');
+  });
+
+  await step('로그인이 풀리면 [시작] 을 누를 수 없고, 창을 연 채로 다시 로그인하면 누를 수 있다', async () => {
+    Object.assign(claude, { ready: false, why: 'signed_out' });
+    await waitFor(async () => /로그인되어 있지 않습니다/.test(await text('[data-turn-row="검토"]')), '줄의 까닭');
+    assert.equal(await hostEval(`document.querySelector('[data-turn="start"]').disabled`), true);
+    Object.assign(claude, { ready: true, why: null });
+    await enabled('start');
+    assert.match(await text('[data-turn-row="검토"]'), /준비됨/);
+  });
+
+  await step('폴더를 치는 동안 목록을 다시 읽어도 글과 초점이 남는다. 쓸 수 없는 폴더는 까닭을 보이고, 맞는 폴더로 시작한다', async () => {
+    await click('[data-turn="folder"]');
+    await send('Input.insertText', { text: 'C:/없는-폴더' });
+    await sleep(2500);
+    assert.deepEqual(await hostEval('[document.activeElement.dataset.turn, document.activeElement.value]'), ['folder', 'C:/없는-폴더']);
+    await enabled('start');
+    await click('[data-turn="start"]');
+    await waitFor(async () => /읽는 폴더를 쓸 수 없습니다/.test(await text('[data-turn="error"]')), '거절');
+    await looks('03-쓸-수-없는-폴더');
+    await hostEval(`(() => { const e = document.querySelector('[data-turn="folder"]'); e.focus(); e.select(); })()`);
+    await send('Input.insertText', { text: project });
+    await looks('04-긴-폴더', '[data-turn="folder"]');
+    for (const s of [NARROW, WIDE]) {
+      await size(s);
+      await sleep(200);
+      assert.equal(await hostEval(`(() => { const e = document.querySelector('[data-turn="folder"]'); return e.scrollHeight <= e.clientHeight + 1; })()`), true, '긴 폴더가 모두 보인다');
+    }
+    await enabled('start');
+    await click('[data-turn="start"]');
+    await waitFor(async () => (await text('#turnDialog')) === '', '시작');
+    await waitFor(() => running().length === 2, '둘을 켬');
+    assert.deepEqual(runs.map((r) => r.folder), [project, project]);
+  });
+
+  await step('답하는 시간이 흐르고, 흐르는 동안 버튼의 초점이 남는다', async () => {
+    await band(/검토 역할이 백그라운드에서 답하는 중 \(\d+초\) 보안 역할이/, '답하는 중');
+    assert.doesNotMatch(await text('#turnBand'), /답을 기다리는 AI/);
+    await hostEval(`document.querySelector('[data-turn="stop"]').focus()`);
+    const before = await text('[data-turn-running="검토"]');
+    await waitFor(async () => (await text('[data-turn-running="검토"]')) !== before, '시간이 흐름');
+    assert.equal(await hostEval('document.activeElement.dataset.turn'), 'stop');
+    await looks('05-답하는-중');
+  });
+
+  await step('한도에 닿으면 까닭과 [다시 하기] 가 나오고, 누르면 다시 켜져 토론이 이어진다', async () => {
+    const [review, security] = runs;
+    review.end({ cause: 'limit', note: `You've hit your limit <b>x</b> ${'very-long-error-without-space-'.repeat(6)}` });
+    await band(/사용 한도를 모두 썼습니다.*<b>x<\/b>.*다시 하기/, '실패');
+    assert.match(await text('#turnBand'), /보안 역할이 백그라운드에서 답하는 중/);
+    await looks('06-멈춤');
+    await click('[data-turn-retry="검토"]');
+    await waitFor(() => running().length === 2, '다시 켬');
+    await band(/검토 역할이 백그라운드에서 답하는 중/, '다시 답하는 중');
+    assert.equal(await text('[data-turn-failed="검토"]'), '');
+    await answer(security, doc);
+    await answer(running()[0], doc);
+    await band(/진행하는 대화가 다음 차례를 정하는 중.*지금까지 백그라운드 AI 를 3번 실행했습니다/, '진행 대화의 차례');
+    await shot('07-진행-대화의-차례');
+  });
+
+  await step('사람의 커서를 기다리면 켜지 않고 그렇다고 적는다', async () => {
+    await http('/api/settings/cursor', { toAi: false });
+    await say(control, doc, { do: 'give', to: ['검토'] });
+    await waitFor(() => running().length === 1, '켬');
+    const run = running()[0];
+    const ai = await chat('claude-code', { authorization: `Bearer ${run.ticket}` });
+    await ai('read_changes', {});
+    const taken = await http(`/api/documents/${doc}/cursor`, { action: 'edit' });
+    assert.equal(taken.ok, true, JSON.stringify(taken));
+    const no = await ai('apply_operation', { request_id: 'bg-cursor', base_revision: await base(doc), steps: TEXT, turn: { do: 'answer' } });
+    assert.equal(no.ok, false, JSON.stringify(no));
+    await band(/검토\(백그라운드 Claude Code\) 의 글이 커서를 기다립니다/, '커서를 기다림');
+    assert.doesNotMatch(await text('#turnBand'), /답하는 중/);
+    await looks('08-커서를-기다림');
+  });
+
+  await step('커서를 기다리다 한도에 닿으면 커서의 글 대신 까닭과 [다시 하기] 가 나온다. 로그인이 API 요금으로 바뀌었으면 한 번 알린 뒤에 다시 한다', async () => {
+    running()[0].end({ cause: 'limit', note: '' });
+    await band(/사용 한도를 모두 썼습니다.*다시 하기/, '실패');
+    assert.doesNotMatch(await text('#turnBand'), /저절로 넘기고/);
+    claude.pays = 'key';
+    const before = runs.length;
+    await click('[data-turn-retry="검토"]');
+    await band(/지금 로그인은 답할 때마다 API 요금이 청구됩니다/, '요금');
+    assert.equal(runs.length, before);
+    await looks('08b-요금이-바뀜');
+    await click('[data-turn-retry="검토"]');
+    await band(/의 글이 커서를 기다립니다/, '다시 커서를 기다림');
+    claude.pays = 'plan';
+  });
+
+  await step('원격 사람(휴대폰)에게는 상태만 있고 [다시 하기] 가 없다', async () => {
+    const phone = await http('/api/participants', { kind: 'human', name: '휴대폰' });
+    assert.equal((await http(`/api/documents/${doc}/participants`, { participant: phone.participant.id, allowed: true })).ok, true);
+    await size(NARROW);
+    await open(phone.key);
+    await band(/검토 역할의 백그라운드 AI 가 커서를 기다립니다\./, '상태');
+    assert.equal(await hostEval(`document.querySelectorAll('[data-turn-retry]').length`), 0);
+    await shot('09-휴대폰');
+    const given = await http(`/api/documents/${doc}/turns`, undefined, phone.key);
+    assert.doesNotMatch(JSON.stringify(given), /folder|note|pays|shop/);
+    await size(WIDE);
+  });
+
+  await step('멈추면 백그라운드 AI 도 끈다', async () => {
+    await open(core.keys.human);
+    await click('[data-turn="stop"]');
+    await band(/멈췄습니다\. 더 깨우지 않고 백그라운드 AI 도 껐습니다/, '멈춤');
+    await waitFor(() => running().length === 0, '모두 꺼짐');
+    await looks('10-멈춘-뒤');
+  });
+
+  await step('영어 화면: AI 가 말대로 채운 백그라운드와 폴더, API 요금, 답하는 중', async () => {
+    claude.pays = 'key';
+    await http('/api/settings/cursor', { toAi: true });
+    await open(core.keys.human, 'en');
+    await ask({ topic: 'Build a mobile app first?', words: ['What should we build first?'], members: ['Review', 'Design'], chats: [{ name: 'Review', background: 'Claude Code' }], folder: project });
+    await waitFor(() => text('[data-turn-part="background"]'), '백그라운드 칸');
+    assert.equal(await hostEval(`document.querySelector('[data-turn="folder"]').value`), project);
+    assert.match(await text('[data-turn-row="Review"]'), /^Review Claude Code in the background/);
+    assert.match(await text('[data-turn-part="background"]'), /charged to your API account/);
+    await looks('11-영어');
+    await click('[data-turn-drop="Design"]');
+    await enabled('start');
+    await click('[data-turn="start"]');
+    await band(/Review is answering in the background \(\d+ s\)/, '답하는 중');
+    running()[0].end({ cause: 'login', note: '' });
+    await band(/Claude Code is not signed in\..*Try again/, '멈춤');
+    await looks('12-영어-멈춤');
+    await click('[data-turn="stop"]');
+  });
+
+  await step('화면에 스크립트 오류가 없다', async () => assert.deepEqual(problems, []));
+} catch (e) {
+  exitCode = 1;
+  console.log(`중단: ${e.stack ?? e.message}`);
+} finally {
+  console.log(`\n${passed} 통과. 화면 사진: ${shots}`);
+  for (const w of watches) w.abort();
+  // Windows 에서는 kill 만으로 브라우저가 남는다. 먼저 스스로 끄게 한다
+  if (ws) await Promise.race([send('Browser.close').catch(() => undefined), sleep(1500)]);
+  browser.kill();
+  await core.close().catch(() => undefined);
+  await sleep(500);
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  } catch {
+    // 브라우저가 파일을 놓기 전이면 임시 폴더는 남는다
+  }
+  process.exit(exitCode);
+}

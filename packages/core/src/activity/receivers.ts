@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ChatPart, ReceiverChat, ReceiverView, TurnPart } from '@aic/protocol';
 import { AicError } from '../engine/engine.ts';
+import { isRunChat } from '../turns/background.ts';
 import { JOB_MAX, keepGood, readError, savedText, TEAM_RULES_MAX } from '../turns/roles.ts';
 
 export const RECEIVER_NAME_MAX = 30;
@@ -239,6 +240,20 @@ export class Receivers {
     return createHash('sha256').update(`${w.salt} ${chat}`).digest('hex').slice(0, 16);
   }
 
+  /** 사람의 화면이 대화를 부르는 이름. shown 은 함께 보이는 대화, unknown 은 번호를 모르는 대화의 앱이다. */
+  private label(documentId: string, chat: string, shown: string[], unknown: string[]): { id: string | null; name: string | null; app: string; number: number | null } {
+    const w = this.works.get(documentId);
+    const app = receiverApp(chat);
+    const row = this.row(documentId, chat);
+    const wrote = row?.name ?? null;
+    const role = row?.part?.role ?? null;
+    // 보이는 다른 대화가 적은 이름과 같거나 지금 토론에서 다른 대화가 맡은 역할은 쓰지 않는다. 두 대화를 같은 이름으로 부르지 않게 한다
+    const usable = role !== null && !onlyApp(role) && [null, chat].includes(this.holder(documentId, role)) && !shown.some((c) => c !== chat && same(this.row(documentId, c)?.name ?? '', role));
+    const name = usable && (wrote === null || onlyApp(wrote)) ? role : wrote;
+    const several = shown.filter((c) => receiverApp(c) === app).length + unknown.filter((u) => u === app).length > 1;
+    return { id: w && row ? this.keyOf(w, chat) : null, name, app, number: name === null && several ? (row?.number ?? null) : null };
+  }
+
   /**
    * 사람의 화면이 보는 모양. callers 는 도구를 부른 대화(나중 것이 앞), unknown 은 번호를 모르는 대화다. 닫힌 대화는 고른 것일 때만 싣는다. 이름 없는
    * 대화의 번호는 같은 앱의 것이 둘 이상 보일 때만 싣는다. AI 가 적은 이름이 없거나 앱의 이름뿐이면 앞 토론에서 맡은 역할로 부른다.
@@ -258,17 +273,7 @@ export class Receivers {
       const p = before.find((x) => x.chat === chat);
       return p ? { leads: p.leads, role: p.role } : null;
     };
-    const label = (chat: string) => {
-      const app = receiverApp(chat);
-      const row = this.row(documentId, chat);
-      const wrote = row?.name ?? null;
-      const role = row?.part?.role ?? null;
-      // 보이는 다른 대화가 적은 이름과 같거나 지금 토론에서 다른 대화가 맡은 역할은 쓰지 않는다. 두 대화를 같은 이름으로 부르지 않게 한다
-      const usable = role !== null && !onlyApp(role) && [null, chat].includes(this.holder(documentId, role)) && !shown.some((c) => c !== chat && same(this.row(documentId, c)?.name ?? '', role));
-      const name = usable && (wrote === null || onlyApp(wrote)) ? role : wrote;
-      const several = shown.filter((c) => receiverApp(c) === app).length + o.unknown.filter((u) => u.app === app).length > 1;
-      return { id: w && row ? this.keyOf(w, chat) : null, name, app, number: name === null && several ? (row?.number ?? null) : null };
-    };
+    const label = (chat: string) => this.label(documentId, chat, shown, o.unknown.map((u) => u.app));
     const known = o.auto.chat !== null && !o.auto.chat.startsWith('session:');
     const chats: ReceiverChat[] = [
       ...rows.map((c) => {
@@ -284,6 +289,15 @@ export class Receivers {
       passed: first && !first.startsWith('session:') ? { ...label(first), reach: this.reach(documentId, first) } : null,
       chats,
     };
+  }
+
+  /**
+   * 목록에 없는 대화(닫혔거나 아직 붙지 않은 것)까지 부르는 이름. view 의 이름과 같은 규칙이고, 이름이 없으면 같은 앱의 다른 대화가 있을 때 번호를 준다.
+   */
+  nameOf(documentId: string, chat: string): { name: string | null; app: string; number: number | null } {
+    const shown = (this.works.get(documentId)?.chats ?? []).map((c) => c.chat).filter((c) => c === chat || this.reach(documentId, c) !== 'closed');
+    const { id: _id, ...label } = this.label(documentId, chat, shown, []);
+    return label;
   }
 
   /** 화면이 준 열쇠의 대화. 그 작업의 목록에 없으면 null 이다. */
@@ -330,6 +344,7 @@ export class Receivers {
 
   /** 그 대화가 이 작업의 도구를 불렀다. 작업을 만든 때를 아직 모르면 true 다. 서버가 읽어 created 로 알린다. */
   called(documentId: string, storage: string, chat: string): boolean {
+    if (isRunChat(chat)) return false;
     const known = this.row(documentId, chat);
     const w = this.work(documentId, storage);
     this.add(w, chat).lastAt = this.now();
@@ -340,7 +355,7 @@ export class Receivers {
 
   /** 이 기능이 생기기 전에 도구를 부른, 아직 붙어 있는 대화를 목록에 넣는다. 먼저 부른 것부터 준다. */
   know(documentId: string, storage: string, chats: string[]): void {
-    const fresh = chats.filter((c) => !this.row(documentId, c));
+    const fresh = chats.filter((c) => !isRunChat(c) && !this.row(documentId, c));
     if (fresh.length === 0) return;
     const w = this.work(documentId, storage);
     for (const chat of fresh) this.add(w, chat);
@@ -407,13 +422,14 @@ export class Receivers {
     return name;
   }
 
-  /** 토론을 시작했다. 그 대화들의 몫을 적는다. 한 역할은 한 대화의 것이라 앞서 맡은 대화의 것은 지운다. 이번에 들지 않은 대화의 것은 남긴다. */
+  /** 토론을 시작했다. 그 대화들의 몫을 적는다. 한 역할은 한 대화의 것이라 앞서 맡은 대화의 것은 지운다. 이번에 들지 않은 대화의 것은 남긴다. 백그라운드 참가자는 적지 않는다. 적으면 이 칸을 모르는 코어가 이 작업의 줄을 모두 버린다. */
   started(talk: StartedTalk): void {
     this.created(talk.document, talk.documentCreatedAt);
     const w = this.work(talk.document, talk.storage);
     w.documentCreatedAt = talk.documentCreatedAt;
     for (const p of talk.parts) {
       for (const c of w.chats) if (c.part?.role != null && p.role !== null && same(c.part.role, p.role)) delete c.part;
+      if (isRunChat(p.chat)) continue;
       this.add(w, p.chat).part = { leads: p.leads, role: p.role, at: talk.at, ...(p.job ? { job: p.job } : {}), ...(p.rules ? { rules: p.rules } : {}) };
     }
     this.save();

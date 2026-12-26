@@ -12,6 +12,8 @@ import { codexServerDownText, codexWatchNextStep, newAiConnection, START_LINE, t
 import { readPluginFolders } from '../../core/src/registry/installed.ts';
 import { checkUpdates, plannedPlugins, type UpdateCheckOptions, type UpdateResult } from '../../core/src/registry/updates.ts';
 import { prepareData, startCore, type RunningCore } from '../../core/src/start.ts';
+import type { BackgroundRunner } from '../../core/src/turns/background.ts';
+import { backgroundRunner } from './background-ai.ts';
 import { noteExitReason } from './core-log.ts';
 import { checkDataFolder, dataFolderNote, dataFolderWarning, storageFolderNotes } from './appdata.ts';
 import { DEFAULT_PORT, defaultDataDir, isNpxCache, version, type Layout } from './paths.ts';
@@ -270,8 +272,11 @@ export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore
       return { started: false, ready: false, note: watchStates.get(thread)!.note };
     }
   };
+  // 토론의 백그라운드 참가자를 켜는 것(background-ai.ts). 코어를 닫을 때 멈추면 다시 쓰지 않으므로 켤 때마다 새로 만든다. AIC_NO_BACKGROUND 가 있으면 주지 않는다(시험)
+  let background: BackgroundRunner | null = null;
   const boot = async (port: number, lan: boolean) => {
     let booted = false;
+    background = process.env.AIC_NO_BACKGROUND ? null : backgroundRunner({ layout: o.layout });
     try {
       core = await startCore({
         port,
@@ -292,6 +297,7 @@ export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore
         titleFolders: titleFolders(),
         // AIC_NO_CODEX_WATCH 가 있으면 Codex 대화를 깨우는 명령을 켜지 않는다(시험이 같은 일을 이 프로세스 안에서 한다)
         ...(process.env.AIC_NO_CODEX_WATCH ? {} : { codexWatch }),
+        ...(background ? { background } : {}),
         ...(o.onStopRequest ? { requestStop: o.onStopRequest } : {}),
         // AI 앱의 새 대화 열기(new-chat.md). 화면을 열지 않는 코어는 AI 앱도 열지 않는다
         launch: launchHooks({ layout: o.layout, data: o.data, port: () => core.server.port, ...(process.env.AIC_NO_BROWSER ? {} : { open: (address: string) => openInBrowser(address) }) }),
@@ -348,6 +354,8 @@ export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore
       // 닫고 다시 켜는 사이에 대화창의 bridge 가 다른 코어를 켜지 않고 기다리게 한다(start-lock.ts)
       const lock = takeStartLock(o.data);
       try {
+        // 코어보다 먼저 끈다. 5초까지만 기다린다
+        await background?.stopAll();
         await core.close();
         await boot(port, lan);
       } finally {
@@ -389,6 +397,7 @@ export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore
         await restarting;
         for (const child of watchers.values()) child.kill();
         await sharedServer?.close();
+        await background?.stopAll();
         removeRun(o.data);
         await core.close();
       })();

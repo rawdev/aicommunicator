@@ -43,7 +43,8 @@ const COMMANDS = 'Run each allowed command exactly as written, alone in one call
 const LOOK = 'For looking around use the reading and search tools of your app. Only if it has none, use single shell commands that just read and need no permission (such as rg or cat). A command that makes your app ask your user, who is away, stops the joint work there.';
 const SCREENS = 'To change a screen, read it with read_concept and its instance, then use apply_operation WITHOUT turn and with that instance. Take the base_revision from the last answer.';
 const SEE = 'Read each changed screen with read_concept and its instance.';
-const LONG = 'In long work, call read_changes with doing about every 10 minutes, so AIC knows that you go on.';
+/** 도구를 부르지 않고 오래 일하면 조용한 것으로 보여 빠진다. 토론, 함께 작업, 백그라운드 참가자가 모두 받는다(rawdev 2026-12-26). */
+export const LONG_WORK = 'In long work, such as searching, calculating or making something, call read_changes with doing about every 10 minutes, so AIC knows that you go on.';
 
 export function jointHow(j: JointTurn, control: boolean): string {
   const makes = control || j.task === 'make';
@@ -53,7 +54,7 @@ export function jointHow(j: JointTurn, control: boolean): string {
     ...(j.commands?.length ? [COMMANDS] : []),
     LOOK,
     makes ? SCREENS : SEE,
-    LONG,
+    LONG_WORK,
   ].join(' ');
 }
 

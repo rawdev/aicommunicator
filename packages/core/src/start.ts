@@ -22,6 +22,7 @@ import type { PluginEnv } from './registry/install.ts';
 import { PluginManager } from './registry/manager.ts';
 import { registrySource, type PluginSource } from './registry/source.ts';
 import type { Language } from './settings/language.ts';
+import type { BackgroundRunner } from './turns/background.ts';
 import { highestPlugins, type StorageSlot } from './store/routing.ts';
 import { StorageCatalog, type StorageNote } from './store/storages.ts';
 import { currentPlugin, type StoragePluginRow } from './store/store.ts';
@@ -78,6 +79,8 @@ export interface StartOptions {
   titleFolders?: TitleFolders;
   /** Codex 대화를 깨우는 aic watch --thread 를 뒤에서 켜는 방법(032 35절). aic 로 켤 때만 준다. */
   codexWatch?: (thread: string, port: number) => CodexWatchStart;
+  /** 토론의 백그라운드 참가자의 차례마다 AI 프로그램을 창 없이 켜는 쪽(turns/background.ts). aic 로 켤 때만 준다. 빼면 그 기능이 없다. */
+  background?: BackgroundRunner;
   /**
    * 이 코어의 출력이 가는 기록 파일의 절대 경로(rawdev 2026-12-04). aic 가 뒤에서 켠 코어만 준다(run.ts 의 startBackground). 주면 AI 의
    * start_work 가 core_log 로 그 끝을 읽는 방법을 준다. 앞에서 켠 코어는 출력이 켠 터미널에 있으므로 빼고, 그러면 싣지 않는다.
@@ -662,6 +665,7 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
       session: {
         ...(opts.openScreen ? { openScreen: (port: number) => opts.openScreen!(`http://127.0.0.1:${port}/#key=${keys.human}`) } : {}),
         ...(opts.codexWatch ? { codexWatch: opts.codexWatch } : {}),
+        ...(opts.background ? { background: opts.background } : {}),
         ...(opts.coreLog ? { coreLog: opts.coreLog } : {}),
         ...(opts.dataFolderWarning ? { dataFolderWarning: opts.dataFolderWarning } : {}),
       },

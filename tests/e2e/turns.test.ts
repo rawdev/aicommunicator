@@ -246,10 +246,10 @@ test('처음부터 끝까지: 사람만 읽고 시작하고, 참가자들이 같
   // 붙여 넣는 줄과 코드는 사람만 본다. AI 의 답에는 없다
   const codes = v.members.map((m: any) => asOf(m.pasteLine).split('-').at(-1));
   for (const code of codes) assert.ok(!JSON.stringify(asked).includes(code));
-  // 줄은 영어라, 한국어 화면이면 한국어로 말하라고 덧붙인다. 실제 Codex 가 이 줄만 보고 영어로 답했다
-  for (const language of ['ko', 'en']) {
+  // 줄은 영어라, 주제의 언어로 말하라고 덧붙인다. 실제 Codex 가 이 줄만 보고 영어로 답했다. 화면의 언어와는 상관없다
+  for (const language of ['en', 'ko']) {
     assert.equal((await s.http('/api/settings/language', { language })).ok, true);
-    assert.equal(/ in Korean\.$/.test((await s.turns(doc)).members[0].pasteLine), language === 'ko', language);
+    assert.match((await s.turns(doc)).members[0].pasteLine, /in the language its topic is written in/);
   }
   for (const body of [undefined, ...['start', 'decline', 'stop', 'drop'].map((action) => ({ action, id: v.id, seen: v.seen, member: '검토' }))]) {
     const r = await s.http(`/api/documents/${doc}/turns`, body, s.core.keys.ai);
@@ -263,6 +263,7 @@ test('처음부터 끝까지: 사람만 읽고 시작하고, 참가자들이 같
     members.push(who);
     assert.equal((await send(s, who, doc, { do: 'join', as: `${m.name}-wrong1` }, { steps: [] })).reason, 'turn_name');
     const joined = await send(s, who, doc, { do: 'join', as: asOf(m.pasteLine) }, { steps: [] });
+    assert.equal(joined.turn.topic, TOPIC);
     assert.ok(joined.turn.note.includes(`${WATCH} --chat ${uuid(i + 2)} --document ${doc}`), joined.turn.note);
   }
   v = await s.turns(doc);
@@ -1349,4 +1350,37 @@ test('말로 지시한 요청: 부른 제목의 대화를 넣고 고치지만 �
   for (const x of told.slice(1)) assert.equal(x, told[0]);
   const files = fs.readdirSync(s.data).filter((f) => /\.(json|jsonl|log)$/.test(f)).map((f) => fs.readFileSync(path.join(s.data, f), 'utf8')).join('\n');
   for (const x of TITLES) assert.ok(!`${told[0]}${files}`.includes(x), x);
+});
+
+test('Codex 알림 칸은 어느 대화창인지 알린다: 토론이 아니어도 창의 제목과 쓰는 작업이 있고, 토론이면 맡은 역할이 있으며, 닫힌 창도 알리고 사람에게만 준다', async (t) => {
+  const s = await stage(t);
+  const control = await s.claude(1);
+  const doc = await s.work(control, '메뉴판');
+  await s.watch(doc, `?chat=${CONTROL}`);
+  const watchOf = async (n: number) => (await s.http('/api/start-guide')).codexWatches.find((w: any) => w.thread === uuid(n))?.chat;
+  const uncertain = (...ids: number[]) => { s.connection.codexWatches = ids.map((n) => ({ thread: uuid(n), status: 'uncertain' as const, note: '' })); };
+  // 아직 작업을 쓴 적이 없고 제목도 모르는 대화
+  uncertain(41);
+  assert.deepEqual(await watchOf(41), { title: null, app: 'Codex', name: null, number: null, work: null, discussion: null, lastAt: null });
+  // 토론이 아닌 보통의 작업
+  const codex = await s.ai('codex-mcp-client');
+  await codex.call('read_changes', { document: doc }, { threadId: uuid(41) });
+  s.title('codex', 41, '가격 다듬기');
+  uncertain(41, 42);
+  const plain = await watchOf(41);
+  assert.deepEqual({ ...plain, lastAt: null }, { title: '가격 다듬기', app: 'Codex', name: null, number: null, work: { id: doc, title: '메뉴판' }, discussion: null, lastAt: null });
+  assert.ok(Date.now() - Date.parse(plain.lastAt) < 60_000);
+  assert.equal((await watchOf(42)).title, null, '다른 대화의 제목을 쓰지 않는다');
+  // 토론에 든 동안에는 역할이 있다
+  await send(s, control, doc, { do: 'ask', topic: TOPIC, words: ['처음 말씀'], members: ['검토'], rounds: 2 });
+  assert.equal((await send(s, codex, doc, { do: 'join', as: asOf((await s.turns(doc)).members[0].pasteLine) }, { steps: [], meta: { threadId: uuid(41) } })).ok, true);
+  assert.deepEqual((await watchOf(41)).discussion, { leads: false, role: '검토' });
+  // 대화창이 닫혀도 어느 창이었는지 안다
+  await codex.client.close();
+  uncertain(41);
+  const closed = await watchOf(41);
+  assert.deepEqual([closed.title, closed.work.title], ['가격 다듬기', '메뉴판']);
+  const asAi = await s.http('/api/start-guide', undefined, s.core.keys.ai);
+  assert.equal(asAi.status, 403);
+  assert.ok(!JSON.stringify(asAi).includes('가격 다듬기'));
 });

@@ -2,6 +2,7 @@
 // AI 가 aic watch 를 켜지 않거나 AIC 를 부르지 않는 일이 실제로 있어서, 화면이 대화창마다 맞춘 첫 말을 보이고 사람이 복사해 보낸다.
 // 코어는 이 코어가 켜진 뒤 AI 참여자가 MCP 세션을 처음 연 때를 메모리에 적고, 화면은 그때까지만 이 칸을 스스로 연다.
 // 키는 어디에도 싣지 않는다. watch 명령과 등록 명령은 키를 데이터 폴더에서 읽는다.
+import type { BackgroundRunner } from '../turns/background.ts';
 import { outsideCodex } from '../data-folder.ts';
 
 /** 이 코어(프로세스)가 켜진 때와 AI 가 처음 연결한 때. 같은 프로세스에서 코어를 다시 켜도(플러그인 설치) 같은 것을 쓴다. */
@@ -15,6 +16,20 @@ export interface CodexWatchState {
   thread: string;
   status: 'connecting' | 'ready' | 'waiting' | 'failed' | 'uncertain' | 'stopped';
   note: string;
+}
+
+/**
+ * 알림 칸의 Codex 대화가 어느 창인지 사람이 알아보게 하는 것(rawdev 2026-12-26 "어느 창인지 인지가 안돼"). 이 컴퓨터의 사람의 화면에만 준다. 이름과 번호는
+ * 받는 대화의 목록과 같고(chat-receiver.md 6절), work 는 토론에 들었으면 그 작업, 아니면 마지막으로 쓴 작업이다. 모르는 칸은 null 이다.
+ */
+export interface CodexWatchChat {
+  title: string | null;
+  app: string;
+  name: string | null;
+  number: number | null;
+  work: { id: string; title: string } | null;
+  discussion: { leads: boolean; role: string | null } | null;
+  lastAt: string | null;
 }
 
 export interface CodexWatchStart {
@@ -38,6 +53,8 @@ export interface SessionHooks {
   openScreen?: (port: number) => boolean;
   /** 그 Codex 대화를 깨우는 aic watch --thread 를 뒤에서 켠다. 같은 대화의 것이 이미 켜져 있으면 already 다. */
   codexWatch?: (thread: string, port: number) => CodexWatchStart;
+  /** 토론의 백그라운드 참가자를 켜는 쪽(turns/background.ts). 빼면 그 기능이 없다. */
+  background?: BackgroundRunner;
   /** 이 코어의 출력이 가는 기록 파일의 절대 경로(coreLogFor). aic 가 뒤에서 켠 코어만 준다. 앞에서 켠 코어의 출력은 켠 터미널에 있어 주지 않는다. */
   coreLog?: string;
   /**
@@ -282,7 +299,7 @@ export interface StartGuideView {
   since: string;
   /** 이 코어가 켜진 뒤 AI 참여자가 MCP 세션을 처음 연 때. 없으면 null 이다. */
   aiConnectedAt: string | null;
-  codexWatches: CodexWatchState[];
+  codexWatches: Array<CodexWatchState & { chat?: CodexWatchChat }>;
   port: number;
   /** aic 로 켠 코어만 있다. */
   watchCommand: string | null;
@@ -290,11 +307,11 @@ export interface StartGuideView {
 }
 
 /** GET /api/start-guide 의 응답. setupCommand 는 aic 로 켠 코어만 준다(그 대화창의 aic setup 명령). */
-export function startGuideView(o: { connection: AiConnection; port: number; watchCommand?: string; setupCommand?: (client: string, port: number) => string }): StartGuideView {
+export function startGuideView(o: { connection: AiConnection; chats?: Map<string, CodexWatchChat>; port: number; watchCommand?: string; setupCommand?: (client: string, port: number) => string }): StartGuideView {
   return {
     since: o.connection.since,
     aiConnectedAt: o.connection.at,
-    codexWatches: o.connection.codexWatches ?? [],
+    codexWatches: (o.connection.codexWatches ?? []).map((w) => ({ ...w, ...(o.chats?.has(w.thread) ? { chat: o.chats.get(w.thread)! } : {}) })),
     port: o.port,
     watchCommand: o.watchCommand ?? null,
     clients: GUIDE_CLIENTS.map((c) => ({ ...c, prompt: startPrompt({ background: c.background, codexWatch: c.codexWatch, watchCommand: o.watchCommand }), setup: o.setupCommand ? o.setupCommand(c.id, o.port) : null })),
