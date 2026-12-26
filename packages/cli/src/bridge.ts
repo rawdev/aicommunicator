@@ -276,14 +276,15 @@ export type BridgeInbox = Pick<BridgeWakeOptions, 'inbox' | 'address' | 'key' | 
 /**
  * 표준 입출력과 코어 사이를 잇고 대화창이 닫을 때까지 돈다. source 가 함수면 코어가 요청을 받지 않았을 때 그 함수로 주소를 다시 구해 다시
  * 붙는다(aic bridge 는 그 함수에서 꺼진 코어를 뒤에서 켠다). 주소와 키를 그대로 주면 다시 붙을 때 같은 주소를 쓴다. wake 를 주면 Claude Code 대화를
- * 스스로 깨운다. 편지함은 환경에서 읽지 않고, 코어를 켜는 함수를 부르기 전에 환경에 남은 것을 지운다. 그 코어가 물려받지 않게 하려는 것이다.
+ * 스스로 깨운다. 편지함은 환경에서 읽지 않고, 코어를 켜는 함수를 부르기 전에 환경에 남은 것을 지운다. 그 코어가 물려받지 않게 하려는 것이다. windowless 는 토론의
+ * 백그라운드 참가자의 연결이다(aic bridge --run). 대화창이 아니므로 대화의 번호를 싣지 않는다.
  */
-export async function runBridge(source: string | BridgeTarget, key?: string, wake?: BridgeInbox): Promise<void> {
+export async function runBridge(source: string | BridgeTarget, key?: string, wake?: BridgeInbox, windowless = false): Promise<void> {
   dropInboxEnv();
   const target: BridgeTarget = typeof source === 'function' ? source : async () => ({ url: source, key: key ?? '' });
   // 번호는 한 번만 만든다. 코어가 다시 켜져 다시 붙어도 같은 대화다
   const own = randomUUID();
-  const extra = bridgeHeaders(process.env, own);
+  const extra = windowless ? {} : bridgeHeaders(process.env, own);
   const same = extra[CHAT_HEADER] ? sessionChat() : null;
   const window = `${own}.${Date.now()}`;
   // 머리글은 요청마다 이 객체에서 새로 읽는다. 스스로 깨우지 못하게 되면 그 뒤의 요청부터 그만두었다고 싣는다

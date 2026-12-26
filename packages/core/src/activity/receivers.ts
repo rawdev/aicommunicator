@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ChatPart, ReceiverChat, ReceiverView, TurnPart } from '@aic/protocol';
 import { AicError } from '../engine/engine.ts';
+import { isRunChat } from '../turns/background.ts';
 import { JOB_MAX, keepGood, readError, savedText, TEAM_RULES_MAX } from '../turns/roles.ts';
 
 export const RECEIVER_NAME_MAX = 30;
@@ -343,6 +344,7 @@ export class Receivers {
 
   /** 그 대화가 이 작업의 도구를 불렀다. 작업을 만든 때를 아직 모르면 true 다. 서버가 읽어 created 로 알린다. */
   called(documentId: string, storage: string, chat: string): boolean {
+    if (isRunChat(chat)) return false;
     const known = this.row(documentId, chat);
     const w = this.work(documentId, storage);
     this.add(w, chat).lastAt = this.now();
@@ -353,7 +355,7 @@ export class Receivers {
 
   /** 이 기능이 생기기 전에 도구를 부른, 아직 붙어 있는 대화를 목록에 넣는다. 먼저 부른 것부터 준다. */
   know(documentId: string, storage: string, chats: string[]): void {
-    const fresh = chats.filter((c) => !this.row(documentId, c));
+    const fresh = chats.filter((c) => !isRunChat(c) && !this.row(documentId, c));
     if (fresh.length === 0) return;
     const w = this.work(documentId, storage);
     for (const chat of fresh) this.add(w, chat);
@@ -420,13 +422,14 @@ export class Receivers {
     return name;
   }
 
-  /** 토론을 시작했다. 그 대화들의 몫을 적는다. 한 역할은 한 대화의 것이라 앞서 맡은 대화의 것은 지운다. 이번에 들지 않은 대화의 것은 남긴다. */
+  /** 토론을 시작했다. 그 대화들의 몫을 적는다. 한 역할은 한 대화의 것이라 앞서 맡은 대화의 것은 지운다. 이번에 들지 않은 대화의 것은 남긴다. 백그라운드 참가자는 적지 않는다. 적으면 이 칸을 모르는 코어가 이 작업의 줄을 모두 버린다. */
   started(talk: StartedTalk): void {
     this.created(talk.document, talk.documentCreatedAt);
     const w = this.work(talk.document, talk.storage);
     w.documentCreatedAt = talk.documentCreatedAt;
     for (const p of talk.parts) {
       for (const c of w.chats) if (c.part?.role != null && p.role !== null && same(c.part.role, p.role)) delete c.part;
+      if (isRunChat(p.chat)) continue;
       this.add(w, p.chat).part = { leads: p.leads, role: p.role, at: talk.at, ...(p.job ? { job: p.job } : {}), ...(p.rules ? { rules: p.rules } : {}) };
     }
     this.save();

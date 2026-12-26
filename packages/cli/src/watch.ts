@@ -130,16 +130,20 @@ function isWaitingTurn(t: WaitingTurn): boolean {
     (t.dropped === undefined || (Array.isArray(t.dropped) && t.dropped.every((n) => plainName(n)))) &&
     // 사람이 화면에서 시작한 토론의 여는 차례. 주제는 따옴표에 넣는 한 줄이고 보이지 않는 글자가 없다(turns.ts)
     (t.opening === undefined || (typeof t.opening?.topic === 'string' && t.opening.topic.length <= 200 && !/[\p{C}\p{Default_Ignorable_Code_Point}\u2028\u2029]/u.test(t.opening.topic) && Array.isArray(t.opening.members) && t.opening.members.every((n) => plainName(n)))) &&
-    (t.make === undefined || isWaitingMake(t.make))
+    (t.make === undefined || isWaitingMake(t.make)) &&
+    // 백그라운드 참가자의 이름과 그들이 읽는 폴더. 사람이 창에서 본 것이고 그대로 깨우는 글에 싣는다
+    (t.background === undefined || (Array.isArray(t.background?.members) && t.background.members.length > 0 && t.background.members.every((n) => plainName(n)) && (t.background.folder === undefined || plainFolder(t.background.folder))))
   );
 }
 
+const line = (v: unknown, max: number) => typeof v === 'string' && v.length > 0 && [...v].length <= max && !/[\p{C}\p{Default_Ignorable_Code_Point}\u2028\u2029]/u.test(v);
+const plainFolder = (v: unknown) => line(v, 300) && !(v as string).includes('"');
+
 /** 함께 작업의 칸(joint-work.md). 폴더와 명령은 사람이 허락한 한 줄의 글이고 그대로 깨우는 글에 싣는다. */
 function isWaitingMake(m: NonNullable<WaitingTurn['make']>): boolean {
-  const line = (v: unknown, max: number) => typeof v === 'string' && v.length > 0 && [...v].length <= max && !/[\p{C}\p{Default_Ignorable_Code_Point}\u2028\u2029]/u.test(v);
   return (
     typeof m === 'object' && m !== null &&
-    (m.folder === undefined || (line(m.folder, 300) && !m.folder.includes('"'))) &&
+    (m.folder === undefined || plainFolder(m.folder)) &&
     (m.commands === undefined || (Array.isArray(m.commands) && m.commands.length <= 5 && m.commands.every((c) => line(c, 200)))) &&
     (m.task === undefined || m.task === 'make' || m.task === 'check') && count(m.change) &&
     (m.by === undefined || plainName(m.by, 40))

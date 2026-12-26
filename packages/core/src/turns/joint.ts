@@ -55,8 +55,8 @@ const real = (p: string): string | null => {
 };
 
 /** 고칠 수 있는 폴더의 검사. 링크를 모두 따라간 실제 경로를 답한다. 그 뒤로는 이 경로만 쓴다. */
-export function jointFolder(raw: string, dataDir: string | null): string {
-  const no = (why: string) => refuse('turn_folder', JOINT_REFUSALS.folder(why));
+export function jointFolder(raw: string, dataDir: string | null, text: (why: string) => string = JOINT_REFUSALS.folder): string {
+  const no = (why: string) => refuse('turn_folder', text(why));
   if (!raw || size(raw) > JOINT_FOLDER_MAX) throw no(`it is a path of 1 to ${JOINT_FOLDER_MAX} characters`);
   if (raw.includes('"') || HIDDEN.test(raw)) throw no('it has a quote or a character that cannot be seen');
   if (!plainAbsolute(raw)) throw no('it is not a full path on this computer, such as C:/work/project');
@@ -69,6 +69,16 @@ export function jointFolder(raw: string, dataDir: string | null): string {
   if (within(folder, home)) throw no('it is the home folder of your user, or a folder around it');
   const data = dataDir && (real(dataDir) ?? path.resolve(dataDir));
   if (data && (within(folder, data) || within(data, folder))) throw no('it is the data folder of AIC, or inside or around it');
+  return folder;
+}
+
+/** 로그인과 키를 두는 폴더. 그 안의 파일은 이름만으로 비밀인지 가릴 수 없다. */
+const KEY_FOLDERS = ['.claude', '.codex', '.ssh', '.aws', '.gnupg', '.aic'];
+/** 백그라운드 참가자가 읽을 폴더. 읽은 것이 토론에 인용될 수 있으므로 로그인과 키의 폴더는 받지 않는다. */
+export function backgroundFolder(raw: string, dataDir: string | null, text: (why: string) => string): string {
+  const folder = jointFolder(raw, dataDir, text);
+  const home = real(os.homedir()) ?? os.homedir();
+  if (KEY_FOLDERS.some((name) => within(real(path.join(home, name)) ?? path.join(home, name), folder))) throw refuse('turn_folder', text('it is a folder where a program keeps its logins or keys'));
   return folder;
 }
 

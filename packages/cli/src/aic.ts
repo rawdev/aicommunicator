@@ -9,6 +9,7 @@ import { openInBrowser } from '../../core/src/host/open-browser.ts';
 import { defaultStorageIn } from '../../core/src/store/storages.ts';
 import { updateLines } from '../../core/src/registry/updates.ts';
 import { checkStartUpdates, lanLines, lanTrouble, register, runningCore, screenUrl, startDetached, startGuideLines, startHere, switchLan } from './app.ts';
+import { superviseRun } from './background-ai.ts';
 import { runBridge } from './bridge.ts';
 import { ALREADY_STARTING_EXIT, startingPid, takeStartLock } from './start-lock.ts';
 import { DEFAULT_PORT, defaultDataDir, layout, version, type Layout } from './paths.ts';
@@ -568,7 +569,13 @@ async function cmdBridge(l: Layout, args: string[]) {
   // 이 대화의 받은 편지함은 맨 먼저 읽고 환경에서 지운다. 아래에서 켜는 코어가 물려받지 않게 한다. AIC_WAKE=watch 면 쓰지 않는다
   const inbox = process.env.AIC_WAKE === 'watch' ? null : claudeInbox();
   dropInboxEnv();
-  const { values } = parseArgs({ args, options: { ...COMMON, 'no-start': { type: 'boolean' } } });
+  const { values } = parseArgs({ args, options: { ...COMMON, 'no-start': { type: 'boolean' }, run: { type: 'boolean' } } });
+  if (values.run) {
+    // 토론의 백그라운드 참가자의 연결(background-ai.ts). 받은 주소와 표로만 붙는다. 하나라도 없으면 진짜 접속 구분자를 찾아 쓰지 않고 끝낸다
+    const { AIC_URL: url, AIC_KEY: ticket } = process.env;
+    if (!url || !ticket) fail('aic bridge --run needs both AIC_URL and AIC_KEY. AIC sets them when it starts a background member', 2);
+    return runBridge(url, ticket, undefined, true);
+  }
   const { port, data } = common(values);
   // 빈 환경 변수는 주지 않은 것으로 본다. 코어가 다시 켜지면 bridge 가 이 함수로 주소를 다시 구해 다시 붙는다(032 35절). 꺼져 있으면
   // 뒤에서 켠다. 그래서 사람은 코어를 따로 켜지 않는다.
@@ -1322,6 +1329,9 @@ async function main() {
       return cmdSetup(l, rest);
     case 'bridge':
       return cmdBridge(l, rest);
+    case 'background-run':
+      // 코어가 켜는 감독 프로세스다(background-ai.ts). 사람이 부르는 명령이 아니라 도움말에 없다
+      return superviseRun(l);
     case 'watch':
       // Claude Code 와 Codex 가 같은 이름을 쓴다. Codex 용 옵션이 있으면 그 대화에 알림을 넣고 계속 기다리는 쪽이다(rawdev 2026-11-29)
       return rest.some((a) => CODEX_WATCH_OPTION.test(a)) ? cmdWatchCodex(rest) : cmdWatch(l, rest);

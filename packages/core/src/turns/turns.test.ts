@@ -13,6 +13,7 @@ import type { EndedTalk } from '../talks/talks.ts';
 import type { OpenChat } from './chats.ts';
 import { FileTurnStore, MemoryTurnStore, type TurnStore } from './store.ts';
 import { endedNote, endedText, pasteLine, TURN_NOTES, turnWakeText, yourTurnNote } from './text.ts';
+import { LONG_WORK } from './joint-text.ts';
 import { personRounds, TALK_RETRY_MS, TURN_REMIND_MS, TURN_SILENT_MS, turnRequest, Turns, type TurnCaller, type TurnFacts, type TurnReply } from './turns.ts';
 
 const DOC = 'doc-1';
@@ -608,6 +609,24 @@ test('깨우기: 받은 때 한 번, 5분 조용하면 한 번 더, 그 뒤에�
   assert.equal(s.changes.length, before + 1);
 });
 
+test('오래 일하는 AI: 10분마다 알리면 몇 시간이 지나도 남고, 다시 깨우기는 한 번이다. 멈추면 마지막 신호에서 30분 뒤에 빠진다', async () => {
+  const s = await running();
+  const chat = 'codex:검토';
+  let wakes = 0;
+  for (let i = 0; i < 18; i++) {
+    s.tool(chat);
+    s.time.advance(10 * MIN);
+    if (s.turns.waitingFor(DOC, chat)) wakes += 1;
+  }
+  assert.equal(wakes, 1);
+  assert.equal(s.turns.view(DOC)!.state, 'running');
+  s.tool(chat);
+  s.time.advance(TURN_SILENT_MS - 1);
+  assert.equal(s.turns.view(DOC)!.members[0].dropped, null);
+  s.time.advance(1);
+  assert.equal(s.turns.view(DOC)!.reason, 'no_answer');
+});
+
 test('차례가 오기 전에 시작된 도구 호출은 차례를 받은 것으로 보지 않는다', async () => {
   const s = await running();
   const early = s.time.clock.now() - 1;
@@ -900,6 +919,9 @@ test('사람의 화면에 가는 모양과 깨우는 글에 대화 번호, 주�
   assert.doesNotMatch(turnWakeText(DOC, { ...w, posts: [{ instance: 'p2', records: [] }] }), /in full/);
   const second = turnWakeText(DOC, { ...w, wake: 2 });
   assert.ok(!/reminder/.test(text) && /reminder.*do not wait: take an assumption, or write as unchecked what needs a permission, and answer now/.test(second));
+  // 아직 일하는 중이면 서둘러 답하게 하지 않는다. 오래 걸리면 알리라는 말은 처음 글부터 있다
+  assert.match(second, /reminder\. If you are still working on this turn, go on, and call read_changes with doing about every 10 minutes\. If you are waiting for your user/);
+  for (const t of [text, second, back]) assert.ok(t.split('\n').includes(LONG_WORK));
   // 사용자 없이 이어 가는 규칙은 AI 에게 가는 글마다 있다. 가정은 허락이 아니고, 권한 창이 뜰 일은 하지 않는다
   for (const t of [text, second, back]) {
     assert.match(t, /Go on without your user: .*take the most sensible assumption and say it in your text; it is not permission\. Ask and report nothing in the chat/);

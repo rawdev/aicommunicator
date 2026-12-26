@@ -714,6 +714,10 @@
   #turnBand { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 4px 16px 4px 13px; border-left: 3px solid var(--accent); border-bottom: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: 13px; }
   #turnBand .mark { font-weight: 600; color: var(--accent); white-space: nowrap; }
   #turnBand .text { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+  /* 실패해 멈춘 백그라운드 AI 의 까닭과 [다시 하기] */
+  .turn-retry { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; }
+  .turn-retry > div { flex: 1 1 200px; min-width: 0; }
+  .turn-retry .note { font-size: 12px; opacity: .85; }
   #turnBand.attention { background: var(--band); color: var(--band-text); border-color: var(--band-line); border-left-color: var(--warn); }
   #turnBand.attention .mark { color: inherit; }
   #turnBand textarea { box-sizing: border-box; min-height: 0; font-size: 12px; border-color: var(--line); color: var(--text); }

@@ -4,6 +4,7 @@ import type { RoleText, TalkTeam, TalkView, TurnRequest, TurnSettings, TurnSetup
 import { sameName, seenName } from '../activity/receivers.ts';
 import { AicError } from '../engine/engine.ts';
 import { plain, talkGaps } from '../talks/talks.ts';
+import { BACKGROUND_REFUSALS } from './background-text.ts';
 import { CHAT_ASKED_MAX, JOB_ASKED_MAX, JOB_MAX, RULES_ASKED_MAX, TEAM_NAME_MAX, TEAM_RULES_MAX } from './roles.ts';
 import { TURN_REFUSALS } from './text.ts';
 
@@ -74,9 +75,15 @@ export function askedTexts(turn: TurnSettings, names: readonly string[]): AskedT
   };
 }
 
-/** 요청의 chats 의 검사. */
-export const askedChats = (chats: NonNullable<TurnSettings['chats']>, names: readonly string[]): Array<{ name: string; chat: string }> =>
-  eachRole(chats, names, 'chats').map(({ name, of }) => ({ name, chat: teamLabel(of.chat, CHAT_ASKED_MAX, `The chat for "${name}"`) }));
+/** 요청의 chats 의 검사. 사용자가 대화를 부른 역할과, 백그라운드 AI 가 맡을 역할로 나눈다. */
+export function askedChats(chats: NonNullable<TurnSettings['chats']>, names: readonly string[]): { chats: Array<{ name: string; chat: string }>; background: string[] } {
+  const rows = eachRole(chats, names, 'chats');
+  if (rows.some(({ of }) => (of.chat === undefined) === (of.background === undefined))) throw invalid(BACKGROUND_REFUSALS.one);
+  return {
+    chats: rows.flatMap(({ name, of }) => (of.chat === undefined ? [] : [{ name, chat: teamLabel(of.chat, CHAT_ASKED_MAX, `The chat for "${name}"`) }])),
+    background: rows.filter(({ of }) => of.background !== undefined).map(({ name }) => name),
+  };
+}
 
 /** 앞의 것(had)에 요청에 적힌 것을 얹는다. 같은 글이면 누가 썼는지를 지킨다. */
 export function withAsked(had: RoleTexts, asked: AskedTexts): RoleTexts {
@@ -103,7 +110,7 @@ export function turnSetup(raw: unknown): TurnSetup | undefined {
   const s = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
   const optional = (v: unknown) => v === undefined || typeof v === 'string';
   const isJob = (j: unknown) => typeof (j as { name?: unknown } | null)?.name === 'string' && typeof (j as { job?: unknown }).job === 'string' && [undefined, 'ai'].includes((j as { by?: string }).by);
-  if (!Array.isArray(s.jobs) || !s.jobs.every(isJob) || !optional(s.rules) || ![undefined, 'ai'].includes(s.rulesBy as string | undefined) || !optional(s.team)) throw invalid('setup is { jobs: [{ name, job, by?: "ai" }], rules?, rulesBy?: "ai", team? }');
+  if (!Array.isArray(s.jobs) || !s.jobs.every(isJob) || !optional(s.rules) || ![undefined, 'ai'].includes(s.rulesBy as string | undefined) || !optional(s.team) || !optional(s.folder)) throw invalid('setup is { jobs: [{ name, job, by?: "ai" }], rules?, rulesBy?: "ai", team?, folder? }');
   return raw as TurnSetup;
 }
 
