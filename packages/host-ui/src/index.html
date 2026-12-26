@@ -672,7 +672,7 @@
   .turn-row[data-state="ready"] .state { color: var(--accent); font-weight: 600; }
   .turn-row[data-state="stuck"] .state { color: var(--warn); font-weight: 600; }
   .turn-edit:disabled { opacity: .45; cursor: default; }
-  .turn-acts { display: flex; flex-wrap: wrap; gap: 2px 10px; }
+  .turn-acts { display: flex; flex-wrap: wrap; gap: 4px 6px; }
   .turn-row .help, .turn-paste { flex: 1 1 100%; font-size: 13px; }
   #turnDialog .turn-row .help { margin: 0; }
   .turn-row textarea, .turn-new textarea { font-size: 12px; border-color: var(--line); }
@@ -737,7 +737,9 @@
   .talk-line .talk-more-btn { flex: none; margin: 0; line-height: 16px; }
   .talk-brief { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
   .talk-more-btn { padding: 2px 0; margin-right: 8px; border: 0; background: none; color: var(--accent); font: inherit; font-size: 12px; cursor: pointer; }
-  .turn-edit { margin-right: 0; line-height: 16px; white-space: nowrap; }
+  /* 줄마다의 버튼. 상태의 글(준비됨)과 헷갈리지 않게 테두리와 바탕을 둔다(rawdev 2026-12-26) */
+  .turn-edit { margin-right: 0; padding: 1px 9px; border: 1px solid var(--muted); border-radius: 5px; background: var(--panel); color: var(--text); line-height: 16px; white-space: nowrap; }
+  .turn-edit:hover:not(:disabled), .turn-edit[aria-expanded="true"] { background: var(--bg); }
   #turnDialog .talk-after { width: 100%; max-width: 100%; }
   #turnDialog .talk-lost { padding: 6px 10px; border-left: 3px solid var(--warn); background: var(--bg); font-size: 13px; }
   .talk-fold { margin: 6px 0; font-size: 13px; }

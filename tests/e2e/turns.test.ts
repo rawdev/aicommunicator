@@ -246,10 +246,10 @@ test('처음부터 끝까지: 사람만 읽고 시작하고, 참가자들이 같
   // 붙여 넣는 줄과 코드는 사람만 본다. AI 의 답에는 없다
   const codes = v.members.map((m: any) => asOf(m.pasteLine).split('-').at(-1));
   for (const code of codes) assert.ok(!JSON.stringify(asked).includes(code));
-  // 줄은 영어라, 한국어 화면이면 한국어로 말하라고 덧붙인다. 실제 Codex 가 이 줄만 보고 영어로 답했다
-  for (const language of ['ko', 'en']) {
+  // 줄은 영어라, 주제의 언어로 말하라고 덧붙인다. 실제 Codex 가 이 줄만 보고 영어로 답했다. 화면의 언어와는 상관없다
+  for (const language of ['en', 'ko']) {
     assert.equal((await s.http('/api/settings/language', { language })).ok, true);
-    assert.equal(/ in Korean\.$/.test((await s.turns(doc)).members[0].pasteLine), language === 'ko', language);
+    assert.match((await s.turns(doc)).members[0].pasteLine, /in the language its topic is written in/);
   }
   for (const body of [undefined, ...['start', 'decline', 'stop', 'drop'].map((action) => ({ action, id: v.id, seen: v.seen, member: '검토' }))]) {
     const r = await s.http(`/api/documents/${doc}/turns`, body, s.core.keys.ai);
@@ -263,6 +263,7 @@ test('처음부터 끝까지: 사람만 읽고 시작하고, 참가자들이 같
     members.push(who);
     assert.equal((await send(s, who, doc, { do: 'join', as: `${m.name}-wrong1` }, { steps: [] })).reason, 'turn_name');
     const joined = await send(s, who, doc, { do: 'join', as: asOf(m.pasteLine) }, { steps: [] });
+    assert.equal(joined.turn.topic, TOPIC);
     assert.ok(joined.turn.note.includes(`${WATCH} --chat ${uuid(i + 2)} --document ${doc}`), joined.turn.note);
   }
   v = await s.turns(doc);

@@ -1,6 +1,5 @@
 // 여러 AI 대화가 번갈아 쓰기(turn-taking.md). 사람이 시작을 허락한 토론의 횟수, 차례, 멈추기, 깨우기만 안다. 글의 내용과 플러그인은 모른다. 엔진, HTTP,
 // MCP 를 부르지 않고, 저장과 커서와 알림은 부른 쪽이 준 것으로만 한다. AI 에게 가는 글은 text.ts 에 있다.
-import type { Language } from '../settings/language.ts';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { revisionSeq, type LimitedTurnsView, type OperationFail, type OperationOk, type RevisionId, type TalkChoice, type TalkTeam, type TalkView, type TurnAnswer, type TurnEndReason, type TurnMemberView, type TurnPart, type TurnPartyView, type TurnPost, type TurnReport, type TurnRequest, type TurnSettings, type TurnSetup, type TurnsView, type TurnTalkView, type WaitingTurn } from '@aic/protocol';
 import type { CallContext } from '@aic/plugin-sdk';
@@ -374,8 +373,6 @@ export class Turns {
   editedAt: (documentId: string) => number | null = () => null;
   /** 차례를 쥔 대화가 사람의 커서를 기다리는데 그 사람이 오래 고치지 않았다. 서버가 커서를 거두고, 커서가 풀리면 cursorFree 로 깨운다. */
   onQuietPerson: (documentId: string) => void = () => {};
-  /** 사람의 화면 언어. 붙여 넣는 한 줄이 쓴다. 서버가 정한다. */
-  language: () => Language = () => 'en';
 
   constructor(o: { store?: TurnStore; clock?: ShowClock; log?: (line: string) => void; cursorQuietMs?: number; dataDir?: string } = {}) {
     this.store = o.store ?? new MemoryTurnStore();
@@ -716,7 +713,7 @@ export class Turns {
         left: e.rounds - m.answers,
         agreed: m.agree,
         dropped: m.dropped,
-        pasteLine: m.dropped === null && (e.state === 'waiting' || seen.closed) ? pasteLine(documentId, m.name, m.code, this.language(), !!e.joint, e.state === 'running') : null,
+        pasteLine: m.dropped === null && (e.state === 'waiting' || seen.closed) ? pasteLine(documentId, m.name, m.code, !!e.joint, e.state === 'running') : null,
         ...(m.job ? { job: m.job } : {}),
         ...(m.pick && e.state === 'waiting' ? { pick: m.pick } : {}),
         ...(m.asked && e.state === 'waiting' ? { asked: m.asked } : {}),
@@ -1452,7 +1449,8 @@ export class Turns {
         }
         me.app = appTitle(caller.app);
         const watch = this.watchFor(n, chat, caller);
-        const a = this.answerOf(n, n.state === 'waiting' ? TURN_NOTES.joined(me.name, watch, this.place(n)) : TURN_NOTES.already(me.name, me.turn ? yourTurnNote(this.waitingTurn(n, me), 'read_changes') : n.joint ? JOINT_WAITS : STATE_NOTES.memberWaits, watch));
+        const note = n.state === 'waiting' ? TURN_NOTES.joined(me.name, watch, this.place(n)) : TURN_NOTES.already(me.name, me.turn ? yourTurnNote(this.waitingTurn(n, me), 'read_changes') : n.joint ? JOINT_WAITS : STATE_NOTES.memberWaits, watch);
+        const a = { ...this.answerOf(n, note), topic: n.topic };
         keepRequest(n, { chat, id: call.requestId, do: 'join', saved: false, answer: a });
         return a;
       });
@@ -1480,7 +1478,7 @@ export class Turns {
         delete me.pick;
         delete me.asked;
         if (me.turn) this.hand(me, me.turn.revision, this.clock.now());
-        const a = this.answerOf(n, TURN_NOTES.tookOver(me.name, me.turn !== null, this.watchFor(n, chat, caller), !!n.joint, this.place(n)));
+        const a = { ...this.answerOf(n, TURN_NOTES.tookOver(me.name, me.turn !== null, this.watchFor(n, chat, caller), !!n.joint, this.place(n))), topic: n.topic };
         keepRequest(n, { chat, id: requestId, do: 'join', saved: false, answer: a });
         taken = n;
         return a;

@@ -869,9 +869,10 @@ test('휴지통과 저장소 빼기는 토론을 끝내고 아무에게도 알�
 test('사람의 화면에 가는 모양과 깨우는 글에 대화 번호, 주제, 다른 AI 의 글이 없다', async () => {
   const s = stage();
   turnOf(await s.send(CONTROL, { do: 'ask', topic: 'SECRET TOPIC', words: ['처음 말씀'], members: ['검토'] }));
-  turnOf(await s.join('codex:thread-1', '검토'));
+  assert.equal(turnOf(await s.join('codex:thread-1', '검토')).topic, 'SECRET TOPIC', '어느 언어로 말할지 알게 참가의 답에만 주제가 있다');
   assert.equal(s.turns.view(DOC)!.members[0].pasteLine, pasteLine(DOC, '검토', s.code('검토')));
   assert.ok(!s.turns.view(DOC)!.members[0].pasteLine!.includes('SECRET'));
+  assert.match(s.turns.view(DOC)!.members[0].pasteLine!, /in the language its topic is written in; the answer to join shows the topic\.$/);
   for (const text of [JSON.stringify(s.turns.view(DOC))]) assert.ok(!text.includes('thread-1') && !text.includes(CONTROL), text);
   s.start();
   assert.ok(!JSON.stringify(s.turns.view(DOC)).includes('thread-1'));

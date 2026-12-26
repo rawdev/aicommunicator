@@ -15,7 +15,7 @@ import { jointFolder, jointSettings, jointTurn, newJoint, type JointWant, type S
 import { JOINT_GUIDE } from './joint-text.ts';
 import * as jointText from './joint-text.ts';
 import { FileTurnStore, MemoryTurnStore, type TurnStore } from './store.ts';
-import { endedNote, endedText, pasteLine, TURN_GUIDE, TURN_NOTES, TURN_REFUSALS, TURN_RULES, turnWakeText, yourTurnNote } from './text.ts';
+import { endedNote, endedText, PASTE_LANGUAGE, pasteLine, TURN_GUIDE, TURN_NOTES, TURN_REFUSALS, TURN_RULES, turnWakeText, yourTurnNote } from './text.ts';
 import { turnRequest, Turns, type TurnFacts, type TurnReply } from './turns.ts';
 
 const DOC = 'doc-1';
@@ -1395,7 +1395,7 @@ test('토론은 글자까지 전과 같다: 깨우는 글, note, 붙여 넣는 �
   const asked = turnOf(await s.send(CONTROL, ask(undefined, ['검토'])));
   assert.doesNotMatch(asked.note, /joint/i);
   assert.equal(
-    pasteLine(DOC, '검토', 'abc234'),
+    pasteLine(DOC, '검토', 'abc234').replace(` ${PASTE_LANGUAGE}`, ''),
     'Use AIC. Call start_work and follow its note, then join the discussion in work doc-1 with apply_operation, steps [] and turn {do:"join", as:"검토-abc234"}. When AIC tells you it is your turn, answer there, up to the number of rounds I start. Do not write before that. During the discussion, do not ask me anything in this chat or wait for me: take an assumption, say it in your text and go on. Besides the tools and commands of AIC, use nothing that needs my permission.',
   );
   turnOf(await s.join('codex:검토', '검토'));
@@ -1446,8 +1446,8 @@ test('토론의 글은 진행 대화의 규칙 하나(rawdev 2026-12-25)를 빼�
     turnWakeText(DOC, base, { restart: 'aic watch' }),
     ...turns.flatMap((x) => (['read_changes', 'given', 'read_concept'] as const).map((from) => yourTurnNote(x, from))),
     ...(['agreed', 'finished', 'stopped', 'no_answer', 'declined', 'work_gone'] as const).flatMap((r) => [endedText(r), endedNote(r), TURN_REFUSALS.ended(r), TURN_NOTES.kept(r)]),
-    pasteLine(DOC, '검토', 'abc234'),
-    pasteLine(DOC, '검토', 'abc234', 'ko'),
+    pasteLine(DOC, '검토', 'abc234').replace(` ${PASTE_LANGUAGE}`, ''),
+    pasteLine(DOC, '검토', 'abc234').replace(PASTE_LANGUAGE, 'Talk to me and write in the discussion in Korean.'),
     JSON.stringify(TURN_RULES),
     JSON.stringify(refusals),
     talkContext({ talk, opening: false, full: true, roles } as never, [], []),

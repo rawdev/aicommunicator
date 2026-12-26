@@ -10964,7 +10964,7 @@ function jobPart({ key, name, base }, { rules = false, last = null } = {}) {
     turnBody.querySelector(`[data-turn-job="${CSS.escape(key)}"]`)?.focus();
   };
   const label = rules ? t('늘 지킬 규칙') : t('{name} 역할이 맡은 일', { name });
-  const act = (text, to, id) => button(text, () => put(to), 'talk-more-btn', { disabled: o.busy, 'aria-label': `${text}: ${label}`, 'data-job-act': `${id} ${key}`, 'data-home-field': `turn-job-${id}-${key}` });
+  const act = (text, to, id) => button(text, () => put(to), 'talk-more-btn turn-edit', { disabled: o.busy, 'aria-label': `${text}: ${label}`, 'data-job-act': `${id} ${key}`, 'data-home-field': `turn-job-${id}-${key}` });
   const was = base?.text ?? '';
   const keep = (v) => o.typed[v === was ? 'delete' : 'set'](key, v);
   return h(
@@ -10999,7 +10999,7 @@ function turnSetPick(o) {
         items.map(([value, text]) => h('option', { value, selected: value === now }, text)),
       )
     : null;
-  const save = turnTeams.readable && !o.loading && turnParts().roles.length ? button(t('팀으로 저장'), () => openTeamSave(false), 'talk-more-btn', { disabled: o.busy, 'data-turn': 'team-save', 'data-home-field': 'turn-team-save' }) : null;
+  const save = turnTeams.readable && !o.loading && turnParts().roles.length ? button(t('팀으로 저장'), () => openTeamSave(false), 'talk-more-btn turn-edit', { disabled: o.busy, 'data-turn': 'team-save', 'data-home-field': 'turn-team-save' }) : null;
   if (!pick && !save && !o.said && turnTeams.readable !== false && !turnTeams.damaged) return null;
   return turnPart('setup', t('구성'), null,
     pick || save ? h('div', { class: 'turn-setup' }, pick, save) : null,

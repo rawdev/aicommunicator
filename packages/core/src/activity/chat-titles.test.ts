@@ -96,7 +96,7 @@ test('제목은 보이는 글자의 한 줄이고 60자까지다', () => {
 });
 
 test('AIC 가 채운 첫 글뿐인 제목은 쓰지 않는다. 앱이 줄인 것도 같다. 화면의 글이 바뀌면 이 시험이 알린다', () => {
-  const lines = [startLine(), startLine('doc-3'), pasteLine('doc-3', '검토', 'abc234', 'ko'), pasteLine('doc-3', '검토', 'abc234')];
+  const lines = [startLine(), startLine('doc-3'), pasteLine('doc-3', '검토', 'abc234', true), pasteLine('doc-3', '검토', 'abc234')];
   assert.ok(newChatAddress('codex').includes(encodeURIComponent(startLine())));
   for (const line of lines) for (const title of [line, `${line.slice(0, 30)}…`, `${line.slice(0, 12)}...`, line.slice(0, 40)]) assert.equal(cleanTitle(title), null, title);
   const ui = (f: string) => fs.readFileSync(new URL(`../../../host-ui/src/${f}`, import.meta.url), 'utf8');

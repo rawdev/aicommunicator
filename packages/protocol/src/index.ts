@@ -743,6 +743,8 @@ export interface TurnAnswer {
   left?: Record<string, number>;
   waiting?: string[];
   reason?: TurnEndReason;
+  /** join 의 답에만 있다. 참가한 AI 가 어느 언어로 말할지 안다. */
+  topic?: string;
   note: string;
 }
 
