@@ -239,6 +239,20 @@ export class Receivers {
     return createHash('sha256').update(`${w.salt} ${chat}`).digest('hex').slice(0, 16);
   }
 
+  /** 사람의 화면이 대화를 부르는 이름. shown 은 함께 보이는 대화, unknown 은 번호를 모르는 대화의 앱이다. */
+  private label(documentId: string, chat: string, shown: string[], unknown: string[]): { id: string | null; name: string | null; app: string; number: number | null } {
+    const w = this.works.get(documentId);
+    const app = receiverApp(chat);
+    const row = this.row(documentId, chat);
+    const wrote = row?.name ?? null;
+    const role = row?.part?.role ?? null;
+    // 보이는 다른 대화가 적은 이름과 같거나 지금 토론에서 다른 대화가 맡은 역할은 쓰지 않는다. 두 대화를 같은 이름으로 부르지 않게 한다
+    const usable = role !== null && !onlyApp(role) && [null, chat].includes(this.holder(documentId, role)) && !shown.some((c) => c !== chat && same(this.row(documentId, c)?.name ?? '', role));
+    const name = usable && (wrote === null || onlyApp(wrote)) ? role : wrote;
+    const several = shown.filter((c) => receiverApp(c) === app).length + unknown.filter((u) => u === app).length > 1;
+    return { id: w && row ? this.keyOf(w, chat) : null, name, app, number: name === null && several ? (row?.number ?? null) : null };
+  }
+
   /**
    * 사람의 화면이 보는 모양. callers 는 도구를 부른 대화(나중 것이 앞), unknown 은 번호를 모르는 대화다. 닫힌 대화는 고른 것일 때만 싣는다. 이름 없는
    * 대화의 번호는 같은 앱의 것이 둘 이상 보일 때만 싣는다. AI 가 적은 이름이 없거나 앱의 이름뿐이면 앞 토론에서 맡은 역할로 부른다.
@@ -258,17 +272,7 @@ export class Receivers {
       const p = before.find((x) => x.chat === chat);
       return p ? { leads: p.leads, role: p.role } : null;
     };
-    const label = (chat: string) => {
-      const app = receiverApp(chat);
-      const row = this.row(documentId, chat);
-      const wrote = row?.name ?? null;
-      const role = row?.part?.role ?? null;
-      // 보이는 다른 대화가 적은 이름과 같거나 지금 토론에서 다른 대화가 맡은 역할은 쓰지 않는다. 두 대화를 같은 이름으로 부르지 않게 한다
-      const usable = role !== null && !onlyApp(role) && [null, chat].includes(this.holder(documentId, role)) && !shown.some((c) => c !== chat && same(this.row(documentId, c)?.name ?? '', role));
-      const name = usable && (wrote === null || onlyApp(wrote)) ? role : wrote;
-      const several = shown.filter((c) => receiverApp(c) === app).length + o.unknown.filter((u) => u.app === app).length > 1;
-      return { id: w && row ? this.keyOf(w, chat) : null, name, app, number: name === null && several ? (row?.number ?? null) : null };
-    };
+    const label = (chat: string) => this.label(documentId, chat, shown, o.unknown.map((u) => u.app));
     const known = o.auto.chat !== null && !o.auto.chat.startsWith('session:');
     const chats: ReceiverChat[] = [
       ...rows.map((c) => {
@@ -284,6 +288,15 @@ export class Receivers {
       passed: first && !first.startsWith('session:') ? { ...label(first), reach: this.reach(documentId, first) } : null,
       chats,
     };
+  }
+
+  /**
+   * 목록에 없는 대화(닫혔거나 아직 붙지 않은 것)까지 부르는 이름. view 의 이름과 같은 규칙이고, 이름이 없으면 같은 앱의 다른 대화가 있을 때 번호를 준다.
+   */
+  nameOf(documentId: string, chat: string): { name: string | null; app: string; number: number | null } {
+    const shown = (this.works.get(documentId)?.chats ?? []).map((c) => c.chat).filter((c) => c === chat || this.reach(documentId, c) !== 'closed');
+    const { id: _id, ...label } = this.label(documentId, chat, shown, []);
+    return label;
   }
 
   /** 화면이 준 열쇠의 대화. 그 작업의 목록에 없으면 null 이다. */

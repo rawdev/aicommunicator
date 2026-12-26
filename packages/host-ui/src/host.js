@@ -12664,6 +12664,32 @@ function watchKey(since, thread) {
   return `${since}|${thread}`;
 }
 
+/**
+ * 사람이 Codex 앱에서 그 대화를 찾게 하는 이름. 앱에서 보이는 제목이 먼저이고, 모르면 AIC 가 부르는 이름이다. 앱의 이름뿐이면 알아볼 수 없어 null 이다.
+ * 옛 코어는 chat 을 주지 않는다.
+ */
+function watchChatName(c) {
+  if (c?.title) return `"${c.title}"`;
+  return c && (c.name || c.number !== null) ? receiverName(c) : null;
+}
+
+/** 알림 칸에서 어느 대화창의 알림인지 적는 줄(rawdev 2026-12-26 "대상창을 인지하게 할 수 있어?"). 토론이 아니어도 작업의 이름과 마지막으로 쓴 때가 나온다. */
+function watchChatLines(c) {
+  if (!c) return [];
+  const name = watchChatName(c);
+  const at = c.lastAt ? new Date(c.lastAt) : null;
+  const facts = [
+    c.title && c.name ? t('AIC 에서 부르는 이름: {name}', { name: c.name }) : null,
+    c.work ? t('이 대화가 쓰는 작업: {title}', { title: c.work.title }) : null,
+    c.discussion ? (c.discussion.leads ? t('토론을 진행하는 대화') : t('토론에서 맡은 역할: {name}', { name: c.discussion.role ?? '' })) : null,
+    at && !Number.isNaN(at.getTime()) ? t('마지막으로 AIC 를 쓴 때: {time}', { time: at.toLocaleString(dateLocale(), { dateStyle: 'medium', timeStyle: 'short' }) }) : null,
+  ].filter(Boolean);
+  return [
+    h('p', { class: 'watch-chat', 'data-watch-chat': '' }, name ? t('대화창: {name}', { name }) : t('대화창의 이름을 알 수 없습니다. Codex 에서 AIC 를 쓰던 대화를 찾아 주세요.')),
+    facts.length ? h('p', { class: 'help', 'data-watch-facts': '' }, facts.join(', ')) : null,
+  ];
+}
+
 /** 지금 문제(실패, 불명, 멈춤)가 있는 Codex 대화의 열쇠들. */
 function watchProblemKeys(g) {
   return (g?.codexWatches ?? []).filter((w) => WATCH_PROBLEMS.includes(w.status)).map((w) => watchKey(g.since, w.thread));
@@ -12686,7 +12712,8 @@ function seenWatchProblems() {
 function syncAiButton() {
   const at = guideState?.aiConnectedAt ?? null;
   const failed = !!guideState?.codexWatches?.some((w) => WATCH_PROBLEMS.includes(w.status));
-  const label = failed ? t('Codex 알림 전달을 확인해 주세요') : at ? t('AI 연결됨: {at}', { at: whenText(at) }) : t('AI 연결');
+  const names = (guideState?.codexWatches ?? []).filter((w) => WATCH_PROBLEMS.includes(w.status)).map((w) => watchChatName(w.chat)).filter(Boolean).join(', ');
+  const label = failed ? (names ? t('Codex 알림 전달을 확인해 주세요. 대화창: {names}', { names }) : t('Codex 알림 전달을 확인해 주세요')) : at ? t('AI 연결됨: {at}', { at: whenText(at) }) : t('AI 연결');
   guideOpenEl.title = label;
   guideOpenEl.setAttribute('aria-label', label);
   aiDotEl.hidden = !at && !failed;
@@ -12788,9 +12815,13 @@ function renderGuide() {
   // AI 가 연결했으면 그때만 한 줄로 알린다(032 35.2절 7번)
   if (g.aiConnectedAt) {
     const labels = { connecting: t('Codex 알림 연결 확인 중'), ready: t('Codex 알림 연결 확인됨'), waiting: t('Codex 알림 수신 확인 대기'), failed: t('Codex 알림 연결 실패'), uncertain: t('Codex 알림 전송 여부 확인 필요'), stopped: t('Codex 알림 전달 중지') };
+    // 문제가 있는 대화를 앞에 둔다. 칸이 그것 때문에 열린다
+    const trouble = (w) => (WATCH_PROBLEMS.includes(w.status) ? 0 : 1);
+    const watches = [...(g.codexWatches ?? [])].sort((a, b) => trouble(a) - trouble(b));
     guideBody.replaceChildren(h('p', { 'data-guide-state': 'connected' }, t('AI 가 {aiConnectedAt} 에 연결했습니다.', { aiConnectedAt: whenText(g.aiConnectedAt) })),
-      ...(g.codexWatches ?? []).map((w) => h('section', { 'data-codex-watch': w.status },
+      ...watches.map((w) => h('section', { 'data-codex-watch': w.status },
         h('h3', {}, labels[w.status] ?? w.status),
+        ...watchChatLines(w.chat),
         w.status === 'waiting' ? h('p', {}, t('공유 서버에 연결됐습니다. 알림을 감시하며 대화창에서 수신이 확인되기를 기다립니다.')) : w.status === 'uncertain' ? h('p', {}, t('Codex 대화창이 아직 알림을 받아 가지 않은 것 같습니다. 그 대화창을 열어 보고, 그래도 움직이지 않으면 AIC 화면에서 보낸 것을 읽어 달라고 말해 주세요.')) : w.status !== 'ready' ? h('p', {}, t('자동 전달이 확인되지 않았습니다. 대화창에서 AI 에게 화면의 선택을 읽어 달라고 말해 주세요. 연결을 복구한 뒤 AI 에게 AIC 연결을 다시 확인해 달라고 말합니다. 이미 전달됐을 수 있는 알림은 대기열을 확인한 뒤에만 다시 보냅니다.')) : null,
         h('details', {}, h('summary', {}, t('연결 정보')), h('p', {}, w.thread), h('p', {}, w.note)))));
     return;

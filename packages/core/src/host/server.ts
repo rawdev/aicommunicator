@@ -74,7 +74,7 @@ import { FolderListError, listFolders } from '../store/folders.ts';
 import type { PickFolder } from './pick-folder.ts';
 import { Door, LanSwitch, type LanView } from './lan.ts';
 import { acceptEventSockets } from './socket-events.ts';
-import { CHAT_HEADER, chatOf, CODEX_THREAD, CODEX_THREAD_HEADER, codexThreadOf, newAiConnection, PHONE_HEADER, PID_HEADER, startGuideView, WAKE_ENDED, WAKE_HEADER, WAKE_INBOX, WINDOW_HEADER, windowOf, type AiConnection, type InboxState, type SessionHooks } from './start-guide.ts';
+import { CHAT_HEADER, chatOf, CODEX_THREAD, CODEX_THREAD_HEADER, codexThreadOf, newAiConnection, PHONE_HEADER, PID_HEADER, startGuideView, WAKE_ENDED, WAKE_HEADER, WAKE_INBOX, WINDOW_HEADER, windowOf, type AiConnection, type CodexWatchChat, type InboxState, type SessionHooks } from './start-guide.ts';
 import { StorageUnavailableError } from '../store/routing.ts';
 import { checkHandoff, exportHandoffWork, importHandoff, type HandoffDeps } from './handoff.ts';
 import { BUNDLE_MAX_BYTES } from '../store/bundle.ts';
@@ -1302,6 +1302,30 @@ export function startCoreServer(opts: {
         return { chat, view };
       })
       .sort((a, b) => (b.view.lastAt ?? '').localeCompare(a.view.lastAt ?? ''));
+  };
+  /**
+   * 알림 칸의 Codex 대화가 어느 창인가(rawdev 2026-12-26). 토론이 아닐 때도 쓴다. 닫힌 대화도 적는다. 알림을 받아 가지 않은 까닭이 그것일 수 있다.
+   */
+  const codexWatchChats = async (): Promise<Map<string, CodexWatchChat>> => {
+    const uses = receivers.uses();
+    const rows = (aiConnection.codexWatches ?? []).map(({ thread }) => {
+      const chat = `codex:${thread}`;
+      const used = uses.find((u) => u.chat === chat);
+      return { thread, chat, lastAt: used?.lastAt || null, work: turns.worksOf(chat)[0] ?? used?.document ?? null };
+    });
+    const works = [...new Set(rows.flatMap((r) => (r.work === null ? [] : [r.work])))];
+    const titles = works.length ? await titlesOf(works) : new Map<string, string | null>();
+    return new Map(rows.map(({ thread, chat, lastAt, work }) => {
+      const title = work === null ? null : (titles.get(work) ?? null);
+      const label = work === null ? { name: null, app: receiverApp(chat), number: null } : receivers.nameOf(work, chat);
+      return [thread, {
+        title: chatTitles.of(chat),
+        ...label,
+        work: work !== null && title !== null ? { id: work, title } : null,
+        discussion: work === null ? null : turns.partOf(work, chat),
+        lastAt: lastAt === null ? null : new Date(lastAt).toISOString(),
+      }];
+    }));
   };
   // 사용자가 부른 대화를 찾는 데만 쓴다. 제목과 작업의 이름은 turns 밖으로 나가지 않는다
   turns.openChats = async (documentId) =>
@@ -2679,7 +2703,7 @@ export function startCoreServer(opts: {
       // 이 컴퓨터에서 AI 를 붙이는 명령(이 컴퓨터의 경로가 든다)이라 원격 참여자에게는 주지 않는다(draft_participant_cursor.md 2.3절)
       if (!localCaller(req, participant)) return localOnly(res);
       if (await isAi(participant)) return json(res, 403, { error: 'Only the person\'s screen reads the first words to the AI' });
-      return json(res, 200, { ok: true, ...startGuideView({ connection: aiConnection, port, watchCommand: opts.watchCommand, setupCommand: opts.setupCommand }) });
+      return json(res, 200, { ok: true, ...startGuideView({ connection: aiConnection, chats: await codexWatchChats(), port, watchCommand: opts.watchCommand, setupCommand: opts.setupCommand }) });
     }
     // 플러그인의 설명서와 예제(037 5.3절). 플러그인 창의 [설명서] 가 읽는다. 등록 사이트를 쓰지 않는 코어에서도 된다. 예제는 AI 의
     // read_plugin_manual 과 같은 읽기 좋은 글로 준다.

@@ -429,6 +429,44 @@ try {
     }
   });
 
+  await step('문제가 있는 알림은 어느 대화창인지 알린다: 앱에서 보이는 제목, 쓰는 작업, 토론의 역할. 문제가 있는 대화가 앞이고, 이름을 모르면 그렇게 적으며, 좁은 창에서 넘치지 않는다', async () => {
+    const chat = (o = {}) => ({ title: null, app: 'Codex', name: null, number: null, work: null, discussion: null, lastAt: null, ...o });
+    const w = (thread, status, c) => ({ thread, status, note: 'rewritten by start-guide.check', ...(c ? { chat: c } : {}) });
+    const work = { id: 'doc-9', title: '봄 메뉴판' };
+    rewriteGuide = (v) => ({ ...v, codexWatches: [
+      w(C1, 'ready', chat({ title: '사진 고르기' })),
+      w(C2, 'uncertain', chat({ title: '<b>가격</b> 다듬기', name: 'sol', work, discussion: { leads: false, role: 'sol' }, lastAt: '2026-12-26T02:00:00Z' })),
+      w(C3, 'uncertain', chat({ name: '문서 정리', work })),
+      w('00000000-0000-4000-8000-0000000000d4', 'stopped', chat()),
+      w('00000000-0000-4000-8000-0000000000d5', 'stopped'),
+    ] });
+    await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/start-guide*', requestStage: 'Response' }] });
+    try {
+      await hostEval(`refreshGuide().then(() => true)`);
+      if (!(await panelOpen())) await hostClick('#guideOpen');
+      await waitFor(async () => (await hostEval(`document.querySelectorAll('[data-codex-watch]').length`)) === 5, '다섯 대화');
+      const rows = await hostEval(`[...document.querySelectorAll('[data-codex-watch]')].map((s) => [s.dataset.codexWatch, s.querySelector('[data-watch-chat]')?.textContent ?? null, s.querySelector('[data-watch-facts]')?.textContent ?? null])`);
+      assert.deepEqual(rows.map((r) => r[0]), ['uncertain', 'uncertain', 'stopped', 'stopped', 'ready']);
+      assert.equal(rows[0][1], '대화창: "<b>가격</b> 다듬기"');
+      assert.match(rows[0][2], /^AIC 에서 부르는 이름: sol, 이 대화가 쓰는 작업: 봄 메뉴판, 토론에서 맡은 역할: sol, 마지막으로 AIC 를 쓴 때: /);
+      assert.deepEqual(rows[1].slice(1), ['대화창: 문서 정리(Codex)', '이 대화가 쓰는 작업: 봄 메뉴판']);
+      assert.deepEqual(rows[2].slice(1), ['대화창의 이름을 알 수 없습니다. Codex 에서 AIC 를 쓰던 대화를 찾아 주세요.', null]);
+      assert.deepEqual(rows[3].slice(1), [null, null], '옛 코어는 chat 을 주지 않는다');
+      assert.equal(rows[4][1], '대화창: "사진 고르기"');
+      assert.equal(await title(), 'Codex 알림 전달을 확인해 주세요. 대화창: "<b>가격</b> 다듬기", 문서 정리(Codex)');
+      await shot('08-어느-대화창인지');
+      await send('Emulation.setDeviceMetricsOverride', { width: 420, height: 900, deviceScaleFactor: 1, mobile: false });
+      await sleep(300);
+      assert.ok(await hostEval(`(() => { const p = document.getElementById('guidePanel'); return p.scrollWidth <= p.clientWidth; })()`), '좁은 창에서 넘치지 않는다');
+      await shot('08-어느-대화창인지-좁은-창');
+      await send('Emulation.clearDeviceMetricsOverride');
+      await hostClick('#guideClose');
+    } finally {
+      rewriteGuide = null;
+      await send('Fetch.disable');
+    }
+  });
+
   await step('화면에 스크립트 오류가 없다', async () => {
     assert.deepEqual(problems, []);
   });

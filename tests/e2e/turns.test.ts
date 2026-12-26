@@ -1351,3 +1351,36 @@ test('말로 지시한 요청: 부른 제목의 대화를 넣고 고치지만 �
   const files = fs.readdirSync(s.data).filter((f) => /\.(json|jsonl|log)$/.test(f)).map((f) => fs.readFileSync(path.join(s.data, f), 'utf8')).join('\n');
   for (const x of TITLES) assert.ok(!`${told[0]}${files}`.includes(x), x);
 });
+
+test('Codex 알림 칸은 어느 대화창인지 알린다: 토론이 아니어도 창의 제목과 쓰는 작업이 있고, 토론이면 맡은 역할이 있으며, 닫힌 창도 알리고 사람에게만 준다', async (t) => {
+  const s = await stage(t);
+  const control = await s.claude(1);
+  const doc = await s.work(control, '메뉴판');
+  await s.watch(doc, `?chat=${CONTROL}`);
+  const watchOf = async (n: number) => (await s.http('/api/start-guide')).codexWatches.find((w: any) => w.thread === uuid(n))?.chat;
+  const uncertain = (...ids: number[]) => { s.connection.codexWatches = ids.map((n) => ({ thread: uuid(n), status: 'uncertain' as const, note: '' })); };
+  // 아직 작업을 쓴 적이 없고 제목도 모르는 대화
+  uncertain(41);
+  assert.deepEqual(await watchOf(41), { title: null, app: 'Codex', name: null, number: null, work: null, discussion: null, lastAt: null });
+  // 토론이 아닌 보통의 작업
+  const codex = await s.ai('codex-mcp-client');
+  await codex.call('read_changes', { document: doc }, { threadId: uuid(41) });
+  s.title('codex', 41, '가격 다듬기');
+  uncertain(41, 42);
+  const plain = await watchOf(41);
+  assert.deepEqual({ ...plain, lastAt: null }, { title: '가격 다듬기', app: 'Codex', name: null, number: null, work: { id: doc, title: '메뉴판' }, discussion: null, lastAt: null });
+  assert.ok(Date.now() - Date.parse(plain.lastAt) < 60_000);
+  assert.equal((await watchOf(42)).title, null, '다른 대화의 제목을 쓰지 않는다');
+  // 토론에 든 동안에는 역할이 있다
+  await send(s, control, doc, { do: 'ask', topic: TOPIC, words: ['처음 말씀'], members: ['검토'], rounds: 2 });
+  assert.equal((await send(s, codex, doc, { do: 'join', as: asOf((await s.turns(doc)).members[0].pasteLine) }, { steps: [], meta: { threadId: uuid(41) } })).ok, true);
+  assert.deepEqual((await watchOf(41)).discussion, { leads: false, role: '검토' });
+  // 대화창이 닫혀도 어느 창이었는지 안다
+  await codex.client.close();
+  uncertain(41);
+  const closed = await watchOf(41);
+  assert.deepEqual([closed.title, closed.work.title], ['가격 다듬기', '메뉴판']);
+  const asAi = await s.http('/api/start-guide', undefined, s.core.keys.ai);
+  assert.equal(asAi.status, 403);
+  assert.ok(!JSON.stringify(asAi).includes('가격 다듬기'));
+});

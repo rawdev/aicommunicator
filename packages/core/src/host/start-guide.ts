@@ -17,6 +17,20 @@ export interface CodexWatchState {
   note: string;
 }
 
+/**
+ * 알림 칸의 Codex 대화가 어느 창인지 사람이 알아보게 하는 것(rawdev 2026-12-26 "어느 창인지 인지가 안돼"). 이 컴퓨터의 사람의 화면에만 준다. 이름과 번호는
+ * 받는 대화의 목록과 같고(chat-receiver.md 6절), work 는 토론에 들었으면 그 작업, 아니면 마지막으로 쓴 작업이다. 모르는 칸은 null 이다.
+ */
+export interface CodexWatchChat {
+  title: string | null;
+  app: string;
+  name: string | null;
+  number: number | null;
+  work: { id: string; title: string } | null;
+  discussion: { leads: boolean; role: string | null } | null;
+  lastAt: string | null;
+}
+
 export interface CodexWatchStart {
   started: boolean;
   already?: boolean;
@@ -282,7 +296,7 @@ export interface StartGuideView {
   since: string;
   /** 이 코어가 켜진 뒤 AI 참여자가 MCP 세션을 처음 연 때. 없으면 null 이다. */
   aiConnectedAt: string | null;
-  codexWatches: CodexWatchState[];
+  codexWatches: Array<CodexWatchState & { chat?: CodexWatchChat }>;
   port: number;
   /** aic 로 켠 코어만 있다. */
   watchCommand: string | null;
@@ -290,11 +304,11 @@ export interface StartGuideView {
 }
 
 /** GET /api/start-guide 의 응답. setupCommand 는 aic 로 켠 코어만 준다(그 대화창의 aic setup 명령). */
-export function startGuideView(o: { connection: AiConnection; port: number; watchCommand?: string; setupCommand?: (client: string, port: number) => string }): StartGuideView {
+export function startGuideView(o: { connection: AiConnection; chats?: Map<string, CodexWatchChat>; port: number; watchCommand?: string; setupCommand?: (client: string, port: number) => string }): StartGuideView {
   return {
     since: o.connection.since,
     aiConnectedAt: o.connection.at,
-    codexWatches: o.connection.codexWatches ?? [],
+    codexWatches: (o.connection.codexWatches ?? []).map((w) => ({ ...w, ...(o.chats?.has(w.thread) ? { chat: o.chats.get(w.thread)! } : {}) })),
     port: o.port,
     watchCommand: o.watchCommand ?? null,
     clients: GUIDE_CLIENTS.map((c) => ({ ...c, prompt: startPrompt({ background: c.background, codexWatch: c.codexWatch, watchCommand: o.watchCommand }), setup: o.setupCommand ? o.setupCommand(c.id, o.port) : null })),
