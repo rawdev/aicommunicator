@@ -2,7 +2,8 @@
 // 가져온 쪽이나 같은 서버 DB 를 쓰는 다른 컴퓨터가 사람의 허락을 들여오지 못한다. 규칙은 turns.ts 에 있고 여기는 모양과 파일만 안다.
 import fs from 'node:fs';
 import path from 'node:path';
-import type { BackgroundCause, BackgroundEngine, BackgroundPays, RevisionId, RoleText, TurnAnswer, TurnEndReason, TurnOutcome, TurnPost, TurnRequest, TurnTalkView, TurnTask } from '@aic/protocol';
+import { isRevisionId, type BackgroundCause, type BackgroundEngine, type BackgroundPays, type RevisionId, type RoleText, type TurnAnswer, type TurnEndReason, type TurnMemberView, type TurnOutcome, type TurnPost, type TurnQuiet, type TurnRequest, type TurnTalkView, type TurnTask } from '@aic/protocol';
+import { DOING_MAX } from '../activity/activity.ts';
 import { BACKGROUND_CAUSES, isRunChat, runNote } from './background.ts';
 import { CHAT_ASKED_MAX, JOB_MAX, keepGood, readError, savedLine, savedName, savedText, TEAM_RULES_MAX } from './roles.ts';
 
@@ -26,6 +27,21 @@ export interface HeldTurn {
   cursor: 'person' | 'ai' | null;
   /** 차례가 왔다는 안내를 도구의 답에 실었는가. */
   told: boolean;
+  // 아래는 나중에 생긴 칸이다. 옛 파일에는 없고 옛 코어는 모르고 지나간다. 틀렸으면 그 칸만 버린다
+  /** 이 차례가 시작된 깨우기 번호. 없으면 1 이다(protocol 의 WaitingTurn). */
+  first?: number;
+  /** 건너뛴 차례. 답을 기다리지 않지만 없애지 않는다. 커서가 풀렸을 때와 창을 다시 연 뒤의 깨우기, 백그라운드 실행이 그대로 되고 늦은 답을 받는다. give 는 그 차례를 준 맡기기 번호다. */
+  skipped?: true;
+  give?: number;
+  /** 조용함을 다시 재는 때. 진행 대화가 더 기다리기로 한 때다. */
+  heldFrom?: number;
+  /** 이 차례에서 그 대화가 마지막으로 도구의 doing 칸에 적은 한 줄. 다른 AI 의 글이라 깨우는 글에는 싣지 않는다. */
+  doing?: string;
+  /** 건너뛴 차례를 쥔 채 새 차례를 받았으면 앞 차례의 revision. 새 차례를 아직 받지 않은 채 온 답은 앞 차례의 글이다. */
+  over?: RevisionId;
+  /** 진행 대화의 차례에만 있다. ask 는 조용한 이 참가자들을 어떻게 할지 묻는 차례라는 표시다. fresh 는 차례를 받아 읽은 뒤에 온 늦은 답을 쓴 참가자이고, 이름을 모르면 빈 목록이다. */
+  ask?: string[];
+  fresh?: string[];
 }
 
 /** 토론에 든 대화 하나. chat 은 codex:<대화 번호> 나 claude:<bridge 의 번호> 이고 코어 밖으로 내지 않는다. */
@@ -48,7 +64,11 @@ export interface TurnMember extends TurnParty {
   /** 마지막 답의 합의 여부와 그 답을 한 맡기기 번호. */
   agree: boolean | null;
   answeredGive: number;
+  /** person 은 시작 전에 사람이 뺀 것이다. 도는 중에 빠지면 까닭과 상관없이 quiet 이고, 토론이면 까닭을 out 에 둔다. 옛 코어는 모르는 값이 든 토론을 버린다. */
   dropped: 'person' | 'quiet' | null;
+  out?: TurnMemberView['out'];
+  /** 건너뛰어 답 없이 쓴 횟수. 늦은 답이 오면 answers 로 옮긴다. */
+  skips?: number;
   /** 사람이 정했는가(line: 붙여 넣은 줄이나 화면의 목록), AI 가 스스로 맡았는가(self). 나중에 생겨 옛 파일에는 없다. 없으면 사람이 정한 것이다. */
   joinedBy?: 'line' | 'self' | null;
   /** 앞 토론에서 이 역할을 맡은 대화를 AIC 가 넣었다. joinedBy 는 line 이다. 옛 코어는 모르는 값이 든 파일을 읽지 못하므로 칸을 따로 둔다. */
@@ -85,9 +105,10 @@ export interface ReplacedChat {
 export interface TurnRecord {
   chat: string;
   id: string;
-  /** 고친 요청(change)은 ask 로 적고 change 를 따로 둔다. 옛 코어는 모르는 do 가 든 토론을 버린다. */
-  do: Exclude<TurnRequest['do'], 'change'>;
+  /** 고친 요청(change)은 ask 로, 조용한 참가자를 정한 요청(TurnQuiet)은 give 로 적고 change 와 quiet 를 따로 둔다. 옛 코어는 모르는 do 가 든 토론을 버린다. */
+  do: Exclude<TurnRequest['do'], 'change' | TurnQuiet['do']>;
   change?: true;
+  quiet?: TurnQuiet['do'];
   saved: boolean;
   answer: TurnAnswer;
 }
@@ -164,6 +185,8 @@ export interface Exchange {
   /** 진행 대화의 마지막 글과, 이번 맡기기에 온 답들. */
   post: TurnPost | null;
   answers: TurnPost[];
+  /** 이번 맡기기에서 없어진 묻는 차례의 마지막 깨우기 번호. 다음에 진행 대화가 받는 차례의 번호가 이어지게 한다. 같은 번호면 aic watch 가 이미 알린 것으로 본다. */
+  woken?: number;
   /** 사람이 AIC 의 화면에서 바로 시작한 토론이다(turn-taking.md 6절). 나중에 생겨 옛 파일에는 없다. 없으면 진행 대화가 요청한 것이다. */
   openedBy?: 'person';
   /** 나중에 생겨 옛 파일에는 없다. 없으면 맥락을 전하지도 요구하지도 기록하지도 않는다. */
@@ -224,9 +247,14 @@ export class FileTurnStore implements TurnStore {
       if (raw.format !== TURNS_FORMAT || !Array.isArray(raw.exchanges)) throw new Error('unknown format');
       const all = raw.exchanges.filter(isExchange);
       for (const e of all) {
-        keepGood(e, { rules: (v) => savedText(v, TEAM_RULES_MAX), team: savedName, changes: (v) => (Number.isSafeInteger(v) && (v as number) > 0 ? v : undefined), touched: (v) => (isRow(v) && Object.values(v).every(Number.isSafeInteger) ? v : undefined), joint: (v) => (isJoint(v) ? v : undefined), replaced: (v) => (isReplaced(v) ? (v as ReplacedChat[]) : undefined), folder: (v) => (isFolder(v) ? (v as string) : undefined), background: (v) => (isBackground(v) ? (v as Exchange['background']) : undefined) });
-        for (const p of [e.control, ...e.members]) keepGood(p, { halt: (v) => (v === true || isNumber(v) ? v : undefined) });
-        for (const m of e.members) keepGood(m, { job: (v) => savedText(v, JOB_MAX), pick: (v) => (v === 'elsewhere' || v === 'leads' ? v : undefined), asked: (v) => savedLine(v, CHAT_ASKED_MAX), took: (v) => (v === true ? v : undefined), run: (v) => (isRunChat(m.chat) && isRun(v) ? (v as RunState) : undefined) });
+        keepGood(e, { rules: (v) => savedText(v, TEAM_RULES_MAX), team: savedName, changes: positive, touched: (v) => (isRow(v) && Object.values(v).every(Number.isSafeInteger) ? v : undefined), joint: (v) => (isJoint(v) ? v : undefined), replaced: (v) => (isReplaced(v) ? (v as ReplacedChat[]) : undefined), folder: (v) => (isFolder(v) ? (v as string) : undefined), background: (v) => (isBackground(v) ? (v as Exchange['background']) : undefined), woken: positive });
+        for (const p of [e.control, ...e.members]) {
+          keepGood(p, { halt: (v) => (v === true || isNumber(v) ? v : undefined) });
+          if (p.turn) keepGood(p.turn, { first: positive, skipped: onlyTrue, give: positive, heldFrom: (v) => (isNumber(v) ? v : undefined), doing: (v) => savedLine(v, DOING_MAX), over: (v) => (isRevisionId(v) ? v : undefined), ask: savedNames, fresh: savedNames });
+        }
+        for (const r of e.requests) keepGood(r, { quiet: (v) => (v === 'wait' || v === 'skip' || v === 'drop' ? v : undefined) });
+        for (const m of e.members) keepGood(m, { job: (v) => savedText(v, JOB_MAX), pick: (v) => (v === 'elsewhere' || v === 'leads' ? v : undefined), asked: (v) => savedLine(v, CHAT_ASKED_MAX), took: onlyTrue, skips: positive, out: (v) => (OUTS.includes(v) ? v : undefined), run: (v) => (isRunChat(m.chat) && isRun(v) ? (v as RunState) : undefined) });
+        settleRead(e);
       }
       if (all.length < raw.exchanges.length) this.log(`turns.json: ignored ${raw.exchanges.length - all.length} damaged discussion(s)`);
       return all;
@@ -258,6 +286,21 @@ const listOf = (check: (v: unknown) => boolean) => (v: unknown) => Array.isArray
 const shaped = (shape: Record<string, (v: unknown) => boolean>) => (v: unknown) => isRow(v) && Object.entries(shape).every(([k, check]) => check(v[k]));
 const oneOf = (...values: unknown[]) => (v: unknown) => values.includes(v);
 const isFlag = (v: unknown) => typeof v === 'boolean';
+
+const positive = (v: unknown) => (Number.isSafeInteger(v) && (v as number) > 0 ? v : undefined);
+const onlyTrue = (v: unknown) => (v === true ? v : undefined);
+const savedNames = (v: unknown) => (listOf(isText)(v) ? v : undefined);
+const OUTS: readonly unknown[] = ['lead', 'person', 'closed', 'failed', 'silent'];
+/** 틀린 칸을 버린 뒤에도 답을 기다리는 참가자가 있으면 진행 대화는 묻는 차례만 쥔다. 보통 차례로 남아 답을 기다리는 참가자에게 또 맡기지 않게 한다. */
+function settleRead(e: Exchange): void {
+  const { turn } = e.control;
+  if (e.joint || !turn) return;
+  const waits = e.members.filter((m) => m.turn && !m.turn.skipped).map((m) => m.name);
+  const ask = turn.ask?.filter((n) => waits.includes(n)) ?? [];
+  delete turn.ask;
+  if (ask.length) turn.ask = ask;
+  else if (waits.length) e.control.turn = null;
+}
 
 const isTurn = shaped({ revision: isText, at: isNumber, since: isNumber, wake: isNumber, wokeAt: isNumber, seen: isNumber, quietWoken: isFlag, cursor: oneOf('person', 'ai', null), told: isFlag });
 const PARTY = { name: isText, chat: orNull(isText), app: orNull(isText), turn: orNull(isTurn), tellEnd: isFlag };

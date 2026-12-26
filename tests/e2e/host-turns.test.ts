@@ -411,15 +411,15 @@ test('도는 띠: 누구의 답인지, 조용한 대화, 사람의 커서, 깨�
   a.s.now += 90_000;
   [...a.intervals][0]();
   await new Promise((r) => setImmediate(r));
-  assert.match(a.band.text, /설계\(Claude Code\) 의 대화가 6분째 조용합니다\. 30분이 되면 AIC 가 이 대화를 빼고 이어 가니 그대로 두어도 됩니다\. 권한을 묻고 멈췄다면/);
+  assert.match(a.band.text, /설계\(Claude Code\) 의 대화가 6분째 조용합니다\. 오래 걸리는 일을 하고 있을 수 있습니다\. 30분마다 진행하는 대화가 더 기다릴지 정하니 그대로 두어도 됩니다\. 권한을 묻고 멈췄다면/);
   assert.equal(a.band.classes.has('attention'), false, '사람이 할 일이 없다');
-  // 진행하는 대화나 하나 남은 참가자가 조용하면 토론이 끝난다. 그대로 두어도 된다고 하지 않는다
+  // 진행하는 대화가 조용하면 물을 상대가 없어 멈춰 있다. 하나 남은 참가자는 진행하는 대화가 정한다
   await a.show(running({ control: party('Claude Code', { app: 'Claude Code', wakeable: true, note: null, holds: true, quietSince: since(300_000) }), members: [ready('검토')] }));
-  assert.match(a.band.text, /Claude Code 의 대화가 6분째 조용합니다\. 30분이 되면 토론이 끝납니다\. .*그 대화창을 한번 보세요/);
+  assert.match(a.band.text, /Claude Code 의 대화가 6분째 조용합니다\. AIC 는 12시간까지 기다립니다\. .*그 대화창을 한번 보세요\. 먼저 끝내려면 \[멈추기\]/);
   assert.equal(a.band.classes.has('attention'), true);
   await a.show(running({ waiting: ['검토'], members: [ready('검토', 'Codex', { holds: true, quietSince: since(300_000) }), ready('설계', 'Codex', { dropped: 'quiet' })] }));
-  assert.match(a.band.text, /검토\(Codex\) 의 대화가 6분째 조용합니다\. 30분이 되면 토론이 끝납니다/);
-  assert.doesNotMatch(a.band.text, /그대로 두어도/);
+  assert.match(a.band.text, /검토\(Codex\) 의 대화가 6분째 조용합니다\. .*그대로 두어도 됩니다/);
+  assert.equal(a.band.classes.has('attention'), false);
   a.s.now = NOW;
   await a.show(running({ waiting: ['검토'], members: [ready('검토', 'Codex', { holds: true, quietSince: since(600_000), cursor: true })] }));
   assert.match(a.band.text, /검토\(Codex\) 의 글이 커서를 기다립니다\. 커서를 쥔 사람이 2분 동안 고치지 않으면 AIC 가 저절로 넘기고/);
@@ -430,18 +430,117 @@ test('도는 띠: 누구의 답인지, 조용한 대화, 사람의 커서, 깨�
   await a.show(running({ waiting: ['설계'], members: [ready('검토'), ready('설계', 'Claude Code', { ...off, holds: true, quietSince: since(1000) })] }));
   assert.equal(a.band.classes.has('attention'), false);
   await a.show(running({ waiting: ['설계'], control: party('Claude Code', { app: 'Claude Code', ...off }), members: [ready('설계', 'Codex', { holds: true, quietSince: since(1000) })] }));
-  assert.match(a.band.text, /지금 깨울 수 없는 AI: Claude Code\. 차례를 받고 30분 동안 답이 없으면 토론이 끝납니다\. 지금 그 대화창을 깨울 방법이 없습니다/);
-  // 남은 참가자를 모두 깨울 수 없으면 이어 갈 대화가 없다. 차례를 받아 일하는 대화가 있으면 이어 간다
+  assert.match(a.band.text, /지금 깨울 수 없는 AI: Claude Code\. 차례를 받고 12시간 동안 답이 없으면 토론이 끝납니다\. 먼저 끝내려면 \[멈추기\] 를 누르세요\. 지금 그 대화창을 깨울 방법이 없습니다/);
+  // 참가자를 모두 깨울 수 없어도 AIC 가 빼거나 끝내지 않는다. 진행하는 대화가 정한다
   await a.show(running({ members: [ready('검토', 'Claude Code', off), ready('설계', 'Claude Code', off)] }));
-  assert.equal(a.band.text.match(/답이 없으면 토론이 끝납니다/g)?.length, 2);
-  assert.doesNotMatch(a.band.text, /빼고 이어/);
-  assert.equal(a.band.classes.has('attention'), true);
+  assert.equal(a.band.text.match(/답이 없으면 30분마다 진행하는 대화가 어떻게 할지 정합니다/g)?.length, 2);
+  assert.doesNotMatch(a.band.text, /빼고 이어|끝납니다/);
+  assert.equal(a.band.classes.has('attention'), false);
   await a.show(running({ waiting: ['검토'], members: [ready('검토', 'Claude Code', { ...off, holds: true, quietSince: since(1000) }), ready('설계', 'Claude Code', off)] }));
-  assert.match(a.band.text, /깨울 수 없는 AI: 설계\(Claude Code\)\. 차례를 받고 30분 동안 답이 없으면 AIC 가 빼고 이어 갑니다/);
+  assert.match(a.band.text, /깨울 수 없는 AI: 설계\(Claude Code\)\. 차례가 와도 답이 없으면 30분마다 진행하는 대화가/);
   assert.equal(a.band.classes.has('attention'), false);
   await a.show(running({ members: [ready('검토'), ready('설계', 'Codex', { dropped: 'quiet', wakeable: false, note: 'codex_stopped' })] }));
   assert.equal(a.band.text, 'AI 토론 2/5회 진행하는 대화가 다음 차례를 정하는 중입니다. 30분 동안 조용해서 빠진 AI: 설계(Codex) 멈추기');
   assert.equal(a.band.classes.has('attention'), false, '빠진 참가자를 깨우라고 하지 않는다');
+});
+
+test('도는 토론의 조용한 참가자: [이번 차례 건너뛰기] 와 [토론에서 빼기], 진행하는 대화에게 묻는 중, 건너뛴 AI, 빠진 까닭', async () => {
+  const a = host();
+  const quiet = (minutes: number) => ({ holds: true, quietSince: new Date(NOW - minutes * 60_000).toISOString() });
+  const buttons = () => ['data-turn-skip', 'data-turn-out'].map((attr) => a.band.all((n) => n.props[attr] !== undefined).map((n) => n.props[attr]));
+  await a.show(running({ waiting: ['검토', '설계'], members: [ready('검토', 'Codex', quiet(4)), ready('설계', 'Codex', quiet(7))] }));
+  assert.deepEqual(buttons(), [['설계'], ['설계']], '5분이 지난 참가자에게만 있다');
+  assert.deepEqual([a.band.find('data-turn-skip', '설계')!.props['aria-label'], a.band.find('data-turn-out', '설계')!.props['aria-label']], ['이번 차례 건너뛰기: 설계', '토론에서 빼기: 설계']);
+  await a.press(a.band.find('data-turn-skip', '설계'));
+  await a.press(a.band.find('data-turn-out', '설계'));
+  assert.deepEqual(a.posts, [{ action: 'skip', id: 'turn-1', member: '설계' }, { action: 'drop', id: 'turn-1', member: '설계' }]);
+  // 코어가 묻는 중이면 그렇다고 적는다. 그동안에도 누를 수 있다
+  await a.show(running({ waiting: ['설계'], asking: ['설계'], control: party('Claude Code', { app: 'Claude Code', wakeable: true, holds: true, quietSince: new Date(NOW).toISOString() }), members: [ready('검토'), ready('설계', 'Codex', quiet(31))] }));
+  assert.match(a.band.text, /31분째 조용합니다\. .*더 기다릴지, 건너뛸지, 뺄지 진행하는 대화가 정하는 중입니다\. 권한을/);
+  assert.doesNotMatch(a.band.text, /그대로 두어도/);
+  assert.deepEqual(buttons(), [['설계'], ['설계']]);
+  // 건너뛴 참가자는 일하느라 watch 가 꺼져 있어도 깨울 수 없다고 하지 않는다. 다시 건너뛸 수도 없다
+  const skipped = { skipped: true as const, wakeable: false, note: 'watch_missing' as const };
+  await a.show(running({ members: [ready('검토'), ready('설계', 'Codex', skipped)] }));
+  assert.equal(a.band.text, 'AI 토론 2/5회 진행하는 대화가 다음 차례를 정하는 중입니다. 이번 차례를 건너뛴 AI: 설계(Codex). 하던 일을 마치면 답이 다음 회에 들어갑니다. 멈추기');
+  // 건너뛴 참가자는 창이 닫혀도 빠지지 않는다. 남아 있으면 닫힌 참가자가 빠져도 토론이 끝나지 않는다
+  await a.show(running({ waiting: ['검토'], members: [ready('검토', 'Codex', { ...quiet(1), closed: true, wakeable: false }), ready('설계', 'Codex', { ...skipped, closed: true })] }));
+  assert.match(a.band.text, /AIC 가 빼거나, 어떻게 할지 진행하는 대화가 정합니다/);
+  assert.deepEqual([buttons(), a.band.classes.has('attention')], [[['검토'], ['검토', '설계']], false]);
+  // 실패해 멈춘 채 건너뛴 백그라운드 AI 는 시간을 재지 않으므로 30분 뒤에 빠진다고 하지 않는다
+  await a.show(running({ members: [ready('검토'), inBackground('설계', { state: 'failed', cause: 'limit' }, { skipped: true })], ...runsOf({ runs: 1 }) }));
+  assert.doesNotMatch(a.band.text, /30분/);
+  assert.match(a.band.text, /설계 역할의 백그라운드 AI 가 멈췄습니다\. .*이번 차례는 건너뛰었습니다\./);
+  assert.doesNotMatch(a.band.text, /이번 차례를 건너뛴 AI|하던 일을 마치면/, '멈춘 AI 의 답이 온다고 하지 않는다');
+  assert.deepEqual(buttons(), [[], ['설계']]);
+  // 마지막 하나는 뺄 수 없고, 진행하는 대화와 함께 작업에는 버튼이 없다
+  await a.show(running({ waiting: ['설계'], members: [ready('검토', 'Codex', { dropped: 'quiet', out: 'person' }), ready('설계', 'Codex', quiet(7))] }));
+  assert.deepEqual(buttons(), [['설계'], []]);
+  await a.show(running({ control: party('Claude Code', { app: 'Claude Code', wakeable: true, ...quiet(7) }) }));
+  assert.deepEqual(buttons(), [[], []]);
+  await a.show(running({ waiting: ['설계'], make: { ...MAKE, task: 'make' }, members: [ready('검토'), ready('설계', 'Codex', quiet(20))] }));
+  assert.match(a.band.text, /20분째 조용합니다/);
+  assert.deepEqual(buttons(), [[], []]);
+  // 빠진 까닭마다 한 줄. 까닭이 없는 옛 기록은 전의 글이다
+  const gone = (name: string, out?: TurnMemberView['out']) => ready(name, 'Codex', { dropped: 'quiet', ...(out ? { out } : {}) });
+  await a.show(running({ members: [ready('검토'), gone('가', 'lead'), gone('나', 'person'), gone('다', 'closed'), gone('라', 'silent'), gone('마'), inBackground('바', { cause: 'login' }, { dropped: 'quiet', out: 'failed' }), inBackground('사', {}, { dropped: 'quiet', out: 'lead' })], ...runsOf() }));
+  assert.match(a.band.text, /진행하는 대화가 뺀 AI: 가\(Codex\), 사\(백그라운드 Claude Code\) 화면에서 뺀 AI: 나\(Codex\) 대화창이 닫혀서 빠진 AI: 다\(Codex\) 12시간 동안 답이 없어 빠진 AI: 라\(Codex\) 30분 동안 조용해서 빠진 AI: 마\(Codex\) 멈춘 뒤 30분이 지나 빠진 백그라운드 AI: 바\. Claude Code 에 로그인되어 있지 않습니다\. 멈추기$/);
+  // 누르는 사이에 이미 빠졌거나, 그사이 답이 와 기다리지 않는 참가자였다
+  await a.show(running({ waiting: ['설계'], members: [ready('검토'), ready('설계', 'Codex', quiet(7))] }));
+  a.s.reply = { ok: false, error: 'INVALID_STATE', reason: 'turn_member_out', summary: 'no' };
+  await a.press(a.band.find('data-turn-out', '설계'));
+  assert.deepEqual(a.statuses.at(-1), ['그 AI 는 이미 토론에서 빠졌습니다', true]);
+  a.s.reply = null;
+  await a.show(running({ waiting: ['설계'], members: [ready('검토'), ready('설계', 'Codex', quiet(7))] }));
+  a.s.reply = { ok: false, reason: 'turn_not_waiting', summary: 'no' };
+  await a.press(a.band.find('data-turn-skip', '설계'));
+  assert.deepEqual(a.statuses.at(-1), ['지금은 그 AI 의 답을 기다리고 있지 않아 건너뛰지 않았습니다', true]);
+});
+
+test('그대로 두면 어떻게 되는가: 답을 기다리는 참가자만 빠지므로, 차례가 없는 참가자가 있으면 토론이 이어진다', async () => {
+  const a = host();
+  const holds = { holds: true, quietSince: new Date(NOW - 60_000).toISOString() };
+  const gone = { closed: true as const, wakeable: false, note: 'watch_missing' as const };
+  const off = { wakeable: false, note: 'background_signed_out' as const };
+  const broken = (name: string) => inBackground(name, { state: 'failed', cause: 'login' }, { ...holds, ...off });
+  const show = (...members: TurnMemberView[]) => a.show(running({ waiting: members.filter((m) => m.holds).map((m) => m.name), members, ...runsOf({ runs: 1 }) }));
+  const yellow = () => a.band.classes.has('attention');
+  // 멈춘 백그라운드 AI 옆에, 답한 뒤 창을 닫은 대화나 차례가 없는 백그라운드 AI 가 남는다
+  for (const rest of [ready('나', 'Claude Code', gone), inBackground('나', {}, off)]) {
+    await show(broken('가'), rest);
+    assert.match(a.band.text, /그대로 두면 멈춘 지 30분 뒤에 AIC 가 빼고 이어 갑니다/);
+    assert.doesNotMatch(a.band.text, /그대로 두면 [^.]*토론이 끝/);
+  }
+  // 둘 다 기다리는 중이면 남는 참가자가 없을 수 있다. 빠지는 때가 서로 달라 30분이라고 하지 않는다. 하나뿐이면 그때가 끝이다
+  await show(broken('가'), ready('나', 'Claude Code', { ...gone, ...holds }));
+  assert.match(a.band.text, /멈췄습니다\. .*그대로 두면 토론이 끝날 수 있습니다\..*30분 넘게 답이 없으면 토론이 끝날 수 있습니다/);
+  await show(broken('가'));
+  assert.match(a.band.text, /그대로 두면 멈춘 지 30분 뒤에 토론이 끝납니다/);
+  // 닫힌 참가자가 차례를 쥐었어도 차례가 없는 닫힌 참가자는 남는다
+  await show(ready('가', 'Claude Code', { ...gone, ...holds }), ready('나', 'Claude Code', gone));
+  assert.match(a.band.text, /AIC 가 빼거나, 어떻게 할지 진행하는 대화가 정합니다/);
+  assert.equal(yellow(), false);
+  await show(ready('가', 'Claude Code', { ...gone, ...holds }), ready('나', 'Claude Code', { ...gone, ...holds }));
+  assert.equal(yellow(), true);
+  // 차례가 와도 답할 수 없는 참가자뿐이면 끝날 수 있고, 답할 수 있는 참가자가 있으면 이어 간다
+  await show(inBackground('가', {}, off), inBackground('나', {}, off));
+  assert.equal(a.band.text.match(/30분 동안 실행하지 못하면 토론이 끝날 수 있습니다/g)?.length, 2);
+  assert.equal(yellow(), true);
+  await show(inBackground('가', {}, off), ready('나'));
+  assert.match(a.band.text, /30분 동안 실행하지 못하면 AIC 가 빼고 이어 갑니다/);
+  assert.equal(yellow(), false);
+});
+
+test('진행하는 대화의 창이 차례가 오기 전에 닫혔으면 12시간이 아니라, 차례를 받고 30분 뒤에 끝날 수 있다고 알린다', async () => {
+  const a = host();
+  const control = party('Claude Code', { app: 'Claude Code', closed: true, note: 'watch_missing' });
+  const quiet = { holds: true, quietSince: new Date(NOW).toISOString() };
+  await a.show(running({ waiting: ['검토'], control, members: [ready('검토', 'Codex', quiet)] }));
+  assert.match(a.band.text, /Claude Code 의 대화창이 닫힌 것 같습니다\. .*닫힌 채로 차례를 받으면 30분 뒤에 토론이 끝날 수 있습니다\. 멈추기$/);
+  assert.doesNotMatch(a.band.text, /12시간/);
+  assert.equal(a.band.classes.has('attention'), true);
+  await a.show(running({ waiting: ['검토'], control, make: { ...MAKE, task: 'make' }, members: [ready('검토', 'Codex', quiet)] }));
+  assert.doesNotMatch(a.band.text, /토론/, '공동 작업의 글은 그대로다');
 });
 
 const MAKE = { folder: 'F:/work/<b>shop</b>', git: true, commands: ['npm test', 'npm run lint -- --max-warnings=0'], change: 0, checked: false, task: null } satisfies TurnsView['make'];
@@ -551,15 +650,15 @@ test('띠: 창이 닫혀 차례가 멈춘 참가자는 다시 열라고 하고, 
   // 토론에서는 그대로 두면 AIC 가 하는 일도 적는다. 남는 참가자가 있으면 끝나지 않는다
   const talk = (o: Partial<TurnsView['members'][number]>, rest = [ready('검토')]) => a.show(running({ waiting: ['구현'], members: [ready('구현', 'Claude Code', o), ...rest] }));
   await talk({ ...quiet(1000), closed: true });
-  assert.match(a.band.text, /붙여 넣으세요\. 차례를 받고 30분 동안 답이 없으면 AIC 가 빼고 이어 갑니다\./);
+  assert.match(a.band.text, /붙여 넣으세요\. 30분 넘게 답이 없으면 AIC 가 빼거나, 어떻게 할지 진행하는 대화가 정합니다\./);
   assert.equal(a.band.classes.has('attention'), false);
   await talk({ ...quiet(1000), closed: true }, []);
-  assert.match(a.band.text, /붙여 넣으세요\. 차례를 받고 30분 동안 답이 없으면 토론이 끝납니다\./);
+  assert.match(a.band.text, /붙여 넣으세요\. 30분 넘게 답이 없으면 토론이 끝날 수 있습니다\./);
   assert.equal(a.band.classes.has('attention'), true);
   // 진행하는 대화는 다른 창이 이어받지 못한다
   const lead = { ...party('Claude Code', { app: 'Claude Code', holds: true, closed: true }) };
   await a.show(running({ control: lead }));
-  assert.match(a.band.text, /다시 열면 이어서 합니다\. 30분 동안 답이 없으면 토론이 끝납니다\. 멈추기$/);
+  assert.match(a.band.text, /다시 열면 이어서 합니다\. 30분 넘게 답이 없으면 토론이 끝날 수 있습니다\. 멈추기$/);
   await a.show(running({ control: lead, make: { ...MAKE, task: null } }));
   assert.match(a.band.text, /열지 않으면 AIC 가 그 AI 를 빼거나 작업을 끝냅니다\. 멈추기$/);
 });
@@ -656,7 +755,7 @@ test('[멈추기] 와 끝난 까닭. [닫기] 는 이 브라우저에서만 숨�
   await a.show(running({ state: 'ended', reason: 'stopped', round: 0 }));
   assert.doesNotMatch(a.band.text, /남아 있을 수/, '아무도 차례를 받지 않았으면 남은 글이 없다');
   assert.equal(a.intervals.size, 0, '끝나면 타이머도 없다');
-  for (const [reason, text] of [['agreed', /모두 합의하고 끝났습니다\. 결과는 토론을 진행한 대화창에/], ['finished', /모두가 합의한 것은 아닙니다\. 결과는/], ['no_answer', /30분 동안 답이 없어/], ['work_gone', /휴지통/]] as const) {
+  for (const [reason, text] of [['agreed', /모두 합의하고 끝났습니다\. 결과는 토론을 진행한 대화창에/], ['finished', /모두가 합의한 것은 아닙니다\. 결과는/], ['no_answer', /오랫동안 답이 없어/], ['work_gone', /휴지통/]] as const) {
     await a.show(running({ state: 'ended', reason }));
     assert.match(a.band.text, text);
     assert.equal(a.band.classes.has('attention'), false);
@@ -746,23 +845,44 @@ test('영어 화면: 창과 띠에 한국어가 없고 사전에 빠진 글이 �
   const holds = { holds: true, quietSince: new Date(NOW - 400_000).toISOString() };
   await a.show(running({ waiting: ['Review'], members: [ready('Review', 'Codex', { ...holds, wakeable: false, note: 'codex_connecting' }), ready('Design', 'Codex', { ...holds, cursor: true }), ready('Cost', 'Codex', { dropped: 'quiet' })] }));
   assert.match(a.band.text, /^AI discussion, round 2\/5 Waiting for: Review \(Codex\)/);
-  assert.match(a.band.text, /Review \(Codex\) cannot be woken now\. If it does not answer for 30 minutes in its turn, AIC goes on without it/);
+  assert.match(a.band.text, /Review \(Codex\) cannot be woken now\. If it does not answer in its turn, the chat that leads decides every 30 minutes what to do/);
   assert.match(a.band.text, /The text of Design \(Codex\) waits for the cursor/);
   assert.doesNotMatch(a.band.text, HANGUL);
   await a.show(running({ waiting: ['Review'], members: [ready('Review', 'Codex', holds), ready('Design')] }));
-  assert.match(a.band.text, /The chat of Review \(Codex\) has been quiet for 6 minutes\. At 30 minutes AIC goes on without it, so you do not have to do anything/);
+  assert.match(a.band.text, /The chat of Review \(Codex\) has been quiet for 6 minutes\. It may be busy with long work\. Every 30 minutes the chat that leads decides whether to wait longer, so you do not have to do anything\. .* Skip this turn Take out/);
   assert.doesNotMatch(a.band.text, HANGUL);
   await a.show(running({ waiting: ['Review'], members: [ready('Review', 'Codex', { ...holds, wakeable: false, note: 'codex_connecting' })] }));
-  assert.match(a.band.text, /cannot be woken now\. If it does not answer for 30 minutes in its turn, the discussion ends/);
+  assert.match(a.band.text, /cannot be woken now\. .* Skip this turn Stop$/);
   assert.doesNotMatch(a.band.text, HANGUL);
   await a.show(running({ control: party('Claude Code', { app: 'Claude Code', wakeable: true, note: null, ...holds }), members: [ready('Review')] }));
-  assert.match(a.band.text, /At 30 minutes the discussion ends\. It may have stopped to ask for a permission/);
+  assert.match(a.band.text, /AIC waits up to 12 hours\. It may have stopped to ask for a permission/);
   assert.doesNotMatch(a.band.text, HANGUL);
   for (const reason of ['agreed', 'finished', 'stopped', 'no_answer', 'work_gone'] as const) {
     await a.show(running({ state: 'ended', reason, members: [ready('Review')] }));
     assert.doesNotMatch(a.band.text, HANGUL, reason);
   }
-  for (const reason of ['turn_not_ready', 'turn_changed', 'turn_started', 'turn_not_started', 'turn_ended', 'turn_last_member']) assert.doesNotMatch(a.run(`refusalText({ reason: '${reason}' })`), HANGUL);
+  // 묻는 중, 건너뜀, 빠진 까닭마다, 닫힌 창, 오래 걸리는 백그라운드
+  const old = { holds: true, quietSince: new Date(NOW - 2_000_000).toISOString() };
+  const outs = (['lead', 'person', 'closed', 'silent'] as const).map((out, i) => ready(`Out${i}`, 'Codex', { dropped: 'quiet', out }));
+  for (const o of [
+    { asking: ['Review', 'Law'], members: [ready('Review', 'Codex', old), inBackground('Law', { state: 'running', since: NOW }, old), ready('Cost', 'Codex', { skipped: true }), ...outs] },
+    { members: [ready('Review', 'Codex', { ...old, closed: true }), inBackground('Law', { state: 'running', since: NOW }, old), inBackground('Cost', { cause: 'limit' }, { dropped: 'quiet', out: 'failed' })] },
+    { members: [ready('Review', 'Codex', { ...old, closed: true }), inBackground('Law', {}, { wakeable: false, note: 'background_missing' })] },
+    { members: [inBackground('Law', {}, { wakeable: false, note: 'background_missing' }), ready('Cost')] },
+    { control: party('Claude Code', { app: 'Claude Code', ...old, note: 'watch_missing' }), members: [ready('Review')] },
+    { control: party('Claude Code', { app: 'Claude Code', closed: true, note: 'watch_missing' }), members: [ready('Review', 'Codex', old)] },
+    { members: [inBackground('Law', { state: 'running', since: NOW - 1_000_000 }, old), ready('Cost')] },
+    { members: [inBackground('Law', { state: 'failed', cause: 'limit' }, old), inBackground('Cost', { state: 'failed', cause: 'limit' }, old)] },
+    { members: [inBackground('Law', { state: 'failed', cause: 'limit' }, { skipped: true }), ready('Cost')] },
+    { members: [inBackground('Law', {}, { wakeable: false, note: 'background_missing' })] },
+  ] satisfies Array<Partial<TurnsView>>) {
+    await a.show(running({ waiting: o.members.filter((m) => m.holds).map((m) => m.name), ...o, ...runsOf({ runs: 1 }) }));
+    assert.doesNotMatch(a.band.text, HANGUL);
+  }
+  await a.show(running());
+  assert.match(a.run(`refusalText({ reason: 'turn_last_member' })`), /Press \[Stop\]/);
+  await a.show(view());
+  for (const reason of ['turn_not_ready', 'turn_changed', 'turn_started', 'turn_not_started', 'turn_ended', 'turn_last_member', 'turn_not_waiting', 'turn_member_out', 'turn_only_discussion']) assert.doesNotMatch(a.run(`refusalText({ reason: '${reason}' })`), HANGUL);
   assert.deepEqual(a.warnings, []);
 });
 
@@ -2156,11 +2276,20 @@ test('도는 띠: 백그라운드에서 답하는 시간은 다시 그리지 않
   assert.match(a.band.text, /\(1분 25초\)/);
   assert.equal(a.bandButton('stop'), stop, '글만 고치고 다시 그리지 않는다');
   assert.equal(a.band.all((n) => n.props.role === 'status').some((n) => /답하는 중/.test(n.text)), false, '1초마다 읽지 않는다');
-  // 백그라운드만 기다리면 대화를 기다린다는 줄이 없다. 15분이 지나면 30분에 어떻게 되는지 적는다
+  // 백그라운드만 기다리면 대화를 기다린다는 줄이 없다. 15분이 지나면 진행하는 대화가 정한다고 적고, 사람도 건너뛰거나 뺄 수 있다
   a.s.now = NOW + 16 * 60_000;
   await a.show(running({ waiting: ['검토'], members: [inBackground('검토', { state: 'running', since: NOW, runs: 1 }, holds), ready('설계')], ...runsOf({ runs: 1 }) }));
-  assert.doesNotMatch(a.band.text, /답을 기다리는|조용|대화창/);
-  assert.match(a.band.text, /빼고 이어 갑니다\. 검토 역할이 백그라운드에서 답하는 중 \(16분 0초\)/);
+  assert.doesNotMatch(a.band.text, /답을 기다리는|분째 조용|대화창|빼고 이어/);
+  assert.match(a.band.text, /검토 역할이 백그라운드에서 답하는 중 \(16분 0초\) 검토 역할의 백그라운드 AI 가 16분째 답하는 중입니다\. 오래 걸리는 일을 하고 있을 수 있습니다\. 30분 동안 조용하면 .*정하니 그대로 두어도 됩니다\. 이번 차례 건너뛰기 토론에서 빼기 멈추기$/);
+  // 방금 도구를 불렀어도 답하는 중인 것은 같다. 실행이 15분이 되지 않았으면 오래 조용했어도 알리지 않는다
+  await a.show(running({ waiting: ['검토'], members: [inBackground('검토', { state: 'running', since: NOW, runs: 1 }, { holds: true, quietSince: new Date(NOW + 16 * 60_000).toISOString() }), ready('설계')], ...runsOf({ runs: 1 }) }));
+  assert.match(a.band.text, /16분째 답하는 중입니다\. .*이번 차례 건너뛰기 토론에서 빼기 멈추기$/);
+  await a.show(running({ waiting: ['검토'], members: [inBackground('검토', { state: 'running', since: NOW + 2 * 60_000, runs: 2 }, holds), ready('설계')], ...runsOf({ runs: 2 }) }));
+  assert.doesNotMatch(a.band.text, /분째|건너뛰기/);
+  // 건너뛴 실행은 이어지지만 기다리지 않으므로 이 알림이 없다
+  await a.show(running({ members: [inBackground('검토', { state: 'running', since: NOW, runs: 1 }, { skipped: true }), ready('설계')], ...runsOf({ runs: 1 }) }));
+  assert.match(a.band.text, /이번 차례를 건너뛴 AI: 검토/);
+  assert.doesNotMatch(a.band.text, /분째/);
   // 커서를 기다리면 도는 것이 없다
   await a.show(running({ waiting: ['검토'], members: [inBackground('검토', { state: 'waiting', runs: 1 }, { ...holds, cursor: true }), ready('설계')], ...runsOf({ runs: 1 }) }));
   assert.match(a.band.text, /검토\(백그라운드 Claude Code\) 의 글이 커서를 기다립니다/);
@@ -2180,7 +2309,7 @@ test('실패해 멈춘 백그라운드 AI: 까닭과 오류와 [다시 하기]. 
   for (const [cause, says] of [['limit', /사용 한도를 모두 썼습니다/], ['login', /로그인되어 있지 않습니다/], ['account', /계정이나 요금을 내는 방법이 바뀌었습니다/], ['missing', /실행할 수 없습니다/], ['other', /저장하지 못하고 끝났습니다/]] as const) {
     await a.show(failed(cause));
     assert.match(a.band.text, says, cause);
-    assert.match(a.band.text, /빼고 이어 갑니다\. 프로그램이 낸 오류: <b>오류<\/b> 다시 하기/);
+    assert.match(a.band.text, /그대로 두면 멈춘 지 30분 뒤에 AIC 가 빼고 이어 갑니다\. 프로그램이 낸 오류: <b>오류<\/b> 다시 하기 이번 차례 건너뛰기 토론에서 빼기/);
     assert.doesNotMatch(a.band.text, /대화창|답을 기다리는/);
     assert.equal(a.band.classes.has('attention'), true);
   }
@@ -2198,7 +2327,7 @@ test('실패해 멈춘 백그라운드 AI: 까닭과 오류와 [다시 하기]. 
   assert.deepEqual(a.posts.splice(0), [{ action: 'retry', id: 'turn-1', member: '검토', pays: 'key' }]);
   a.s.reply = null;
   await a.show(failed('limit', []));
-  assert.match(a.band.text, /토론이 끝납니다/, '남는 참가자가 없으면 끝난다');
+  assert.match(a.band.text, /멈춘 지 30분 뒤에 토론이 끝납니다\..*다시 하기 이번 차례 건너뛰기 멈추기$/, '남는 참가자가 없으면 끝나고, 마지막 하나는 뺄 수 없다');
   a.s.turns = running({ waiting: ['검토'], members: [inBackground('검토', { state: 'running', since: NOW, runs: 3 }, holds)], ...runsOf({ runs: 3 }) });
   await a.press(a.band.find('data-turn-retry', '검토'));
   assert.deepEqual(a.posts, [{ action: 'retry', id: 'turn-1', member: '검토', pays: 'plan' }]);
@@ -2208,7 +2337,7 @@ test('실패해 멈춘 백그라운드 AI: 까닭과 오류와 [다시 하기]. 
   assert.match(a.band.text, /빠진 백그라운드 AI: 검토\. Claude 사용 한도를 모두 썼습니다\./);
   assert.doesNotMatch(a.band.text, /조용해서/);
   await a.show(running({ state: 'ended', reason: 'no_answer', members: [out], ...runsOf({ runs: 2 }) }));
-  assert.match(a.band.text, /30분 동안 답이 없어 끝났습니다\..*빠진 백그라운드 AI: 검토\./);
+  assert.match(a.band.text, /오랫동안 답이 없어 끝났습니다\..*빠진 백그라운드 AI: 검토\./);
   assert.doesNotMatch(a.band.text, /대화창/);
   await a.show(running({ state: 'ended', reason: 'no_answer', members: [inBackground('검토')], ...runsOf() }));
   assert.match(a.band.text, /토론을 진행한 대화창이 멈춰 있는지/);

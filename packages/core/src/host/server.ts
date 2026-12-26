@@ -3404,6 +3404,7 @@ export function startCoreServer(opts: {
         // POST { action: start | decline | stop | drop | assign | retry, id, rounds?, member?, chat?, background?, seen? }. id 와 seen 은 GET 이 준 것이다. 모두 바뀐 뒤의 turns 를
         // 답한다. POST { action: open, instance, topic, lead, members: [{ ref, name }], rounds? } 는 사람이 고른 대화들로 바로 시작한다. lead, ref, chat 은
         // turn-chats 가 준 ref 다. start 의 make: true 는 함께 작업의 폴더와 명령을 보여 준 창이라는 표시다. start 와 open 의 talk 는 사람이 창에서 정한 맥락이고(protocol 의 TalkChoice), setup 은 창에 보인 맡은 일과 규칙이다(TurnSetup).
+        // drop 은 시작 전과 도는 토론에서 참가자를 빼고, skip 은 도는 토론에서 기다리던 참가자의 이번 차례를 건너뛴다. 둘 다 { id, member } 다.
         // assign 은 chat 대신 background: 'claude' 로 백그라운드 AI 를 넣는다. retry 는 실행이 실패해 멈춘 백그라운드 참가자를 다시 켠다.
         // 백그라운드 참가자가 있는 start 와 retry 의 pays 는 화면이 보인 값을 내는 방법이다. 지금과 다르면 거절한다.
         // GET ?talks=1 은 끝난 토론의 기록까지 준다(TalksRead). 이 컴퓨터의 사람만이다
@@ -3487,6 +3488,9 @@ export function startCoreServer(opts: {
         else if (b.action === 'drop') {
           if (typeof b.member !== 'string') throw new AicError('INVALID_INPUT', 'member is the name of the member to take out');
           turns.drop(ctx.documentId, b.id, b.member);
+        } else if (b.action === 'skip') {
+          if (typeof b.member !== 'string') throw new AicError('INVALID_INPUT', 'member is the name of the member to skip this time');
+          turns.skip(ctx.documentId, b.id, b.member);
         } else if (b.action === 'assign') {
           if (typeof b.member !== 'string') throw new AicError('INVALID_INPUT', 'member is the name of the role');
           if (typeof b.seen !== 'string') throw new AicError('INVALID_INPUT', 'seen is what GET turns gave');
@@ -3498,7 +3502,7 @@ export function startCoreServer(opts: {
         } else if (b.action === 'retry') {
           if (typeof b.member !== 'string') throw new AicError('INVALID_INPUT', 'member is the name of the background member to run again');
           turns.retryRun(ctx.documentId, { id: b.id, member: b.member, background: await backgroundNow(), ...pays });
-        } else throw new AicError('INVALID_INPUT', 'action is open, start, decline, stop, drop, assign or retry');
+        } else throw new AicError('INVALID_INPUT', 'action is open, start, decline, stop, drop, skip, assign or retry');
         return view();
       }
       case 'turn-chats': {

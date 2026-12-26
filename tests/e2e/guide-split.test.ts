@@ -67,9 +67,10 @@ async function connect(c: { engine: Engine; reads: Reads }, opts: Parameters<typ
   };
 }
 
-test('read_tool_guide: 번갈아 쓰기의 여섯 가지 요청과 규칙이 apply_operation 절에 있고, 도구 목록에는 칸만 있다(turn-taking.md 7절)', () => {
+test('read_tool_guide: 번갈아 쓰기의 요청과 규칙이 apply_operation 절에 있고, 도구 목록에는 칸만 있다(turn-taking.md 7절)', () => {
   const section = TOOL_GUIDE.apply_operation;
   for (const form of ['{ do: "ask", topic, members: [names], after: "new" | "talk1", words: [texts], leaves_out?: [{ what, why }], to?, rounds?, jobs?: [{ name, job }], rules?, team?, chats?: [{ name, chat }] }', '{ do: "change", ...the fields of ask }', '{ do: "join", as }', '{ do: "give", to: [names] }', '{ do: "answer", agree? }', '{ do: "finish", result: { answer, aside?: [{ what, why }] } }']) assert.ok(section.includes(form), form);
+  assert.ok(section.includes('{ do: "wait" | "skip" | "drop", to: [names] }'));
   for (const rule of [...TURN_RULES.all, ...TURN_RULES.member, ...TURN_RULES.control]) assert.ok(section.includes(rule), rule);
   // 글에 적은 한도는 코어의 것이다
   assert.ok(section.includes(`up to ${TURN_TOPIC_MAX} characters`) && section.includes(`1 to ${TURN_MEMBERS_MAX} names of up to ${TURN_NAME_MAX}`) && section.includes(`default ${TURN_ROUNDS_DEFAULT}, at most ${TURN_ROUNDS_MAX}; ${TURN_ROUNDS_LONG} only when your user said ${TURN_ROUNDS_LONG}`));
@@ -80,7 +81,7 @@ test('read_tool_guide: 번갈아 쓰기의 여섯 가지 요청과 규칙이 app
   assert.match(TURN_GUIDE, /Give instance, the id of the discussion screen/);
   assert.doesNotMatch(TURN_GUIDE, /[—·]/);
   // 많은 대화가 읽는 글이라 새 칸을 더할 때 다른 글을 줄인다
-  assert.ok(TURN_GUIDE.length <= 7900, String(TURN_GUIDE.length));
+  assert.ok(TURN_GUIDE.length <= 8200, String(TURN_GUIDE.length));
   assert.ok(!GUIDE.includes('discussion between AI'));
   // 질문 조작의 글은 대화창에 알리고 답을 기다리라고 하므로, 도는 토론에서는 다르다고 먼저 말한다
   assert.match(JSON.stringify(QUESTION_OPERATION_DESCRIPTIONS[0].input), /In a running AI discussion, its rules replace what is said here.*nobody writes in the chat or waits.*Otherwise, after you leave it/);

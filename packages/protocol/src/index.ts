@@ -692,6 +692,17 @@ export interface WaitingTurn {
   name: string;
   posts: TurnPost[];
   dropped?: string[];
+  /** 이 차례가 시작된 깨우기 번호. 없으면 1 이다. wake 가 이보다 크면 다시 깨우는 것이다. 한 맡기기에서 진행 대화가 차례를 여러 번 받으면(quiet) 번호가 이어진다. */
+  first?: number;
+  /**
+   * 진행 대화에게 조용한 참가자를 어떻게 할지 묻는 차례에만 있다. 이 차례에는 글을 쓰지 않는다. closed 는 창이 닫힌 것이 확실하다는 표시다. 그 AI 가 하고 있다고 적은 말(doing)은 다른 AI 의
+   * 글이라 여기에 없고 read_changes 의 답에 있다.
+   */
+  quiet?: Array<{ name: string; minutes: number; closed?: true }>;
+  /** 이번 차례를 건너뛴 참가자. 진행 대화의 차례에는 그 이름들이고, 건너뛴 차례를 쥔 참가자에게는 자기 이름이다. 늦은 답도 받는다. */
+  skipped?: string[];
+  /** 진행 대화의 차례에만 있다. 이번 차례를 건너뛰었고 실행도 멈춘 백그라운드 참가자다. 사람이 다시 켜야만 답이 오므로 skipped 에는 넣지 않는다. */
+  stopped?: string[];
   /** 토론에서 진행 대화의 차례에만 있다. 마지막 답에 합의하지 않았고 답할 횟수가 남은 참가자다. 하나도 없으면 이 칸이 없다. */
   notAgreed?: string[];
   /**
@@ -775,7 +786,14 @@ export type TurnRequest =
   | { do: 'join'; as: string }
   | ({ do: 'give'; to: string[]; task?: TurnTask } & TurnReport)
   | ({ do: 'answer'; agree?: boolean } & TurnReport)
+  | TurnQuiet
   | ({ do: 'finish'; result?: { answer: string; aside?: Array<{ what: string; why: string }>; unchecked?: string } } & TurnReport);
+
+/** 토론에서 진행 대화가 조용한 참가자를 어떻게 할지 정한다. 글은 쓰지 않는다. wait 는 더 기다리기, skip 은 이번 차례만 건너뛰기, drop 은 토론에서 빼기다. */
+export interface TurnQuiet {
+  do: 'wait' | 'skip' | 'drop';
+  to: string[];
+}
 
 /** 토론이 끝난 까닭(turn-taking.md 7절). */
 export type TurnEndReason = 'agreed' | 'finished' | 'stopped' | 'no_answer' | 'declined' | 'work_gone';
@@ -809,8 +827,10 @@ export interface TurnsView {
   at: { asked: string; started: string | null; ended: string | null };
   control: TurnPartyView;
   members: TurnMemberView[];
-  /** 지금 답을 기다리는 참가자의 이름. 진행 대화의 차례면 비어 있다. */
+  /** 지금 답을 기다리는 참가자의 이름. 진행 대화의 차례면 비어 있다. 건너뛴 참가자는 들지 않는다. */
   waiting: string[];
+  /** 토론에서 30분 넘게 조용해, 어떻게 할지 진행 대화에게 묻고 있는 참가자의 이름. 묻고 있지 않으면 이 칸이 없다. 그동안에도 답이 오면 받는다. */
+  asking?: string[];
   /** 남은 참가자가 모두 들어왔고 진행 대화까지 모두 깨울 수 있어 [시작] 을 누를 수 있는가. */
   startable: boolean;
   /** 첫 차례를 일부만 받는 토론이면 그 참가자의 이름. 모두 함께 받으면 이 칸이 없다. */
@@ -837,7 +857,7 @@ export interface TurnsView {
   folder?: string | null;
   /** 백그라운드 참가자가 하나라도 있을 때만 있다. runs 는 지금까지 실행한 횟수, most 는 횟수 x 백그라운드 참가자, pays 는 무엇으로 값을 내는가다. now 는 멈춘 참가자가 있고 지금의 로그인이 pays 와 다르게 값을 낼 때만 있다. */
   background?: { runs: number; most: number; pays: BackgroundPays; now?: BackgroundPays };
-  /** 차례를 쥔 대화가 조용한 지 얼마나 지나면 알리고(note) 빼는가(out). ms 다. 옛 코어에는 없다. */
+  /** 함께 작업에만 있다. 차례를 쥔 대화가 조용한 지 얼마나 지나면 알리고(note) 빼는가(out). ms 다. 옛 코어에는 없다. */
   quiet?: { note: number; out: number };
   /**
    * 창에 보인 설정 모두(주제, 횟수, 첫 차례, 역할과 그 대화, 부른 말, 맡은 일, 규칙, 팀, 전하는 말)와 changes 의 표. [시작] 과 assign 이 그린 때의 것을 그대로 돌려주고, 그사이 하나라도
@@ -884,13 +904,20 @@ export interface TurnMemberView extends TurnPartyView {
    * 없거나 여럿이라 비워 둔 것이다.
    */
   asked?: string;
-  /** 답한 횟수와 남은 횟수. */
+  /** 답한 횟수와 남은 횟수. 건너뛰어 답 없이 쓴 횟수도 남은 횟수에서 뺀다. */
   answers: number;
   left: number;
   /** 마지막 답의 합의 여부. 아직 답하지 않았으면 null 이다. */
   agreed: boolean | null;
-  /** 토론에서 빠졌는가. person 은 시작 전에 사람이 뺀 것, quiet 는 30분 동안 조용했던 것이다. */
+  /** 토론에서 빠졌는가. person 은 시작 전에 사람이 뺀 것, quiet 는 도는 중에 빠진 것이고 까닭은 out 에 있다. */
   dropped: 'person' | 'quiet' | null;
+  /**
+   * 도는 토론에서 빠진 까닭. lead 는 진행 대화가, person 은 사람이 뺀 것이고, closed 는 창이 닫힌 지 30분, failed 는 백그라운드 AI 가 멈춘 지 30분, silent 는 12시간 조용했던 것이다. 함께 작업과 옛
+   * 기록에는 없다.
+   */
+  out?: 'lead' | 'person' | 'closed' | 'failed' | 'silent';
+  /** 이번 차례를 건너뛰었지만 하던 일을 마치고 보내는 답은 받는다. holds 는 false 다. */
+  skipped?: true;
   /** 이 참가자의 대화창에 붙여 넣을 한 줄. 시작 전의 남은 참가자와, 도는 중에 창이 닫힌 남은 참가자(다른 대화창이 이어받는다)에게만 있고 사람에게만 준다. */
   pasteLine: string | null;
   /** 맡은 일. 없으면 이 칸이 없다. */

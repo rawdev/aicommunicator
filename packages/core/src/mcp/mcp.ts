@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import path from 'node:path';
 import { McpServer, type ToolCallback } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import type { OperationRequest, OperationStep, ParticipantId, WaitingTurn } from '@aic/protocol';
+import type { OperationRequest, OperationStep, ParticipantId, TurnPost, WaitingTurn } from '@aic/protocol';
 import type { Activity } from '../activity/activity.ts';
 import { Tips } from '../activity/tips.ts';
 import { ConceptScreens, READ_IMAGE_SIDE, type ContentItem } from '../concept/concept.ts';
@@ -1043,7 +1043,7 @@ export function buildMcpServer(
       }
       // 차례를 받은 대화가 이 작업의 도구를 불렀다(turn-taking.md 5절 5번). 차례가 왔다거나 토론이 끝났다는 안내를 한 번 붙인다
       const chat = turnChat();
-      const turnNote = chat ? turns.called(documentId, chat, startedAt, call.quietTurn || run !== undefined) : null;
+      const turnNote = chat ? turns.called(documentId, chat, startedAt, call.quietTurn || run !== undefined, call.doing) : null;
       if (turnNote) noteForCall(turnNote);
       if (chat && !run) questions.called(documentId, chat);
       // read_concept 는 질문 칸에 싣고 스스로 적는다
@@ -1468,12 +1468,17 @@ export function buildMcpServer(
    * 차례가 왔으면 한 번 더 읽는다. 같은 차례에 이미 실었고 화면이 그대로면 한 줄만 준다. 읽지 못해도 read_changes 는 그대로 답한다. 사람의 말과 앞 토론의 결론은
    * 그 앞에 언제나 싣는다(talks/text.ts). 토론의 글을 싣지 못하거나 되풀이하지 않을 때도 그렇고, 그 길이만큼 토론의 글을 줄인다.
    */
-  const turnTexts = async (c: RequestContext, chat: string): Promise<{ text: string; given: boolean; pictures?: ContentItem[] } | null> => {
-    const keyOf = (t: WaitingTurn | null) => t && `${t.exchange}:${t.give}`;
+  const turnTexts = async (c: RequestContext, chat: string): Promise<{ text: string; given: boolean; pictures?: ContentItem[]; posts?: TurnPost[] } | null> => {
+    // 건너뛴 참가자의 늦은 답은 진행 대화가 차례를 쥔 동안에도 온다. 글이 달라졌으면 새로 싣는다. 답이 없을 때는 자기 글 하나가 들어 있어, 수로는 첫 늦은 답을 가리지 못한다
+    const keyOf = (t: WaitingTurn | null) => t && `${t.exchange}:${t.give}${t.role === 'control' ? `:${t.quiet ? 'quiet' : JSON.stringify(t.posts)}` : ''}`;
     for (let i = 0; i < 2; i += 1) {
       const held = turns.heldBy(c.documentId, chat);
       if (!held) return null;
+      // 조용한 참가자를 어떻게 할지 묻는 차례에는 글을 쓰지 않는다. 정하는 데 드는 것만 싣는다
+      const quiet = turns.quietFor(c.documentId, chat);
+      if (quiet) return { text: quiet, given: true };
       const key = keyOf(held);
+      const { posts } = held;
       const talk = turns.talkFor(c.documentId, chat);
       const kept = talk && (await reads.readTalks(c).catch(() => ({ talks: [], questions: [] })));
       // 함께 작업이면 사람이 허락한 것과 지금까지 바뀐 것이 맨 앞이다. 옛 aic bridge 의 깨우는 글은 파일을 고치지 말라고 하므로 차례마다 싣는다
@@ -1485,13 +1490,13 @@ export function buildMcpServer(
       const texts = reads.readTurn(c, held.posts, Math.max(TURN_TEXTS_MIN, TURN_TEXTS_MAX - context.length), { brief: true, listed, questions: reader }).catch(() => null);
       const [read, pictures] = await Promise.all([texts, turnPictures.read(c, key!, held.posts)]);
       if (keyOf(turns.heldBy(c.documentId, chat)) !== key) continue;
-      if (!read) return { text: `${context}${TURN_READ.failed}`, given: false };
+      if (!read) return { text: `${context}${TURN_READ.failed}`, given: false, posts };
       const before = turnGiven.get(c.documentId);
-      if (before?.key === key && before?.state === read.state) return { text: `${context}${TURN_READ.same(read.base, read.whole)}`, given: true };
+      if (before?.key === key && before?.state === read.state) return { text: `${context}${TURN_READ.same(read.base, read.whole)}`, given: true, posts };
       turnGiven.set(c.documentId, { key: key!, state: read.state });
       for (const r of read.reads) for (const revision of [...r.myPending.map((p) => p.revision), ...(r.countedPending ?? [])]) listed.add(revision);
       turnPictures.sent(c.documentId, key!);
-      return { text: `${context}${read.text}`, given: true, pictures };
+      return { text: `${context}${read.text}`, given: true, pictures, posts };
     }
     if (!turns.heldBy(c.documentId, chat)) return null;
     const block = turns.jointFor(c.documentId, chat);
@@ -1532,6 +1537,7 @@ export function buildMcpServer(
         const answer = (text: string) => (texts?.pictures?.length ? new ContentAnswer([{ type: 'text', text }, ...contentReply(texts.pictures)]) : text);
         const turnLine = turn ? `\n\nturn: ${JSON.stringify(turn)}` : '';
         if (turn && chat) turns.called(c.documentId, chat, Date.now());
+        if (texts?.posts && chat) turns.delivered(c.documentId, chat, texts.posts);
         if (!securityShown && SECURITY_SECTION) {
           securityShown = true;
           // 작업 개요가 맨 위에 오는 약속을 지키려고 끝에 붙인다
@@ -1582,7 +1588,7 @@ export function buildMcpServer(
         // do 마다 칸이 다르지만 객체 하나로 둔다. 갈래가 있는 모양(oneOf)을 읽지 못하고 글로 보내는 대화창이 있다. do 에 맞는 칸인지는 turnRequest 가 본다
         turn: z
           .strictObject({
-            do: z.enum(['ask', 'change', 'join', 'give', 'answer', 'finish']),
+            do: z.enum(['ask', 'change', 'join', 'give', 'answer', 'finish', 'wait', 'skip', 'drop']),
             topic: z.string().optional(),
             members: z.array(z.string()).optional(),
             to: z.array(z.string()).optional(),
