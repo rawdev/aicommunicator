@@ -5,6 +5,7 @@
 //   { "nextSend": { "kind": "error", "error": "PAYMENT_REQUIRED", "payment": { ... } } }  다음 aic_send 응답을 정한다(032 31절 화면 시험)
 // 표준 입력이 닫히면 끈다.
 import readline from 'node:readline';
+import '../ports.mjs';
 import { LinkTestServer, type SendScript } from './link-server.ts';
 
 const tool = new LinkTestServer({ support: { update: true, observe: true, conditionalUpdate: true } });

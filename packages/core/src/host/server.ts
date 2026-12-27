@@ -73,6 +73,7 @@ import { isLanguage, LANGUAGES, LanguageSetting, type Language } from '../settin
 import { FolderListError, listFolders } from '../store/folders.ts';
 import type { PickFolder } from './pick-folder.ts';
 import { Door, LanSwitch, type LanView } from './lan.ts';
+import { blockedPort } from './ports.ts';
 import { acceptEventSockets } from './socket-events.ts';
 import { CHAT_HEADER, chatOf, CODEX_THREAD, CODEX_THREAD_HEADER, codexThreadOf, newAiConnection, PHONE_HEADER, PID_HEADER, startGuideView, WAKE_ENDED, WAKE_HEADER, WAKE_INBOX, WINDOW_HEADER, windowOf, type AiConnection, type CodexWatchChat, type InboxState, type SessionHooks } from './start-guide.ts';
 import { StorageUnavailableError } from '../store/routing.ts';
@@ -3925,9 +3926,11 @@ export function startCoreServer(opts: {
 
   return participantsReady.then(() => new Promise<CoreServer>((resolve, reject) => {
     server.once('error', reject);
-    server.listen(opts.port ?? 0, '127.0.0.1', () => {
+    const open = () => server.listen(opts.port ?? 0, '127.0.0.1', () => {
       const addr = server.address();
       port = typeof addr === 'object' && addr ? addr.port : port;
+      // 운영체제가 고른 번호가 브라우저와 fetch 가 열지 않는 것이면 다른 번호를 받는다. 사람이 고른 번호는 그대로 쓴다
+      if (!opts.port && blockedPort(port)) return void server.close(open);
       // OAuth 의 돌아오는 주소는 이 포트의 /oauth/callback 이다(032 31.6절). 포트가 바뀌면 등록한 client 를 다시 등록한다.
       links.setCallbackBase(`http://127.0.0.1:${port}`);
       if (opts.toolUsage) measureFixed(opts.toolUsage);
@@ -3965,5 +3968,6 @@ export function startCoreServer(opts: {
       const phoneReady = phone.start();
       resumeTurns().then(() => Promise.all([lanReady, phoneReady])).then(() => resolve(opened), reject);
     });
+    open();
   }));
 }
