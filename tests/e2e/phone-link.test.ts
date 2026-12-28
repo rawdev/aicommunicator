@@ -373,10 +373,10 @@ test('데이터 폴더가 없으면 메모리에만 둔다. 읽지 못하는 pho
   assert.ok(!s.logs.join('\n').includes(secret.slice(0, 8)));
 });
 
-test('등록: 이 컴퓨터의, 스스로 깨우고 휴대폰을 아는 Claude Code 대화만 된다. 나머지는 까닭과 할 일을 말하고 아무것도 바뀌지 않는다', async (t) => {
+test('등록: 이 컴퓨터의, 스스로 깨우고 휴대폰을 아는 Claude Code 대화는 된다(Codex 는 phone-codex.test.ts). 나머지는 까닭과 할 일을 말하고 아무것도 바뀌지 않는다', async (t) => {
   const s = await stage(t);
   const reasonOf = async (n: number, more: Parameters<Stage['chat']>[1]) => (await (await s.chat(n, more)).call({ action: 'register' })).reason;
-  assert.equal(await reasonOf(1, { name: 'codex' }), 'phone_not_claude');
+  assert.equal(await reasonOf(1, { name: 'gemini-cli', headers: { 'x-aic-chat': '' } }), 'phone_other_app');
   assert.equal(await reasonOf(2, { headers: { 'x-aic-chat': '' } }), 'phone_no_inbox');
   assert.equal(await reasonOf(3, { headers: { 'x-aic-wake': '' } }), 'phone_no_inbox');
   assert.equal(await reasonOf(4, { headers: { 'x-aic-wake': 'ended' } }), 'phone_no_inbox');
@@ -433,12 +433,12 @@ test('같은 대화를 연 창 둘 가운데 밀린 창이 등록했으면, 나�
   const later = await s.chat(5, { window: `${uuid(8)}.2` });
   const before = await s.chat(5, { window: `${uuid(7)}.1` });
   await before.call({ action: 'register' });
-  assert.equal(s.linkFile().chat, uuid(7), '밀린 창은 자기만의 번호로 등록한다');
+  assert.equal(s.linkFile().chat, `claude:${uuid(7)}`, '밀린 창은 자기만의 번호로 등록한다');
   const read = await sendPhoto(phone);
   await until('알림', async () => (await before.waiting())?.id === read);
   await before.call({ action: 'read' });
   await later.end();
-  await until('번호를 되찾음', () => s.linkFile().chat === uuid(5), 30_000);
+  await until('번호를 되찾음', () => s.linkFile().chat === `claude:${uuid(5)}`, 30_000);
   assert.equal((await phone.send('states', { ids: [read] })).head.requests[read].state, 'read', '읽던 요청은 그대로 읽는 중이다');
   assert.ok((await before.content({ action: 'read', id: read })).length > 0);
 });

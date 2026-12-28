@@ -122,7 +122,7 @@ AI 는 자기 대화창(Claude Code, Claude Desktop, Codex, Gemini CLI 등)에�
 
 | 도구 | 하는 일 |
 | --- | --- |
-| `phone_request` | 휴대폰 앱에서 온 부탁을 받고 답한다. `action` 은 `register`(이 대화가 부탁을 받는다. 사람이 시켰을 때만), `read`, `answer`, `fail` 이다. 작업을 받지 않는다. 이 컴퓨터의 Claude Code 대화 하나만 등록할 수 있다. 규칙은 [phone-link.md](phone-link.md) 4절과 5절에 있다 |
+| `phone_request` | 휴대폰 앱에서 온 부탁을 받고 답한다. `action` 은 `register`(이 대화가 부탁을 받는다. 사람이 시켰을 때만), `read`, `answer`, `fail` 이다. 작업을 받지 않는다. 이 컴퓨터의 Claude Code 나 Codex 대화 하나만 등록할 수 있고, 나중에 등록한 대화가 받는다. 규칙은 [phone-link.md](phone-link.md) 4절과 5절에 있다 |
 
 ## 3. GUIDE 의 단락
 

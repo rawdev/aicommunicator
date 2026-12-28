@@ -1,9 +1,10 @@
-// 휴대폰 앱의 요청을 읽고 답하는 MCP 도구 phone_request(phone-link.md 4절). 등록한 Claude Code 대화 하나만 읽고 답한다. 노트와 사진의 글은 내용이고, 사람의
+// 휴대폰 앱의 요청을 읽고 답하는 MCP 도구 phone_request(phone-link.md 4절). 등록한 Claude Code 나 Codex 대화 하나만 읽고 답한다. 노트와 사진의 글은 내용이고, 사람의
 // 말은 앱에 쓴 words 뿐이다. 그래서 words 만 사람의 말로 적고 나머지는 부를 때마다 새로 정한 표식 사이에 넣는다.
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ContentItem } from '../concept/concept.ts';
+import type { AppKind } from '../cursor/cursor.ts';
 import { quotedWords, WAKE_NOT_PERMISSION, WAKE_WORDS_MARK } from '../activity/wake-words.ts';
 import { AicError, type Engine } from '../engine/engine.ts';
 import { rasterOfFile } from '../files/detect.ts';
@@ -36,21 +37,25 @@ export interface PhoneArgs {
   reason?: string;
 }
 
-/** 부른 대화. chat 은 Claude Code 대화의 번호이고, 그 밖의 대화면 null 이다. */
+/** 부른 대화. chat 은 claude:<번호> 나 codex:<번호> 이고, 번호를 모르거나 그 밖의 앱이면 null 이다. */
 export interface PhoneCaller {
   local: boolean;
-  claude: boolean;
+  app: AppKind;
   chat: string | null;
   inbox: InboxState;
   /** 그 대화의 bridge 가 휴대폰의 알림을 아는가. */
   bridge: boolean;
+  /** 그 Codex 대화를 깨우는 watcher 를 켜고 붙을 때까지 잠깐 기다린다. 붙었으면 null, 아니면 까닭이다. */
+  watch?: (thread: string) => Promise<string | null>;
 }
 
 const invalid = (message: string, reason = 'phone_request_input') => new AicError('INVALID_INPUT', message, reason);
 
 export async function phoneRequest(engine: Engine, phone: Phone, who: PhoneCaller, a: PhoneArgs): Promise<ContentItem[]> {
-  if (a.action === 'register') return [text(register(phone, who))];
+  if (a.action === 'register') return [text(await register(phone, who))];
   if (!who.local || !phone.isMine(who.chat)) {
+    // 깨어난 Codex 가 새 세션으로 붙었는데 자기 번호를 알리지 않았다. 등록한 대화일 수 있으므로 번호를 먼저 알리게 한다
+    if (who.local && who.app === 'codex' && who.chat === null && phone.receiver?.startsWith('codex:')) throw new AicError('INVALID_STATE', CODEX_UNKNOWN, 'phone_codex_unknown');
     throw new AicError('PERMISSION_DENIED', 'This chat does not take the requests of the phone app. Only if your user asks for it here, call phone_request with action register first', 'phone_not_registered');
   }
   if (a.action === 'read') return read(engine, phone, a);
@@ -64,20 +69,28 @@ export async function phoneRequest(engine: Engine, phone: Phone, who: PhoneCalle
 
 const text = (t: string): ContentItem => ({ type: 'text', text: t });
 
-function register(phone: Phone, who: PhoneCaller): string {
+const CODEX_UNKNOWN = 'AIC does not know which Codex conversation this is. Call start_work with codex_thread set to the value of the shell environment variable CODEX_THREAD_ID, then call phone_request again';
+
+async function register(phone: Phone, who: PhoneCaller): Promise<string> {
   const refuse = (message: string, reason: string) => new AicError('INVALID_STATE', `${message}. Nothing changed`, reason);
-  if (!who.local) throw refuse('Only a Claude Code chat on the computer that runs AIC can take the requests of the phone app', 'phone_remote');
-  if (!who.claude) throw refuse('Only a Claude Code chat can take the requests of the phone app now. Tell your user to ask for it in a Claude Code chat', 'phone_not_claude');
-  if (who.chat === null || who.inbox === 'off' || who.inbox === 'lost') {
+  if (!who.local) throw refuse('Only a Claude Code or Codex chat on the computer that runs AIC can take the requests of the phone app', 'phone_remote');
+  if (who.app === 'other') throw refuse('Only a Claude Code or Codex chat can take the requests of the phone app. Tell your user to ask for it in one of them', 'phone_other_app');
+  if (who.app === 'codex') {
+    if (who.chat === null) throw refuse(CODEX_UNKNOWN, 'phone_codex_unknown');
+    const problem = who.watch ? await who.watch(who.chat.slice('codex:'.length)) : 'this core has no way to wake Codex';
+    if (problem !== null) throw refuse(`AIC cannot wake this Codex conversation now, so it cannot take the requests of the phone app. ${problem.trim().replace(/\.*$/, '')}`, 'phone_codex_watch');
+  } else if (who.chat === null || who.inbox === 'off' || who.inbox === 'lost') {
     throw refuse('AIC cannot wake this chat by itself, so it cannot take the requests of the phone app. Ask your user to update Claude Code, close and open this chat again, and ask once more', 'phone_no_inbox');
-  }
-  if (!who.bridge) throw refuse('This chat uses an older AIC connection that does not know the phone app. Ask your user to close and open this chat again, and ask once more', 'phone_old_bridge');
+  } else if (!who.bridge) throw refuse('This chat uses an older AIC connection that does not know the phone app. Ask your user to close and open this chat again, and ask once more', 'phone_old_bridge');
   phone.register(who.chat);
   const { on } = phone.view();
   return [
     'This chat takes the requests of the phone app from now on. An earlier chat no longer does.',
     'What will come: AIC wakes this chat with a line that starts with "AIC: phone request" and the words your user wrote in the phone app. Then call phone_request with action read, do what the words ask, and put the answer back with action answer. Your user reads it on the phone, not here.',
     'Tell your user: this chat must stay open, and the phone has to be on the same home network as this computer.',
+    ...(who.app === 'codex'
+      ? ['Tell your user this too: if Codex asks for permission each time you call phone_request, nothing reaches the phone until they answer on this computer. Ask them to always allow this tool in Codex.']
+      : []),
     on
       ? 'The phone app connection is on. To connect a phone, your user opens the phone button at the top of the AIC screen and scans the QR code with the app.'
       : 'The phone app connection is off. Your user turns it on: the phone button at the top of the AIC screen, then the switch under Phone app, then the QR code with the app. You cannot turn it on.',

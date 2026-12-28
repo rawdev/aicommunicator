@@ -21,7 +21,7 @@ import { startHere } from './app.ts';
 import { layout } from './paths.ts';
 import { needsAiAnswer, runWatch, wakeLine, watchCommand } from './watch.ts';
 import { CodexNotSentError, codexWakeMessage, queueCodexWake, QUEUED_OPEN_LINE, runCodexWatch } from './watch-codex.ts';
-import type { WatchWake } from './watch.ts';
+import type { BridgeNotice, WatchWake } from './watch.ts';
 import { choose } from '../../../tests/e2e/start-helper.ts';
 
 // 이 시험이 켜는 코어는 AI 의 start_work 에 사람의 화면을 실제 브라우저로 열지 않는다. 열면 시험을 돌릴 때마다 사람의 브라우저에 임시 코어의 화면이 뜬다(rawdev 2026-11-29)
@@ -666,7 +666,7 @@ test('watch-codex 는 다시 켜도 같은 알림을 한 번만 보내고 AIC �
   const started = await startWithoutCursor({ layout: layout(here), port: 0, data, log: () => undefined });
   // 시작할 작업을 여는 것은 그 Codex 대화다. Codex 가 아닌 대화(Claude Code 같은 것)가 연 시작의 결과는 Codex 의 watcher 에 오지 않는다(rawdev 2026-12-09)
   const ai = await connectAi(started, 'codex-mcp-client');
-  const sent: WatchWake[] = [];
+  const sent: BridgeNotice[] = [];
   const logs: string[] = [];
   const resumeWarning = 'Codex 재개 경고';
   const states: string[] = [];
@@ -768,8 +768,8 @@ test('watch-codex: Codex 를 실행하지 못해 보내지 못한 알림은 기�
     const ai = await connectAi(started, 'codex-mcp-client');
     const logs: string[] = [];
     const base = { url: started.core.url, key: started.core.keys.ai, data, thread, log: (line: string) => { logs.push(line); } };
-    const tried: WatchWake[] = [];
-    const sent: WatchWake[] = [];
+    const tried: BridgeNotice[] = [];
+    const sent: BridgeNotice[] = [];
     const stop = new AbortController();
     let again: Promise<unknown> = Promise.resolve();
     try {
@@ -838,9 +838,9 @@ test('Codex 의 aic watch 는 그 대화의 AI 가 일하는 작업을 따라가
     assert.equal(r.ok, true, JSON.stringify(r));
     return r.selection as string;
   };
-  const watchers: { stop: AbortController; done: Promise<unknown>; sent: WatchWake[]; logs: string[] }[] = [];
+  const watchers: { stop: AbortController; done: Promise<unknown>; sent: BridgeNotice[]; logs: string[] }[] = [];
   const watchThread = (thread: string) => {
-    const w = { stop: new AbortController(), done: Promise.resolve() as Promise<unknown>, sent: [] as WatchWake[], logs: [] as string[] };
+    const w = { stop: new AbortController(), done: Promise.resolve() as Promise<unknown>, sent: [] as BridgeNotice[], logs: [] as string[] };
     w.done = runCodexWatch({
       url: started.core.url, key: started.core.keys.ai, data, thread, signal: w.stop.signal,
       log: (line: string) => { w.logs.push(line); },
@@ -849,7 +849,7 @@ test('Codex 의 aic watch 는 그 대화의 AI 가 일하는 작업을 따라가
     watchers.push(w);
     return w;
   };
-  const arrives = async (w: { sent: WatchWake[] }, pred: (x: WatchWake) => boolean, what: string) => {
+  const arrives = async (w: { sent: BridgeNotice[] }, pred: (x: BridgeNotice) => boolean, what: string) => {
     for (let i = 0; i < 200; i++) {
       const found = w.sent.find(pred);
       if (found) return found;
@@ -1038,13 +1038,13 @@ test('Codex 의 aic watch 는 그 대화의 AI 가 아직 작업 도구를 부�
   };
   const focusOf = async (thread?: string) =>
     (await (await fetch(`${started.core.url}/api/watch-focus${thread ? `?thread=${thread}` : ''}`, { headers: { authorization: `Bearer ${started.core.keys.ai}` } })).json()) as { document: string | null; from: string | null };
-  const w = { stop: new AbortController(), sent: [] as WatchWake[], logs: [] as string[] };
+  const w = { stop: new AbortController(), sent: [] as BridgeNotice[], logs: [] as string[] };
   let done: Promise<unknown> = Promise.resolve();
   const logged = async (pred: (l: string) => boolean, what: string) => {
     for (let i = 0; i < 200 && !w.logs.some(pred); i++) await sleep(50);
     assert.ok(w.logs.some(pred), `${what}: ${JSON.stringify(w.logs)}`);
   };
-  const arrives = async (pred: (x: WatchWake) => boolean, what: string) => {
+  const arrives = async (pred: (x: BridgeNotice) => boolean, what: string) => {
     for (let i = 0; i < 200; i++) {
       if (w.sent.some(pred)) return;
       await sleep(50);
@@ -1112,7 +1112,7 @@ async function startWithoutCodexWatch(data: string): Promise<Started> {
 
 /** 이 프로세스 안에서 돈 Codex 대화의 watcher. 보낸 알림과 남긴 줄을 모은다. */
 function codexWatcher(started: Started, data: string, thread: string) {
-  const w = { stop: new AbortController(), sent: [] as WatchWake[], logs: [] as string[], done: Promise.resolve() as Promise<unknown> };
+  const w = { stop: new AbortController(), sent: [] as BridgeNotice[], logs: [] as string[], done: Promise.resolve() as Promise<unknown> };
   w.done = runCodexWatch({
     url: started.core.url, key: started.core.keys.ai, data, thread, signal: w.stop.signal,
     log: (line: string) => { w.logs.push(line); },

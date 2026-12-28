@@ -9,7 +9,7 @@ import { Tips } from '../activity/tips.ts';
 import { ConceptScreens, READ_IMAGE_SIDE, type ContentItem } from '../concept/concept.ts';
 import { LOCAL_ONLY, LOCAL_ONLY_TEXT, onThisComputer, withoutFolderPath } from '../auth/participants.ts';
 import { listedParticipant } from '../auth/work-access.ts';
-import { appKind, appName, type RequestConnection } from '../cursor/cursor.ts';
+import { appKind, appName, type AppKind, type RequestConnection } from '../cursor/cursor.ts';
 import { AicError, type Engine, type RequestContext } from '../engine/engine.ts';
 import { Exchanges } from '../exchange/exchange.ts';
 import { WorkFiles } from '../files/files.ts';
@@ -528,6 +528,8 @@ export function buildMcpServer(
       inboxAtStart?: boolean;
       /** 이 대화의 aic bridge 가 휴대폰의 요청을 아는가. 마지막 요청의 머리글이다. */
       phoneBridge?: () => boolean;
+      /** 휴대폰의 요청을 받으려는 Codex 대화의 watcher 를 켜고 붙을 때까지 잠깐 기다린다. 붙었으면 null, 아니면 까닭이다. */
+      phoneWatch?: (thread: string) => Promise<string | null>;
       /** 이 Claude Code 대화의 번호. watch 명령의 --chat 과 같다. 없으면 null 이다. */
       chat?: () => string | null;
       /** AI 가 작업 도구를 부른 작업. 서버가 이 연결의 마지막 작업으로 적어 두고, 나중에 watcher 를 이 연결에 이을 때 그 작업을 따르게 한다. */
@@ -2489,7 +2491,7 @@ export function buildMcpServer(
       ),
   );
 
-  // 휴대폰 앱의 요청(phone-link.md). 작업을 받지 않는다. 등록한 Claude Code 대화 하나만 읽고 답한다
+  // 휴대폰 앱의 요청(phone-link.md). 작업을 받지 않는다. 등록한 Claude Code 나 Codex 대화 하나만 읽고 답한다
   registerTool(
     'phone_request',
     {
@@ -2513,7 +2515,9 @@ export function buildMcpServer(
     async (args) =>
       answered(async () => {
         if (!opts?.phone) throw new AicError('UNSUPPORTED_CAPABILITY', 'This core has no phone app connection');
-        const who = { local, claude: appKind(appName(server.server.getClientVersion()?.name)) === 'claude', chat: opts.session?.chat?.() ?? null, inbox: inboxNow(), bridge: opts.session?.phoneBridge?.() ?? false };
+        const chat = turnChat();
+        const app: AppKind = chat ? (chat.startsWith('codex:') ? 'codex' : 'claude') : appKind(appName(server.server.getClientVersion()?.name));
+        const who = { local, app, chat, inbox: inboxNow(), bridge: opts.session?.phoneBridge?.() ?? false, watch: opts.session?.phoneWatch };
         return new ContentAnswer(contentReply(await phoneRequest(engine, opts.phone, who, args)));
       }),
   );

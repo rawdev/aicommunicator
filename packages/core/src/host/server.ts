@@ -230,6 +230,8 @@ interface Chat {
 
 /** 머리글이 있는데 지켜보기 연결이 이만큼 오지 않으면 깨우지 못하는 대화로 보고 AI 에게 aic watch 를 알린다. */
 const INBOX_MISSING_MS = 10_000;
+/** 휴대폰의 요청을 받으려는 Codex 대화의 watcher 가 붙기를 기다리는 시간. */
+const PHONE_WATCH_MS = 20_000;
 /** aic watch 가 끝난 대화가 마지막 요청 뒤 이만큼은 일하는 중이고 곧 다시 켠다고 본다. 화면의 눈 아이콘이 "잠시 꺼짐" 으로 보는 시간과 같다. */
 const WATCH_AWAY_MS = 2 * 60_000;
 /** 받을 대화가 바뀌었는지 보기까지(잇달아 바뀐 것을 한 번에 본다)와, 시간이 지나 바뀐 것을 이따금 보는 간격(chat-receiver.md 5절). */
@@ -613,7 +615,7 @@ export function startCoreServer(opts: {
   windows.connected = (own) => sessionOf(own) || [...(windowStreams.get(own)?.values() ?? [])].some((w) => w.inbox);
   windows.waits = (own) => {
     const chat = `claude:${own}`;
-    return Date.now() - coreStartedAt <= BRIDGE_RETURN_MS && (turns.worksOf(chat).length > 0 || questions.holds(chat) || receivers.holds(chat) || phone.isMine(own));
+    return Date.now() - coreStartedAt <= BRIDGE_RETURN_MS && (turns.worksOf(chat).length > 0 || questions.holds(chat) || receivers.holds(chat) || phone.isMine(chat));
   };
   windows.onTaken = (chat, now, before, again) => {
     // 번호를 먼저 바꾼다. 앞 창의 세션과 연결이 닫히면서 새 창의 것을 지우지 않는다
@@ -634,7 +636,7 @@ export function startCoreServer(opts: {
     turns.adopt(own, `claude:${chat}`);
     questions.adopt(own, `claude:${chat}`);
     receivers.adopt(own, `claude:${chat}`);
-    phone.adopt(now.own, chat);
+    phone.adopt(own, `claude:${chat}`);
     const works = chatWorks.get(now.own);
     if (works) {
       chatWorks.set(chat, [...new Set([...works, ...(chatWorks.get(chat) ?? [])])].slice(0, CHAT_WORKS_MAX));
@@ -645,20 +647,55 @@ export function startCoreServer(opts: {
     receiverSoon();
   };
   /**
-   * 휴대폰 앱의 연결(phone-link.md). 화면과 MCP 와 따로 연 포트에서 암호화한 메시지만 받고, 요청을 Claude Code 대화 하나에 전한다. 그 대화의 bridge 는
-   * start 알림을 받으면 작업에 매이지 않는 것(/api/watch-waiting)을 다시 읽는다. 화면에 보내는 알림에는 비밀 값을 싣지 않는다.
+   * 휴대폰 앱의 연결(phone-link.md). 화면과 MCP 와 따로 연 포트에서 암호화한 메시지만 받고, 요청을 Claude Code 나 Codex 대화 하나에 전한다. Claude Code 의
+   * bridge 는 start 알림을, Codex 의 watcher 는 자기 연결에만 가는 phone 알림을 받으면 작업에 매이지 않는 것(/api/watch-waiting)을 다시 읽는다. 다른
+   * 연결에는 요청이 있다는 것도 알리지 않는다. 화면에 보내는 알림에는 비밀 값을 싣지 않는다.
    */
+  const codexGlobals = new Map<string, Set<http.ServerResponse>>();
+  const codexState = (thread: string) => aiConnection.codexWatches?.find((w) => w.thread === thread);
+  const codexReady = (thread: string) => ['ready', 'waiting'].includes(codexState(thread)?.status ?? '');
+  const idOf = (chat: string) => chat.slice(chat.indexOf(':') + 1);
   const phone = new Phone({
     engine,
     data: opts.data,
     version: opts.version ?? '',
     corePort: () => port,
-    reachable: (chat) => bridges.alive(chat),
-    tell: (chat) => tellBridge(chat, 'start'),
+    reachable: (chat) => (chat.startsWith('codex:') ? codexReady(idOf(chat)) : bridges.alive(idOf(chat))),
+    tell: (chat) => {
+      const id = idOf(chat);
+      if (!chat.startsWith('codex:')) return tellBridge(id, 'start');
+      for (const res of codexGlobals.get(id) ?? []) if (!res.writableEnded) res.write(`event: phone\ndata: ${id}\n\n`);
+    },
+    revive: () => startPhoneCodex(),
     onChange: () => broadcast('phone', ''),
     log,
     test: opts.phoneTest,
   });
+  /** 휴대폰의 요청을 받으려는 Codex 대화의 watcher 를 켜고(이미 켜져 있으면 그대로다) 붙을 때까지 잠깐 기다린다. 붙었으면 null, 아니면 까닭이다. */
+  const attachPhoneCodex = async (thread: string): Promise<string | null> => {
+    if (!opts.session?.codexWatch) return 'This core cannot start the Codex watcher, because it was not started with the aic command (or AIC_NO_CODEX_WATCH is set).';
+    try {
+      opts.session.codexWatch(thread, port);
+    } catch (e) {
+      return (e as Error).message;
+    }
+    for (const until = Date.now() + (opts.phoneTest?.watchMs ?? PHONE_WATCH_MS); !codexReady(thread); await new Promise((r) => setTimeout(r, 50))) {
+      const state = codexState(thread);
+      if (state && state.status !== 'connecting') return state.note;
+      if (shutting || Date.now() >= until) return 'AIC is still checking the Codex connection. Call this again in a minute.';
+    }
+    return null;
+  };
+  /** 휴대폰의 요청을 받는 대화가 Codex 이면 그 watcher 를 켠다. 코어를 켤 때와 사람이 휴대폰 연결을 켤 때, 닿지 않는 동안 휴대폰이 요청을 보냈을 때 부른다. 연결이 꺼져 있으면 켜지 않는다. */
+  const startPhoneCodex = () => {
+    const chat = phone.receiver;
+    if (!chat?.startsWith('codex:') || !phone.view().on) return;
+    try {
+      opts.session?.codexWatch?.(idOf(chat), port);
+    } catch (e) {
+      log(`Could not start the Codex watcher for the phone app: ${(e as Error).message}`);
+    }
+  };
   /**
    * 그 번호의 Claude Code 대화가 아직 붙어 있는가. bridge 가 다시 이으면 세션은 바뀌어도 번호는 같다. 코어를 다시 켠 뒤 쉬는 대화는 세션이 없지만
    * bridge 의 지켜보기 연결이 있으면 붙어 있다.
@@ -1020,7 +1057,7 @@ export function startCoreServer(opts: {
   bridges.onReach = (chat) => {
     turnReachChanged((c) => c.chat === `claude:${chat}`);
     receiverSoon();
-    phone.reachChanged(chat);
+    phone.reachChanged(`claude:${chat}`);
   };
   // 사람의 선택과 옮기기 제안을 자동으로 받을 차례(chat-receiver.md 2절). 받겠다고 등록한 대화가 먼저고, 그다음이 그 작업의 도구를 가장 나중에 부른 대화다.
   // Codex 와 aic watch 의 대화도 함께 고른다. 등록하고 닫힌 대화는 뺀다. 두면 화면이 늘 그 대화를 지나쳤다고 말하고, 코어가 watcher 를 켤 수 있는 닫힌
@@ -1794,6 +1831,7 @@ export function startCoreServer(opts: {
         inbox: () => inboxState(chat),
         inboxAtStart: chat.wake,
         phoneBridge: () => chat.phone,
+        phoneWatch: attachPhoneCodex,
         sessionOpen: (id: string) => sessions.has(id),
         chatOpen,
         joinWork,
@@ -1831,8 +1869,8 @@ export function startCoreServer(opts: {
         bridges.left(known);
         if (chat.id) bridges.forget(chat.id);
         if (!shutting) turnReachChanged((c) => c.chat === known);
-        // 코어를 끄는 것이면 대화는 그대로이고 다시 붙는다
-        if (chat.id && !shutting) phone.ended(chat.id);
+        // 코어를 끄는 것이면 대화는 그대로이고 다시 붙는다. Codex 는 깨울 때마다 새로 붙으므로 세션이 닫힌 것으로 대화가 끝났다고 보지 않는다
+        if (known.startsWith('claude:') && !shutting) phone.ended(known);
       }
       receiverSoon();
     };
@@ -2282,6 +2320,16 @@ export function startCoreServer(opts: {
         mine.delete(res);
         if (mine.size === 0 && bridgeGlobals.get(chat!) === mine) bridgeGlobals.delete(chat!);
         ended();
+      });
+    }
+    // Codex 의 watcher 가 휴대폰의 요청을 기다리는 연결
+    if (!human && watcher.thread && watcher.turn) {
+      const { thread } = watcher;
+      const mine = codexGlobals.get(thread) ?? new Set<http.ServerResponse>();
+      codexGlobals.set(thread, mine.add(res));
+      res.on('close', () => {
+        mine.delete(res);
+        if (mine.size === 0 && codexGlobals.get(thread) === mine) codexGlobals.delete(thread);
       });
     }
     req.on('close', () => {
@@ -2894,8 +2942,10 @@ export function startCoreServer(opts: {
       if (req.method === 'POST') {
         const b = (await body(req)) as { on?: unknown; renew?: unknown } | null;
         if (b?.renew === true) await phone.renew();
-        else if (typeof b?.on === 'boolean') await phone.set(b.on);
-        else throw new AicError('INVALID_INPUT', 'on is true or false, or renew is true');
+        else if (typeof b?.on === 'boolean') {
+          await phone.set(b.on);
+          startPhoneCodex();
+        } else throw new AicError('INVALID_INPUT', 'on is true or false, or renew is true');
       } else if (req.method !== 'GET') return json(res, 405, { error: 'GET, POST' });
       return json(res, 200, { ok: true, ...phone.view() });
     }
@@ -2925,12 +2975,15 @@ export function startCoreServer(opts: {
       // 작업 폴더(이 컴퓨터의 경로)는 원격 참여자에게 싣지 않는다(draft_participant_cursor.md 2.3절). 그 watch 의 대화가 연 것만 싣는다(rawdev 2026-12-09).
       // thread 는 Codex 대화의 watcher 가, chat 은 aic watch --chat 이 붙이는 대화 번호다
       const local = localCaller(req, participant);
-      const { thread, chat, inbox } = watcherOf(req, url, participant);
+      const { thread, chat, turn, inbox } = watcherOf(req, url, participant);
       // bridge 가 스스로 깨우는 대화의 aic watch 에는 아무것도 주지 않는다. 그 명령은 끝난다
       if (chat && !inbox && bridges.alive(chat)) return json(res, 200, { ok: true, start: null, waiting: null, inbox: true });
       // bridge 에는 그 대화가 연 것만 준다. 연 대화가 닫혔어도 다른 대화에 주지 않는다
       const mine: StartMine = inbox ? (opener) => opener?.chat === chat : startOwner(thread, chat);
-      return json(res, 200, { ok: true, start: startFor(starts.outcomeFor(participant, url.pathname === '/api/waiting', mine), local), waiting: startFor(starts.waitingFor(participant, mine), local), ...(inbox && phone.isMine(chat) ? { phone: phone.requests.waiting() } : {}) });
+      // 휴대폰의 요청은 받는 대화의 bridge 와 watcher 에만 준다. busy=1 은 대화가 바빠 watcher 가 아직 넣지 못했다는 말이다
+      const phoneMine = (inbox || thread !== null) && phone.isMine(turn);
+      if (phoneMine && url.searchParams.get('busy') === '1') phone.requests.busy();
+      return json(res, 200, { ok: true, start: startFor(starts.outcomeFor(participant, url.pathname === '/api/waiting', mine), local), waiting: startFor(starts.waitingFor(participant, mine), local), ...(phoneMine ? { phone: phone.requests.waiting() } : {}) });
     }
     // 원격 참여자에게는 들어올 수 있는 작업만 싣는다(cursor.md 13절 10번)
     if (url.pathname === '/api/documents' && req.method === 'GET') return json(res, 200, await enterable(participant, await engine.storage.listDocuments()));
@@ -3955,6 +4008,7 @@ export function startCoreServer(opts: {
           broadcast('ai', '');
           turnReachChanged((c) => c.chat.startsWith('codex:'));
           receiverSoon();
+          if (phone.receiver?.startsWith('codex:')) phone.reachChanged(phone.receiver);
         },
         close: async () => {
           turns.close();
@@ -3977,6 +4031,7 @@ export function startCoreServer(opts: {
       // 내부망 쪽을 열지 못해도 코어는 켜진다. 까닭은 lan() 과 GET /api/network 가 준다
       const lanReady = opts.lan ? lan.set(true) : null;
       const phoneReady = phone.start();
+      startPhoneCodex();
       resumeTurns().then(() => Promise.all([lanReady, phoneReady])).then(() => resolve(opened), reject);
     });
     open();

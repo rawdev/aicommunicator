@@ -367,7 +367,7 @@ export interface ChatWatchView {
   open?: true;
 }
 
-/** GET /api/watch-waiting 이 휴대폰의 요청을 받는 대화의 aic bridge 에게 주는 것(phone-link.md). words 는 사람이 앱에 쓴 말이고, wake 는 같은 요청을 다시 알릴 때마다 커진다. */
+/** GET /api/watch-waiting 이 휴대폰의 요청을 받는 대화의 aic bridge 나 Codex watcher 에게 주는 것(phone-link.md). words 는 사람이 앱에 쓴 말이고, wake 는 같은 요청을 다시 알릴 때마다 커진다. */
 export interface WaitingPhone {
   id: string;
   wake: number;

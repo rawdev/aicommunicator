@@ -42,7 +42,7 @@ The phone window can also turn on a connection for a phone app, which is not pub
 it on, and then stays on after AIC restarts. It opens a second port (one of 4330 to 4349) on your home network
 addresses (`192.168.x.x`, `10.x.x.x`, `172.16.x.x` to `172.31.x.x`). That port has neither the screen nor MCP and takes
 only messages encrypted with the secret in the QR code. Treat the QR code like a password: whoever has it can, on the
-same network, send requests to the Claude Code chat you chose, and those requests count as your own words. [New QR
+same network, send requests to the Claude Code or Codex chat you chose, and those requests count as your own words. [New QR
 code] cuts off every phone that used the old one. The encryption is between the phone and your computer; the chat then
 sends the words and photos to its AI service.
 

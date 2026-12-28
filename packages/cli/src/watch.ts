@@ -55,8 +55,11 @@ export type WatchWake =
   | { kind: 'question'; key: string; id: string; document: string; questions: WaitingQuestions }
   | { kind: 'start'; key: string; id: string; document?: string; status: StartOutcome['status'] };
 
-/** aic bridge 가 받는 알림. 휴대폰 앱의 요청(phone)은 작업에 매이지 않고 bridge 만 받는다(phone-link.md). */
-export type BridgeNotice = WatchWake | { kind: 'phone'; key: string; id: string; document?: undefined; words: string };
+/** 휴대폰 앱의 요청(phone-link.md). 작업에 매이지 않고, 받는 대화의 aic bridge 와 Codex watcher 만 받는다. */
+export type PhoneNotice = { kind: 'phone'; key: string; id: string; document?: undefined; words: string };
+
+/** aic bridge 와 Codex 의 watcher 가 받는 알림. */
+export type BridgeNotice = WatchWake | PhoneNotice;
 
 export const cursorWakeKey = (document: string, cursor: WaitingCursor) => JSON.stringify(['cursor', document, cursor.request, cursor.at]);
 
@@ -228,6 +231,7 @@ const startWake = (s: StartOutcome): WatchWake => ({
 
 /** 깨우는 글(phoneWakeText)로 만들어도 되는 휴대폰의 요청인가. 말은 따옴표에 넣으므로 내용은 보지 않는다. */
 const isWaitingPhone = (p: WaitingPhone) => /^[0-9a-f]{24}$/.test(String(p.id)) && count(p.wake) && typeof p.words === 'string';
+const phoneNotice = (p: WaitingPhone | null | undefined): PhoneNotice | null => (p && isWaitingPhone(p) ? { kind: 'phone', key: JSON.stringify(['phone', p.id, p.wake]), id: p.id, words: p.words } : null);
 
 type WaitingAnswer = WaitingRead & { start?: StartOutcome | null };
 
@@ -309,10 +313,23 @@ export async function readChatWakes(o: { url: string; key: string; chat: string;
   });
   if (!w.ok) return [];
   if (o.document === undefined) {
-    const phone: BridgeNotice[] = w.phone && isWaitingPhone(w.phone) ? [{ kind: 'phone', key: JSON.stringify(['phone', w.phone.id, w.phone.wake]), id: w.phone.id, words: w.phone.words }] : [];
-    return [...(w.start ? [startWake(w.start)] : []), ...phone];
+    const phone = phoneNotice(w.phone);
+    return [...(w.start ? [startWake(w.start)] : []), ...(phone ? [phone] : [])];
   }
   return wakesIn(o.document, cleanWaiting(o.document, w), w.proposal);
+}
+
+/**
+ * Codex 의 watcher 가 읽는, 지금 이 대화에 온 휴대폰의 요청. 없거나 받는 대화가 아니거나 옛 코어면 null 이고, 코어가 답하지 않으면 던진다. busy 는 대화가
+ * 일하는 중이라 아직 넣지 못했다는 말이고, 코어는 그동안을 읽지 않은 시간으로 보지 않는다.
+ */
+export async function readPhoneNotice(o: { url: string; key: string; thread: string; busy: boolean; signal: AbortSignal }): Promise<PhoneNotice | null> {
+  return withinLimit(o.signal, async (signal) => {
+    const res = await fetch(`${o.url.replace(/\/+$/, '')}/api/watch-waiting?thread=${encodeURIComponent(o.thread)}&${WORDS_QUERY}${o.busy ? '&busy=1' : ''}`, { headers: watchHeaders(o), signal });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return phoneNotice(((await res.json()) as { phone?: WaitingPhone | null }).phone);
+  });
 }
 
 /** 그 대화가 지켜볼 작업. 작업에 매이지 않은 읽기 한 번이다. 옛 코어면 null 이고, 코어가 답하지 않으면 던진다. */
@@ -741,10 +758,11 @@ export type WorkFrom = 'ai' | 'screen' | 'turn' | 'question' | 'sent';
  * 옛 코어라 그 주소가 없으면 known(false) 를 부르고 그만둔다. 연결이 끊기면 다시 잇는다.
  * thread 대신 chat 을 주면 aic bridge 의 지켜보기다(turn-taking.md 5절). change 대신 works 가 지켜볼 작업들을 받고, start 는 이었을 때와 시작할 작업의
  * 알림마다 불린다. 다시 잇는 간격은 다섯 배까지 는다. 답에 inbox 칸이 없으면 옛 코어다.
+ * phone 은 Codex 의 watcher 가 이었을 때와 휴대폰의 요청을 다시 읽으라는 알림마다 불린다(phone-link.md 5절).
  */
 export async function followFocus(
   o: { url: string | (() => string | null); key: string | (() => string | null); thread?: string; chat?: string; pid?: string; window?: string; signal: AbortSignal; retryMs?: number },
-  on: { change?: (document: string, from: WorkFrom) => void; works?: (v: ChatWatchView) => void; start?: () => void; known: (yes: boolean) => void },
+  on: { change?: (document: string, from: WorkFrom) => void; works?: (v: ChatWatchView) => void; start?: () => void; phone?: () => void; known: (yes: boolean) => void },
 ): Promise<void> {
   const id = o.chat ?? o.thread!;
   // 같은 대화를 더 나중에 연 창이 있으면 코어는 이 창을 자기만의 번호로 부른다(WINDOW_HEADER)
@@ -794,7 +812,7 @@ export async function followFocus(
       const url = typeof o.url === 'function' ? o.url() : o.url;
       if (url === null) throw new Error('The core is not up yet');
       base = url.replace(/\/+$/, '');
-      const res = await fetch(`${base}/api/events${o.chat ? query : ''}`, { headers: headers(), signal: o.signal });
+      const res = await fetch(`${base}/api/events${query}`, { headers: headers(), signal: o.signal });
       if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
       const reader = res.body.getReader();
       try {
@@ -808,6 +826,7 @@ export async function followFocus(
         if (!supported) return;
         failures = 0;
         on.start?.();
+        on.phone?.();
         const decoder = new TextDecoder();
         let buffer = '';
         for (;;) {
@@ -823,6 +842,7 @@ export async function followFocus(
             // 이 대화의 AI 가 작업을 바꿨거나(data 는 대화 번호), 사람이 화면에서 다른 작업을 열었다(data 는 screen)
             if (kind === 'focus' && (data === id || (own && data === own) || (data === 'screen' && !o.chat))) await read();
             if (kind === 'start') on.start?.();
+            if (kind === 'phone' && data === id) on.phone?.();
           }
         }
       } finally {

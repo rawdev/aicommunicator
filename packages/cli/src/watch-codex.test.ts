@@ -1,12 +1,13 @@
 // Codex 를 부르는 방법의 시험. Windows 에서 npm 이 만든 codex.cmd 만 있어도 셸 없이 Codex 를 부르고,
 // 실행하지 못한 실패는 보내지 않은 실패(notSent)로 가린다. 실제 Codex 는 부르지 않고 임시 폴더의 가짜 codex.js 를 node 로 부른다.
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
-import type { WaitingQuestions, WaitingTurn } from '@aic/protocol';
+import type { WaitingPhone, WaitingQuestions, WaitingTurn } from '@aic/protocol';
+import { phoneWakeText } from '../../core/src/activity/wake-words.ts';
 import { questionWakeText } from '../../core/src/questions/text.ts';
 import { turnWakeText } from '../../core/src/turns/text.ts';
 import { checkCodexConnection, inspectCodexConnection, CodexNotSentError, codexWakeMessage, queueCodexWake, QUEUED_OLD_LINE, QUEUED_OPEN_LINE, resolveCodex } from './watch-codex.ts';
@@ -17,7 +18,7 @@ import { runCodexWatch } from './watch-codex.ts';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import type { WatchWake } from './watch.ts';
+import type { BridgeNotice } from './watch.ts';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'aic-codex-'));
 const NODE = path.join(os.tmpdir(), 'not-node', 'node.exe');
@@ -194,7 +195,7 @@ test('resolveCodex: Windows 가 아니면 PATH 를 뒤지지 않고 codex 를 �
   assert.deepEqual(resolveCodex({ AIC_CODEX_BIN: '/opt/codex.cmd' }, 'linux', { node: NODE }).command, '/opt/codex.cmd');
 });
 
-const wake: WatchWake = { kind: 'selection', key: 'k1', id: 'sel " & echo %PATH% $(echo x)', document: 'd1' };
+const wake: BridgeNotice = { kind: 'selection', key: 'k1', id: 'sel " & echo %PATH% $(echo x)', document: 'd1' };
 
 test('queueCodexWake: npm 모양의 가짜 codex.js 를 셸 없이 node 로 불러 queue 인수를 그대로 넘긴다', { timeout: 60_000 }, async () => {
   const npm = tmp();
@@ -287,6 +288,30 @@ test('queueCodexWake: Codex 가 오류로 끝나면 보냈는지 모르는 실�
   for (const e of [failed, notFound]) {
     assert.ok(!e.message.includes(codexWakeMessage(wake)) && !e.message.includes(wake.id), e.message);
   }
+});
+
+/** Codex 0.163.0 이 공유 서버를 50ms 안에 찾지 못했을 때 넣기 전에 거절하며 쓰는 글이다(rawdev 의 PC 에서 다섯 번, 2026-12-25~27). */
+const REFUSAL = 'Error: cannot queue through an embedded app server while a local app-server daemon is running; remove configuration overrides or use --remote';
+
+test('queueCodexWake: Codex 가 넣기 전에 거절하면 다시 넣는다. 끝까지 거절하면 보내지 않은 실패다', { timeout: 60_000 }, async () => {
+  const run = async (times: number) => {
+    const dir = tmp();
+    const tried = path.join(dir, 'tried');
+    const js = npmShape(dir, `if (process.argv[2] === 'queue') { const fs = require('fs'); fs.appendFileSync(${JSON.stringify(tried)}, 'x'); if (fs.statSync(${JSON.stringify(tried)}).size <= ${times}) { process.stderr.write(${JSON.stringify(REFUSAL)}); process.exit(1); } }\n${recorder()}`);
+    const logs: string[] = [];
+    const marks: string[] = [];
+    const signal = new AbortController().signal;
+    const error = await queueCodexWake({ codex: resolveCodex({ Path: dir }, 'win32'), thread: THREAD, signal }, wake, (line) => { logs.push(line); },
+      { signal, markPending: () => { marks.push('mark'); }, unmarkPending: () => { marks.push('unmark'); } }).then(() => null, (e: Error) => e);
+    const file = path.join(path.dirname(js), 'queued.jsonl');
+    return { error, logs, marks, tried: fs.statSync(tried).size, queued: fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').length : 0 };
+  };
+  const [ok, never] = await Promise.all([run(2), run(99)]);
+  assert.deepEqual([ok.error, ok.tried, ok.queued, ok.marks], [null, 3, 1, ['mark', 'unmark', 'mark', 'unmark', 'mark']]);
+  assert.equal(ok.logs.filter((l) => l.includes('refused the') && l.includes('Trying again')).length, 2, ok.logs.join('\n'));
+  assert.ok(never.error instanceof CodexNotSentError, String(never.error));
+  assert.match(never.error.message, /no notification was sent\. Error: cannot queue through an embedded app server/);
+  assert.deepEqual([never.tried, never.queued], [5, 0]);
 });
 
 test('queueCodexWake: Windows 에서 .cmd 를 셸 없이 부르면(EINVAL) 보내지 않은 실패다', { skip: process.platform !== 'win32', timeout: 30_000 }, async () => {
@@ -473,7 +498,7 @@ interface FakeWork { turn?: WaitingTurn | null; selection?: unknown; cursor?: un
 /** watcher 가 읽는 것만 있는 가짜 코어. 진짜 코어처럼, 받지 않은 차례가 있는 작업이 watch-focus 에 먼저 나오고 그동안 질문함과 커서와 시작은 싣지 않는다. */
 async function turnCore(focus: string, works: Record<string, FakeWork>) {
   const streams = new Map<string, Set<http.ServerResponse>>();
-  const core = { focus, works, url: '' };
+  const core = { focus, works, url: '', phone: null as WaitingPhone | null, busy: 0 };
   const srv = http.createServer((req, res) => {
     const p = new URL(req.url!, 'http://local').pathname;
     const send = (body: unknown) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
@@ -491,6 +516,11 @@ async function turnCore(focus: string, works: Record<string, FakeWork>) {
       const asked = Object.keys(core.works).find((d) => core.works[d].questions);
       return send({ ok: true, document: turn ?? asked ?? core.focus, from: turn ? 'turn' : asked ? 'question' : 'ai' });
     }
+    if (p === '/api/documents') return send(Object.keys(core.works).map((id) => ({ id, title: id })));
+    if (p === '/api/watch-waiting') {
+      if (req.url!.includes('busy=1')) core.busy += 1;
+      return send({ ok: true, start: null, waiting: null, phone: core.phone });
+    }
     const work = core.works[/^\/api\/documents\/([^/]+)\/watch-waiting$/.exec(p)?.[1] ?? ''];
     if (!work) return send({ ok: false, summary: 'unknown' });
     const one = work.turn ?? work.questions;
@@ -502,6 +532,8 @@ async function turnCore(focus: string, works: Record<string, FakeWork>) {
   return Object.assign(core, {
     notify: (doc: string, kind: string) => write(`/api/documents/${doc}/events`, `event: ${kind}\ndata: x\n\n`),
     refocus: () => write('/api/events', `event: focus\ndata: ${THREAD}\n\n`),
+    /** 휴대폰의 요청을 바꾸고 진짜 코어처럼 이 대화의 watcher 에 알린다. */
+    ask: (phone: WaitingPhone | null) => { core.phone = phone; write('/api/events', `event: phone\ndata: ${THREAD}\n\n`); },
     close: async () => { srv.closeAllConnections(); await new Promise<void>((r) => srv.close(() => r())); },
   });
 }
@@ -513,7 +545,7 @@ const give = (core: Core, doc: string, turn: WaitingTurn | null) => {
   core.refocus();
 };
 function watcher(core: Core, data: string, o: Partial<Parameters<typeof runCodexWatch>[0]> = {}) {
-  const w = { stop: new AbortController(), sent: [] as WatchWake[], notes: [] as string[], logs: [] as string[], done: null as unknown as Promise<unknown> };
+  const w = { stop: new AbortController(), sent: [] as BridgeNotice[], notes: [] as string[], logs: [] as string[], done: null as unknown as Promise<unknown> };
   w.done = runCodexWatch({
     url: core.url, key: 'k', data, thread: THREAD, signal: w.stop.signal,
     log: (l) => { w.logs.push(l); },
@@ -523,7 +555,7 @@ function watcher(core: Core, data: string, o: Partial<Parameters<typeof runCodex
   });
   return w;
 }
-const brief = (w: { sent: WatchWake[] }) => w.sent.map((x) => (x.kind === 'turn' ? `turn ${x.turn.give}/${x.turn.wake} ${x.document}` : `${x.kind} ${x.id} ${x.document}`));
+const brief = (w: { sent: BridgeNotice[] }) => w.sent.map((x) => (x.kind === 'turn' ? `turn ${x.turn.give}/${x.turn.wake} ${x.document}` : `${x.kind} ${x.id} ${x.document}`));
 const settle = () => new Promise((r) => setTimeout(r, 2800)); // 처리됐는지 다시 읽는 주기(2.5초)보다 길다
 
 test('차례는 대화가 쉴 때까지 기다렸다가 아직 유효할 때만 한 번 넣는다. 다시 켜도 같은 차례는 넣지 않고, 다시 깨우기와 다음 맡기기는 넣는다', { timeout: 60_000 }, async () => {
@@ -808,6 +840,193 @@ test('Codex 에 닿지 못해 보내지 못한 차례는 앞의 알림을 지우
     await again.done;
   } finally {
     first.stop.abort();
+    await core.close();
+  }
+});
+
+// ---- 휴대폰 앱의 요청(phone-link.md 5절) ----
+
+const phoneOf = (n: number, wake = 1, words = `SECRET 요청 ${n}`): WaitingPhone => ({ id: String(n).padStart(24, '0'), wake, words });
+/** 상태를 바꿀 수 있는 가짜 Codex 서버와, 넣은 글과 넣은 때를 적는 가짜 codex queue. */
+async function codexApp(t: TestContext) {
+  const file = path.join(tmp(), 'queued.jsonl');
+  const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  await new Promise<void>((r) => server.once('listening', () => r()));
+  const app = { status: 'idle', queued: () => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { text: string; from: number; to: number }) : []) };
+  server.on('connection', (socket) => socket.on('message', (bytes) => {
+    const m = JSON.parse(bytes.toString());
+    if (m.id !== undefined) socket.send(JSON.stringify({ id: m.id, result: m.method === 'thread/read' ? { thread: { id: THREAD, status: { type: app.status } } } : {} }));
+  }));
+  const refusals = `${file}.refuse`;
+  const script = `const refusals = ${JSON.stringify(refusals)}; if (require('node:fs').existsSync(refusals)) { require('node:fs').unlinkSync(refusals); process.stderr.write(${JSON.stringify(REFUSAL)}); process.exit(1); } const from = Date.now(); setTimeout(() => require('node:fs').appendFileSync(${JSON.stringify(file)}, JSON.stringify({ text: process.argv[process.argv.indexOf('--message') + 1], from, to: Date.now() }) + '\\n'), 300);`;
+  const stop = new AbortController();
+  t.after(async () => {
+    stop.abort();
+    for (const s of server.clients) s.terminate();
+    await new Promise<void>((r) => server.close(() => r()));
+  });
+  const send: Parameters<typeof runCodexWatch>[0]['send'] = (wake, delivery) =>
+    queueCodexWake({ codex: { command: process.execPath, args: ['-e', script, '--'], from: 'test Codex CLI' }, thread: THREAD, remote: `ws://127.0.0.1:${(server.address() as { port: number }).port}`, signal: stop.signal }, wake, undefined, delivery);
+  /** 다음 한 번은 넣기 전에 거절한다. */
+  return Object.assign(app, { send, refuse: () => { fs.writeFileSync(refusals, ''); }, refused: () => !fs.existsSync(refusals) });
+}
+
+test('휴대폰의 요청: 작업의 알림이 처리되기를 기다리는 동안에도 넣는다. 바쁜 동안 취소된 것은 넣지 않고, 다시 켜도 같은 것은 넣지 않으며, 말은 파일과 기록에 없다', { timeout: 90_000 }, async (t) => {
+  const data = tmp();
+  const app = await codexApp(t);
+  const core = await turnCore('A', { A: { selection: selectionOf('s1') } });
+  let w = watcher(core, data, { send: app.send });
+  const said: string[] = [];
+  try {
+    await until('선택', () => app.queued().length === 1);
+    core.ask(phoneOf(1));
+    await until('첫 요청', () => app.queued().length === 2);
+    assert.equal(app.queued()[1].text, phoneWakeText(phoneOf(1).id, phoneOf(1).words));
+
+    // 일하는 중에 온 요청을 사람이 취소했다
+    app.status = 'active';
+    core.ask(phoneOf(2));
+    await until('바쁘다고 알림', () => core.busy > 0);
+    assert.ok(w.logs.some((l) => l === `Waiting for the current Codex turn before sending phone request ${phoneOf(2).id}.`));
+    core.phone = null;
+    app.status = 'idle';
+    await settle();
+    assert.equal(app.queued().length, 2);
+
+    core.ask(phoneOf(3));
+    await until('다음 요청', () => app.queued().length === 3);
+    await until('기록', () => w.logs.includes(`Queued phone request ${phoneOf(3).id} in Codex.`));
+    said.push(...w.logs, ...w.notes);
+    w.stop.abort();
+    await w.done;
+    w = watcher(core, data, { send: app.send });
+    await until('다시 붙음', () => w.notes.some((n) => n.includes('may already be queued (selection s1)')));
+    await settle();
+    assert.equal(app.queued().length, 3, '다시 켜도 같은 요청과 선택은 넣지 않는다');
+    core.ask(phoneOf(3, 2));
+    await until('다시 알리기', () => app.queued().length === 4);
+
+    // 작업의 순환은 그대로 돈다
+    core.works.A.selection = selectionOf('s2');
+    core.notify('A', 'selection');
+    await until('다음 선택', () => app.queued().length === 5);
+    assert.ok(app.queued()[4].text.includes('s2'));
+    said.push(...w.logs, ...w.notes);
+    const stored = fs.readdirSync(data).map((f) => fs.readFileSync(path.join(data, f)).toString('utf8')).join('');
+    assert.ok(stored.includes(phoneOf(3).id) && !stored.includes('SECRET'));
+    assert.ok(!said.join().includes('SECRET'), said.join('\n'));
+  } finally {
+    w.stop.abort();
+    await w.done;
+    await core.close();
+  }
+});
+
+test('휴대폰의 요청: 지켜볼 작업이 없어도, --document 로 켰어도 온다', { timeout: 60_000 }, async (t) => {
+  for (const [works, document] of [[{}, undefined], [{ A: {}, B: {} }, 'B']] as const) {
+    const app = await codexApp(t);
+    const core = await turnCore('', works);
+    const w = watcher(core, tmp(), { send: app.send, document });
+    try {
+      core.phone = phoneOf(1);
+      await until('이었을 때 읽은 요청', () => app.queued().length === 1);
+      core.ask(phoneOf(2));
+      await until('알림으로 읽은 요청', () => app.queued().length === 2);
+      if (document) assert.ok(!w.logs.some((l) => l.includes('Watching that work.')), '정한 작업에서 옮기지 않는다');
+    } finally {
+      w.stop.abort();
+      await w.done;
+      await core.close();
+    }
+  }
+});
+
+test('휴대폰의 요청이 쉬기를 기다리는 동안에도 사람의 선택은 바로 넣고, 쉬는 대화에 두 가지를 동시에 넣지 않는다', { timeout: 60_000 }, async (t) => {
+  const app = await codexApp(t);
+  const core = await turnCore('A', { A: {} });
+  const w = watcher(core, tmp(), { send: app.send });
+  try {
+    await until('작업을 지켜봄', () => w.logs.some((l) => l.includes('Watching that work.')));
+    app.status = 'active';
+    core.ask(phoneOf(1));
+    await until('기다림', () => core.busy > 0);
+    core.works.A.selection = selectionOf('s1');
+    core.notify('A', 'selection');
+    await until('선택', () => app.queued().length === 1);
+    assert.ok(app.queued()[0].text.includes('s1'));
+    app.status = 'idle';
+    await until('쉬게 된 뒤의 요청', () => app.queued().length === 2);
+    // 둘이 한꺼번에 왔다
+    core.works.A.selection = selectionOf('s2');
+    core.phone = phoneOf(2);
+    core.notify('A', 'selection');
+    core.ask(phoneOf(2));
+    await until('둘 다', () => app.queued().length === 4);
+    const [one, two] = app.queued().slice(2);
+    assert.ok(one.to <= two.from, `${one.to} ${two.from}`);
+  } finally {
+    w.stop.abort();
+    await w.done;
+    await core.close();
+  }
+});
+
+test('Codex 가 넣기 전에 거절한 휴대폰의 요청과 선택은 watcher 가 멈추지 않고 다시 한 번만 넣는다. 그사이 취소된 요청은 넣지 않는다', { timeout: 60_000 }, async (t) => {
+  const data = tmp();
+  const app = await codexApp(t);
+  const core = await turnCore('A', { A: {} });
+  const w = watcher(core, data, { send: app.send });
+  try {
+    await until('작업을 지켜봄', () => w.logs.some((l) => l.includes('Watching that work.')));
+    app.refuse();
+    core.ask(phoneOf(1));
+    await until('거절된 뒤의 요청', () => app.queued().length === 1);
+    app.refuse();
+    core.works.A.selection = selectionOf('s1');
+    core.notify('A', 'selection');
+    await until('거절된 뒤의 선택', () => app.queued().length === 2);
+    assert.ok(app.queued()[1].text.includes('s1'));
+
+    app.refuse();
+    core.ask(phoneOf(2));
+    await until('거절됨', () => app.refused());
+    core.phone = null;
+    await settle();
+    assert.equal(app.queued().length, 2, '취소된 요청');
+    core.ask(phoneOf(3));
+    await until('다음 요청', () => app.queued().length === 3);
+    await settle();
+    assert.equal(app.queued().length, 3);
+    assert.ok(!w.logs.join().includes('SECRET'), w.logs.join('\n'));
+  } finally {
+    // watcher 가 오류로 끝났어도 서버는 닫는다. 닫지 않으면 실패한 시험이 끝나지 않는다
+    w.stop.abort();
+    await core.close();
+    await w.done;
+  }
+});
+
+test('휴대폰의 요청을 넣지 못하면 watcher 가 끝난다. 보내지 못한 것은 다시 켤 때 넣고, 넣었는지 모르는 것은 넣지 않는다', { timeout: 60_000 }, async () => {
+  const data = tmp();
+  const core = await turnCore('A', { A: {} });
+  core.phone = phoneOf(1);
+  const failing = (error: Error) => watcher(core, data, { send: async (_wake, delivery) => { delivery.markPending(); throw error; } });
+  try {
+    await assert.rejects(failing(new CodexNotSentError('not sent')).done, /^Error: not sent$/);
+    await assert.rejects(failing(new Error('unknown')).done, /^Error: unknown$/, '보내지 못한 것은 다시 해 본다');
+    const w = watcher(core, data);
+    await settle();
+    assert.deepEqual(w.sent, []);
+    core.ask(phoneOf(1, 2));
+    await until('다시 알리기', () => w.sent.length === 1);
+    w.stop.abort();
+    await w.done;
+    // 사람이 대기열을 보고 다시 보내라고 했다
+    const again = watcher(core, data, { retryPending: true });
+    await until('다시 보내기', () => again.sent.length === 1);
+    again.stop.abort();
+    await again.done;
+  } finally {
     await core.close();
   }
 });

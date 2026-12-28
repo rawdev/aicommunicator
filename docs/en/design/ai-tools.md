@@ -124,7 +124,7 @@ Some tools are deliberately missing. Making and changing groups, moving to an ar
 
 | Tool | What it does |
 | --- | --- |
-| `phone_request` | Takes and answers requests from the phone app. `action` is `register` (this chat takes the requests, only when the person asks for it), `read`, `answer` or `fail`. It takes no work. Only one Claude Code chat on this computer can be registered. The rules are in [phone-link.md](phone-link.md) sections 4 and 5 |
+| `phone_request` | Takes and answers requests from the phone app. `action` is `register` (this chat takes the requests, only when the person asks for it), `read`, `answer` or `fail`. It takes no work. Only one Claude Code or Codex chat on this computer can be registered, and the last one to register takes the requests. The rules are in [phone-link.md](phone-link.md) sections 4 and 5 |
 
 ## 3. Paragraphs of GUIDE
 

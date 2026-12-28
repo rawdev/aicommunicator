@@ -23,6 +23,8 @@ const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 /** 대화가 읽지 않으면 한 번 더 알리고, 다시 이만큼 지나면 늦음으로 두고 다음 것을 알린다. */
 export const PHONE_TOLD_MS = 5 * MINUTE;
+/** 대화가 바빠 넣지 못하는 동안 알린 때를 새로 적는 간격. */
+const BUSY_SAVE_MS = MINUTE;
 /** 읽고 답하지 않으면 실패로 본다. */
 export const PHONE_READ_MS = 30 * MINUTE;
 const PHOTO_KEEP_MS = 60 * MINUTE;
@@ -76,7 +78,7 @@ export interface PhoneRow {
   reason?: string;
   /** 대화에 두 번 알렸는데 읽지 않았다. */
   late?: true;
-  /** 알린 수와 마지막으로 알린 때. 처음부터 다시 알리면 told 는 0 이 되고, wake 는 줄지 않는다. bridge 가 같은 알림을 한 번만 넣는 데 쓴다. */
+  /** 알린 수와 마지막으로 알린 때. 처음부터 다시 알리면 told 는 0 이 되고, wake 는 줄지 않는다. 깨우는 쪽이 같은 알림을 한 번만 넣는 데 쓴다. */
   told: number;
   toldAt: number;
   wake: number;
@@ -91,7 +93,7 @@ export interface PhoneRequestsOptions {
   chat: () => string | null;
   /** 그 대화를 지금 깨울 수 있는가. */
   reachable: (chat: string) => boolean;
-  /** 그 대화의 bridge 에게 알릴 것을 다시 읽게 한다. */
+  /** 그 대화의 bridge 나 watcher 에게 알릴 것을 다시 읽게 한다. */
   tell: (chat: string) => void;
   clock: ShowClock;
   log: (line: string) => void;
@@ -428,9 +430,24 @@ export class PhoneRequests {
 
   // ---- 알리기와 한도 ----
 
-  /** bridge 가 읽을 알림. 지금 알린 요청 하나이고 없으면 null 이다. */
+  /** 지금 알린 요청 하나. */
+  private told(): PhoneRow | undefined {
+    return [...this.rows.values()].find((r) => r.state === 'waiting' && r.told > 0 && !r.late);
+  }
+
+  /**
+   * 대화가 바빠 watcher 가 알림을 아직 넣지 못했다고 한다(Codex). 그동안은 대화가 읽지 않은 시간으로 보지 않는다. 보면 긴 일을 하는 동안 온 요청이 늦음이
+   * 되고, 대화가 쉬게 되어도 알리지 않는다. 기다리는 동안 되풀이해 불리므로 파일에는 이따금 적는다.
+   */
+  busy(): void {
+    const row = this.told();
+    const now = this.o.clock.now();
+    if (row && now - row.toldAt >= BUSY_SAVE_MS) this.put(row, { toldAt: now });
+  }
+
+  /** bridge 나 watcher 가 읽을 알림. 지금 알린 요청 하나이고 없으면 null 이다. */
   waiting(): WaitingPhone | null {
-    const row = [...this.rows.values()].find((r) => r.state === 'waiting' && r.told > 0 && !r.late);
+    const row = this.told();
     return row ? { id: row.id, wake: row.wake, words: this.request(row.id).words } : null;
   }
 

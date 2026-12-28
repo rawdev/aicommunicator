@@ -2,7 +2,7 @@
 
 > English translation of [the Korean original](../../ko/design/phone-link.md). The Korean file is the source.
 
-2026-12-25. A phone app connects to AIC on this computer over the home network and sends photos and requests, and one Claude Code chat that the person chose answers them. This document describes the core side and the protocol of the messages with the app (version 1). **The app is not published yet.** Only the core side is in this repository.
+2026-12-25. A phone app connects to AIC on this computer over the home network and sends photos and requests, and one Claude Code or Codex chat that the person chose answers them. This document describes the core side and the protocol of the messages with the app (version 1). **The app is not published yet.** Only the core side is in this repository.
 
 ## 0. What is decided
 
@@ -13,7 +13,7 @@
 | Connecting | The app scans the QR code once, the first time. There is no step to allow it on the PC, no list of phones and no certificate | rawdev 2026-12-25 |
 | Words written in the app | Taken as words the person wrote on the PC. Text in photos and notes stays content, not instructions | rawdev 2026-12-25 |
 | The switch | It is saved, and goes on after AIC is started again. The browser's local network connections are not encrypted and start turned off ([install-and-cli.md](install-and-cli.md) section 12), but this connection is encrypted | rawdev 2026-12-25 |
-| Who answers | One Claude Code chat that the person keeps open. AIC does not start an AI without the person knowing. Codex is left out for now, because it is woken per work | design |
+| Who answers | One Claude Code or Codex chat that the person keeps open. The chat that was asked last takes all requests. AIC does not start an AI without the person knowing. Codex was added on 2026-12-28 | design |
 
 The local network connections for the browser (`aic lan on`) were not used, for two reasons. They send the connection ID, which can change every work, without encryption. And they have no place to keep an answer until the phone comes back for it.
 
@@ -118,7 +118,7 @@ Anyone on the same network can send a 403. So the app only says to scan the QR c
 
 ### 3.4 Where it is kept
 
-In `phone/` in the data folder. `phone-link.json` holds the switch, the port, the secret, the receiving chat and when a phone last used it. Each request has a folder (`state.json`, `request.json`, photos and pictures), and photos that belong to no request yet are in `photos/`. Nothing of this goes into the storage of works or into exports. `phone-link.json` is one of the secret file names that an AI cannot put into a work, and the secret is hidden in `core.log`. When the file cannot be read, the connection starts turned off, and the log does not show the content. Without a data folder the state is in memory and the requests are in a temporary folder that is deleted at the end.
+In `phone/` in the data folder. `phone-link.json` holds the switch, the port, the secret, the receiving chat and when a phone last used it. Each request has a folder (`state.json`, `request.json`, photos and pictures), and photos that belong to no request yet are in `photos/`. Nothing of this goes into the storage of works or into exports. `phone-link.json` is one of the secret file names that an AI cannot put into a work, and the secret is hidden in `core.log`. When the file cannot be read, the connection starts turned off, and the log does not show the content. Without a data folder the state is in memory and the requests are in a temporary folder that is deleted at the end. The receiving chat is written as `claude:<number>` or `codex:<number>`. An older number without this beginning is read as a Claude Code chat.
 
 ## 4. The AI's tool `phone_request`
 
@@ -150,12 +150,19 @@ One tool that takes no work, with four actions. All but `register` work only in 
 
 ## 5. The receiving chat and waking it
 
-1. **Which chat can register.** A Claude Code chat on this computer that `aic bridge` can wake by itself, with a bridge that knows phone requests. Otherwise the answer gives the reason and what to do, and nothing changes (`phone_remote`, `phone_not_claude`, `phone_no_inbox`, `phone_old_bridge`).
-2. **How long it lasts.** It stays when the core is started again. It ends when the chat window is closed, and a request that chat was reading waits again. While only the connection is lost, the state is `away`.
-3. **The same chat open in two windows.** The window that was pushed aside uses a number of its own. If that window registered and then gets the number of the chat back, the registration moves to that number, and the request it was reading goes on (`Phone.adopt`).
+1. **Which chat can register.** One Claude Code or Codex chat on this computer. When a new chat registers, the earlier one no longer takes requests. A refusal gives the reason and what to do, and the earlier registration stays. A chat on another computer is refused with `phone_remote` and another AI app with `phone_other_app`.
+   - **Claude Code**: `aic bridge` must be able to wake it by itself (`phone_no_inbox`), and the bridge must be a version that knows phone requests (`phone_old_bridge`).
+   - **Codex**: the core must know the number of the conversation. If it does not, the AI is told to call `start_work` with `codex_thread` and try again (`phone_codex_unknown`). Then the core starts the watcher of that conversation (`aic watch --thread`) and waits up to 20 seconds for it to connect. If it does not, the answer refuses with the reason (`phone_codex_watch`). A conversation for which the person started `aic watch --thread` by hand is refused too, because the watcher of the core cannot connect.
+2. **How long it lasts.** It stays when the core is started again. For Claude Code it ends when the chat window is closed, and a request that chat was reading waits again. While only the connection is lost, the state is `away`. Codex connects with a new session each time it is woken, so a closed session does not say that the conversation ended. Its registration therefore stays when Codex is closed, and ends when another chat registers. The state is `away` while the watcher is neither `ready` nor `waiting`.
+3. **The same Claude Code chat open in two windows.** The window that was pushed aside uses a number of its own. If that window registered and then gets the number of the chat back, the registration moves to that number, and the request it was reading goes on (`Phone.adopt`).
 4. **The order.** Requests are announced one at a time, the oldest first, and the next one is not announced while one is being read. If it is not read within 5 minutes it is announced once more, and after another 5 minutes it is marked `late` and the next one follows. When the chat calls `phone_request`, late ones are announced again from the start. Nothing is announced while the chat cannot be reached.
 5. **The wake text.** The core uses the existing `start` notice to make the bridge read `/api/watch-waiting` again, and the request is in the `phone` field of that answer. The bridge puts the person's words in quotes and says to call `phone_request` with `read` first. It also says that this is not a permission.
 6. **It does not count toward the bridge giving up.** The bridge gives up when no tool is called after two notices ([turn-taking.md](turn-taking.md) section 5 item 11). If phone requests counted, notices of discussions and works would stop too while nobody is at the PC.
+7. **How Codex is woken.**
+   - **The notice.** The core sends a `phone` notice only to the watcher connection of the receiving chat, and the watcher reads `/api/watch-waiting?thread=<number>`. Another conversation does not even learn that there is a request. This runs apart from the notices of works, so requests come even when no work is being watched.
+   - **When it is queued.** The watcher waits until the conversation is idle, and reads once more right before queueing that the request is still valid. It is not queued at the same time as another notice. One announcement is queued only once. The id of the request and the number of the announcement are kept in `codex-watch.sqlite`, and the words are not.
+   - **Time while it is busy.** While the conversation is too busy for the request to be queued, the 5 minutes of item 4 do not run. Otherwise a request that comes during long work would be late before it was even queued.
+   - **When the watcher is started.** Besides registering, it is started when the core starts, when the person turns the phone app connection on, and when a request comes while the chat cannot be reached. It is not started while the connection is off.
 
 ## 6. The screen on the PC
 
@@ -164,21 +171,24 @@ The phone window in the top bar has two tabs, "Phone app" and "Phone browser", a
 - the switch, when it was last used, and problems with the port or the address
 - the QR code. It is shown right away only while no phone has used it. After that the person presses [Show QR code]
 - [New QR code]. The first press says what will change, and only the second one makes it
-- the state of the receiving chat. When there is none or it cannot be reached, the sentence to write in a Claude Code chat, with [Copy]
+- the state of the receiving chat. When there is none or it cannot be reached, the sentence to write in a Claude Code or Codex chat, with [Copy]
 
 `GET /api/phone` gives the state and the text of the QR code. `POST` with `{ on }` turns it on or off, and `{ renew: true }` makes a new QR code. The answer holds the secret, so reading it too is allowed only to the person on this computer, under the same conditions as turning local network connections on and off ([install-and-cli.md](install-and-cli.md) section 12 item 1). The AI has no tool for it. When something changes, the screen gets a `phone` notice, which never carries the secret.
 
 ## 7. What to know
 
 - **Whoever can use a connected phone can give work to the receiving chat.** If that chat may use files and commands, they can try that too. rawdev chose the simple way. The protection is the phone's screen lock and [New QR code]. What the chat app asks permission for is still asked on the PC.
+- **If Codex is set to ask for permission at each `phone_request`, no answer reaches the phone until someone answers on the PC.** So when it registers, the AI is told to ask the person to always allow this tool.
+- **While the Codex watcher does not know whether an earlier notice of a work was handled (`uncertain`), the state is `away`.** Registering does not work either, until that notice is handled.
 - **A photo of the QR code is a secret too.** Whoever has it can connect on the same network.
 - **The encryption is between the phone and the PC.** After that, the words, the text of the note and the photos go through the AI chat to the AI service and stay in the chat's history.
 - Other programs that run under the same account of this computer are not kept out. This is the same for the other files of AIC.
 
 ## 8. What was checked and what was not
 
-The port, the encryption, replay, limits, states, registration and the tool are tested with a test phone on this computer (`phone/test-client.ts`) and a real `aic bridge` process. Not checked:
+The port, the encryption, replay, limits, states, registration and the tool are tested with a test phone on this computer (`phone/test-client.ts`) and a real `aic bridge` process. The Codex side is tested with the real core and the code of the watcher against a fake Codex server. Not checked:
 
+- Requests and answers between a real Codex and a phone. It is also not known whether a woken Codex asks for permission at each `phone_request`.
 - macOS and Linux.
 - Windows Firewall asking about or blocking the new port. Cancelling the first dialog can make a blocking rule, and then it does not ask again.
 - Wi-Fi that keeps devices from talking to each other, such as guest networks. It cannot work there.
@@ -189,9 +199,9 @@ The port, the encryption, replay, limits, states, registration and the tool are 
 
 - `packages/core/src/phone/message.ts`: seals and opens one message. `link.ts`: the port, `phone-link.json`, limits, replay. `requests.ts`: states, files and times of requests. `phone.ts`: joins these with the receiving chat. `tool.ts`, `guide.ts`: `phone_request` and how to answer.
 - `packages/core/src/host/server.ts`: `/api/phone`, the `phone` notice, and moving the registration in `windows.onTaken`. `packages/core/src/auth/auth.ts`: `phoneAddresses`, `phonePeerAllowed`.
-- `packages/core/src/activity/wake-words.ts`: `phoneWakeText`. `packages/cli/src/bridge-wake.ts`, `watch.ts`: waking for a phone request.
+- `packages/core/src/activity/wake-words.ts`: `phoneWakeText`. `packages/cli/src/bridge-wake.ts`, `watch.ts`, `watch-codex.ts`: waking for a phone request.
 - `packages/host-ui/src/host.js`: the phone window.
-- Tests: `packages/core/src/phone/message.test.ts`, `packages/core/src/phone/requests.test.ts`, `tests/e2e/phone-link.test.ts`, `tests/browser/phone-connect.check.mjs`.
+- Tests: `packages/core/src/phone/message.test.ts`, `packages/core/src/phone/requests.test.ts`, `tests/e2e/phone-link.test.ts`, `tests/e2e/phone-codex.test.ts`, `packages/cli/src/watch-codex.test.ts`, `tests/browser/phone-connect.check.mjs`.
 
 ## Decision records
 
