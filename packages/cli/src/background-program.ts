@@ -7,6 +7,8 @@ import type { BackgroundEnd } from '../../core/src/turns/background.ts';
 const KILL_MS = 5_000;
 /** 프로그램이 끝난 뒤 남은 출력을 기다리는 시간. 그 아래의 프로세스가 관을 쥐고 있어도 이만큼만 기다린다. */
 const DRAIN_MS = 2_000;
+/** 입력을 닫은 프로그램이 스스로 끝나기를 기다리는 시간. 실제 codex app-server 는 0.1초 안에 끝난다. */
+const LEAVE_MS = 5_000;
 /** 출력의 한 줄에서 읽는 크기. 넘는 줄은 버린다. */
 const LINE_MAX = 4 * 1024 * 1024;
 const ERROR_TAIL = 8 * 1024;
@@ -101,6 +103,19 @@ export function killTree(child: ChildProcess): void {
   } catch {
     // 이미 모두 끝났다
   }
+}
+
+/**
+ * 입력을 닫아 스스로 끝나게 하고, 끝나지 않을 때만 끈다. 곧 끝날 것에 바로 killTree 를 부르면 안 된다. Windows 의 taskkill 은 PC 가 바쁘면 몇 초 뒤에 돌고, 그사이 끝난 프로세스의 번호를 다른
+ * 프로세스가 받았으면 그것을 끈다(2026-12-28 확인: 113번 가운데 108번이 대상이 끝난 뒤에 돌았다). 그 밖에서는 바로 신호를 보내므로 기다리지 않는다.
+ */
+export function leaveOrKill(child: ChildProcess, o: { wait?: number; kill?: (child: ChildProcess) => void; platform?: NodeJS.Platform } = {}): void {
+  const { wait = LEAVE_MS, kill = killTree, platform = process.platform } = o;
+  child.stdin?.end();
+  if (platform !== 'win32') return kill(child);
+  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+  const timer = setTimeout(() => kill(child), wait);
+  child.once('exit', () => clearTimeout(timer));
 }
 
 export interface ProgramEnd {

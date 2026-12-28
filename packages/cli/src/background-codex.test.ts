@@ -2,6 +2,7 @@
 // 프로세스(aic background-run)와 도구를 확인하는 가짜 서버는 실제 것이다. 감독과 끄기의 나머지는 background-ai.test.ts 가 본다.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -10,6 +11,7 @@ import type { BackgroundEnd, BackgroundStart } from '../../core/src/turns/backgr
 import { RUN_TOOLS } from '../../core/src/turns/background-text.ts';
 import { backgroundRunner } from './background-ai.ts';
 import { cleanCatalog, codexEnv, CodexOutput, findCodex, readCodexAccount, readCodexModels, ToolCheck, toml } from './background-codex.ts';
+import { leaveOrKill } from './background-program.ts';
 import { layout } from './paths.ts';
 
 const l = layout();
@@ -313,4 +315,32 @@ test('TOML 의 글, 로그인과 모델의 답, 목록 고치기, 도구 모으�
     assert.equal(findCodex({ AIC_CODEX_BIN: path.join(dir, 'codex.cmd') }), null);
     assert.equal(findCodex({ PATH: dir, LOCALAPPDATA: dir }), null);
   }
+});
+
+test('입력을 닫으면 끝나는 프로그램에는 끄는 명령을 부르지 않는다. 끝나지 않는 것만 끈다', { timeout: 30_000 }, async () => {
+  const open = (code: string) => spawn(process.execPath, ['-e', code], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+  const kills: string[] = [];
+  const ending = open('process.stdin.resume(); console.log(1)');
+  const staying = open('setInterval(() => {}, 1000); console.log(1)');
+  const ended = [ending, staying].map((c) => new Promise((r) => c.once('exit', r)));
+  // 켜지는 시간은 재지 않는다
+  await Promise.all([ending, staying].map((c) => new Promise((r) => c.stdout.once('data', r))));
+  leaveOrKill(ending, { platform: 'win32', wait: 10_000, kill: () => void kills.push('ending') });
+  leaveOrKill(staying, { platform: 'win32', wait: 100, kill: (c) => { kills.push('staying'); c.kill(); } });
+  await Promise.all(ended);
+  // 이미 끝난 것의 번호는 다른 프로세스의 것일 수 있다
+  leaveOrKill(ending, { platform: 'win32', wait: 0, kill: () => void kills.push('again') });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(kills, ['staying']);
+});
+
+test('감독 프로세스가 끝을 알리지 않고 끝나면, 오류로 죽은 것은 그 줄을 싣고 밖에서 꺼진 것은 종료 코드만 말한다', { timeout: 60_000 }, async (t) => {
+  const f = fake(t);
+  const [crash, killed] = ['crash', 'killed'].map((name) => path.join(f.dir, `${name}.mjs`));
+  fs.writeFileSync(crash, "process.once('message', (m) => { throw new TypeError('broken ' + m.job.start.ticket); });");
+  fs.writeFileSync(killed, "process.once('message', () => process.kill(process.pid, 'SIGKILL'));");
+  const [a, b] = [crash, killed].map((file) => backgroundRunner({ layout: { ...l, nodeArgs: [file] }, env: f.env }));
+  assert.deepEqual(await once(a, job()), { cause: 'other', note: 'The background process of AIC ended unexpectedly (exit code 1, TypeError: broken )' });
+  const end = await once(b, job());
+  assert.match(end.note, /^The background process of AIC ended unexpectedly \(exit code \w+\)$/);
 });

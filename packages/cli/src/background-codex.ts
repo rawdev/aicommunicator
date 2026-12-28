@@ -10,7 +10,7 @@ import path from 'node:path';
 import { blockedPort } from '../../core/src/host/ports.ts';
 import { runNote, type BackgroundCause, type BackgroundEnd, type BackgroundPays, type BackgroundStatus } from '../../core/src/turns/background.ts';
 import { RUN_TOOLS } from '../../core/src/turns/background-text.ts';
-import { JsonOutput, killTree, programEnv, RunResult, type ProgramCommand, type ProgramEnd, type Programs } from './background-program.ts';
+import { JsonOutput, leaveOrKill, programEnv, RunResult, type ProgramCommand, type ProgramEnd, type Programs } from './background-program.ts';
 import { resolveCodex } from './watch-codex.ts';
 
 const MODELS_TIMEOUT_MS = 15_000;
@@ -98,8 +98,7 @@ export function lookCodex(program: ProgramCommand, o: { cwd: string; env: NodeJS
       if (over) return;
       over = true;
       clearTimeout(timer);
-      child.stdin.end();
-      killTree(child);
+      leaveOrKill(child);
       resolve(look);
     };
     const timer = setTimeout(() => finish(UNCHECKED), o.limit);

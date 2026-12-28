@@ -19,6 +19,8 @@ const STATUS_MS = 60_000;
 const STATUS_TIMEOUT_MS = 15_000;
 /** 멈추라고 한 감독이 이만큼 지나도 끝나지 않으면 감독째 끈다. */
 const HELPER_MS = 8_000;
+/** 감독이 오류로 죽을 때 남긴 글에서 기억하는 크기. */
+const ERRORS_KEPT = 8 * 1024;
 const MAX_TURNS = 60;
 
 /** Claude Code 는 모델의 목록을 주지 않는다. 늘 그 이름의 최신 것을 가리키는 별명과, 받는 강도다. */
@@ -379,7 +381,7 @@ export function backgroundRunner(o: { layout: Layout; env?: NodeJS.ProcessEnv; n
     if (!status.ready) return finish(run, { cause: 'other', note: `Could not check whether ${app} is signed in` });
     if (status.account !== run.start.account) return finish(run, { cause: 'account', note: `The account of ${app} changed after the discussion started` });
     // detached 로 켠다. Windows 는 코어가 죽으면 그냥 켠 자식을 함께 끄고, 그러면 감독이 AI 를 끄고 임시 폴더를 지우지 못한다
-    const child = spawn(process.execPath, [...o.layout.nodeArgs, 'background-run'], { env, stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true, detached: true });
+    const child = spawn(process.execPath, [...o.layout.nodeArgs, 'background-run'], { env, stdio: ['ignore', 'ignore', 'pipe', 'ipc'], windowsHide: true, detached: true });
     run.child = child;
     child.on('message', (m: FromHelper) => {
       if (m.type === 'aic-background-end') run.end = m.end;
@@ -388,7 +390,15 @@ export function backgroundRunner(o: { layout: Layout; env?: NodeJS.ProcessEnv; n
     child.on('error', (e: NodeJS.ErrnoException) => {
       if (child.pid === undefined) finish(run, { cause: 'other', note: runNote(`The background process of AIC could not be started (${e.code ?? 'unknown'})`) });
     });
-    child.on('exit', (code) => finish(run, run.end ?? { cause: 'other', note: `The background process of AIC ended unexpectedly (exit code ${code ?? 'unknown'})` }));
+    // 끝을 알리지 않고 끝났으면 오류로 죽었는지 밖에서 꺼졌는지 가릴 수 있게 오류의 줄을 싣는다. 없으면 꺼진 것이다. 남은 글은 close 때 모두 와 있다
+    let errors = '';
+    child.stderr?.on('error', () => undefined).on('data', (c: Buffer) => (errors = (errors + c.toString('utf8')).slice(-ERRORS_KEPT)));
+    child.on('exit', () => run.end && finish(run, run.end));
+    child.on('close', (code) => {
+      const lines = errors.split(/[\r\n]+/).filter((x) => x.trim() !== '');
+      const said = (lines.find((x) => /^\w*Error\b/.test(x)) ?? lines.at(-1))?.replaceAll(run.start.ticket, '');
+      finish(run, run.end ?? { cause: 'other', note: runNote(`The background process of AIC ended unexpectedly (exit code ${code ?? 'unknown'}${said ? `, ${said}` : ''})`) });
+    });
     // 모델을 고르지 않은 Codex 에는 화면에 기본값이라고 보인 모델을 준다. 프로그램이 정하게 두면 도구를 검사한 모델과 실제로 쓰는 모델이 로그인에 따라 다를 수 있다
     const model = run.start.model ?? status.models.find((m) => m.isDefault)?.id ?? null;
     child.send({ type: 'aic-background-start', job: { start: { ...run.start, model }, program, pays: status.pays, store, known: [...passed] } } satisfies ToHelper, () => undefined);
