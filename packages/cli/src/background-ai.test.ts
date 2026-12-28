@@ -1,5 +1,6 @@
 // 토론의 백그라운드 참가자를 켜는 일(background-ai.ts)의 시험. 실제 claude 는 부르지 않는다. 임시 폴더에 쓴 가짜 프로그램을 AIC_CLAUDE_BIN 으로 준다. 감독 프로세스(aic
 // background-run)와 aic bridge --run 은 실제 것이다. 언제 켜고 끄는지는 packages/core/src/turns/background.test.ts 가, 막기는 tests/e2e/turns-background.test.ts 가 본다.
+// Codex 에만 있는 것은 background-codex.test.ts 에 있다. 여기서는 이 컴퓨터의 실제 codex 를 부르지 않게 AIC_CODEX_BIN 에 없는 파일을 준다.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -95,7 +96,7 @@ function fake(t: TestContext, mode = 'done') {
     const file = path.join(dir, 'calls.jsonl');
     return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').slice(0, -1).map((x) => JSON.parse(x)) : [];
   };
-  const env = { ...process.env, AIC_CLAUDE_BIN: bin, ANTHROPIC_API_KEY: 'bad', claude_code_x: 'bad', OPENAI_API_KEY: 'bad', CODEX_HOME: 'bad', AIC_HOME: 'bad', AI_AGENT: 'bad', CLAUDE_CONFIG_DIR: path.join(dir, 'config'), KEPT: 'yes' };
+  const env = { ...process.env, AIC_CLAUDE_BIN: bin, AIC_CODEX_BIN: path.join(dir, 'no-codex.exe'), ANTHROPIC_API_KEY: 'bad', claude_code_x: 'bad', OPENAI_API_KEY: 'bad', CODEX_HOME: 'bad', AIC_HOME: 'bad', AI_AGENT: 'bad', CLAUDE_CONFIG_DIR: path.join(dir, 'config'), KEPT: 'yes' };
   const running = () => calls().filter((c) => c.run);
   t.after(() => {
     for (const c of running()) for (const pid of [c.pid, c.child]) if (pid && alive(pid)) process.kill(pid, 'SIGKILL');
@@ -105,7 +106,7 @@ function fake(t: TestContext, mode = 'done') {
 }
 const ticket = () => randomBytes(32).toString('hex');
 const accountOf = (auth: object) => readAuth(JSON.stringify(auth)).account;
-const job = (more: Partial<BackgroundStart> = {}): BackgroundStart => ({ id: randomUUID(), engine: 'claude', url: 'http://127.0.0.1:9/mcp', ticket: ticket(), prompt: '한 줄\nsecond "line"', folder: null, account: accountOf(AUTH), ...more });
+const job = (more: Partial<BackgroundStart> = {}): BackgroundStart => ({ id: randomUUID(), engine: 'claude', url: 'http://127.0.0.1:9/mcp', ticket: ticket(), prompt: '한 줄\nsecond "line"', model: null, effort: null, folder: null, account: accountOf(AUTH), ...more });
 const once = (runner: ReturnType<typeof backgroundRunner>, start: BackgroundStart) => new Promise<BackgroundEnd>((r) => runner.start(start, r));
 
 test('명령, 환경, 표준 입력, 파일을 정한 대로 주고, 표는 명령줄과 파일에 없고, 끝나면 임시 폴더를 지운다', { timeout: 60_000 }, async (t) => {
@@ -113,7 +114,7 @@ test('명령, 환경, 표준 입력, 파일을 정한 대로 주고, 표는 명�
   const folder = tmp();
   t.after(() => remove(folder));
   const runner = backgroundRunner({ layout: l, env: f.env });
-  const [a, b] = [job({ folder }), job()];
+  const [a, b] = [job({ folder }), job({ model: 'sonnet', effort: 'xhigh' })];
   assert.deepEqual(await Promise.all([once(runner, a), once(runner, b)]), Array(2).fill({ cause: null, note: '' }));
   const runs = f.running();
   assert.equal(runs.length, 2);
@@ -122,7 +123,7 @@ test('명령, 환경, 표준 입력, 파일을 정한 대로 주고, 표는 명�
     const at = (name: string) => run.run[run.run.indexOf(name) + 1];
     assert.equal(run.prompt, start.prompt);
     const [mcp, settings] = [at('--mcp-config'), at('--settings')];
-    assert.deepEqual(run.run, ['-p', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--max-turns', '60', '--mcp-config', mcp, '--strict-mcp-config', '--setting-sources', '', '--settings', settings, '--tools', start.folder ? 'Read,Grep,Glob' : '', '--allowedTools', RUN_TOOLS.map((x) => `mcp__aic__${x}`).join(','), '--permission-mode', 'dontAsk']);
+    assert.deepEqual(run.run, ['-p', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--max-turns', '60', '--mcp-config', mcp, '--strict-mcp-config', '--setting-sources', '', '--settings', settings, '--tools', start.folder ? 'Read,Grep,Glob' : '', '--allowedTools', RUN_TOOLS.map((x) => `mcp__aic__${x}`).join(','), '--permission-mode', 'dontAsk', ...(start.model ? ['--model', 'sonnet', '--effort', 'xhigh'] : [])]);
     assert.ok(!JSON.stringify([run.run, run.files]).includes(start.ticket));
     assert.deepEqual(JSON.parse(run.files.mcp).mcpServers.aic.env, { AIC_URL: '${AIC_URL}', AIC_KEY: '${AIC_KEY}' });
     assert.deepEqual(JSON.parse(run.files.mcp).mcpServers.aic.args.slice(-2), ['bridge', '--run']);
@@ -154,7 +155,10 @@ test('끝난 까닭: 한도, 로그인, 오류로 끝난 것, 도구가 켜지�
 test('켜기 전에 본다: 프로그램이 없거나, 로그인하지 않았거나, 계정이 바뀌었거나, 폴더가 없으면 실행하지 않는다', { timeout: 60_000 }, async (t) => {
   const f = fake(t);
   const none = backgroundRunner({ layout: l, env: { ...f.env, AIC_CLAUDE_BIN: path.join(f.dir, 'none.exe') } });
-  assert.deepEqual(await none.status(), [{ engine: 'claude', app: 'Claude Code', ready: false, why: 'missing', pays: 'unknown', account: null }]);
+  const efforts = ['low', 'medium', 'high', 'xhigh', 'max'];
+  const models = [{ id: 'fable', name: 'Fable', efforts }, { id: 'opus', name: 'Opus', efforts }, { id: 'sonnet', name: 'Sonnet', efforts }, { id: 'haiku', name: 'Haiku', efforts }];
+  const missing = { ready: false, why: 'missing', pays: 'unknown', account: null };
+  assert.deepEqual([await none.status('claude'), await none.status('codex')], [{ engine: 'claude', app: 'Claude Code', readsFiles: true, models, ...missing }, { engine: 'codex', app: 'Codex', readsFiles: false, models: [], ...missing }]);
   assert.equal((await once(none, job())).cause, 'missing');
   let clock = 0;
   const runner = backgroundRunner({ layout: l, env: f.env, now: () => clock });
@@ -179,12 +183,12 @@ test('켜기 전에 본다: 프로그램이 없거나, 로그인하지 않았거
   f.behave({});
   const asked = () => f.calls().length;
   const before = asked();
-  assert.equal((await runner.status())[0].why, 'signed_out');
+  assert.equal((await runner.status('claude')).why, 'signed_out');
   assert.equal(asked(), before);
-  assert.equal((await runner.status(true))[0].ready, true);
+  assert.equal((await runner.status('claude', true)).ready, true);
   clock = 61_000;
   f.behave({ auth: 'nothing' });
-  assert.equal((await runner.status())[0].why, 'unchecked');
+  assert.equal((await runner.status('claude')).why, 'unchecked');
 });
 
 test('멈추면 프로그램과 그 아래의 프로세스가 모두 꺼지고 onEnd 를 한 번 부른다. stopAll 뒤에는 부르지도 켜지도 않는다', { timeout: 60_000 }, async (t) => {
@@ -232,7 +236,7 @@ test('aic start 로 켠 코어: 도는 중에 다시 켜면 앞의 실행을 끄
   const data = tmp();
   const kept = { ...process.env };
   delete process.env.AIC_NO_BACKGROUND;
-  Object.assign(process.env, { AIC_CLAUDE_BIN: f.bin, AIC_NO_BROWSER: '1' });
+  Object.assign(process.env, { AIC_CLAUDE_BIN: f.bin, AIC_CODEX_BIN: f.env.AIC_CODEX_BIN, AIC_NO_BROWSER: '1' });
   const app = await startHere({ layout: l, port: 0, data });
   const lead = new Client({ name: 'claude-code', version: '1' });
   const watching = new AbortController();
@@ -240,7 +244,7 @@ test('aic start 로 켠 코어: 도는 중에 다시 켜면 앞의 실행을 끄
     watching.abort();
     await lead.close().catch(() => undefined);
     await app.stop();
-    for (const name of ['AIC_NO_BACKGROUND', 'AIC_CLAUDE_BIN', 'AIC_NO_BROWSER']) {
+    for (const name of ['AIC_NO_BACKGROUND', 'AIC_CLAUDE_BIN', 'AIC_CODEX_BIN', 'AIC_NO_BROWSER']) {
       if (kept[name] === undefined) delete process.env[name];
       else process.env[name] = kept[name];
     }

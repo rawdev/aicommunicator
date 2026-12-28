@@ -49,9 +49,9 @@ export const TURN_GUIDE = `- turn: Only for a discussion in which several AI con
     - jobs are what each member looks at, up to 200 characters each. Give every member a job: what it checks in any discussion, not what to do about this topic (that goes into the opening text) and never what to leave out (that belongs in leaves_out)
     - rules hold for all members, up to 300 characters, only if your user wants some
     - chats are the open chats your user named for roles: [{ name, chat }]. name is one of members. chat is "Codex" or "Claude Code" when they named only the app, else the name, number or title they said ("Claude 2", "promotion"), without words like "the chat". Leave it out if they named none; never guess. If it is not clear which, ask. Only your user sees which chat AIC finds
-    - For an AI in the background, without a chat window, only when your user said so: { name, background: "Claude Code" } in chats, and folder, the full path of the folder you work in. It reads this work and that folder, runs no commands, and cannot be in make
+    - For a background AI, only if your user said so: { name, background: "Claude Code" | "Codex", model?, effort? } in chats, model and effort only in their words. It runs nothing and cannot be in make. Only Claude Code reads folder, the full path of the folder you work in
     - team is the name of a team your user saved in AIC (roles with jobs, common rules, rounds). Use it when they name a team. Ask first with team and without members: the refusal gives what to send and, to read, the jobs, rules and rounds. Then write the opening text and ask again with team and its role names, or some of them, as members. Send jobs or rules only where your user wants them different this time
-  - ${CHANGE_FORM}: Changes your request while it waits for Start. Send only what changes. members, to and leaves_out are the whole new list; jobs and chats only the roles you name ("" removes a job or the rules); words are added, and are about the matter, not about settings. If the opening text no longer fits, write a new one in the same request; else steps []
+  - ${CHANGE_FORM}: Changes your request while it waits for Start. Send only what changes. members, to and leaves_out are the whole new list; jobs and chats only the roles you name ("" removes a job, the rules, model or effort); words are added, and are about the matter, not about settings. If the opening text no longer fits, write a new one in the same request; else steps []
   - { do: "join", as }: Joins as a member. steps [] only. as is the name and code in the line the person pasted into this chat, or only the name of a role that nobody has yet, before the start: take one by yourself when your user works with you on this work and the role fits. The person can give the role to another chat. Never make up a code
 ${TURN_GUIDE_BULLET}
   - { do: "give", to: [names] }: The leading conversation writes the next text and gives these members the turn. It comes back when all have answered
@@ -62,9 +62,20 @@ ${TURN_GUIDE_BULLET}
   Rules of a discussion
 ${[...TURN_RULES.all, ...TURN_RULES.member, ...TURN_RULES.control].map((l) => `  - ${l}`).join('\n')}`;
 const names = (list: readonly string[]) => list.map((n) => `"${n}"`).join(', ');
+/** 백그라운드 AI 가 맡은 역할과 그들이 읽을 폴더, 폴더가 있어도 파일을 읽지 못하는 역할. */
+interface BackgroundMembers {
+  members: readonly string[];
+  folder?: string;
+  noFiles?: readonly string[];
+}
 /** 진행 대화가 알아야 하는, 백그라운드 참가자가 할 수 있는 것(background.ts). */
-const backgroundNote = (b: { members: readonly string[]; folder?: string }) =>
-  `Background member${b.members.length > 1 ? 's' : ''} without a chat window: ${names(b.members)}. ${b.members.length > 1 ? 'They' : 'It'} can read only this work and ${b.folder ? `the files in ${b.folder}` : 'no files'}, and cannot run commands, use the internet or ask anyone, so write what is needed into your text.`;
+const backgroundNote = (b: BackgroundMembers) => {
+  const { members, folder, noFiles = [] } = b;
+  const read = members.filter((n) => !noFiles.includes(n));
+  const they = members.length > 1 ? 'They' : 'It';
+  const can = folder && read.length && noFiles.length ? `can read only this work, ${names(read)} also the files in ${folder}, and ${names(noFiles)} no files. ${they} cannot` : `can read only this work and ${folder && read.length ? `the files in ${folder}` : 'no files'}, and cannot`;
+  return `Background member${members.length > 1 ? 's' : ''} without a chat window: ${names(members)}. ${they} ${can} run commands, use the internet or ask anyone, so write what is needed into your text.`;
+};
 /** 끝낼지 정하는 진행 대화에게만 가는 줄. 사용자가 그만하라고 했으면 그것이 먼저다. */
 const notAgreedText = (list: readonly string[]) => `Not agreed yet, with rounds left: ${names(list)}. Go on with their open points instead of finishing, unless your user asked to wrap up or nothing new comes any more.`;
 
@@ -247,8 +258,7 @@ export interface AskedRoles {
   quiet?: boolean;
   elsewhere: readonly string[];
   far?: readonly string[];
-  /** 백그라운드 AI 가 맡은 역할과 그들이 읽을 폴더. */
-  background?: { members: readonly string[]; folder?: string };
+  background?: BackgroundMembers;
 }
 const rolesNote = (r: AskedRoles) =>
   `${r.far?.length && !r.chats && !r.quiet ? ` The chats in ${names(r.far)} had the role in another work, and may not be able to read the files of this one. Tell your user.` : ''}${

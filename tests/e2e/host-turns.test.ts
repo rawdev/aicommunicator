@@ -470,7 +470,7 @@ test('도는 토론의 조용한 참가자: [이번 차례 건너뛰기] 와 [�
   // 실패해 멈춘 채 건너뛴 백그라운드 AI 는 시간을 재지 않으므로 30분 뒤에 빠진다고 하지 않는다
   await a.show(running({ members: [ready('검토'), inBackground('설계', { state: 'failed', cause: 'limit' }, { skipped: true })], ...runsOf({ runs: 1 }) }));
   assert.doesNotMatch(a.band.text, /30분/);
-  assert.match(a.band.text, /설계 역할의 백그라운드 AI 가 멈췄습니다\. .*이번 차례는 건너뛰었습니다\./);
+  assert.match(a.band.text, /설계 역할의 백그라운드 AI\(Claude Code\)가 멈췄습니다\. .*이번 차례는 건너뛰었습니다\./);
   assert.doesNotMatch(a.band.text, /이번 차례를 건너뛴 AI|하던 일을 마치면/, '멈춘 AI 의 답이 온다고 하지 않는다');
   assert.deepEqual(buttons(), [[], ['설계']]);
   // 마지막 하나는 뺄 수 없고, 진행하는 대화와 함께 작업에는 버튼이 없다
@@ -2156,9 +2156,10 @@ test('[처음 말씀 보기] 를 읽는 동안 AI 가 고치면 시작하는 창
 });
 
 // ---- 백그라운드 참가자 ----
-const claude = (o: Partial<BackgroundChoice> = {}): BackgroundChoice => ({ engine: 'claude', app: 'Claude Code', ready: true, why: null, pays: 'plan', ...o });
+const claude = (o: Partial<BackgroundChoice> = {}): BackgroundChoice => ({ engine: 'claude', app: 'Claude Code', ready: true, why: null, pays: 'plan', readsFiles: true, models: [{ id: 'opus', name: 'Opus', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] }, { id: 'haiku', name: 'Haiku', efforts: ['low', 'medium'] }], ...o });
+const codex = (o: Partial<BackgroundChoice> = {}): BackgroundChoice => ({ engine: 'codex', app: 'Codex', ready: true, why: null, pays: 'plan', readsFiles: false, models: [{ id: 'gpt-6-sol', name: 'GPT-6-Sol', efforts: ['low', 'medium', 'high', 'ultra', 'odd'], isDefault: true }, { id: 'gpt-5-luna', name: 'GPT-5-Luna', efforts: ['low', 'medium'] }], ...o });
 const inBackground = (name: string, run: Partial<BackgroundView> = {}, o: Partial<TurnMemberView> = {}) => ready(name, 'Claude Code', { pasteLine: null, background: { app: 'Claude Code', state: 'idle', since: null, runs: 0, ...run }, ...o });
-const runsOf = (o: Partial<NonNullable<TurnsView['background']>> = {}, folder: string | null = null) => ({ folder, background: { runs: 0, most: 5, pays: 'plan' as const, ...o } });
+const runsOf = (o: Partial<NonNullable<TurnsView['background']>> = {}, folder: string | null = null) => ({ folder, background: { runs: 0, most: 5, pays: { claude: 'plan' as const }, ...o } });
 /** 전하는 말이 있는, AI 가 요청한 토론의 talk. 이것이 있어야 창에서 정한 것을 함께 보낸다. */
 const told: TurnTalkView = { after: null, first: { text: '처음 말씀', by: 'ai' }, words: [], leavesOut: [] } as unknown as TurnTalkView;
 
@@ -2182,7 +2183,7 @@ test('백그라운드 Claude Code 를 고르는 칸의 맨 아래에서 고른�
   assert.deepEqual(chosen(pick()), ['background:claude']);
   assert.equal(pick().all((n) => n.tag === 'option')[0].disabled, true);
   // 쓸 수 없는 까닭
-  for (const [run, says] of [[claude({ ready: false, why: 'missing' }), '이 컴퓨터에서 찾지 못함'], [claude({ ready: false, why: 'signed_out' }), '로그인되어 있지 않음'], [claude({ ready: false, why: 'unchecked' }), '로그인을 확인하지 못함'], [claude({ ready: false, why: 'checking' }), '확인하는 중']] as const) {
+  for (const [run, says] of [[claude({ ready: false, why: 'missing' }), '이 컴퓨터에서 찾지 못함'], [claude({ ready: false, why: 'signed_out' }), '로그인되어 있지 않음'], [claude({ ready: false, why: 'unchecked' }), '로그인이나 모델을 확인하지 못함'], [claude({ ready: false, why: 'checking' }), '확인하는 중']] as const) {
     const b = host();
     b.s.runs = [run];
     await b.show(view({ members: [member('검토')] }));
@@ -2197,6 +2198,105 @@ test('백그라운드 Claude Code 를 고르는 칸의 맨 아래에서 고른�
   await c.show(view({ members: [member('구현')], make: { folder: 'F:/x', git: true, commands: [], change: 0, checked: false, task: null } }));
   await turnsAround();
   assert.deepEqual(c.body.find('data-turn-assign', '구현')!.all((n) => n.tag === 'option').at(-1)!.text, '백그라운드 Claude Code, 공동 작업은 맡을 수 없음');
+});
+
+test('백그라운드 AI 의 모델과 강도: 기본값에서 시작하고, 바꾸면 남길 것까지 다시 보내며, 쓸 수 없는 강도는 기본값이 된다', async () => {
+  const a = host();
+  a.s.runs = [claude(), codex()];
+  const at = (key: string, name: string) => a.body.find(`data-turn-${key}`, name)!;
+  const texts = (key: string, name: string) => at(key, name).all((n) => n.tag === 'option').map((n) => n.text);
+  const show = async (run: Partial<BackgroundView>, second: Partial<BackgroundView> = {}) => {
+    await a.show(view({ members: [inBackground('검토', { app: 'Codex', ...run }), inBackground('보안', second)], startable: true, ...runsOf({ pays: { claude: 'plan', codex: 'key' } }) }));
+    await turnsAround();
+  };
+  const change = async (key: string, value: string) => {
+    at(key, '검토').props.on.change({ target: { value } });
+    await turnsAround();
+    const { action, id, seen, ...sent } = a.posts.pop()!;
+    assert.deepEqual([action, id, seen], ['assign', 'turn-1', 'seen-1']);
+    return sent;
+  };
+  await show({});
+  // 고치기를 누르지 않아도 보인다. 기본 모델을 알면 그 이름과 그 모델의 강도, 모르면 모든 모델의 강도다. 모르는 강도는 그대로 적는다
+  assert.deepEqual(texts('model', '검토'), ['기본값 (GPT-6-Sol)', 'GPT-6-Sol', 'GPT-5-Luna']);
+  assert.deepEqual(texts('effort', '검토'), ['기본값', '낮음', '보통', '높음', '울트라', 'odd']);
+  assert.deepEqual(texts('model', '보안'), ['기본값', 'Opus', 'Haiku']);
+  assert.deepEqual(texts('effort', '보안'), ['기본값', '낮음', '보통', '높음', '아주 높음', '최대']);
+  assert.match(a.row('검토')!.text, /^검토 +백그라운드 Codex +준비됨/);
+  assert.deepEqual(await change('model', 'gpt-5-luna'), { member: '검토', background: 'codex', model: 'gpt-5-luna' });
+  assert.deepEqual(await change('effort', 'high'), { member: '검토', background: 'codex', effort: 'high' });
+  // 고른 것은 미리 골라져 있고 이름 옆에 보인다
+  await show({ model: 'gpt-6-sol', effort: 'high' }, { effort: 'max' });
+  assert.match(a.row('검토')!.text, /^검토 +백그라운드 Codex, GPT-6-Sol, 높음 +준비됨/);
+  assert.match(a.row('보안')!.text, /^보안 +백그라운드 Claude Code, 최대 +준비됨/);
+  assert.deepEqual([chosen(at('model', '검토')), chosen(at('effort', '검토'))], [['gpt-6-sol'], ['high']]);
+  assert.deepEqual(await change('effort', 'low'), { member: '검토', background: 'codex', model: 'gpt-6-sol', effort: 'low' });
+  assert.deepEqual(await change('effort', ''), { member: '검토', background: 'codex', model: 'gpt-6-sol' });
+  assert.deepEqual(await change('model', ''), { member: '검토', background: 'codex', effort: 'high' });
+  assert.deepEqual(await change('model', 'gpt-5-luna'), { member: '검토', background: 'codex', model: 'gpt-5-luna' }, '그 모델에 없는 강도는 버린다');
+  // 앱마다 값을 내는 방법이 한 줄이고, 둘 다 [시작] 에 보낸다. 앱을 바꾸면 모델과 강도는 보내지 않는다
+  assert.deepEqual(['claude', 'codex'].map((e) => a.body.find('data-turn-pays', e)!.text), ['Claude Code 는 내 Claude 구독의 사용량을 씁니다.', 'Codex 는 답할 때마다 API 요금이 청구됩니다.']);
+  assert.match(a.at('background-codex')!.text, /파일을 읽지 않고/);
+  assert.equal(a.body.find('data-turn-part', 'background')!.text.match(/강도를 높이면/g)!.length, 1);
+  await a.press(a.at('start'));
+  assert.deepEqual(a.posts.pop()!.pays, { claude: 'plan', codex: 'key' });
+  await edit(a, 'role:검토');
+  a.body.find('data-turn-assign', '검토')!.props.on.change({ target: { value: 'background:claude' } });
+  await turnsAround();
+  assert.deepEqual(a.posts.pop(), { action: 'assign', id: 'turn-1', member: '검토', background: 'claude', seen: 'seen-1' });
+  // 그사이 없어진 모델은 id 로 보이고 다른 것을 고를 수 있다. 시작이 거절되면 까닭을 말한다
+  await show({ model: 'gone', effort: 'high' });
+  assert.deepEqual(texts('model', '검토').at(-1), 'gone, 지금 쓸 수 없음');
+  assert.deepEqual(texts('effort', '검토'), ['기본값', '높음']);
+  await show({ model: 'gpt-5-luna', effort: 'high' });
+  assert.deepEqual(texts('effort', '검토'), ['기본값', '낮음', '보통', '높음, 지금 쓸 수 없음']);
+  a.s.reply = { ok: false, reason: 'turn_background_model', summary: 'no' };
+  await a.press(a.at('start'));
+  assert.match(a.at('error')!.text, /모델과 강도를 다시 고르세요/);
+  // 쓸 수 없는 앱이면 고를 수 없다. 까닭은 앱마다 다르다
+  a.s.reply = null;
+  for (const [note, says] of [['background_signed_out', /codex login/], ['background_unchecked', /Codex 의 로그인이나 모델을 확인하지 못했습니다/], ['background_missing', /codex 명령을 찾지 못했습니다\. Codex 를 설치/]] as const) {
+    const b = host();
+    b.s.runs = [codex({ ready: false, why: 'signed_out', models: [] })];
+    await b.show(view({ members: [inBackground('검토', { app: 'Codex', effort: 'high' }, { wakeable: false, note })], ...runsOf({ pays: { codex: 'plan' } }) }));
+    await turnsAround();
+    assert.match(b.row('검토')!.text, says);
+    assert.doesNotMatch(b.row('검토')!.text, /Claude/);
+    assert.equal(b.body.find('data-turn-model', '검토')!.disabled, true);
+  }
+});
+
+test('백그라운드가 Codex 뿐이면 읽는 폴더의 칸이 없고 보내지도 않는다', async () => {
+  const a = host();
+  const both = { members: [inBackground('검토'), inBackground('보안', { app: 'Codex' })], startable: true, talk: told };
+  await a.show(view({ ...both, ...runsOf({ pays: { claude: 'plan', codex: 'plan' } }) }));
+  await turnsAround();
+  a.at('folder')!.props.on.input({ target: { value: 'F:/work/shop' } });
+  await a.show(view({ ...both, members: [inBackground('보안', { app: 'Codex' })], background: { runs: 0, most: 5, pays: { codex: 'plan' } } }));
+  assert.equal(a.at('folder'), undefined);
+  assert.match(a.body.find('data-turn-part', 'background')!.text, /Codex 는 내 ChatGPT 구독의 사용량을 씁니다/);
+  await a.press(a.at('start'));
+  const sent = a.posts.pop()!;
+  assert.deepEqual([sent.pays, 'setup' in sent], [{ codex: 'plan' }, false]);
+});
+
+test('도는 띠의 Codex: 모델과 강도를 이름 옆에 짧게 적고, 멈춘 까닭과 바뀐 요금은 그 앱의 것만 말한다', async () => {
+  const a = host();
+  const holds = { holds: true, quietSince: new Date(NOW - 80_000).toISOString() };
+  const v = (cause: BackgroundView['cause'], background = runsOf({ runs: 2, pays: { claude: 'plan', codex: 'plan' } })) => running({ waiting: ['검토', '보안'], members: [inBackground('검토', { app: 'Codex', model: 'gpt-6-sol', modelName: 'GPT-6-Sol', effort: 'high', state: 'failed', cause }, holds), inBackground('보안', { effort: 'low', state: 'running', since: NOW - 5_000 }, holds)], ...background });
+  for (const [cause, says] of [['limit', /Codex 사용 한도를 모두/], ['login', /Codex 에 로그인되어/], ['account', /Codex 의 계정이나 요금/], ['missing', /Codex 를 실행할 수 없습니다/]] as const) {
+    await a.show(v(cause));
+    assert.match(a.band.text, says);
+    assert.match(a.band.text, /검토 역할의 백그라운드 AI\(Codex, GPT-6-Sol, 높음\)가 멈췄습니다/);
+    assert.match(a.band.text, /보안 역할이 백그라운드에서 답하는 중 \(Claude Code, 낮음, 5초\)/);
+  }
+  // 다른 앱의 로그인만 바뀌었으면 이 참가자에게는 알리지 않는다. 보내는 것은 둘 다다
+  await a.show(v('limit', runsOf({ runs: 2, pays: { claude: 'plan', codex: 'plan' }, now: { claude: 'key' } })));
+  assert.doesNotMatch(a.band.text, /API 요금/);
+  await a.show(v('limit', runsOf({ runs: 2, pays: { claude: 'plan', codex: 'plan' }, now: { codex: 'key' } })));
+  assert.match(a.band.text, /지금 로그인은 답할 때마다 API 요금이 청구됩니다/);
+  await a.press(a.band.find('data-turn-retry', '검토'));
+  assert.deepEqual(a.posts.pop()!.pays, { claude: 'plan', codex: 'key' });
 });
 
 test('붙여 넣을 글을 펴 둔 역할을 백그라운드로 바꾸면 그 글이 없어진다. 실행할 수 없는 줄은 까닭과 고르는 칸을 보인다', async () => {
@@ -2225,7 +2325,9 @@ test('백그라운드 칸: 무엇을 쓰는지, 고른 횟수만큼의 실행, �
   await a.show(v());
   await turnsAround();
   assert.equal(a.body.all((n) => n.props['data-turn-part'] === 'background').length, 1, '참가자가 둘이어도 한 번이다');
-  assert.equal(a.at('background-pays')!.text, '백그라운드 AI 는 대화창 없이 답하고 내 Claude 사용량을 씁니다.');
+  const pays = (engine: string) => a.body.find('data-turn-pays', engine)?.text;
+  assert.deepEqual([pays('claude'), pays('codex')], ['Claude Code 는 내 Claude 구독의 사용량을 씁니다.', undefined]);
+  assert.equal(a.at('background-codex'), undefined);
   assert.match(a.at('background-runs')!.text, /^최대 10번 실행하고/);
   a.at('rounds')!.props.on.change({ target: { value: '3' } });
   assert.match(a.at('background-runs')!.text, /^최대 6번 실행하고/, '다시 그리지 않아도 고른 횟수로 바뀐다');
@@ -2233,7 +2335,7 @@ test('백그라운드 칸: 무엇을 쓰는지, 고른 횟수만큼의 실행, �
   assert.match(a.body.find('data-turn-part', 'background')!.text, /비워 두면 파일을 읽지 않습니다\. 적으면 그 폴더의 글이 토론에 인용될 수 있습니다\./);
   await a.press(a.at('start'));
   const sent = a.posts.pop()!;
-  assert.deepEqual([sent.action, sent.rounds, sent.pays, 'setup' in sent], ['start', 3, 'plan', false], '고치지 않은 폴더는 보내지 않는다');
+  assert.deepEqual([sent.action, sent.rounds, sent.pays, 'setup' in sent], ['start', 3, { claude: 'plan' }, false], '고치지 않은 폴더는 보내지 않는다');
   a.at('folder')!.props.on.input({ target: { value: 'F:/work/shop' } });
   await a.press(a.at('start'));
   assert.equal('setup' in a.posts.pop()!, false, '고쳤다가 되돌린 폴더도 보내지 않는다');
@@ -2253,9 +2355,9 @@ test('백그라운드 칸: 무엇을 쓰는지, 고른 횟수만큼의 실행, �
   await a.show(v({ changes: 1, touched: { folder: 1 }, seen: 'seen-2', folder: 'F:/work/new' }));
   assert.equal(a.at('folder')!.value, 'F:/work/new');
   assert.equal(a.at('news')!.text, '방금 AI 가 바꾼 것: 읽는 폴더');
-  for (const [pays, says] of [['key', /API 요금이 청구됩니다/], ['unknown', /사용량이나 API 요금/]] as const) {
-    await a.show(v({ ...runsOf({ pays }) }));
-    assert.match(a.at('background-pays')!.text, says);
+  for (const [how, says] of [['key', /API 요금이 청구됩니다/], ['unknown', /사용량이나 API 요금/]] as const) {
+    await a.show(v({ ...runsOf({ pays: { claude: how } }) }));
+    assert.match(pays('claude')!, says);
   }
   // 백그라운드가 없으면 칸도 없다
   await a.show(view({ members: [ready('검토'), ready('설계')], startable: true, talk: told }));
@@ -2267,20 +2369,20 @@ test('도는 띠: 백그라운드에서 답하는 시간은 다시 그리지 않
   const holds = { holds: true, quietSince: new Date(NOW - 80_000).toISOString() };
   const v = running({ waiting: ['검토', '설계'], members: [inBackground('검토', { state: 'running', since: NOW - 80_000, runs: 2 }, holds), ready('설계', 'Codex', holds)], ...runsOf({ runs: 2 }) });
   await a.show(v);
-  assert.equal(a.band.text, 'AI 토론 2/5회 답을 기다리는 AI: 설계(Codex) 지금까지 백그라운드 AI 를 2번 실행했습니다. 검토 역할이 백그라운드에서 답하는 중 (1분 20초) 멈추기');
+  assert.equal(a.band.text, 'AI 토론 2/5회 답을 기다리는 AI: 설계(Codex) 지금까지 백그라운드 AI 를 2번 실행했습니다. 검토 역할이 백그라운드에서 답하는 중 (Claude Code, 1분 20초) 멈추기');
   assert.equal(a.band.classes.has('attention'), false);
   const stop = a.bandButton('stop');
   a.s.now += 5000;
   assert.equal(a.intervals.size, 2);
   for (const f of [...a.intervals].slice(-1)) f();
-  assert.match(a.band.text, /\(1분 25초\)/);
+  assert.match(a.band.text, /\(Claude Code, 1분 25초\)/);
   assert.equal(a.bandButton('stop'), stop, '글만 고치고 다시 그리지 않는다');
   assert.equal(a.band.all((n) => n.props.role === 'status').some((n) => /답하는 중/.test(n.text)), false, '1초마다 읽지 않는다');
   // 백그라운드만 기다리면 대화를 기다린다는 줄이 없다. 15분이 지나면 진행하는 대화가 정한다고 적고, 사람도 건너뛰거나 뺄 수 있다
   a.s.now = NOW + 16 * 60_000;
   await a.show(running({ waiting: ['검토'], members: [inBackground('검토', { state: 'running', since: NOW, runs: 1 }, holds), ready('설계')], ...runsOf({ runs: 1 }) }));
   assert.doesNotMatch(a.band.text, /답을 기다리는|분째 조용|대화창|빼고 이어/);
-  assert.match(a.band.text, /검토 역할이 백그라운드에서 답하는 중 \(16분 0초\) 검토 역할의 백그라운드 AI 가 16분째 답하는 중입니다\. 오래 걸리는 일을 하고 있을 수 있습니다\. 30분 동안 조용하면 .*정하니 그대로 두어도 됩니다\. 이번 차례 건너뛰기 토론에서 빼기 멈추기$/);
+  assert.match(a.band.text, /검토 역할이 백그라운드에서 답하는 중 \(Claude Code, 16분 0초\) 검토 역할의 백그라운드 AI 가 16분째 답하는 중입니다\. 오래 걸리는 일을 하고 있을 수 있습니다\. 30분 동안 조용하면 .*정하니 그대로 두어도 됩니다\. 이번 차례 건너뛰기 토론에서 빼기 멈추기$/);
   // 방금 도구를 불렀어도 답하는 중인 것은 같다. 실행이 15분이 되지 않았으면 오래 조용했어도 알리지 않는다
   await a.show(running({ waiting: ['검토'], members: [inBackground('검토', { state: 'running', since: NOW, runs: 1 }, { holds: true, quietSince: new Date(NOW + 16 * 60_000).toISOString() }), ready('설계')], ...runsOf({ runs: 1 }) }));
   assert.match(a.band.text, /16분째 답하는 중입니다\. .*이번 차례 건너뛰기 토론에서 빼기 멈추기$/);
@@ -2320,18 +2422,18 @@ test('실패해 멈춘 백그라운드 AI: 까닭과 오류와 [다시 하기]. 
   assert.match(a.band.text, /사용 한도를 모두 썼습니다.*다시 하기/);
   assert.doesNotMatch(a.band.text, /저절로/);
   // 시작한 뒤에 API 요금이 드는 로그인으로 바뀌었으면 누르기 전에 알리고, 보인 것을 함께 보낸다
-  await a.show({ ...failed('account'), ...runsOf({ runs: 2, now: 'key' }) });
+  await a.show({ ...failed('account'), ...runsOf({ runs: 2, now: { claude: 'key' } }) });
   assert.match(a.band.text, /지금 계정으로 이어 갑니다\. 지금 로그인은 답할 때마다 API 요금이 청구됩니다\./);
   a.s.reply = { ok: false, reason: 'turn_changed', summary: 'no' };
   await a.press(a.band.find('data-turn-retry', '검토'));
-  assert.deepEqual(a.posts.splice(0), [{ action: 'retry', id: 'turn-1', member: '검토', pays: 'key' }]);
+  assert.deepEqual(a.posts.splice(0), [{ action: 'retry', id: 'turn-1', member: '검토', pays: { claude: 'key' } }]);
   a.s.reply = null;
   await a.show(failed('limit', []));
   assert.match(a.band.text, /멈춘 지 30분 뒤에 토론이 끝납니다\..*다시 하기 이번 차례 건너뛰기 멈추기$/, '남는 참가자가 없으면 끝나고, 마지막 하나는 뺄 수 없다');
   a.s.turns = running({ waiting: ['검토'], members: [inBackground('검토', { state: 'running', since: NOW, runs: 3 }, holds)], ...runsOf({ runs: 3 }) });
   await a.press(a.band.find('data-turn-retry', '검토'));
-  assert.deepEqual(a.posts, [{ action: 'retry', id: 'turn-1', member: '검토', pays: 'plan' }]);
-  assert.match(a.band.text, /답하는 중 \(0초\)/);
+  assert.deepEqual(a.posts, [{ action: 'retry', id: 'turn-1', member: '검토', pays: { claude: 'plan' } }]);
+  assert.match(a.band.text, /답하는 중 \(Claude Code, 0초\)/);
   const out = inBackground('검토', { cause: 'limit', runs: 2 }, { dropped: 'quiet' });
   await a.show(running({ members: [out, ready('설계')], ...runsOf({ runs: 2 }) }));
   assert.match(a.band.text, /빠진 백그라운드 AI: 검토\. Claude 사용 한도를 모두 썼습니다\./);
@@ -2353,7 +2455,7 @@ test('원격 사람과 휴대폰: 백그라운드의 상태만 있고 [다시 �
     assert.equal(a.band.all((n) => n.props['data-turn-retry'] !== undefined).length, 0);
     return a.band.text;
   };
-  assert.match(await few('running'), /검토 역할이 백그라운드에서 답하는 중 멈추기$/);
+  assert.match(await few('running'), /검토 역할이 백그라운드에서 답하는 중 \(Claude Code\) 멈추기$/);
   assert.match(await few('waiting'), /검토 역할의 백그라운드 AI 가 커서를 기다립니다\./);
   assert.match(await few('failed'), /AIC 를 켠 컴퓨터의 화면에서 다시 할 수 있습니다/);
   assert.doesNotMatch(await few('idle', { state: 'ended', reason: 'no_answer', waiting: [] }), /대화창/);
@@ -2363,22 +2465,22 @@ test('원격 사람과 휴대폰: 백그라운드의 상태만 있고 [다시 �
 test('백그라운드의 영어 화면: 창과 띠에 한국어가 없고 사전에 빠진 글이 없다', async () => {
   const a = host({ language: 'en' });
   const HANGUL = /[가-힣]/;
-  a.s.runs = [claude({ ready: false, why: 'signed_out' })];
+  a.s.runs = [claude({ ready: false, why: 'signed_out' }), codex()];
   for (const pays of ['plan', 'key', 'unknown'] as const) {
     for (const note of [null, 'background_missing', 'background_signed_out', 'background_unchecked']) {
-      await a.show(view({ id: `t-${pays}-${note}`, topic: 'Topic', members: [inBackground('Review', {}, { wakeable: note === null, note }), member('Design')], ...runsOf({ pays }) }));
+      await a.show(view({ id: `t-${pays}-${note}`, topic: 'Topic', members: [inBackground('Review', { effort: 'xhigh' }, { wakeable: note === null, note }), inBackground('Law', { app: 'Codex', model: 'gone', effort: 'ultra' }, { wakeable: note === null, note }), member('Design')], ...runsOf({ pays: { claude: pays, codex: pays } }) }));
       await turnsAround();
       assert.doesNotMatch(a.body.text, HANGUL);
     }
   }
   const holds = { holds: true, quietSince: new Date(NOW - 80_000).toISOString() };
   for (const cause of ['limit', 'login', 'account', 'missing', 'other'] as const) {
-    await a.show(running({ waiting: ['Review'], members: [inBackground('Review', { state: 'failed', cause, note: 'x' }, holds), inBackground('Cost', { state: 'running', since: NOW - 80_000 }, holds), inBackground('Law', { cause }, { dropped: 'quiet' })], ...runsOf({ runs: 2 }) }));
-    assert.match(a.band.text, /Cost is answering in the background \(1 min 20 s\) .*Try again/);
+    await a.show(running({ waiting: ['Review'], members: [inBackground('Review', { state: 'failed', cause, note: 'x' }, holds), inBackground('Cost', { state: 'running', since: NOW - 80_000 }, holds), inBackground('Law', { app: 'Codex', cause }, { dropped: 'quiet' })], ...runsOf({ runs: 2 }) }));
+    assert.match(a.band.text, /Cost is answering in the background \(Claude Code, 1 min 20 s\) .*Try again/);
     assert.doesNotMatch(a.band.text, HANGUL);
   }
   for (const now of ['key', 'unknown'] as const) {
-    await a.show(running({ waiting: ['Review', 'Cost'], members: [inBackground('Review', { state: 'failed', cause: 'account' }, holds), inBackground('Cost', { state: 'waiting' }, holds)], ...runsOf({ runs: 2, now }) }));
+    await a.show(running({ waiting: ['Review', 'Cost'], members: [inBackground('Review', { state: 'failed', cause: 'account' }, holds), inBackground('Cost', { state: 'waiting' }, holds)], ...runsOf({ runs: 2, now: { claude: now } }) }));
     assert.match(a.band.text, /charged to your API account.*Cost waits for the cursor|Cost waits for the cursor.*charged to your API account/);
     assert.doesNotMatch(a.band.text, HANGUL);
   }
@@ -2386,6 +2488,6 @@ test('백그라운드의 영어 화면: 창과 띠에 한국어가 없고 사전
     await a.show(running({ state: 'ended', reason, members: [inBackground('Review')], ...runsOf() }));
     assert.doesNotMatch(a.band.text, HANGUL);
   }
-  for (const reason of ['turn_background_make', 'turn_background_missing', 'turn_not_failed', 'turn_folder']) assert.doesNotMatch(a.run(`refusalText({ reason: '${reason}' })`), HANGUL);
+  for (const reason of ['turn_background_make', 'turn_background_missing', 'turn_background_model', 'turn_not_failed', 'turn_folder']) assert.doesNotMatch(a.run(`refusalText({ reason: '${reason}' })`), HANGUL);
   assert.deepEqual(a.warnings, []);
 });

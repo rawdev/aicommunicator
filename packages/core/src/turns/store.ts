@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isRevisionId, type BackgroundCause, type BackgroundEngine, type BackgroundPays, type RevisionId, type RoleText, type TurnAnswer, type TurnEndReason, type TurnMemberView, type TurnOutcome, type TurnPost, type TurnQuiet, type TurnRequest, type TurnTalkView, type TurnTask } from '@aic/protocol';
 import { DOING_MAX } from '../activity/activity.ts';
-import { BACKGROUND_CAUSES, isRunChat, runNote } from './background.ts';
+import { BACKGROUND_CAUSES, BACKGROUND_ENGINES, isRunChat, isRunWord, runNote } from './background.ts';
 import { CHAT_ASKED_MAX, JOB_MAX, keepGood, readError, savedLine, savedName, savedText, TEAM_RULES_MAX } from './roles.ts';
 
 /** 대화 하나가 쥔 차례. 답하거나 토론이 끝나거나 빠질 때까지 남는다. 때는 모두 ms 다. */
@@ -85,13 +85,20 @@ export interface TurnMember extends TurnParty {
   run?: RunState;
 }
 
-/** 백그라운드 참가자의 실행. starts 는 지금까지 켠 횟수, at 은 마지막으로 켠 차례의 때, failed 는 지금 쥔 차례에서 멈춘 까닭이다. */
+/** 백그라운드 참가자의 실행. model 과 effort 는 고른 것만 있다. starts 는 지금까지 켠 횟수, at 은 마지막으로 켠 차례의 때, failed 는 지금 쥔 차례에서 멈춘 까닭이다. */
 export interface RunState {
   engine: BackgroundEngine;
+  model?: string;
+  effort?: string;
   starts: number;
   at?: number;
   failed?: BackgroundCause;
   note?: string;
+}
+
+export interface RunLogin {
+  account: string | null;
+  pays: BackgroundPays;
 }
 
 /** 도는 중에 역할을 다른 대화에 넘긴 옛 대화. halt 는 TurnParty 의 것과 같고, 함께 작업에서 끝난 뒤의 쓰기를 잠시 막는다. */
@@ -202,8 +209,8 @@ export interface Exchange {
   joint?: JointState;
   /** 백그라운드 참가자가 읽을 폴더. 시작할 때 확인하고 그 뒤로 바뀌지 않는다. */
   folder?: string;
-  /** 백그라운드 참가자가 있는 토론을 시작할 때의 로그인과 값을 내는 방법. 로그인이 바뀌면 실행이 멈춘다. */
-  background?: { account: string | null; pays: BackgroundPays };
+  /** 백그라운드 참가자가 있는 토론을 시작할 때의, engine 마다의 로그인과 값을 내는 방법. 로그인이 바뀌면 실행이 멈춘다. 옛 파일은 claude 의 것만 background 칸에 적었다. */
+  logins?: Partial<Record<BackgroundEngine, RunLogin>>;
   control: TurnParty;
   members: TurnMember[];
   /** 도는 중에 역할을 넘긴 대화들. 없으면 이 칸이 없고, 옛 파일에도 없다. 옛 코어는 모르고 지나간다. */
@@ -247,12 +254,14 @@ export class FileTurnStore implements TurnStore {
       if (raw.format !== TURNS_FORMAT || !Array.isArray(raw.exchanges)) throw new Error('unknown format');
       const all = raw.exchanges.filter(isExchange);
       for (const e of all) {
-        keepGood(e, { rules: (v) => savedText(v, TEAM_RULES_MAX), team: savedName, changes: positive, touched: (v) => (isRow(v) && Object.values(v).every(Number.isSafeInteger) ? v : undefined), joint: (v) => (isJoint(v) ? v : undefined), replaced: (v) => (isReplaced(v) ? (v as ReplacedChat[]) : undefined), folder: (v) => (isFolder(v) ? (v as string) : undefined), background: (v) => (isBackground(v) ? (v as Exchange['background']) : undefined), woken: positive });
+        readLogins(e);
+        keepGood(e, { rules: (v) => savedText(v, TEAM_RULES_MAX), team: savedName, changes: positive, touched: (v) => (isRow(v) && Object.values(v).every(Number.isSafeInteger) ? v : undefined), joint: (v) => (isJoint(v) ? v : undefined), replaced: (v) => (isReplaced(v) ? (v as ReplacedChat[]) : undefined), folder: (v) => (isFolder(v) ? (v as string) : undefined), woken: positive });
         for (const p of [e.control, ...e.members]) {
           keepGood(p, { halt: (v) => (v === true || isNumber(v) ? v : undefined) });
           if (p.turn) keepGood(p.turn, { first: positive, skipped: onlyTrue, give: positive, heldFrom: (v) => (isNumber(v) ? v : undefined), doing: (v) => savedLine(v, DOING_MAX), over: (v) => (isRevisionId(v) ? v : undefined), ask: savedNames, fresh: savedNames });
         }
         for (const r of e.requests) keepGood(r, { quiet: (v) => (v === 'wait' || v === 'skip' || v === 'drop' ? v : undefined) });
+        for (const m of e.members) if (isRow(m.run)) keepGood(m.run, { model: runWord, effort: runWord });
         for (const m of e.members) keepGood(m, { job: (v) => savedText(v, JOB_MAX), pick: (v) => (v === 'elsewhere' || v === 'leads' ? v : undefined), asked: (v) => savedLine(v, CHAT_ASKED_MAX), took: onlyTrue, skips: positive, out: (v) => (OUTS.includes(v) ? v : undefined), run: (v) => (isRunChat(m.chat) && isRun(v) ? (v as RunState) : undefined) });
         settleRead(e);
       }
@@ -302,6 +311,16 @@ function settleRead(e: Exchange): void {
   else if (waits.length) e.control.turn = null;
 }
 
+/** 로그인의 칸. 옛 파일의 background 는 claude 의 것이다. 틀린 engine 의 것만 버린다. */
+function readLogins(e: Exchange): void {
+  const { background, ...row } = e as Exchange & { background?: unknown };
+  const logins = { claude: background, ...(isRow(row.logins) ? row.logins : {}) } as Record<string, unknown>;
+  delete (e as { background?: unknown }).background;
+  delete e.logins;
+  const good = BACKGROUND_ENGINES.filter((engine) => isLogin(logins[engine]));
+  if (good.length) e.logins = Object.fromEntries(good.map((engine) => [engine, logins[engine] as RunLogin]));
+}
+
 const isTurn = shaped({ revision: isText, at: isNumber, since: isNumber, wake: isNumber, wokeAt: isNumber, seen: isNumber, quietWoken: isFlag, cursor: oneOf('person', 'ai', null), told: isFlag });
 const PARTY = { name: isText, chat: orNull(isText), app: orNull(isText), turn: orNull(isTurn), tellEnd: isFlag };
 const isPost = shaped({ instance: isText, records: listOf(isText) });
@@ -315,8 +334,9 @@ const isTask = oneOf('make', 'check');
 const isLine = (max: number) => (v: unknown) => savedLine(v, max) !== undefined;
 const upTo = (max: number, check: (v: unknown) => boolean) => (v: unknown) => listOf(check)(v) && (v as unknown[]).length <= max;
 const isFolder = (v: unknown) => isLine(300)(v) && !(v as string).includes('"');
-const isRun = shaped({ engine: oneOf('claude'), starts: isCount, at: maybe(isNumber), failed: oneOf(...BACKGROUND_CAUSES, undefined), note: maybe((v) => isText(v) && runNote(v) === v) });
-const isBackground = shaped({ account: orNull(isText), pays: oneOf('plan', 'key', 'unknown') });
+const runWord = (v: unknown) => (isRunWord(v) ? v : undefined);
+const isRun = shaped({ engine: oneOf(...BACKGROUND_ENGINES), starts: isCount, at: maybe(isNumber), failed: oneOf(...BACKGROUND_CAUSES, undefined), note: maybe((v) => isText(v) && runNote(v) === v) });
+const isLogin = shaped({ account: orNull(isText), pays: oneOf('plan', 'key', 'unknown') });
 const isJointRow = shaped({
   folder: maybe(isFolder),
   git: maybe(isFlag),
