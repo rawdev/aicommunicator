@@ -290,6 +290,30 @@ test('queueCodexWake: Codex 가 오류로 끝나면 보냈는지 모르는 실�
   }
 });
 
+/** Codex 0.163.0 이 공유 서버를 50ms 안에 찾지 못했을 때 넣기 전에 거절하며 쓰는 글이다(rawdev 의 PC 에서 다섯 번, 2026-12-25~27). */
+const REFUSAL = 'Error: cannot queue through an embedded app server while a local app-server daemon is running; remove configuration overrides or use --remote';
+
+test('queueCodexWake: Codex 가 넣기 전에 거절하면 다시 넣는다. 끝까지 거절하면 보내지 않은 실패다', { timeout: 60_000 }, async () => {
+  const run = async (times: number) => {
+    const dir = tmp();
+    const tried = path.join(dir, 'tried');
+    const js = npmShape(dir, `if (process.argv[2] === 'queue') { const fs = require('fs'); fs.appendFileSync(${JSON.stringify(tried)}, 'x'); if (fs.statSync(${JSON.stringify(tried)}).size <= ${times}) { process.stderr.write(${JSON.stringify(REFUSAL)}); process.exit(1); } }\n${recorder()}`);
+    const logs: string[] = [];
+    const marks: string[] = [];
+    const signal = new AbortController().signal;
+    const error = await queueCodexWake({ codex: resolveCodex({ Path: dir }, 'win32'), thread: THREAD, signal }, wake, (line) => { logs.push(line); },
+      { signal, markPending: () => { marks.push('mark'); }, unmarkPending: () => { marks.push('unmark'); } }).then(() => null, (e: Error) => e);
+    const file = path.join(path.dirname(js), 'queued.jsonl');
+    return { error, logs, marks, tried: fs.statSync(tried).size, queued: fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').length : 0 };
+  };
+  const [ok, never] = await Promise.all([run(2), run(99)]);
+  assert.deepEqual([ok.error, ok.tried, ok.queued, ok.marks], [null, 3, 1, ['mark', 'unmark', 'mark', 'unmark', 'mark']]);
+  assert.equal(ok.logs.filter((l) => l.includes('refused the') && l.includes('Trying again')).length, 2, ok.logs.join('\n'));
+  assert.ok(never.error instanceof CodexNotSentError, String(never.error));
+  assert.match(never.error.message, /no notification was sent\. Error: cannot queue through an embedded app server/);
+  assert.deepEqual([never.tried, never.queued], [5, 0]);
+});
+
 test('queueCodexWake: Windows 에서 .cmd 를 셸 없이 부르면(EINVAL) 보내지 않은 실패다', { skip: process.platform !== 'win32', timeout: 30_000 }, async () => {
   const dir = tmp();
   const cmd = path.join(dir, 'codex.cmd');
@@ -833,7 +857,8 @@ async function codexApp(t: TestContext) {
     const m = JSON.parse(bytes.toString());
     if (m.id !== undefined) socket.send(JSON.stringify({ id: m.id, result: m.method === 'thread/read' ? { thread: { id: THREAD, status: { type: app.status } } } : {} }));
   }));
-  const script = `const from = Date.now(); setTimeout(() => require('node:fs').appendFileSync(${JSON.stringify(file)}, JSON.stringify({ text: process.argv[process.argv.indexOf('--message') + 1], from, to: Date.now() }) + '\\n'), 300);`;
+  const refusals = `${file}.refuse`;
+  const script = `const refusals = ${JSON.stringify(refusals)}; if (require('node:fs').existsSync(refusals)) { require('node:fs').unlinkSync(refusals); process.stderr.write(${JSON.stringify(REFUSAL)}); process.exit(1); } const from = Date.now(); setTimeout(() => require('node:fs').appendFileSync(${JSON.stringify(file)}, JSON.stringify({ text: process.argv[process.argv.indexOf('--message') + 1], from, to: Date.now() }) + '\\n'), 300);`;
   const stop = new AbortController();
   t.after(async () => {
     stop.abort();
@@ -842,7 +867,8 @@ async function codexApp(t: TestContext) {
   });
   const send: Parameters<typeof runCodexWatch>[0]['send'] = (wake, delivery) =>
     queueCodexWake({ codex: { command: process.execPath, args: ['-e', script, '--'], from: 'test Codex CLI' }, thread: THREAD, remote: `ws://127.0.0.1:${(server.address() as { port: number }).port}`, signal: stop.signal }, wake, undefined, delivery);
-  return Object.assign(app, { send });
+  /** 다음 한 번은 넣기 전에 거절한다. */
+  return Object.assign(app, { send, refuse: () => { fs.writeFileSync(refusals, ''); }, refused: () => !fs.existsSync(refusals) });
 }
 
 test('휴대폰의 요청: 작업의 알림이 처리되기를 기다리는 동안에도 넣는다. 바쁜 동안 취소된 것은 넣지 않고, 다시 켜도 같은 것은 넣지 않으며, 말은 파일과 기록에 없다', { timeout: 90_000 }, async (t) => {
@@ -942,6 +968,41 @@ test('휴대폰의 요청이 쉬기를 기다리는 동안에도 사람의 선�
     w.stop.abort();
     await w.done;
     await core.close();
+  }
+});
+
+test('Codex 가 넣기 전에 거절한 휴대폰의 요청과 선택은 watcher 가 멈추지 않고 다시 한 번만 넣는다. 그사이 취소된 요청은 넣지 않는다', { timeout: 60_000 }, async (t) => {
+  const data = tmp();
+  const app = await codexApp(t);
+  const core = await turnCore('A', { A: {} });
+  const w = watcher(core, data, { send: app.send });
+  try {
+    await until('작업을 지켜봄', () => w.logs.some((l) => l.includes('Watching that work.')));
+    app.refuse();
+    core.ask(phoneOf(1));
+    await until('거절된 뒤의 요청', () => app.queued().length === 1);
+    app.refuse();
+    core.works.A.selection = selectionOf('s1');
+    core.notify('A', 'selection');
+    await until('거절된 뒤의 선택', () => app.queued().length === 2);
+    assert.ok(app.queued()[1].text.includes('s1'));
+
+    app.refuse();
+    core.ask(phoneOf(2));
+    await until('거절됨', () => app.refused());
+    core.phone = null;
+    await settle();
+    assert.equal(app.queued().length, 2, '취소된 요청');
+    core.ask(phoneOf(3));
+    await until('다음 요청', () => app.queued().length === 3);
+    await settle();
+    assert.equal(app.queued().length, 3);
+    assert.ok(!w.logs.join().includes('SECRET'), w.logs.join('\n'));
+  } finally {
+    // watcher 가 오류로 끝났어도 서버는 닫는다. 닫지 않으면 실패한 시험이 끝나지 않는다
+    w.stop.abort();
+    await core.close();
+    await w.done;
   }
 });
 

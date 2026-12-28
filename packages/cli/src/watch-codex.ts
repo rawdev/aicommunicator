@@ -68,6 +68,8 @@ interface CodexWatchOptions extends WatchOptions {
 interface CodexWakeDelivery {
   signal: AbortSignal;
   markPending: () => void;
+  /** markPending 뒤에 Codex 가 넣기 전에 거절했다. 넣은 것으로 적은 것을 되돌린다. 곧 다시 넣어 본다. */
+  unmarkPending?: () => void;
   /** 넣을 수 있는지 보고 넣기까지를 한 번에 하나만 한다. 작업의 알림과 휴대폰의 요청이 쉬는 대화에 동시에 들어가지 않게 한다. */
   alone?: <T>(put: () => Promise<T>) => Promise<T>;
   /** 대화가 쉴 때까지 기다렸다가 아직 유효할 때만 넣는 알림(커서의 허락, 토론의 차례, 질문함의 답, 휴대폰의 요청). what 은 오류 글에 쓰는 이름이다. */
@@ -216,9 +218,16 @@ export async function runCodexWatch(o: CodexWatchOptions) {
     const passPhone = async (notice: PhoneNotice): Promise<void> => {
       let busy = false;
       let marked = false;
+      const unmark = () => {
+        if (!marked) return;
+        marked = false;
+        binding.phone = binding.phone?.filter((key) => key !== notice.key);
+        save.run(JSON.stringify(binding), o.thread);
+      };
       const warning = await o.send(notice, {
         signal: stopAll.signal,
         alone,
+        unmarkPending: unmark,
         // 넣기 바로 앞에 적는다. 넣었는지 모르게 끝나도 같은 알림을 다시 넣지 않는다
         markPending: () => {
           binding.phone = [...(binding.phone ?? []), notice.key].slice(-HELD_MAX);
@@ -235,10 +244,7 @@ export async function runCodexWatch(o: CodexWatchOptions) {
           },
         },
       }).catch((error: unknown) => {
-        if (marked && (error as { notSent?: unknown }).notSent === true) {
-          binding.phone = binding.phone?.filter((key) => key !== notice.key);
-          save.run(JSON.stringify(binding), o.thread);
-        }
+        if ((error as { notSent?: unknown }).notSent === true) unmark();
         throw error;
       });
       if (warning) o.log(warning);
@@ -342,9 +348,18 @@ export async function runCodexWatch(o: CodexWatchOptions) {
         const previous = binding.pending;
         let marked = false;
         let waitingForTurn = false;
+        const unmark = () => {
+          marked = false;
+          if (binding.pending !== kept) return;
+          // 보내지 못했으므로 앞에서 처리를 기다리던 알림으로 되돌린다
+          if (previous) binding.pending = previous;
+          else delete binding.pending;
+          save.run(JSON.stringify(binding), o.thread);
+        };
         const delivery: CodexWakeDelivery = {
           signal,
           alone,
+          unmarkPending: unmark,
           // Put the wake on disk just before queueing. Waiting for a turn is not a send attempt.
           markPending: () => {
             hold(previous);
@@ -373,12 +388,7 @@ export async function runCodexWatch(o: CodexWatchOptions) {
         } catch (error) {
           if (!marked && signal.aborted) continue;
           // Preserve ambiguous send attempts across restart and clear ones that never reached Codex.
-          if (binding.pending === kept && (error as { notSent?: unknown }).notSent === true) {
-            // 보내지 못했으므로 앞에서 처리를 기다리던 알림으로 되돌린다
-            if (previous) binding.pending = previous;
-            else delete binding.pending;
-            save.run(JSON.stringify(binding), o.thread);
-          }
+          if ((error as { notSent?: unknown }).notSent === true) unmark();
           throw error;
         }
         if (!marked) {
@@ -520,6 +530,15 @@ export interface CodexCommand {
 export class CodexNotSentError extends Error {
   readonly notSent = true;
 }
+
+/**
+ * codex queue 가 넣기 전에 거절했다(Codex 0.163.0 의 session_queue_commands.rs). 짧은 시간 안에 공유 서버를 찾지 못해 자기 서버를 켰는데, 곧바로 다시 보니
+ * 공유 서버가 있어 두 곳에 쓰지 않으려고 멈춘 것이다. 컴퓨터가 바쁠 때 이따금 난다. 넣지 않은 것이 분명하므로 잠시 뒤 다시 넣는다.
+ */
+class CodexRefusedError extends CodexNotSentError {}
+const REFUSED = /cannot queue through an embedded app server while a local app-server daemon is running/i;
+/** 거절되면 처음 것까지 이만큼 넣어 보고, 그래도 거절되면 보내지 못한 실패로 끝낸다. 그러면 코어가 공유 서버를 확인하고 watcher 를 다시 켠다. */
+const REFUSED_TRIES = 5;
 
 const SET_CODEX_BIN = 'Set the AIC_CODEX_BIN environment variable to the absolute path of codex.exe.';
 
@@ -741,16 +760,14 @@ export async function queueCodexWake(o: CodexConnection, wake: BridgeNotice, log
   const signal = delivery?.signal ?? o.signal;
   const probe = { ...o, signal };
   const alone = delivery?.alone ?? (<T>(put: () => Promise<T>) => put());
-  if (!whenIdle) {
-    return alone(async () => {
-      await checkCodexConnection(probe);
-      return signal.aborted ? undefined : putCodexWake(o, wake, log, delivery);
-    });
-  }
   // A busy thread can handle this in its current turn. Do not put it on the Codex queue yet.
-  for (;;) {
-    // 쉬는지 보고 넣기까지만 alone 안에서 한다. 바쁜 동안 기다리는 것이 다른 알림을 막지 않는다
+  for (let refused = 0; ; await delay(1000, undefined, { signal })) {
+    // 쉬는지 보고 넣기까지만 alone 안에서 한다. 바쁜 동안과 거절된 뒤에 기다리는 것이 다른 알림을 막지 않는다
     const done = await alone(async () => {
+      if (!whenIdle) {
+        await checkCodexConnection(probe);
+        return { warning: signal.aborted ? undefined : await putCodexWake(o, wake, log, delivery) };
+      }
       if (!await whenIdle.isCurrent()) return {};
       const { threadStatus } = await inspectCodexConnection(probe, true);
       // systemError 는 앞 턴이 오류로 끝난 것이다. 도는 턴이 없고 다음 턴이 시작되면 풀린다
@@ -759,11 +776,15 @@ export async function queueCodexWake(o: CodexConnection, wake: BridgeNotice, log
         return { warning: await putCodexWake(o, wake, log, delivery) };
       }
       if (threadStatus !== 'active') throw new CodexNotSentError(`Could not confirm that the Codex conversation is idle. No ${whenIdle.what} notification was sent.`);
+      whenIdle.waiting();
+      return null;
+    }).catch((error: unknown) => {
+      if (!(error instanceof CodexRefusedError) || (refused += 1) >= REFUSED_TRIES) throw error;
+      delivery?.unmarkPending?.();
+      log?.(`Codex did not reach its shared server in time and refused the ${wake.kind} ${wake.id} notification before queueing it. Trying again.`);
       return null;
     });
     if (done) return done.warning;
-    whenIdle.waiting();
-    await delay(1000, undefined, { signal });
   }
 }
 
@@ -792,7 +813,9 @@ async function putCodexWake(o: CodexConnection, wake: BridgeNotice, log?: (messa
     if (o.remote && /failed to connect to remote app server/i.test(e.stderr ?? '') && /os error 10061|ECONNREFUSED|connection refused/i.test(e.stderr ?? '')) {
       throw new CodexNotSentError(`The selected Codex server refused the connection before queueing; no notification was sent.\n${CONNECT_HELP}`);
     }
-    throw new Error(`Could not confirm sending to Codex (${e.code ?? e.name}). ${e.stderr?.split(WAKE_WORDS_MARK)[0].trim() || 'Check the Codex executable and connection.'}\nCheck the queue of the conversation. Resend with --retry-pending only if the notification is not there.`);
+    const said = e.stderr?.split(WAKE_WORDS_MARK)[0].trim();
+    if (said && REFUSED.test(said)) throw new CodexRefusedError(`Codex refused the notification before queueing it, because it did not reach its shared server in time; no notification was sent. ${said}`);
+    throw new Error(`Could not confirm sending to Codex (${e.code ?? e.name}). ${said || 'Check the Codex executable and connection.'}\nCheck the queue of the conversation. Resend with --retry-pending only if the notification is not there.`);
   }
   if (noResume || /could not resume thread/i.test(stderr)) {
     // 대화가 앱에 열려 있거나 앞 알림을 처리하는 중이어도 Codex 는 재개하지 못했다고 쓰지만, 앱은 대기열에서 가져가 처리한다(rawdev 2026-12-09, 거짓 경고).
