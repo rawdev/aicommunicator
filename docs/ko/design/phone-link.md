@@ -1,6 +1,6 @@
 # 휴대폰 앱의 연결
 
-2026-12-25. 휴대폰 앱이 집 안의 네트워크에서 이 컴퓨터의 AIC 에 연결해 사진과 부탁을 보내고, 사람이 정한 Claude Code 대화 하나가 답한다. 이 문서는 코어 쪽의 동작과, 앱과 주고받는 메시지의 규약(버전 1)을 적는다. **앱은 아직 공개하지 않았다.** 코어 쪽만 이 저장소에 있다. 화면에서 "요청" 이라고 하는 것을 여기서는 "부탁" 이라 적는다. 암호화한 메시지 하나하나의 요청과 답과 구별하기 위해서다.
+2026-12-25. 휴대폰 앱이 집 안의 네트워크에서 이 컴퓨터의 AIC 에 연결해 사진과 부탁을 보내고, 사람이 정한 Claude Code 나 Codex 대화 하나가 답한다. 이 문서는 코어 쪽의 동작과, 앱과 주고받는 메시지의 규약(버전 1)을 적는다. **앱은 아직 공개하지 않았다.** 코어 쪽만 이 저장소에 있다. 화면에서 "요청" 이라고 하는 것을 여기서는 "부탁" 이라 적는다. 암호화한 메시지 하나하나의 요청과 답과 구별하기 위해서다.
 
 ## 0. 정한 것
 
@@ -11,7 +11,7 @@
 | 연결 | 앱에서 QR 코드를 처음 한 번만 찍는다. PC 에서 허용을 누르는 단계, 휴대폰 목록, 인증서는 두지 않는다 | rawdev 2026-12-25 |
 | 앱에 쓴 말 | 사람이 PC 에 직접 쓴 말로 받아들인다. 사진과 노트 속의 글은 계속 자료이고 지시가 아니다 | rawdev 2026-12-25 |
 | 켜 둔 상태 | 저장한다. AIC 를 다시 켜도 이어진다. 브라우저의 내부망 연결은 암호화되지 않아 꺼진 채로 시작하지만([install-and-cli.md](install-and-cli.md) 12절), 이 연결은 암호화한다 | rawdev 2026-12-25 |
-| 누가 답하나 | 사람이 열어 둔 Claude Code 대화 하나. AIC 가 사람 모르게 AI 를 켜지 않는다. Codex 는 깨우는 방식이 작업 단위라 이번에 넣지 않았다 | 설계 |
+| 누가 답하나 | 사람이 열어 둔 Claude Code 나 Codex 대화 하나. 나중에 부탁받은 대화가 모두 받는다. AIC 가 사람 모르게 AI 를 켜지 않는다. Codex 는 2026-12-28 에 더했다 | 설계 |
 
 브라우저로 화면을 여는 내부망 연결(`aic lan on`)을 그대로 쓰지 않은 까닭은 두 가지다. 그 연결은 모든 작업을 고칠 수 있는 접속 구분자를 암호화 없이 보낸다. 그리고 부탁의 답을 담아 두었다가 휴대폰이 다시 왔을 때 줄 곳이 없다.
 
@@ -116,7 +116,7 @@ plain: head 의 길이(4바이트, big endian) | head(UTF-8 JSON) | bytes(나머
 
 ### 3.4 두는 곳
 
-데이터 폴더의 `phone/` 이다. `phone-link.json` 에 켜짐, 포트, 비밀 값, 받는 대화, 휴대폰이 마지막으로 쓴 때를 적고, 부탁마다 폴더 하나(`state.json`, `request.json`, 사진과 그림), 아직 부탁에 붙지 않은 사진은 `photos/` 에 둔다. 작업의 저장소와 내보내기에는 넣지 않는다. `phone-link.json` 은 AI 가 작업에 넣지 못하는 비밀 파일의 이름이고, `core.log` 에서는 비밀 값을 가린다. 이 파일을 읽지 못하면 꺼진 채로 켜지고, 로그에는 내용을 싣지 않는다. 데이터 폴더가 없으면 상태는 메모리에, 부탁은 임시 폴더에 두고 끌 때 지운다.
+데이터 폴더의 `phone/` 이다. `phone-link.json` 에 켜짐, 포트, 비밀 값, 받는 대화, 휴대폰이 마지막으로 쓴 때를 적고, 부탁마다 폴더 하나(`state.json`, `request.json`, 사진과 그림), 아직 부탁에 붙지 않은 사진은 `photos/` 에 둔다. 작업의 저장소와 내보내기에는 넣지 않는다. `phone-link.json` 은 AI 가 작업에 넣지 못하는 비밀 파일의 이름이고, `core.log` 에서는 비밀 값을 가린다. 이 파일을 읽지 못하면 꺼진 채로 켜지고, 로그에는 내용을 싣지 않는다. 데이터 폴더가 없으면 상태는 메모리에, 부탁은 임시 폴더에 두고 끌 때 지운다. 받는 대화는 `claude:<번호>` 나 `codex:<번호>` 로 적는다. 앞 글자가 없는 옛 번호는 Claude Code 의 것으로 읽는다.
 
 ## 4. AI 가 읽고 답하는 도구 `phone_request`
 
@@ -148,12 +148,19 @@ plain: head 의 길이(4바이트, big endian) | head(UTF-8 JSON) | bytes(나머
 
 ## 5. 받는 대화와 깨우기
 
-1. **등록할 수 있는 대화.** 이 컴퓨터의 Claude Code 대화이고, `aic bridge` 가 스스로 깨울 수 있어야 하며, 그 bridge 가 휴대폰의 부탁을 아는 버전이어야 한다. 아니면 까닭과 할 일을 말하고 아무것도 바꾸지 않는다(`phone_remote`, `phone_not_claude`, `phone_no_inbox`, `phone_old_bridge`).
-2. **등록이 남는 동안.** 코어를 다시 켜도 남는다. 대화창을 닫으면 없어지고, 그 대화가 읽던 부탁은 다시 기다린다. 연결만 끊긴 동안은 `away` 다.
-3. **같은 대화를 창 둘에서 열었을 때.** 밀린 창은 자기 번호를 따로 쓴다. 그 창이 등록했다가 원래 대화의 번호를 되찾으면 등록도 그 번호로 따라가고, 읽던 부탁도 그대로 이어 한다(`Phone.adopt`).
+1. **등록할 수 있는 대화.** 이 컴퓨터의 Claude Code 나 Codex 대화 하나다. 새로 등록하면 앞의 대화는 받지 않는다. 거절하면 까닭과 할 일을 말하고, 앞의 등록은 그대로 남는다. 다른 컴퓨터의 대화는 `phone_remote`, 다른 AI 앱은 `phone_other_app` 으로 거절한다.
+   - **Claude Code**: `aic bridge` 가 스스로 깨울 수 있어야 하고(`phone_no_inbox`), 그 bridge 가 휴대폰의 부탁을 아는 버전이어야 한다(`phone_old_bridge`).
+   - **Codex**: 코어가 대화 번호를 알아야 한다. 모르면 `start_work` 에 `codex_thread` 를 주고 다시 부르게 한다(`phone_codex_unknown`). 그리고 코어가 그 대화의 watcher(`aic watch --thread`)를 켜고 붙을 때까지 20초를 기다린다. 붙지 못하면 까닭과 함께 거절한다(`phone_codex_watch`). 사람이 직접 `aic watch --thread` 를 켜 둔 대화도 코어의 watcher 가 붙지 못해 거절된다.
+2. **등록이 남는 동안.** 코어를 다시 켜도 남는다. Claude Code 는 대화창을 닫으면 없어지고, 그 대화가 읽던 부탁은 다시 기다린다. 연결만 끊긴 동안은 `away` 다. Codex 는 깨울 때마다 새 세션으로 붙어 세션이 닫힌 것으로는 대화가 끝났는지 알 수 없다. 그래서 Codex 를 닫아도 등록이 남고, 다른 대화가 등록할 때 끝난다. watcher 의 상태가 `ready` 나 `waiting` 이 아니면 `away` 다.
+3. **같은 Claude Code 대화를 창 둘에서 열었을 때.** 밀린 창은 자기 번호를 따로 쓴다. 그 창이 등록했다가 원래 대화의 번호를 되찾으면 등록도 그 번호로 따라가고, 읽던 부탁도 그대로 이어 한다(`Phone.adopt`).
 4. **알리는 차례.** 오래된 것부터 하나씩 알리고, 읽는 중인 부탁이 있으면 다음 것을 알리지 않는다. 5분 동안 읽지 않으면 한 번 더 알리고, 다시 5분이 지나면 늦음(`late`)으로 두고 다음 것으로 간다. 그 대화가 `phone_request` 를 부르면 늦은 것도 처음부터 다시 알린다. 대화에 닿지 않는 동안에는 알리지 않는다.
 5. **깨우는 글.** 코어는 이미 있는 `start` 알림으로 bridge 가 `/api/watch-waiting` 을 다시 읽게 하고, 그 답의 `phone` 칸에 부탁이 있다. bridge 는 사람의 말을 따옴표에 넣고, 먼저 `phone_request` 의 `read` 를 부르라고 적는다. 권한을 준 것이 아니라는 말도 함께 있다.
 6. **bridge 가 그만두는 횟수에 넣지 않는다.** bridge 는 알림을 두 번 넣어도 도구 호출이 없으면 그만둔다([turn-taking.md](turn-taking.md) 5절 11번). 휴대폰의 부탁까지 넣으면 PC 앞에 사람이 없는 동안 토론과 작업의 알림도 함께 끊긴다.
+7. **Codex 를 깨우는 방법.**
+   - **알림.** 코어는 받는 대화의 watcher 연결에만 `phone` 알림을 보내고, watcher 는 `/api/watch-waiting?thread=<번호>` 를 읽는다. 받는 대화가 아니면 부탁이 있는 것도 알 수 없다. 작업의 알림과 따로 돌므로 지켜보는 작업이 없어도 온다.
+   - **넣는 때.** 대화가 쉴 때까지 기다리고, 넣기 바로 앞에 아직 유효한지 다시 읽는다. 다른 알림과 동시에 넣지 않는다. 한 번 알린 것은 한 번만 넣는다. 넣은 부탁의 id 와 알린 횟수를 `codex-watch.sqlite` 에 적고, 부탁의 말은 적지 않는다.
+   - **바쁜 동안의 시간.** 대화가 바빠 넣지 못한 동안은 4번의 5분에 넣지 않는다. Codex 가 긴 일을 하는 사이에 온 부탁이 넣기도 전에 늦음이 되지 않게 하기 위해서다.
+   - **watcher 를 켜는 때.** 등록할 때 말고도 코어를 켤 때, 사람이 휴대폰 앱 연결을 켤 때, 닿지 않는 동안 부탁이 왔을 때 켠다. 연결이 꺼져 있으면 켜지 않는다.
 
 ## 6. PC 의 화면
 
@@ -162,21 +169,24 @@ plain: head 의 길이(4바이트, big endian) | head(UTF-8 JSON) | bytes(나머
 - 켜고 끄는 스위치, 마지막으로 쓴 때, 포트나 주소의 문제
 - QR 코드. 아직 어느 휴대폰도 쓰지 않았을 때만 바로 보이고, 그 뒤에는 [QR 코드 보이기] 를 눌러야 보인다
 - [새 QR 코드]. 한 번 누르면 무엇이 달라지는지 말하고, 다시 눌러야 만든다
-- 받는 대화의 상태. 없거나 닿지 않으면 Claude Code 대화에 쓸 말과 [복사]
+- 받는 대화의 상태. 없거나 닿지 않으면 Claude Code 나 Codex 대화에 쓸 말과 [복사]
 
 `GET /api/phone` 이 상태와 QR 코드의 글을 주고, `POST` 의 `{ on }` 으로 켜고 끄며 `{ renew: true }` 로 새 QR 코드를 만든다. 답에 비밀 값이 들어 있어 읽기도 내부망 연결을 켜고 끄는 것과 같은 조건([install-and-cli.md](install-and-cli.md) 12절 1번)으로 이 컴퓨터의 사람에게서만 받는다. AI 에게 주는 도구는 없다. 바뀌면 화면에 `phone` 알림이 가고, 알림에는 비밀 값을 싣지 않는다.
 
 ## 7. 알고 있어야 할 것
 
 - **연결한 휴대폰을 쓸 수 있는 사람은 받는 대화에 일을 시킬 수 있다.** 그 대화가 파일과 명령을 쓸 수 있으면 그것도 시켜 볼 수 있다. rawdev 가 간단하게 쓰는 쪽을 골랐다. 막는 방법은 휴대폰의 화면 잠금과 [새 QR 코드] 다. 대화 앱이 허락을 묻는 일은 그대로 PC 에서 묻는다.
+- **Codex 가 `phone_request` 마다 허락을 묻도록 되어 있으면 PC 에서 답할 때까지 휴대폰에 답이 가지 않는다.** 그래서 등록할 때 AI 가 이 도구를 늘 허락해 달라고 사람에게 말하게 한다.
+- **작업의 앞 알림이 처리됐는지 Codex 의 watcher 가 모르는 동안(`uncertain`)은 `away` 다.** 그동안은 등록도 되지 않고, 그 알림이 처리되면 풀린다.
 - **QR 코드를 찍은 사진도 비밀이다.** 그것을 가진 사람은 같은 네트워크에서 연결할 수 있다.
 - **암호화하는 것은 휴대폰과 PC 사이다.** 부탁의 말, 노트의 글과 사진은 그 뒤 AI 대화를 거쳐 AI 서비스로 가고 대화 기록에 남는다.
 - 같은 컴퓨터 계정으로 도는 다른 프로그램은 막지 못한다. AIC 의 다른 파일도 같다.
 
 ## 8. 확인한 것과 확인하지 못한 것
 
-포트, 암호, 되풀이, 한도, 상태, 등록, 도구는 이 컴퓨터의 시험용 휴대폰(`phone/test-client.ts`)과 실제 `aic bridge` 프로세스로 시험한다. 확인하지 못한 것은 이렇다.
+포트, 암호, 되풀이, 한도, 상태, 등록, 도구는 이 컴퓨터의 시험용 휴대폰(`phone/test-client.ts`)과 실제 `aic bridge` 프로세스로 시험한다. Codex 쪽은 실제 코어와 watcher 의 코드를 가짜 Codex 서버에 붙여 시험한다. 확인하지 못한 것은 이렇다.
 
+- 진짜 Codex 와 휴대폰 사이에서 부탁과 답을 주고받는 것. 깨어난 Codex 가 `phone_request` 마다 허락을 묻는지도 모른다.
 - macOS 와 Linux.
 - Windows 방화벽이 새 포트를 묻거나 막는 경우. 처음 나오는 창을 취소하면 막는 규칙이 생겨 다시 묻지 않을 수 있다.
 - 기기끼리의 통신을 막는 와이파이(손님용 같은 것). 이런 곳에서는 쓸 수 없다.
@@ -187,9 +197,9 @@ plain: head 의 길이(4바이트, big endian) | head(UTF-8 JSON) | bytes(나머
 
 - `packages/core/src/phone/message.ts`: 메시지 하나를 암호화하고 연다. `link.ts`: 포트, `phone-link.json`, 한도, 되풀이 막기. `requests.ts`: 부탁의 상태와 파일과 시간. `phone.ts`: 이것들과 받는 대화를 묶는다. `tool.ts`, `guide.ts`: `phone_request` 와 답하는 방법.
 - `packages/core/src/host/server.ts`: `/api/phone`, `phone` 알림, `windows.onTaken` 에서 등록 넘기기. `packages/core/src/auth/auth.ts`: `phoneAddresses`, `phonePeerAllowed`.
-- `packages/core/src/activity/wake-words.ts`: `phoneWakeText`. `packages/cli/src/bridge-wake.ts`, `watch.ts`: 휴대폰의 부탁으로 깨우기.
+- `packages/core/src/activity/wake-words.ts`: `phoneWakeText`. `packages/cli/src/bridge-wake.ts`, `watch.ts`, `watch-codex.ts`: 휴대폰의 부탁으로 깨우기.
 - `packages/host-ui/src/host.js`: 휴대폰 창.
-- 시험: `packages/core/src/phone/message.test.ts`, `packages/core/src/phone/requests.test.ts`, `tests/e2e/phone-link.test.ts`, `tests/browser/phone-connect.check.mjs`.
+- 시험: `packages/core/src/phone/message.test.ts`, `packages/core/src/phone/requests.test.ts`, `tests/e2e/phone-link.test.ts`, `tests/e2e/phone-codex.test.ts`, `packages/cli/src/watch-codex.test.ts`, `tests/browser/phone-connect.check.mjs`.
 
 ## 결정 기록
 
