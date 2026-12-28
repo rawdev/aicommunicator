@@ -238,7 +238,7 @@ test('HTTP: 이 컴퓨터의 경로, 폴더, 저장소, 설치한 코드에 닿�
   fs.mkdirSync(project, { recursive: true });
   const routes: Array<[string, string, unknown?]> = [
 
-    ...['start', 'decline', 'drop'].map((action): [string, string, unknown] => ['POST', `/api/documents/${doc}/turns`, { action, id: 'turn-1', seen: '', member: '검토' }]),
+    ...['start', 'decline', 'drop', 'back'].map((action): [string, string, unknown] => ['POST', `/api/documents/${doc}/turns`, { action, id: 'turn-1', seen: '', member: '검토' }]),
     ['GET', '/api/participants'],
     ['POST', '/api/plugins/install', { id: 'other.window' }],
     ['POST', '/api/plugins/sync', { state: 'state-1' }],

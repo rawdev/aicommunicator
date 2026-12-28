@@ -1,6 +1,6 @@
 // 토론의 백그라운드 참가자에게 가는 글(background.ts). 대화창도 사용자도 없는 실행 하나가 받는다. 주제와 다른 AI 의 글은 넣지 않는다. 그것은 read_changes 가 읽은
 // 내용으로 준다. 토론의 글은 text.ts 에 있다.
-import type { WaitingTurn } from '@aic/protocol';
+import type { BackgroundApp, BackgroundModel, WaitingTurn } from '@aic/protocol';
 import { LONG_WORK } from './joint-text.ts';
 import { TURN_RULES } from './text.ts';
 
@@ -64,16 +64,21 @@ export const RUN_REFUSALS = {
 } as const;
 
 const JOBS = 'A background member only gives opinions';
+const PROGRAMS: Record<BackgroundApp, string> = { 'Claude Code': 'claude', Codex: 'codex' };
+const modelRow = (m: BackgroundModel) => `${m.name === m.id ? m.id : `${m.name} (${m.id})`}${m.isDefault ? ', the default' : ''}: ${m.efforts.length ? `effort ${m.efforts.join(', ')}` : 'no effort to pick'}`;
 /** 백그라운드 참가자를 넣지 못할 때의 거절. */
 export const BACKGROUND_REFUSALS = {
   make: `${JOBS}, so a joint work (make) cannot have one. Nothing changed. Use open chats for its roles, or a discussion without make`,
-  missing: (why: string | null) =>
-    `AIC cannot run Claude Code in the background now: ${
-      why === 'signed_out' ? 'it is not signed in on this computer' : why === 'unchecked' ? 'AIC could not check whether it is signed in' : 'the claude program was not found on this computer, or this AIC cannot start it'
+  missing: (app: BackgroundApp, why: string | null) =>
+    `AIC cannot run ${app} in the background now: ${
+      why === 'signed_out' ? 'it is not signed in on this computer' : why === 'unchecked' ? 'AIC could not check whether it is signed in and which models it has' : `the ${PROGRAMS[app]} program was not found on this computer, or this AIC cannot start it`
     }. Nothing changed. Use an open chat for that role`,
+  model: (app: BackgroundApp, what: 'model' | 'effort', said: string, models: readonly BackgroundModel[]) =>
+    `${app} on this computer has no ${what} ${JSON.stringify(said)}${what === 'effort' ? ' for that model' : ''}. Nothing changed. Tell your user what there is, or give ${what}: "" for the default. Models: ${models.map(modelRow).join('; ')}`,
+  modelAlone: 'model and effort in chats go only with background. This request changed nothing. A person picks the model of an open chat in that chat',
   unseen: 'The AIC screen in the browser is from an older version and cannot show what the background members cost and which folder they read. Nothing was started. Reload the page and check it',
   folder: (why: string) => `The folder for the background members cannot be used: ${why}. Nothing changed. Give the full path of an existing project folder, or none`,
-  folderAlone: 'folder is only for background members, and this discussion has none. This request changed nothing. Leave folder out',
+  folderAlone: 'folder is only for background Claude Code members, because background Codex reads no files, and this discussion has none. This request changed nothing. Leave folder out',
   one: 'A row in chats has either chat or background, and only one of them. This request changed nothing',
   roleOpen: (name: string) => `The role "${name}" belongs to a background member, so no chat can take it over while the discussion runs. This request changed nothing. Tell your user`,
   notFailed: 'That member is not waiting for a new try. Read the discussion again',

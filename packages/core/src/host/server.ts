@@ -75,7 +75,7 @@ import type { PickFolder } from './pick-folder.ts';
 import { Door, LanSwitch, type LanView } from './lan.ts';
 import { blockedPort } from './ports.ts';
 import { acceptEventSockets } from './socket-events.ts';
-import { CHAT_HEADER, chatOf, CODEX_THREAD, CODEX_THREAD_HEADER, codexThreadOf, newAiConnection, PHONE_HEADER, PID_HEADER, startGuideView, WAKE_ENDED, WAKE_HEADER, WAKE_INBOX, WINDOW_HEADER, windowOf, type AiConnection, type CodexWatchChat, type InboxState, type SessionHooks } from './start-guide.ts';
+import { CHAT_HEADER, chatOf, CODEX_THREAD, CODEX_THREAD_HEADER, codexThreadOf, newAiConnection, PHONE_HEADER, PID_HEADER, startGuideView, WAKE_AGAIN_HEADER, WAKE_ENDED, WAKE_HEADER, WAKE_INBOX, WINDOW_HEADER, windowOf, type AiConnection, type CodexWatchChat, type InboxState, type SessionHooks } from './start-guide.ts';
 import { StorageUnavailableError } from '../store/routing.ts';
 import { checkHandoff, exportHandoffWork, importHandoff, type HandoffDeps } from './handoff.ts';
 import { BUNDLE_MAX_BYTES } from '../store/bundle.ts';
@@ -101,7 +101,7 @@ import { isQuestionOp } from '../questions/operations.ts';
 import { screenAnswerLog } from '../questions/questions.ts';
 import { talkChoice, writeTalk } from '../talks/talks.ts';
 import { talkRows, talkViews } from '../talks/view.ts';
-import { BackgroundRuns, isRunChat, type RunTicket } from '../turns/background.ts';
+import { BACKGROUND_ENGINES, BackgroundRuns, isRunChat, type RunTicket } from '../turns/background.ts';
 import { turnSetup } from '../turns/setup.ts';
 import { Teams } from '../turns/teams.ts';
 import { JOINT_NOTE_MS, personRounds, TURN_REMIND_MS, Turns, type PickedChat } from '../turns/turns.ts';
@@ -220,6 +220,8 @@ interface Chat {
   waked: boolean;
   /** 그 머리글이 있는 대화가 도구를 처음 부른 때(ms). 이때부터 지켜보기 연결을 기다린다. */
   wakeSince: number | null;
+  /** 그 bridge 가 그만두었다가 다시 시작한 때의 머리글(WAKE_AGAIN_HEADER). */
+  wakeAgain: unknown;
   /** 그 bridge 가 휴대폰의 요청을 아는가(PHONE_HEADER). */
   phone: boolean;
   /** 토론의 백그라운드 참가자가 표로 연 세션이면 그 실행. 대화창이 아니므로 대화의 목록과 수, 받을 대화, 커서의 주인에 넣지 않는다. */
@@ -711,6 +713,8 @@ export function startCoreServer(opts: {
     if (chat.wake && !wake) bridges.forget(chat.id);
     if (wake || req.headers[WAKE_HEADER] === WAKE_ENDED) chat.waked = true;
     chat.wake = wake;
+    const again = req.headers[WAKE_AGAIN_HEADER];
+    if (again !== chat.wakeAgain) Object.assign(chat, { wakeAgain: again, wakeSince: null });
     chat.phone = wake && req.headers[PHONE_HEADER] === '1';
   };
   const noteMet = (chat: Chat) => {
@@ -945,7 +949,7 @@ export function startCoreServer(opts: {
   // 번갈아 쓰기(turn-taking.md 5절). Claude Code 대화는 aic bridge 의 지켜보기가 살아 있거나 이 작업을 지켜보는 aic watch --chat 이 있어야, Codex 대화는
   // 코어가 켠 watcher 가 붙어 있어야 깨울 수 있다. bridge 와 Codex 의 watcher 는 다른 작업을 보고 있어도 된다. 차례가 오면 이 작업으로 온다(/api/watch-focus)
   turns.unreachable = (documentId, chat) => {
-    if (isRunChat(chat)) return runs.unreachable();
+    if (isRunChat(chat)) return runs.unreachable(turns.runEngine(chat));
     if (chat.startsWith('claude:')) {
       const id = chat.slice('claude:'.length);
       return bridges.alive(id) || activity.chatWatch(documentId, id).watching ? null : 'watch_missing';
@@ -1005,9 +1009,9 @@ export function startCoreServer(opts: {
     reached: () => turnReachChanged((c) => isRunChat(c.chat)),
     log,
   });
-  const backgroundNow = async (fresh = true) => (await runs.status(fresh)).find((s) => s.engine === 'claude') ?? null;
-  turns.background = () => backgroundNow(false);
-  turns.backgroundPays = () => runs.pays();
+  turns.background = (engines) => runs.status(engines);
+  turns.backgroundPays = (engine) => runs.pays(engine);
+  turns.modelName = (engine, id) => runs.modelName(engine, id);
   turns.runSince = (chat, at) => runs.since(chat, at);
   turns.onChange = (documentId, exchange) => {
     engine.onNotice(documentId, 'turn', exchange);
@@ -1779,7 +1783,7 @@ export function startCoreServer(opts: {
     const kind = bridgeThread ? 'codex' : appKind(appName(clientName));
     const sent = local && !run && kind === 'claude' ? chatOf(req.headers[CHAT_HEADER]) : null;
     const window = sent ? windowOf(req.headers[WINDOW_HEADER]) : null;
-    const chat: Chat = { client: null, codexThread: null, work: null, kind, id: sent && windows.resolve(sent, window), own: window?.own ?? null, wake: false, waked: false, wakeSince: null, phone: false, run };
+    const chat: Chat = { client: null, codexThread: null, work: null, kind, id: sent && windows.resolve(sent, window), own: window?.own ?? null, wake: false, waked: false, wakeSince: null, wakeAgain: undefined, phone: false, run };
     noteWake(chat, req);
     // 밀린 창에 세션이 없는 동안 원래 번호로 이은 aic watch 가 있으면 이 창의 번호로 다시 잇게 한다
     if (chat.own && chat.id) reconnectWatches(chat.own, chat.id);
@@ -3455,12 +3459,12 @@ export function startCoreServer(opts: {
       }
       case 'turns': {
         // 여러 AI 대화의 번갈아 쓰기(turn-taking.md 6절, 9절). GET 은 { turns } 이고 토론이 없으면 null 이다.
-        // POST { action: start | decline | stop | drop | assign | retry, id, rounds?, member?, chat?, background?, seen? }. id 와 seen 은 GET 이 준 것이다. 모두 바뀐 뒤의 turns 를
+        // POST { action: start | decline | stop | drop | skip | back | assign | retry, id, rounds?, member?, chat?, background?, model?, effort?, seen? }. id 와 seen 은 GET 이 준 것이다. 모두 바뀐 뒤의 turns 를
         // 답한다. POST { action: open, instance, topic, lead, members: [{ ref, name }], rounds? } 는 사람이 고른 대화들로 바로 시작한다. lead, ref, chat 은
         // turn-chats 가 준 ref 다. start 의 make: true 는 함께 작업의 폴더와 명령을 보여 준 창이라는 표시다. start 와 open 의 talk 는 사람이 창에서 정한 맥락이고(protocol 의 TalkChoice), setup 은 창에 보인 맡은 일과 규칙이다(TurnSetup).
-        // drop 은 시작 전과 도는 토론에서 참가자를 빼고, skip 은 도는 토론에서 기다리던 참가자의 이번 차례를 건너뛴다. 둘 다 { id, member } 다.
-        // assign 은 chat 대신 background: 'claude' 로 백그라운드 AI 를 넣는다. retry 는 실행이 실패해 멈춘 백그라운드 참가자를 다시 켠다.
-        // 백그라운드 참가자가 있는 start 와 retry 의 pays 는 화면이 보인 값을 내는 방법이다. 지금과 다르면 거절한다.
+        // drop 은 시작 전과 도는 토론에서 참가자를 빼고, skip 은 도는 토론에서 기다리던 참가자의 이번 차례를 건너뛰고, back 은 도는 토론에서 빠진 참가자를 다시 넣는다. 셋 다 { id, member } 다.
+        // assign 은 chat 대신 background: 'claude' | 'codex' 로 백그라운드 AI 를 넣는다. model 과 effort 는 고른 것만 준다. retry 는 실행이 실패해 멈춘 백그라운드 참가자를 다시 켠다.
+        // 백그라운드 참가자가 있는 start 와 retry 의 pays 는 화면이 보인, engine 마다의 값을 내는 방법이다. 지금과 다르면 거절한다.
         // GET ?talks=1 은 끝난 토론의 기록까지 준다(TalksRead). 이 컴퓨터의 사람만이다
         // 사람만 읽고 누른다. AI 의 요청은 apply_operation 의 turn 이고, AI 가 스스로 시작하지 못하게 한다. 원격 사람은 줄인 모양(limited: true)을
         // 읽고 멈추기만 한다
@@ -3473,9 +3477,9 @@ export function startCoreServer(opts: {
         }
         if (req.method === 'GET') return view();
         if (req.method !== 'POST') return json(res, 405, { error: 'GET or POST' });
-        const b = (await body(req)) as { action?: unknown; talk?: unknown; setup?: unknown; id?: unknown; rounds?: unknown; member?: unknown; seen?: unknown; chat?: unknown; instance?: unknown; topic?: unknown; lead?: unknown; members?: unknown; make?: unknown; background?: unknown; pays?: unknown };
+        const b = (await body(req)) as { action?: unknown; talk?: unknown; setup?: unknown; id?: unknown; rounds?: unknown; member?: unknown; seen?: unknown; chat?: unknown; instance?: unknown; topic?: unknown; lead?: unknown; members?: unknown; make?: unknown; background?: unknown; model?: unknown; effort?: unknown; pays?: unknown };
         if (ctx.local === false && b.action !== 'stop') return localOnly(res);
-        const pays = typeof b.pays === 'string' ? { pays: b.pays } : {};
+        const pays = typeof b.pays === 'object' && b.pays !== null ? { pays: b.pays as Record<string, unknown> } : {};
         const goodRounds = () => {
           const rounds = personRounds(b.rounds);
           return rounds === undefined ? {} : { rounds };
@@ -3534,7 +3538,7 @@ export function startCoreServer(opts: {
           const choice = talkChoice(b.talk);
           const setup = turnSetup(b.setup);
           const now = await engine.storage.transaction(ctx.documentId, async (tx) => ({ latest: (await tx.latestRevision())!, talks: choice ? await talkViews(tx) : [] }), { readOnly: true });
-          const background = turns.view(ctx.documentId)?.background ? await backgroundNow() : null;
+          const background = await runs.status(turns.runEngines(ctx.documentId), true);
           turns.start(ctx.documentId, { id: b.id, seen: b.seen, background, ...pays, ...now, ...rounds, ...(choice ? { choice } : {}), ...(setup ? { setup } : {}), make: b.make === true });
           usedTeam();
         } else if (b.action === 'decline') turns.decline(ctx.documentId, b.id);
@@ -3545,18 +3549,25 @@ export function startCoreServer(opts: {
         } else if (b.action === 'skip') {
           if (typeof b.member !== 'string') throw new AicError('INVALID_INPUT', 'member is the name of the member to skip this time');
           turns.skip(ctx.documentId, b.id, b.member);
+        } else if (b.action === 'back') {
+          if (typeof b.member !== 'string') throw new AicError('INVALID_INPUT', 'member is the name of the member to put back');
+          turns.back(ctx.documentId, b.id, b.member);
         } else if (b.action === 'assign') {
           if (typeof b.member !== 'string') throw new AicError('INVALID_INPUT', 'member is the name of the role');
           if (typeof b.seen !== 'string') throw new AicError('INVALID_INPUT', 'seen is what GET turns gave');
           if (b.background === undefined) turns.assign(ctx.documentId, { id: b.id, member: b.member, seen: b.seen, to: pickedChat(await turnChats(ctx.documentId), b.chat) });
           else {
-            if (b.background !== 'claude' || b.chat !== undefined) throw new AicError('INVALID_INPUT', 'background is "claude", and is given instead of chat');
-            turns.assign(ctx.documentId, { id: b.id, member: b.member, seen: b.seen, to: 'background', background: await backgroundNow() });
+            const engine = BACKGROUND_ENGINES.find((x) => x === b.background);
+            const { model, effort } = b;
+            const optional = (v: unknown): v is string | undefined => v === undefined || (typeof v === 'string' && v !== '');
+            if (!engine || b.chat !== undefined || !optional(model) || !optional(effort)) throw new AicError('INVALID_INPUT', 'background is "claude" or "codex", and is given instead of chat. model and effort are text, or left out for the default');
+            const to = { engine, ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }) };
+            turns.assign(ctx.documentId, { id: b.id, member: b.member, seen: b.seen, to, background: await runs.status([engine], true) });
           }
         } else if (b.action === 'retry') {
           if (typeof b.member !== 'string') throw new AicError('INVALID_INPUT', 'member is the name of the background member to run again');
-          turns.retryRun(ctx.documentId, { id: b.id, member: b.member, background: await backgroundNow(), ...pays });
-        } else throw new AicError('INVALID_INPUT', 'action is open, start, decline, stop, drop, skip, assign or retry');
+          turns.retryRun(ctx.documentId, { id: b.id, member: b.member, background: await runs.status(turns.runEngines(ctx.documentId, b.member), true), ...pays });
+        } else throw new AicError('INVALID_INPUT', 'action is open, start, decline, stop, drop, skip, back, assign or retry');
         return view();
       }
       case 'turn-chats': {

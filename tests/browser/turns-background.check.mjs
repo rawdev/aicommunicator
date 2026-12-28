@@ -1,6 +1,6 @@
 // 토론의 백그라운드 참가자를 고르고 시작하고 다시 하는 확인 창과 띠를 실제 코어와 브라우저로 본다. npm test 에는 넣지 않는다.
 //   node --import tsx tests/browser/turns-background.check.mjs
-// 임시 데이터 폴더와 포트 0 으로 코어를 이 프로세스에 켠다. 실제 claude 는 부르지 않는다. 가짜로 켜는 쪽(runner)이 코어가 준 표로 MCP 에 붙어 답하고, 언제 답하거나
+// 임시 데이터 폴더와 포트 0 으로 코어를 이 프로세스에 켠다. 실제 claude 와 codex 는 부르지 않는다. 가짜로 켜는 쪽(runner)이 코어가 준 표로 MCP 에 붙어 답하고, 언제 답하거나
 // 실패하는지는 단계마다 정한다. 사람이 하는 일은 화면에서 누른다. Edge 나 Chrome 이 필요하다(AIC_BROWSER). 화면 사진은 AIC_SHOTS 폴더에 남긴다.
 import '../test-env.mjs';
 import assert from 'node:assert/strict';
@@ -38,9 +38,14 @@ fs.mkdirSync(project, { recursive: true });
 
 /** 코어가 켠 실행. 끝은 단계가 정한다. */
 const runs = [];
-const claude = { engine: 'claude', app: 'Claude Code', ready: true, why: null, pays: 'plan', account: 'hash-1' };
+const claude = { engine: 'claude', app: 'Claude Code', ready: true, why: null, pays: 'plan', account: 'hash-1', readsFiles: true, models: [['fable', 'Fable'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']].map(([id, name]) => ({ id, name, efforts: ['low', 'medium', 'high', 'xhigh', 'max'] })) };
+const codex = { engine: 'codex', app: 'Codex', ready: true, why: null, pays: 'plan', account: 'hash-2', readsFiles: false, models: [{ id: 'gpt-6-sol', name: 'GPT-6-Sol', efforts: ['low', 'medium', 'high', 'xhigh', 'ultra'], isDefault: true }, { id: 'gpt-5.6-luna-long-model-name', name: 'GPT-5.6-Luna with a rather long model name', efforts: ['low', 'medium'] }] };
+let slow = 0; // 로그인을 보는 데 걸리는 시간
 const runner = {
-  status: async () => [{ ...claude }],
+  status: async (engine) => {
+    await sleep(slow);
+    return { ...(engine === 'claude' ? claude : codex) };
+  },
   start: (start, onEnd) => {
     const run = { ...start, ended: false, end: (e = { cause: null, note: '' }) => { if (!run.ended) { run.ended = true; onEnd(e); } } };
     runs.push(run);
@@ -99,7 +104,7 @@ async function shot(name) {
   fs.writeFileSync(path.join(shots, `turns-background-${name}.png`), Buffer.from(r.data, 'base64'));
 }
 const WIDE = { width: 1300, height: 900, deviceScaleFactor: 1, mobile: false };
-const NARROW = { width: 375, height: 812, deviceScaleFactor: 2, mobile: true };
+const NARROW = { width: 390, height: 812, deviceScaleFactor: 2, mobile: true };
 const size = (s) => send('Emulation.setDeviceMetricsOverride', s);
 const scheme = (value) => send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] });
 async function step(name, fn) {
@@ -128,6 +133,8 @@ async function looks(name, at = null) {
   }
   await size(WIDE);
   await scheme('light');
+  // 창이 넓은 폭으로 다시 놓이기 전에 버튼을 찾으면 다른 곳을 누른다
+  await sleep(150);
 }
 
 const http = async (p, body, key = core.keys.human) => {
@@ -162,7 +169,7 @@ async function watch(doc, n) {
 /** 고르는 칸에서 값을 고른다. */
 const choose = (selector, value) => hostEval(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); e.focus(); e.value = ${JSON.stringify(value)}; if (e.value !== ${JSON.stringify(value)}) throw new Error('고를 것이 없다'); e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
 const valueOf = (selector) => hostEval(`document.querySelector(${JSON.stringify(selector)})?.value`);
-const optionOf = (role) => hostEval(`(() => { const o = [...document.querySelector('[data-turn-assign="${role}"]').options].at(-1); return [o.textContent, o.disabled]; })()`);
+const optionOf = (role) => hostEval(`(() => { const o = [...document.querySelector('[data-turn-assign="${role}"]').options].find((x) => x.value === 'background:claude'); return [o.textContent, o.disabled]; })()`);
 const enabled = (name) => waitFor(() => hostEval(`document.querySelector('[data-turn="${name}"]')?.disabled === false`), `${name} 을 누를 수 있음`);
 let seq = 0;
 const base = async (doc) => (await http(`/api/documents/${doc}/instances`)).latest;
@@ -175,7 +182,7 @@ const say = async (who, doc, turn, more = {}) => {
 const turns = async (doc) => (await http(`/api/documents/${doc}/turns`)).turns;
 /** 백그라운드의 AI 처럼 표로 붙어 답 하나를 저장하고 끝난다. */
 const answer = async (run, doc) => {
-  const ai = await chat('claude-code', { authorization: `Bearer ${run.ticket}` });
+  const ai = await chat(run.engine === 'codex' ? 'codex-mcp-client' : 'claude-code', { authorization: `Bearer ${run.ticket}` });
   await ai('read_changes', {});
   await say(ai, doc, { do: 'answer' });
   run.end();
@@ -229,7 +236,7 @@ try {
     assert.equal(await text('[data-turn-part="background"]'), '');
     await choose('[data-turn-assign="검토"]', 'background:claude');
     await waitFor(() => text('[data-turn-part="background"]'), '백그라운드 칸');
-    assert.match(await text('[data-turn-row="검토"]'), /^검토 백그라운드 Claude Code 준비됨 빼기 고치기$/);
+    assert.match(await text('[data-turn-row="검토"]'), /^검토 백그라운드 Claude Code 준비됨 빼기 고치기 모델 기본값 /);
     await choose('[data-turn-assign="보안"]', 'background:claude');
     await waitFor(async () => /최대 6번 실행/.test(await text('[data-turn="background-runs"]')), '둘의 횟수');
     await looks('02-고름');
@@ -269,7 +276,7 @@ try {
   });
 
   await step('답하는 시간이 흐르고, 흐르는 동안 버튼의 초점이 남는다', async () => {
-    await band(/검토 역할이 백그라운드에서 답하는 중 \(\d+초\) 보안 역할이/, '답하는 중');
+    await band(/검토 역할이 백그라운드에서 답하는 중 \(Claude Code, \d+초\) 보안 역할이/, '답하는 중');
     assert.doesNotMatch(await text('#turnBand'), /답을 기다리는 AI/);
     await hostEval(`document.querySelector('[data-turn="stop"]').focus()`);
     const before = await text('[data-turn-running="검토"]');
@@ -383,20 +390,124 @@ try {
     await waitFor(() => running().length === 0, '모두 꺼짐');
   });
 
+  await step('Codex 와 Claude Code 를 함께 넣는다. 모델과 강도를 고르면 코어에 저장되고 실행기에 가며, 쓸 수 없는 강도는 기본값이 된다', async () => {
+    await http('/api/settings/cursor', { toAi: true });
+    const from = runs.length;
+    await ask({ topic: '어느 모델로 검토할지 정한다', chats: [{ name: '보안', background: 'Claude Code', model: 'opus', effort: 'max' }] });
+    const at = (key, role) => `[data-turn-${key}="${role}"]`;
+    await waitFor(async () => /^보안 백그라운드 Claude Code, Opus, 최대 /.test(await text('[data-turn-row="보안"]')), 'AI 가 고른 모델과 강도');
+    assert.deepEqual([await valueOf(at('model', '보안')), await valueOf(at('effort', '보안'))], ['opus', 'max']);
+    await choose(at('assign', '검토'), 'background:codex');
+    await waitFor(() => hostEval(`document.querySelector('${at('model', '검토')}')?.disabled === false`), 'Codex 의 모델');
+    assert.equal(await hostEval(`document.querySelector('${at('model', '검토')}').options[0].textContent`), '기본값 (GPT-6-Sol)');
+    const picked = async () => { const b = (await turns(doc)).members.find((m) => m.name === '검토').background; return [b.model, b.effort]; };
+    const pickOf = async (key, value, saved) => {
+      await waitFor(() => hostEval(`document.querySelector('${at(key, '검토')}')?.disabled === false`), `${key} 을 고를 수 있음`);
+      await choose(at(key, '검토'), value);
+      await waitFor(async () => JSON.stringify(await picked()) === JSON.stringify(saved), `${key} ${value} 저장`);
+    };
+    // 키보드로 이어서 고른다. 답을 기다리는 동안에도 뒤에도 초점이 그 칸에 남는다
+    const focused = () => hostEval(`document.activeElement.getAttribute('data-home-field')`);
+    const press = async (key) => { for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: key === 'ArrowDown' ? 40 : 38 }); };
+    slow = 300;
+    await hostEval(`document.querySelector('${at('model', '검토')}').focus()`);
+    await press('ArrowDown');
+    await waitFor(() => hostEval(`document.querySelector('${at('model', '검토')}').getAttribute('aria-disabled') === 'true'`), '답을 기다림');
+    assert.equal(await focused(), 'turn-model-검토');
+    await waitFor(async () => (await picked())[0] === 'gpt-6-sol', '첫째 모델');
+    await waitFor(() => hostEval(`!turnUi.busy`), '답이 옴');
+    assert.equal(await focused(), 'turn-model-검토');
+    await press('ArrowDown');
+    await waitFor(async () => (await picked())[0] === 'gpt-5.6-luna-long-model-name', '둘째 모델');
+    await waitFor(() => hostEval(`!turnUi.busy`), '답이 옴');
+    assert.equal(await focused(), 'turn-model-검토');
+    slow = 0;
+    await pickOf('model', '', [undefined, undefined]);
+    await pickOf('effort', 'ultra', [undefined, 'ultra']);
+    await pickOf('model', 'gpt-5.6-luna-long-model-name', ['gpt-5.6-luna-long-model-name', undefined]);
+    await pickOf('effort', 'medium', ['gpt-5.6-luna-long-model-name', 'medium']);
+    await looks('10d-긴-모델-이름', '[data-turn-row="검토"]');
+    await pickOf('model', 'gpt-6-sol', ['gpt-6-sol', 'medium']);
+    await pickOf('effort', 'high', ['gpt-6-sol', 'high']);
+    await waitFor(async () => /^검토 백그라운드 Codex, GPT-6-Sol, 높음 준비됨/.test(await text('[data-turn-row="검토"]')), '고른 것');
+    assert.match(await text('[data-turn-part="background"]'), /Claude Code 는 내 Claude 구독.*Codex 는 내 ChatGPT 구독.*Codex 는 이 컴퓨터의 파일을 읽지 않고.*읽는 폴더/);
+    await looks('10e-모델과-강도', '[data-turn-row="검토"]');
+    await looks('10f-백그라운드-칸', '[data-turn-part="background"]');
+    // 창을 연 사이에 고른 모델이 없어졌다. 시작을 거절하고, 다시 고르면 시작한다
+    const all = codex.models;
+    codex.models = all.map((m) => (m.id === 'gpt-6-sol' ? { ...m, id: 'gpt-7-sol', name: 'GPT-7-Sol' } : m));
+    await enabled('start');
+    await click('[data-turn="start"]');
+    await waitFor(async () => /모델과 강도를 다시 고르세요/.test(await text('[data-turn="error"]')), '거절');
+    await waitFor(() => hostEval(`document.querySelector('${at('model', '검토')}').selectedOptions[0].textContent === 'gpt-6-sol, 지금 쓸 수 없음'`), '없어진 모델');
+    await looks('10g-없어진-모델', '[data-turn-row="검토"]');
+    codex.models = all;
+    await waitFor(() => hostEval(`document.querySelector('${at('model', '검토')}').selectedOptions[0].textContent === 'GPT-6-Sol'`), '돌아온 모델');
+    // 창에 폴더의 칸이 있는 것은 Claude Code 때문이다
+    await click('[data-turn="folder"]');
+    await send('Input.insertText', { text: project });
+    await enabled('start');
+    await click('[data-turn="start"]');
+    await waitFor(() => running().length === 2, '둘을 켬');
+    const sent = runs.slice(from).map((r) => [r.engine, r.model, r.effort, r.folder, r.account]).sort();
+    assert.deepEqual(sent, [['claude', 'opus', 'max', project, 'hash-1'], ['codex', 'gpt-6-sol', 'high', null, 'hash-2']]);
+    await band(/검토 역할이 백그라운드에서 답하는 중 \(Codex, GPT-6-Sol, 높음, \d+초\) 보안 역할이 백그라운드에서 답하는 중 \(Claude Code, Opus, 최대, \d+초\)/, '답하는 중');
+    await looks('10h-둘이-답하는-중');
+    // 새로 연 화면은 모델의 목록을 읽지 않았다. 그래도 이름이 나온다
+    await open(core.keys.human);
+    await band(/\(Codex, GPT-6-Sol, 높음, \d+초\).*\(Claude Code, Opus, 최대, \d+초\)/, '다시 연 화면의 이름');
+    // 휴대폰에는 상태만 가고 모델과 강도는 가지 않는다
+    const phone = await http('/api/participants', { kind: 'human', name: '휴대폰 2' });
+    await http(`/api/documents/${doc}/participants`, { participant: phone.participant.id, allowed: true });
+    const given = (await http(`/api/documents/${doc}/turns`, undefined, phone.key)).turns.background;
+    assert.deepEqual(given, [{ name: '검토', app: 'Codex', state: 'running' }, { name: '보안', app: 'Claude Code', state: 'running' }]);
+    const [one, two] = ['codex', 'claude'].map((e) => running().find((r) => r.engine === e));
+    codex.pays = 'key';
+    one.end({ cause: 'limit', note: '' });
+    await band(/검토 역할의 백그라운드 AI\(Codex, GPT-6-Sol, 높음\)가 멈췄습니다\. Codex 사용 한도를 모두 썼습니다\..*지금 로그인은 답할 때마다 API 요금/, 'Codex 의 까닭과 바뀐 요금');
+    await looks('10i-Codex-가-멈춤');
+    await click('[data-turn-retry="검토"]');
+    await waitFor(() => running().length === 2, '다시 켬');
+    const again = running().find((r) => r.engine === 'codex');
+    assert.deepEqual([again.model, again.effort], ['gpt-6-sol', 'high']);
+    codex.pays = 'plan';
+    await answer(again, doc);
+    await answer(two, doc);
+    await band(/진행하는 대화가 다음 차례를 정하는 중/, '둘 다 답함');
+    await click('[data-turn="stop"]');
+    await band(/멈췄습니다/, '멈춤');
+  });
+
+  await step('Codex 만 있으면 폴더의 칸이 없다. 로그인하지 않았으면 Codex 의 말로 알린다', async () => {
+    await ask({ topic: '코덱스만으로 검토한다', members: ['검토'], chats: [{ name: '검토', background: 'Codex', effort: 'low' }] });
+    await waitFor(() => text('[data-turn-part="background"]'), '백그라운드 칸');
+    assert.equal(await hostEval(`document.querySelector('[data-turn="folder"]')`), null);
+    assert.doesNotMatch(await text('[data-turn-part="background"]'), /Claude/);
+    await looks('10j-Codex-만');
+    Object.assign(codex, { ready: false, why: 'signed_out' });
+    await waitFor(async () => /codex login/.test(await text('[data-turn-row="검토"]')), '로그인하라는 말');
+    await waitFor(() => hostEval(`document.querySelector('[data-turn-model="검토"]').disabled && document.querySelector('[data-turn-effort="검토"]').disabled`), '모델과 강도를 고를 수 없음');
+    await looks('10k-Codex-로그인');
+    Object.assign(codex, { ready: true, why: null });
+    await enabled('start');
+    await click('[data-turn="decline"]');
+    await waitFor(async () => (await text('#turnDialog')) === '', '닫힘');
+  });
+
   await step('영어 화면: AI 가 말대로 채운 백그라운드와 폴더, API 요금, 답하는 중', async () => {
     claude.pays = 'key';
     await http('/api/settings/cursor', { toAi: true });
     await open(core.keys.human, 'en');
-    await ask({ topic: 'Build a mobile app first?', words: ['What should we build first?'], members: ['Review', 'Design'], chats: [{ name: 'Review', background: 'Claude Code' }], folder: project });
+    await ask({ topic: 'Build a mobile app first?', words: ['What should we build first?'], members: ['Review', 'Design'], chats: [{ name: 'Review', background: 'Claude Code', model: 'Sonnet', effort: 'xhigh' }], folder: project });
     await waitFor(() => text('[data-turn-part="background"]'), '백그라운드 칸');
     assert.equal(await hostEval(`document.querySelector('[data-turn="folder"]').value`), project);
-    assert.match(await text('[data-turn-row="Review"]'), /^Review Claude Code in the background/);
+    assert.match(await text('[data-turn-row="Review"]'), /^Review Claude Code in the background, Sonnet, Extra high Ready/);
     assert.match(await text('[data-turn-part="background"]'), /charged to your API account/);
     await looks('11-영어');
     await click('[data-turn-drop="Design"]');
     await enabled('start');
     await click('[data-turn="start"]');
-    await band(/Review is answering in the background \(\d+ s\)/, '답하는 중');
+    await band(/Review is answering in the background \(Claude Code, Sonnet, Extra high, \d+ s\)/, '답하는 중');
     running()[0].end({ cause: 'login', note: '' });
     await band(/Claude Code is not signed in\..*Try again/, '멈춤');
     assert.match(await text('#turnBand'), /the discussion ends 30 minutes after it stopped.*Skip this turn/);

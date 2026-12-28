@@ -251,7 +251,7 @@ test('처음부터 끝까지: 사람만 읽고 시작하고, 참가자들이 같
     assert.equal((await s.http('/api/settings/language', { language })).ok, true);
     assert.match((await s.turns(doc)).members[0].pasteLine, /in the language its topic is written in/);
   }
-  for (const body of [undefined, ...['start', 'decline', 'stop', 'drop'].map((action) => ({ action, id: v.id, seen: v.seen, member: '검토' }))]) {
+  for (const body of [undefined, ...['start', 'decline', 'stop', 'drop', 'back'].map((action) => ({ action, id: v.id, seen: v.seen, member: '검토' }))]) {
     const r = await s.http(`/api/documents/${doc}/turns`, body, s.core.keys.ai);
     assert.equal(r.reason, 'person_only', JSON.stringify(body));
   }
@@ -587,6 +587,13 @@ test('조용한 참가자: 사람의 [건너뛰기]와 [빼기], 진행 대화�
   assert.deepEqual([row(out, '보안').dropped, row(out, '보안').out, out.waiting], ['quiet', 'person', ['검토']]);
   assert.equal((await send(s, extra, doc, { do: 'answer' })).reason, 'turn_not_member');
 
+  // 사람이 뺀 것은 진행 대화가 다시 넣지 못하고, 사람은 넣는다. 차례는 다음 맡기기부터다
+  assert.equal((await s.act(doc, 'back')).error, 'INVALID_INPUT');
+  assert.equal((await send(s, control, doc, { do: 'back', to: ['보안'] }, { steps: [] })).reason, 'turn_person_out');
+  const again = (await s.act(doc, 'back', { member: '보안' })).turns;
+  assert.deepEqual([row(again, '보안').dropped, row(again, '보안').out, row(again, '보안').back, again.waiting], [null, undefined, true, ['검토']]);
+  assert.equal((await s.act(doc, 'back', { member: '보안' })).reason, 'turn_not_out');
+
   // 조용해서 묻는 것이 아니면 wait 는 거절한다. skip 은 사용자가 말로 시킬 수 있어 된다
   assert.equal((await send(s, control, doc, { do: 'wait', to: ['검토'] }, { steps: [] })).reason, 'turn_not_waiting');
   assert.equal((await send(s, control, doc, { do: 'skip' }, { steps: [] })).ok, false);
@@ -595,7 +602,14 @@ test('조용한 참가자: 사람의 [건너뛰기]와 [빼기], 진행 대화�
   const went = await send(s, control, doc, { do: 'skip', to: ['검토'] }, { steps: [] });
   assert.match(went.turn.note, /it is your turn: call read_changes/);
   assert.equal(await s.latest(doc), base, '글도 revision 도 남기지 않는다');
-  assert.equal((await send(s, control, doc, { do: 'drop', to: ['검토', '설계'] }, { steps: [] })).reason, 'turn_last_member');
+  assert.equal((await send(s, control, doc, { do: 'drop', to: ['검토', '설계', '보안'] }, { steps: [] })).reason, 'turn_last_member');
+
+  // 사람이 다시 넣은 것을 read_changes 가 알리기 전에는 finish 를 받지 않는다. 읽으면 받는 것은 다음 시험에서 본다
+  assert.equal((await send(s, control, doc, { do: 'finish', result: { answer: '결론' } }, { steps: text('결론') })).reason, 'turn_member_back');
+  assert.match((await control.call('read_changes', { document: doc })).text, /Back in the discussion: \\"보안\\"/);
+  // 자기가 뺀 것은 스스로 다시 넣는다
+  assert.equal((await send(s, control, doc, { do: 'drop', to: ['보안'] }, { steps: [] })).ok, true);
+  assert.match((await send(s, control, doc, { do: 'back', to: ['보안'] }, { steps: [] })).turn.note, /^Back in the discussion: "보안"/);
 
   // 읽은 뒤에 온 늦은 답은 읽기 전에 넘기지 못한다
   assert.match((await control.call('read_changes', { document: doc })).text, /Skipped for now, may still be working: \\"검토\\", \\"설계\\"/);
@@ -613,6 +627,35 @@ test('조용한 참가자: 사람의 [건너뛰기]와 [빼기], 진행 대화�
   for (const x of ['늦은 설계의 글', '둘째 답']) assert.ok(both.includes(x), x);
   const end = await send(s, control, doc, { do: 'finish', result: { answer: '결론' } }, { steps: text('결론') });
   assert.equal(end.turn.reason, 'finished', JSON.stringify(end));
+});
+
+test('다시 들어온 참가자: 진행 대화가 read_changes 나 다른 도구의 답으로 읽었으면 첫 finish 를 받고, 빠질 때 하던 일의 글은 새 글의 합의가 되지 않는다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const finish = (control: any, doc: string) => send(s, control, doc, { do: 'finish', result: { answer: '결론' } }, { steps: text('결론') });
+  // 차례가 온 뒤 처음 부른 도구가 read_changes 면 그 답의 turn 줄이, 다른 도구면 그 답에 붙은 안내가 알린다
+  for (const tool of ['read_changes', 'read_concept']) {
+    const { control, members: [review], doc } = await running(s, ['검토', '설계']);
+    await s.act(doc, 'drop', { member: '설계' });
+    await s.act(doc, 'back', { member: '설계' });
+    assert.equal((await send(s, review, doc, { do: 'answer', agree: true })).ok, true);
+    assert.match(JSON.stringify(await control.call(tool, { document: doc })), /Back in the discussion/);
+    const end = await finish(control, doc);
+    assert.equal(end.turn?.reason, 'finished', `${tool}: ${JSON.stringify(end)}`);
+  }
+
+  const { control, members: [review, design], doc } = await running(s, ['검토', '설계']);
+  await review.call('read_changes', { document: doc });
+  const old = await s.latest(doc);
+  assert.equal((await send(s, control, doc, { do: 'drop', to: ['검토'] }, { steps: [] })).ok, true);
+  assert.equal((await send(s, design, doc, { do: 'answer', agree: true })).ok, true);
+  assert.equal((await send(s, control, doc, { do: 'back', to: ['검토'] }, { steps: [] })).ok, true);
+  assert.equal((await send(s, control, doc, { do: 'give', to: ['검토', '설계'] }, { steps: text('새 글') })).ok, true);
+  const late = await review.call('apply_operation', { document: doc, request_id: 'old-text', base_revision: old, steps: text('옛 글의 답'), turn: { do: 'answer', agree: true } });
+  assert.equal(late.ok, true, JSON.stringify(late));
+  assert.match(late.turn.note, /answers the text you were given before/);
+  assert.equal((await send(s, design, doc, { do: 'answer', agree: true })).ok, true);
+  assert.match((await control.call('read_changes', { document: doc })).text, /Not agreed yet, with rounds left: \\"검토\\"/);
+  assert.equal((await finish(control, doc)).turn.reason, 'finished');
 });
 
 test('멈추기와 휴지통: 그 뒤의 답은 저장 전에 거절하고 다시 깨우지 않는다', { timeout: 60_000 }, async (t) => {
@@ -866,7 +909,7 @@ test('원격: AI 는 turn 을 쓰지 못하고 번호도 믿지 않는다. 사�
   // 휴대폰의 띠와 [멈추기] 에 드는 것만 준다. 줄의 코드, 화면의 표, 주제와 대화창은 없다
   const small = { id, state: 'running', screen: 'p1', round: 1, rounds: 3, reason: null, waiting: ['검토'] };
   assert.deepEqual(await s.http(`/api/documents/${doc}/turns`, undefined, humanKey), { status: 200, ok: true, turns: small, limited: true });
-  for (const action of ['start', 'decline', 'drop']) assert.equal((await s.http(`/api/documents/${doc}/turns`, { action, id, seen: '', member: '검토' }, humanKey)).reason, 'local_only', action);
+  for (const action of ['start', 'decline', 'drop', 'back']) assert.equal((await s.http(`/api/documents/${doc}/turns`, { action, id, seen: '', member: '검토' }, humanKey)).reason, 'local_only', action);
   // 들이지 않은 작업이면 다른 작업 API 처럼 거절한다
   const closed = await s.work(await s.claude(7), '들이지 않은 작업');
   assert.deepEqual(await s.http(`/api/documents/${closed}/turns`, undefined, humanKey), await s.http(`/api/documents/${closed}/instances`, undefined, humanKey));

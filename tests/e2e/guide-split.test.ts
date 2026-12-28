@@ -70,7 +70,7 @@ async function connect(c: { engine: Engine; reads: Reads }, opts: Parameters<typ
 test('read_tool_guide: 번갈아 쓰기의 요청과 규칙이 apply_operation 절에 있고, 도구 목록에는 칸만 있다(turn-taking.md 7절)', () => {
   const section = TOOL_GUIDE.apply_operation;
   for (const form of ['{ do: "ask", topic, members: [names], after: "new" | "talk1", words: [texts], leaves_out?: [{ what, why }], to?, rounds?, jobs?: [{ name, job }], rules?, team?, chats?: [{ name, chat }] }', '{ do: "change", ...the fields of ask }', '{ do: "join", as }', '{ do: "give", to: [names] }', '{ do: "answer", agree? }', '{ do: "finish", result: { answer, aside?: [{ what, why }] } }']) assert.ok(section.includes(form), form);
-  assert.ok(section.includes('{ do: "wait" | "skip" | "drop", to: [names] }'));
+  assert.ok(section.includes('{ do: "wait" | "skip" | "drop" | "back", to: [names] }'));
   for (const rule of [...TURN_RULES.all, ...TURN_RULES.member, ...TURN_RULES.control]) assert.ok(section.includes(rule), rule);
   // 글에 적은 한도는 코어의 것이다
   assert.ok(section.includes(`up to ${TURN_TOPIC_MAX} characters`) && section.includes(`1 to ${TURN_MEMBERS_MAX} names of up to ${TURN_NAME_MAX}`) && section.includes(`default ${TURN_ROUNDS_DEFAULT}, at most ${TURN_ROUNDS_MAX}; ${TURN_ROUNDS_LONG} only when your user said ${TURN_ROUNDS_LONG}`));

@@ -4,6 +4,7 @@ import type { RoleText, TalkTeam, TalkView, TurnRequest, TurnSettings, TurnSetup
 import { sameName, seenName } from '../activity/receivers.ts';
 import { AicError } from '../engine/engine.ts';
 import { plain, talkGaps } from '../talks/talks.ts';
+import { BACKGROUND_AIS, BACKGROUND_ENGINES, type RunPick } from './background.ts';
 import { BACKGROUND_REFUSALS } from './background-text.ts';
 import { CHAT_ASKED_MAX, JOB_ASKED_MAX, JOB_MAX, RULES_ASKED_MAX, TEAM_NAME_MAX, TEAM_RULES_MAX } from './roles.ts';
 import { TURN_REFUSALS } from './text.ts';
@@ -75,13 +76,17 @@ export function askedTexts(turn: TurnSettings, names: readonly string[]): AskedT
   };
 }
 
-/** 요청의 chats 의 검사. 사용자가 대화를 부른 역할과, 백그라운드 AI 가 맡을 역할로 나눈다. */
-export function askedChats(chats: NonNullable<TurnSettings['chats']>, names: readonly string[]): { chats: Array<{ name: string; chat: string }>; background: string[] } {
+/** 요청의 chats 의 검사. 사용자가 대화를 부른 역할과, 백그라운드 AI 가 맡을 역할로 나눈다. 모델과 강도가 있는 것인지는 background.ts 의 pickedRun 이 본다. 빈 글은 기본값이라는 말이라 그대로 둔다. */
+export function askedChats(chats: NonNullable<TurnSettings['chats']>, names: readonly string[]): { chats: Array<{ name: string; chat: string }>; background: Array<{ name: string } & RunPick> } {
   const rows = eachRole(chats, names, 'chats');
   if (rows.some(({ of }) => (of.chat === undefined) === (of.background === undefined))) throw invalid(BACKGROUND_REFUSALS.one);
+  if (rows.some(({ of }) => of.background === undefined && (of.model !== undefined || of.effort !== undefined))) throw invalid(BACKGROUND_REFUSALS.modelAlone);
   return {
     chats: rows.flatMap(({ name, of }) => (of.chat === undefined ? [] : [{ name, chat: teamLabel(of.chat, CHAT_ASKED_MAX, `The chat for "${name}"`) }])),
-    background: rows.filter(({ of }) => of.background !== undefined).map(({ name }) => name),
+    background: rows.flatMap(({ name, of }) => {
+      const engine = BACKGROUND_ENGINES.find((x) => BACKGROUND_AIS[x].app === of.background);
+      return engine ? [{ name, engine, ...(of.model === undefined ? {} : { model: of.model.trim() }), ...(of.effort === undefined ? {} : { effort: of.effort.trim() }) }] : [];
+    }),
   };
 }
 

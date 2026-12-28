@@ -274,7 +274,7 @@ test('모양이 틀린 차례와 작업 id 로는 글을 만들지 않고 계속
       'turn-1', { exchange: 'turn-1' },
       ...[{ exchange: 'turn-1 & calc' }, { exchange: 'x' }, { give: -1 }, { give: 1.5 }, { wake: '1' }, { round: line }, { rounds: null }, { role: 'person' }, { name: line }, { name: '' }, { name: '가'.repeat(21) }, { posts: null },
         { posts: [{ instance: line, records: [] }] }, { posts: [{ instance: 'p1', records: [line] }] }, { posts: [{ instance: 'p1', records: 'r1' }] }, { role: 'control', name: 'Claude Code', dropped: [line] },
-        { first: 'x' }, { skipped: line }, { skipped: [line] }, { stopped: line }, { stopped: [line] }, ...[null, [], [null], [{ name: line, minutes: 30 }], [{ name: '검토', minutes: '30' }], [{ name: '검토', minutes: 30, closed: line }]].map((quiet) => ({ role: 'control', name: 'Claude Code', quiet })),
+        { first: 'x' }, { skipped: line }, { skipped: [line] }, { stopped: line }, { stopped: [line] }, { back: line }, { back: [line] }, ...[null, [], [null], [{ name: line, minutes: 30 }], [{ name: '검토', minutes: '30' }], [{ name: '검토', minutes: 30, closed: line }]].map((quiet) => ({ role: 'control', name: 'Claude Code', quiet })),
         // 사람의 말로 싣는 주제. 줄바꿈이나 보이지 않는 글자가 있으면 만들지 않는다
         ...[line, '앱\u{e0041}', '앱\u202e'].map((topic) => ({ role: 'control', name: 'Claude Code', opening: { topic, members: ['검토'] } })),
         // 함께 작업의 폴더와 명령. 그대로 깨우는 글에 싣는다
@@ -294,7 +294,7 @@ test('모양이 틀린 차례와 작업 id 로는 글을 만들지 않고 계속
     core.notify('turn');
     await until('맞는 차례', () => inbox.got.length === 1);
     // 한 맡기기에서 진행 대화가 다시 받은 차례는 번호가 이어진다. 새 차례이므로 대화창에 싣는다
-    core.now.turn = turnOf({ role: 'control', name: 'Claude Code', wake: 3, first: 3, quiet: [{ name: '검토', minutes: 30, closed: true }], skipped: ['설계'], stopped: ['보안'] });
+    core.now.turn = turnOf({ role: 'control', name: 'Claude Code', wake: 3, first: 3, quiet: [{ name: '검토', minutes: 30, closed: true }], skipped: ['설계'], stopped: ['보안'], back: ['비용'] });
     core.notify('turn');
     await until('묻는 차례', () => inbox.got.length === 2);
     assert.match(JSON.stringify(inbox.got[1]), /needs a decision about a quiet member/);

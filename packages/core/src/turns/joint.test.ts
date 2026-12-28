@@ -1474,7 +1474,7 @@ test('토론의 글은 진행 대화의 규칙 하나(rawdev 2026-12-25), 오래
     // 조용하다고 30분 만에 빼거나 끝내지 않게 되어(rawdev 2026-12-26) 고친 셋. 그때의 글로 되돌린다
     .replaceAll('no answer came for a long time', 'nobody answered for 30 minutes')
     .replaceAll('Taken out of the discussion: ', 'Taken out after 30 quiet minutes: ')
-    .replaceAll('You were taken out of the discussion: your user or the leading conversation decided it, or AIC did not hear from this chat for too long. This request changed nothing. AIC does not wake you again.', 'You were taken out of the discussion after 30 quiet minutes. This request changed nothing.');
+    .replaceAll('You were taken out of the discussion: your user or the leading conversation decided it, or AIC did not hear from this chat for too long. This request changed nothing. You get no turn while you are out, and you cannot come back by yourself. If your user or the leading conversation puts you back in, AIC tells you when it is your turn.', 'You were taken out of the discussion after 30 quiet minutes. This request changed nothing.');
   assert.equal(createHash('sha256').update(text).digest('hex'), 'f5fd5f38cd43eeea29549b2fff86f2f060802ee0353187247bac76781a317978');
 });
 

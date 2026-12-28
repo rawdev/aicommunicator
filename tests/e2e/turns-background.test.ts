@@ -71,7 +71,8 @@ async function stage(t: TestContext, o: { runner?: boolean; lan?: boolean } = {}
   // 사람의 커서에 막히는 것을 보려고, 처음부터 켜져 있는 커서 넘기기를 끈다
   new CursorSetting({ data }).set(false);
   const runs: Run[] = [];
-  const status: BackgroundStatus = { engine: 'claude', app: 'Claude Code', ready: true, why: null, pays: 'plan', account: ACCOUNT };
+  const status: BackgroundStatus = { engine: 'claude', app: 'Claude Code', ready: true, why: null, pays: 'plan', account: ACCOUNT, models: [{ id: 'opus', name: 'Opus', efforts: ['low', 'high'] }, { id: 'haiku', name: 'Haiku', efforts: ['low'] }], readsFiles: true };
+  const codex: BackgroundStatus = { engine: 'codex', app: 'Codex', ready: true, why: null, pays: 'key', account: 'codex-hash-1', models: [{ id: 'gpt-6-sol', name: 'GPT-6-Sol', efforts: ['low', 'medium'], isDefault: true }], readsFiles: false };
   let behave: (run: Run) => Promise<BackgroundEnd> = async (run) => {
     const { ai, out } = await answer(run);
     assert.equal(out.turn?.state, 'running', JSON.stringify(out));
@@ -79,11 +80,12 @@ async function stage(t: TestContext, o: { runner?: boolean; lan?: boolean } = {}
     return DONE;
   };
   let look: Promise<void> | null = null;
+  let lookCodex: Promise<void> | null = null;
   const trouble: unknown[] = [];
   const runner: BackgroundRunner = {
-    status: async () => {
-      await look;
-      return [{ ...status }];
+    status: async (engine) => {
+      await (engine === 'codex' ? lookCodex ?? look : look);
+      return { ...(engine === 'claude' ? status : codex) };
     },
     start: (start, onEnd) => {
       const run: Run = { ...start, stopped: false, ended: false, end: (e) => { if (!run.ended) { run.ended = true; onEnd(e); } } };
@@ -139,23 +141,25 @@ async function stage(t: TestContext, o: { runner?: boolean; lan?: boolean } = {}
   const turns = async (doc: string) => (await call(`/api/documents/${doc}/turns`)).turns;
   const act = async (doc: string, action: string, more: Record<string, unknown> = {}) => {
     const v = await turns(doc);
-    return call(`/api/documents/${doc}/turns`, { action, id: v.id, seen: v.seen, pays: v.background?.now ?? v.background?.pays, ...more });
+    return call(`/api/documents/${doc}/turns`, { action, id: v.id, seen: v.seen, pays: { ...v.background?.pays, ...v.background?.now }, ...more });
   };
   const latest = async (doc: string) => (await call(`/api/documents/${doc}/instances`)).latest as string;
   const send = async (who: Ai, doc: string, turn: unknown, more: Record<string, unknown> = {}) =>
     who.call('apply_operation', { document: doc, request_id: `t-${(seq += 1)}`, base_revision: await latest(doc), steps: steps(), turn, ...more });
   const members = async (doc: string) => (await turns(doc)).members as any[];
   return {
-    data, folder, runs, status, boot, down, call, chat, watch, turns, act, latest, send, members,
+    data, folder, runs, status, codex, boot, down, call, chat, watch, turns, act, latest, send, members,
     set behave(f: typeof behave) { behave = f; },
     /** 로그인을 보는 데 걸리는 시간. */
     set look(p: Promise<void> | null) { look = p; },
+    set lookCodex(p: Promise<void> | null) { lookCodex = p; },
     get core() { return core; },
   };
 }
 type Stage = Awaited<ReturnType<typeof stage>>;
 
 const row = (name: string) => ({ name, background: 'Claude Code' });
+const codexRow = (name: string, more: Record<string, unknown> = {}) => ({ name, background: 'Codex', ...more });
 /** 백그라운드 참가자들로 요청한 토론. */
 async function asked(s: Stage, names = ['검토'], turn: Record<string, unknown> = {}) {
   const lead = await s.chat(1);
@@ -188,7 +192,7 @@ test('한 토론이 끝까지 돈다: 차례마다 새로 켜고, 폴더와 규�
   assert.match(out.turn.note, /Background members without a chat window: "검토", "설계"\. They can read only this work and the files in/);
   let v = await s.turns(doc);
   assert.equal(v.folder, s.folder);
-  assert.deepEqual(v.background, { runs: 0, most: 4, pays: 'plan' });
+  assert.deepEqual(v.background, { runs: 0, most: 4, pays: { claude: 'plan' } });
   assert.deepEqual(v.members.map((m: any) => [m.app, m.joined, m.pasteLine, m.wakeable, m.background]), Array(2).fill(['Claude Code', true, null, true, { app: 'Claude Code', state: 'idle', since: null, runs: 0 }]));
   assert.equal(v.startable, true);
   assert.equal(s.runs.length, 0, '시작하기 전에는 켜지 않는다');
@@ -212,7 +216,7 @@ test('한 토론이 끝까지 돈다: 차례마다 새로 켜고, 폴더와 규�
   assert.equal(s.runs.length, 4);
   assert.ok(reads.length === 4 && reads.every((r) => r.includes('처음 말씀')), '둘째 차례에도 맥락을 모두 준다');
   v = await s.turns(doc);
-  assert.deepEqual(v.background, { runs: 4, most: 4, pays: 'plan' });
+  assert.deepEqual(v.background, { runs: 4, most: 4, pays: { claude: 'plan' } });
   const end = await s.send(lead, doc, { do: 'finish', result: { answer: '정했다' } });
   assert.equal(end.turn?.reason, 'agreed', JSON.stringify(end));
 
@@ -301,7 +305,7 @@ test('접속과 막기: 정한 도구만 있고, 다른 작업, 다른 화면, c
   // 다른 대화의 상태를 바꾸지 않는다
   const chats = await s.call(`/api/documents/${doc}/turn-chats`);
   assert.equal(chats.chats.length, chatsBefore);
-  assert.deepEqual(chats.background, [{ engine: 'claude', app: 'Claude Code', ready: true, why: null, pays: 'plan' }]);
+  assert.deepEqual(chats.background, [s.status, s.codex].map(({ account: _, ...c }) => c));
   assert.doesNotMatch(JSON.stringify(chats), /account/);
   const receiver = await s.call(`/api/documents/${doc}/receiver`);
   assert.equal(receiver.chats.length, 1, JSON.stringify(receiver));
@@ -360,6 +364,15 @@ test('make 와 함께는 거절하고, folder 는 백그라운드 참가자가 �
   assert.equal(v.folder, s.folder);
   assert.equal(v.touched.folder, 1);
   assert.equal((await s.send(lead, doc, { do: 'change', make: {} }, { steps: [] })).reason, 'turn_background_make');
+  // 파일을 읽는 참가자가 없으면 폴더도 없다
+  v = await s.act(doc, 'assign', { member: '검토', background: 'codex' });
+  assert.deepEqual([v.turns.members[0].app, 'folder' in v.turns], ['Codex', false]);
+  const alone = await s.send(lead, doc, { do: 'change', folder: s.folder }, { steps: [] });
+  assert.equal(alone.reason, 'turn_folder');
+  assert.match(alone.summary, /background Codex reads no files/);
+  await s.act(doc, 'assign', { member: '설계', background: 'codex' });
+  await until('시작할 수 있다', async () => (await s.turns(doc)).startable);
+  assert.equal((await s.act(doc, 'start', { setup: { jobs: [], folder: s.folder } })).reason, 'turn_folder');
   // 다시 부른 역할은 대화의 것이 된다
   await s.send(lead, doc, { do: 'change', chats: [{ name: '검토', chat: '없는 대화' }, row('설계')] }, { steps: [] });
   v = await s.turns(doc);
@@ -386,27 +399,27 @@ test('창이 보인 것과 다른 요금으로는 시작하지도 다시 하지�
   s.behave = async () => ({ cause: 'account', note: '' });
   const { doc } = await asked(s);
   await until('시작할 수 있다', async () => (await s.turns(doc)).startable);
-  assert.equal((await s.act(doc, 'start', { pays: undefined })).reason, 'turn_make_unseen');
+  for (const pays of [undefined, 'plan', null, {}, { codex: 'plan' }]) assert.equal((await s.act(doc, 'start', { pays })).reason, 'turn_make_unseen');
   const shown = await s.turns(doc);
-  assert.equal(shown.background.pays, 'plan');
+  assert.deepEqual(shown.background.pays, { claude: 'plan' });
   Object.assign(s.status, { pays: 'key', account: 'account-hash-2' });
   const start = (v: any) => s.call(`/api/documents/${doc}/turns`, { action: 'start', id: v.id, seen: v.seen, pays: v.background.pays });
   assert.equal((await start(shown)).reason, 'turn_changed');
   let v = await s.turns(doc);
-  assert.deepEqual([v.state, v.background.pays, s.runs.length], ['waiting', 'key', 0]);
+  assert.deepEqual([v.state, v.background.pays, s.runs.length], ['waiting', { claude: 'key' }, 0]);
   Object.assign(s.status, { pays: 'plan', account: ACCOUNT });
   await s.act(doc, 'start');
   assert.equal((await s.act(doc, 'start')).turns?.state, 'running');
 
   await until('멈췄다', async () => (await s.members(doc))[0].background.state === 'failed');
-  assert.deepEqual((await s.turns(doc)).background, { runs: 1, most: 2, pays: 'plan' });
+  assert.deepEqual((await s.turns(doc)).background, { runs: 1, most: 2, pays: { claude: 'plan' } });
   Object.assign(s.status, { pays: 'key', account: 'account-hash-2' });
   assert.equal((await s.act(doc, 'retry', { member: '검토' })).reason, 'turn_changed');
   v = await s.turns(doc);
-  assert.deepEqual(v.background, { runs: 1, most: 2, pays: 'plan', now: 'key' }, '누르기 전에 볼 수 있다');
+  assert.deepEqual(v.background, { runs: 1, most: 2, pays: { claude: 'plan' }, now: { claude: 'key' } }, '누르기 전에 볼 수 있다');
   assert.equal(s.runs.length, 1);
   s.behave = () => new Promise(() => {});
-  assert.deepEqual((await s.act(doc, 'retry', { member: '검토' })).turns.background, { runs: 2, most: 2, pays: 'key' });
+  assert.deepEqual((await s.act(doc, 'retry', { member: '검토' })).turns.background, { runs: 2, most: 2, pays: { claude: 'key' } });
   assert.equal(s.runs[1].account, 'account-hash-2');
 });
 
@@ -553,4 +566,128 @@ test('코어를 다시 켜면 이어지고, 앞 코어의 실행은 남지 않�
   await until('다시 켰다', () => s.runs.length === 3);
   assert.equal((await fetch(`${s.core.url}/api/documents/${doc}/trash`, { method: 'POST', headers: { authorization: `Bearer ${s.core.keys.human}`, 'content-type': 'application/json' }, body: JSON.stringify({ confirm: true }) })).ok, true);
   await until('껐다', () => s.runs[2].stopped);
+});
+
+test('모델과 강도: AI 와 사람이 고른 것이 저장되고 실행기에 가고, 틀린 것은 있는 것을 모두 적어 거절하고, 시작할 때 다시 본다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  s.behave = () => new Promise(() => {});
+  const wrong = await asked(s, ['검토'], { chats: [codexRow('검토', { model: 'gpt-9' })] });
+  const { lead, doc } = wrong;
+  assert.equal(wrong.out.reason, 'turn_background_model', JSON.stringify(wrong.out));
+  assert.match(wrong.out.summary, /no model "gpt-9".*GPT-6-Sol \(gpt-6-sol\), the default: effort low, medium/);
+  assert.equal(await s.turns(doc), null, '아무 요청도 남지 않았다');
+  const ask = (chats: unknown[]) => s.send(lead, doc, { do: 'ask', topic: '주제', after: 'new', words: ['처음 말씀'], members: ['검토', '설계'], rounds: 2, chats });
+  assert.match((await ask([{ name: '검토', chat: 'Codex', model: 'gpt-6-sol' }])).summary, /model and effort in chats go only with background/);
+  const out = await ask([codexRow('검토', { model: 'GPT 6 Sol', effort: 'Medium' }), row('설계')]);
+  assert.equal(out.turn?.state, 'waiting', JSON.stringify(out));
+  const picked = async () => (await s.members(doc)).map((m) => [m.app, m.background.app, m.background.model, m.background.effort]);
+  assert.deepEqual(await picked(), [['Codex', 'Codex', 'gpt-6-sol', 'medium'], ['Claude Code', 'Claude Code', undefined, undefined]]);
+
+  // 사람이 고르면 통째로 바뀌고, 그 앞에 그린 창으로는 시작하지 못한다
+  const before = await s.turns(doc);
+  assert.equal((await s.act(doc, 'assign', { member: '설계', background: 'claude', model: 'opus', effort: 'medium' })).reason, 'turn_background_model');
+  assert.equal((await s.act(doc, 'assign', { member: '설계', background: 'claude', model: 5 })).ok, false);
+  assert.equal((await s.act(doc, 'assign', { member: '설계', background: 'other' })).ok, false);
+  assert.equal((await s.act(doc, 'assign', { member: '설계', background: 'claude', model: 'opus', effort: 'high' })).ok, true);
+  assert.equal((await s.act(doc, 'start', { seen: before.seen })).reason, 'turn_changed');
+  assert.equal((await s.act(doc, 'assign', { member: '검토', background: 'codex', effort: 'low' })).ok, true);
+  assert.deepEqual(await picked(), [['Codex', 'Codex', undefined, 'low'], ['Claude Code', 'Claude Code', 'opus', 'high']]);
+
+  // 그사이 모델이 없어졌으면 다시 고르게 한다
+  const { models } = s.status;
+  s.status.models = models.filter((m) => m.id !== 'opus');
+  assert.equal((await s.act(doc, 'start')).reason, 'turn_background_model');
+  s.status.models = models;
+  await until('시작할 수 있다', async () => (await s.turns(doc)).startable);
+  assert.equal((await s.act(doc, 'start')).turns?.state, 'running');
+  await until('켰다', () => s.runs.length === 2);
+  const sent = () => s.runs.map((r) => [r.engine, r.model, r.effort, r.account]).sort();
+  assert.deepEqual(sent(), [['claude', 'opus', 'high', ACCOUNT], ['codex', null, 'low', 'codex-hash-1']]);
+  // 원격 사람에게는 상태만 주고 모델과 강도는 주지 않는다
+  const phone = await s.call('/api/participants', { kind: 'human', name: '휴대폰' });
+  assert.equal((await s.call(`/api/documents/${doc}/participants`, { participant: phone.participant.id, allowed: true })).ok, true);
+  assert.deepEqual((await s.call(`/api/documents/${doc}/turns`, undefined, phone.key)).turns.background, [{ name: '검토', app: 'Codex', state: 'running' }, { name: '설계', app: 'Claude Code', state: 'running' }]);
+  // 코어를 다시 켜도 그대로다
+  await s.down();
+  s.runs.length = 0;
+  await s.boot();
+  await until('다시 켰다', () => s.runs.length === 2);
+  assert.deepEqual(sent(), [['claude', 'opus', 'high', ACCOUNT], ['codex', null, 'low', 'codex-hash-1']]);
+  assert.deepEqual(await picked(), [['Codex', 'Codex', undefined, 'low'], ['Claude Code', 'Claude Code', 'opus', 'high']]);
+});
+
+test('AI 가 요청을 고칠 때 모델과 강도 가운데 하나만 적으면 다른 것은 남는다. 빈 글은 기본값이고, 새 모델에 없는 강도는 기본값이 된다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  s.codex.models.push({ id: 'gpt-5-luna', name: 'GPT-5-Luna', efforts: ['low'] });
+  const { lead, doc, out } = await asked(s, ['검토'], { chats: [codexRow('검토', { model: 'gpt-6-sol', effort: 'medium' })] });
+  assert.equal(out.turn?.state, 'waiting', JSON.stringify(out));
+  const change = async (more: Record<string, unknown>, chats: unknown[] = [codexRow('검토', more)]) => {
+    const r = await s.send(lead, doc, { do: 'change', chats }, { steps: [] });
+    const [m] = await s.members(doc);
+    return [r.reason, m.background.app, m.background.model, m.background.effort];
+  };
+  assert.deepEqual(await change({ effort: 'low' }), [undefined, 'Codex', 'gpt-6-sol', 'low']);
+  assert.deepEqual(await change({}), [undefined, 'Codex', 'gpt-6-sol', 'low']);
+  assert.deepEqual(await change({ model: 'gpt-5-luna' }), [undefined, 'Codex', 'gpt-5-luna', 'low']);
+  assert.deepEqual(await change({ effort: 'medium' }), ['turn_background_model', 'Codex', 'gpt-5-luna', 'low'], '남는 모델에 없는 강도');
+  assert.deepEqual(await change({ model: '', effort: 'medium' }), [undefined, 'Codex', undefined, 'medium']);
+  assert.deepEqual(await change({ model: 'gpt-5-luna' }), [undefined, 'Codex', 'gpt-5-luna', undefined]);
+  assert.deepEqual(await change({}, [{ ...row('검토'), effort: 'high' }]), [undefined, 'Claude Code', undefined, 'high'], '프로그램을 바꾸면 처음부터다');
+  assert.deepEqual(await change({}, [{ ...row('검토'), effort: '' }]), [undefined, 'Claude Code', undefined, undefined]);
+});
+
+test('Codex 가 답하지 않아도 Claude Code 만 있는 토론은 요청하고 고르고 시작하고 다시 한다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  s.lookCodex = new Promise(() => {});
+  s.behave = async () => ({ cause: 'limit', note: '' });
+  const { doc, out } = await asked(s);
+  assert.equal(out.turn?.state, 'waiting', JSON.stringify(out));
+  assert.equal((await s.act(doc, 'assign', { member: '검토', background: 'claude', model: 'opus' })).ok, true);
+  assert.deepEqual((await s.call(`/api/documents/${doc}/turn-chats`)).background.map((b: any) => b.why), [null, 'checking']);
+  assert.equal((await s.act(doc, 'start')).turns?.state, 'running');
+  await until('멈췄다', async () => (await s.members(doc))[0].background.state === 'failed');
+  assert.equal((await s.members(doc))[0].background.modelName, 'Opus');
+  s.behave = () => new Promise(() => {});
+  assert.equal((await s.act(doc, 'retry', { member: '검토' })).ok, true);
+  await until('다시 켰다', () => s.runs.length === 2);
+});
+
+test('한 토론에 두 프로그램: 폴더는 Claude Code 만 읽고, 값을 내는 방법과 로그인을 따로 보고, 한쪽의 로그인이 다른 쪽을 막지 않는다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  s.behave = async (run) => (run.engine === 'codex' ? { cause: 'account', note: '' } : new Promise(() => {}));
+  const { doc, out } = await asked(s, ['검토', '설계'], { chats: [row('검토'), codexRow('설계')], folder: s.folder });
+  assert.ok(out.turn.note.includes(`"검토" also the files in ${s.folder}, and "설계" no files`), out.turn.note);
+  let v = await s.turns(doc);
+  assert.deepEqual([v.folder, v.background.pays], [s.folder, { claude: 'plan', codex: 'key' }]);
+  // 한쪽만 보인 화면으로도, 한쪽의 요금이 달라졌거나 로그인이 없어도 시작하지 않는다
+  assert.equal((await s.act(doc, 'start', { pays: { claude: 'plan' } })).reason, 'turn_make_unseen');
+  assert.equal((await s.act(doc, 'start', { pays: { claude: 'plan', codex: 'plan' } })).reason, 'turn_changed');
+  Object.assign(s.codex, { ready: false, why: 'signed_out' });
+  const signedOut = await s.act(doc, 'start');
+  assert.equal(signedOut.reason, 'turn_background_missing');
+  assert.match(JSON.stringify(signedOut), /cannot run Codex/);
+  v = await s.turns(doc);
+  assert.deepEqual(v.members.map((m: any) => m.note), [null, 'background_signed_out']);
+  Object.assign(s.codex, { ready: true, why: null });
+  await s.call(`/api/documents/${doc}/turn-chats`);
+  await until('시작할 수 있다', async () => (await s.turns(doc)).startable);
+  assert.equal((await s.act(doc, 'start')).turns?.state, 'running');
+  await until('Codex 만 멈췄다', async () => (await s.members(doc))[1].background.state === 'failed');
+  assert.deepEqual(s.runs.map((r) => [r.engine, r.folder, r.account]).sort(), [['claude', s.folder, ACCOUNT], ['codex', null, 'codex-hash-1']]);
+  assert.match(s.runs.find((r) => r.engine === 'codex')!.prompt, /You cannot read any files/);
+
+  // 다시 하기는 그 프로그램의 것만 본다. 다른 쪽의 로그인과 요금이 바뀌어도 된다
+  Object.assign(s.status, { pays: 'key', ready: false, why: 'signed_out' });
+  Object.assign(s.codex, { pays: 'plan', account: 'codex-hash-2' });
+  const { pays } = (await s.turns(doc)).background;
+  assert.equal((await s.act(doc, 'retry', { member: '설계', pays: { codex: 'key' } })).reason, 'turn_make_unseen');
+  assert.equal((await s.act(doc, 'retry', { member: '설계', pays })).reason, 'turn_changed');
+  v = await s.turns(doc);
+  assert.deepEqual([v.background.pays, v.background.now], [{ claude: 'plan', codex: 'key' }, { codex: 'plan' }]);
+  s.behave = () => new Promise(() => {});
+  v = (await s.act(doc, 'retry', { member: '설계' })).turns;
+  assert.deepEqual([v.background.pays, v.background.now], [{ claude: 'plan', codex: 'plan' }, undefined]);
+  assert.equal(s.runs.at(-1)!.account, 'codex-hash-2');
+  const kept = JSON.parse(fs.readFileSync(path.join(s.data, 'turns.json'), 'utf8')).exchanges[0].logins;
+  assert.deepEqual(kept, { claude: { account: ACCOUNT, pays: 'plan' }, codex: { account: 'codex-hash-2', pays: 'plan' } });
 });

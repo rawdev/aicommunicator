@@ -31,6 +31,12 @@ process.env.AIC_NO_BROWSER = '1';
 process.env.AIC_NO_CODEX_SERVER = '1';
 const packages = path.resolve(import.meta.dirname, '../..');
 const CLI = fileURLToPath(new URL('./aic.ts', import.meta.url));
+/** aic bridge 와 같은 runBridge 를, 도구 호출을 기다리는 시간만 짧게 하여 켠다. */
+const quickBridge = (reactMs: number) => `
+  const { runBridge } = await import(${JSON.stringify(new URL('./bridge.ts', import.meta.url).href)});
+  const { claudeInbox } = await import(${JSON.stringify(new URL('./claude-inbox.ts', import.meta.url).href)});
+  const { AIC_URL: url, AIC_KEY: key } = process.env;
+  await runBridge(async () => ({ url, key }), undefined, { inbox: claudeInbox(), address: () => url.replace(/\\/mcp$/, ''), key: () => key, timing: { reactMs: ${reactMs} } });`;
 const WATCH = 'aic-test watch --port 1';
 const VERSION = '2.1.355';
 const TOKEN = 'test-token-not-for-logs';
@@ -130,11 +136,11 @@ async function stage(t: TestContext) {
     return { status: res.status, ...((await res.json()) as any) };
   };
   /** 실제 aic bridge. Claude Code 처럼 편지함의 환경 변수를 주고 MCP 로 붙는다. */
-  const bridge = async (o: { inbox?: { address: string }; name?: string; version?: string; env?: Record<string, string>; url?: string } = {}) => {
+  const bridge = async (o: { inbox?: { address: string }; name?: string; version?: string; env?: Record<string, string>; url?: string; reactMs?: number } = {}) => {
     const client = new Client({ name: o.name ?? 'claude-code', version: o.version ?? VERSION });
     const transport = new StdioClientTransport({
       command: process.execPath,
-      args: ['--import', import.meta.resolve('tsx'), CLI, 'bridge', '--no-start', '--data', data, '--port', String(port)],
+      args: ['--import', import.meta.resolve('tsx'), ...(o.reactMs === undefined ? [CLI, 'bridge', '--no-start', '--data', data, '--port', String(port)] : ['--input-type=module', '-e', quickBridge(o.reactMs)])],
       env: {
         ...(Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'CODEX_THREAD_ID' && k !== 'CLAUDE_CODE_SESSION_ID' && !k.startsWith('CLAUDE_CODE_MESSAGING_'))) as Record<string, string>),
         AIC_URL: `${o.url ?? core.url}/mcp`, AIC_KEY: core.keys.ai,
@@ -356,6 +362,39 @@ test('토론의 차례: 참가자의 ask, join 의 답에 watch 명령이 없고
   await wait(3000);
   assert.deepEqual([inbox.texts.length, memberInbox.texts.length], [2, 2]);
   assert.match(memberInbox.texts[1], /your turn/);
+});
+
+test('토론에서 빠졌다가 다시 들어온 대화: 빠진 동안 코어를 다시 켜도, 다음 차례를 도구 호출 없이 편지함으로 받는다', { timeout: 120_000 }, async (t) => {
+  const s = await stage(t);
+  const { inbox, chat, doc } = await chatWithWork(s, t);
+  const memberInbox = await fakeInbox(t);
+  const member = await s.bridge({ inbox: memberInbox });
+  assert.equal((await s.write(chat, doc, { turn: { do: 'ask', topic: '주제', words: ['처음 말씀'], members: ['검토', '설계'], rounds: 3 } })).turn?.state, 'waiting');
+  const other = await s.bridge({ inbox: await fakeInbox(t) });
+  for (const [who, i] of [[member, 0], [other, 1]] as const) assert.equal((await s.write(who, doc, { steps: [], turn: { do: 'join', as: asOf((await s.turns(doc)).members[i].pasteLine) } })).ok, true);
+  await eventually('시작할 수 있다', async () => (await s.turns(doc)).startable);
+  await s.act(doc, 'start');
+  await eventually('첫 차례', () => memberInbox.texts.length === 1);
+  const press = async (action: string) => {
+    const r = await s.http(`/api/documents/${doc}/turns`, { action, id: (await s.turns(doc)).id, member: '검토' });
+    assert.ok(r.turns, JSON.stringify(r));
+    return r.turns.members[0];
+  };
+  assert.equal((await press('drop')).dropped, 'quiet');
+  assert.equal((await s.write(member, doc, { turn: { do: 'answer' } })).reason, 'turn_not_member');
+  await s.core.close();
+  await s.boot();
+  const back = await press('back');
+  assert.deepEqual([back.dropped, back.back, back.holds], [null, true, false]);
+  assert.equal((await s.write(other, doc, { turn: { do: 'answer' } })).ok, true);
+  await eventually('진행 대화의 차례', () => inbox.texts.some((x) => x.includes('Back in the discussion: "검토"')));
+  await eventually('다시 지켜본다', async () => (await s.turns(doc)).members[0].wakeable);
+  assert.equal(memberInbox.texts.length, 1, '차례를 받기 전에는 깨우지 않는다');
+  assert.equal((await s.write(chat, doc, { turn: { do: 'give', to: ['검토'] } })).ok, true);
+  await eventually('다시 들어온 뒤의 차례', () => memberInbox.texts.length === 2);
+  assert.match(memberInbox.texts[1], /it is your turn in the AI discussion/);
+  assert.match((await member.call('read_changes', { document: doc })).text, /처음 말씀/);
+  assert.equal((await s.write(member, doc, { turn: { do: 'answer' } })).ok, true);
 });
 
 test('여섯째로 밀린 작업에서 온 차례도 받는다. 도구를 부른 작업은 나중 것 다섯만 지켜본다', { timeout: 120_000 }, async (t) => {
@@ -683,6 +722,43 @@ test('넣지 못하면 한 번 더 해 본 뒤 그만두고, 다음 도구의 �
   await s.boot();
   assert.match(JSON.stringify(await chat.call('read_memos', { document: doc })), /This replaces the earlier instruction not to start aic watch/);
   assert.match((await chat.call('start_work', { client: 'claude-code' })).wake.note, /this replaces the earlier instruction/);
+});
+
+test('긴 일로 알림 둘에 움직이지 못해 그만둔 대화가 다시 도구를 부르면, aic watch 를 켜라는 말 없이 다시 편지함으로 깨운다. 또 움직이지 않으면 그만두고 aic watch 를 알린다', { timeout: 120_000 }, async (t) => {
+  const s = await stage(t);
+  const inbox = await fakeInbox(t);
+  const chat = await s.bridge({ inbox, reactMs: 1500 });
+  const doc = await s.work(chat, '작업');
+  await eventually('시작의 결과', () => inbox.texts.length === 1);
+  await s.write(chat, doc);
+  await eventually('bridge 가 작업을 지켜본다', async () => (await s.watching(doc)).inbox > 0);
+  for (const n of [2, 3]) {
+    await s.select(doc);
+    await eventually('선택', () => inbox.texts.length === n);
+    await wait(1700);
+  }
+  await eventually('지켜보기가 끝난다', async () => (await s.watching(doc)).inbox === 0);
+  assert.match(chat.errors, /did not call a tool after two notices/);
+
+  // 끊긴 연결을 기다리는 15초가 지난 뒤에도 새로 붙기를 기다린다
+  await wait(16_000);
+  const answer = await chat.call('read_memos', { document: doc });
+  assert.ok(!JSON.stringify(answer).includes(WATCH), JSON.stringify(answer));
+  await eventually('다시 지켜본다', async () => (await s.watching(doc)).inbox > 0);
+  assert.equal((await chat.call('start_work', { client: 'claude-code' })).wake.how, 'inbox');
+  const before = inbox.texts.length;
+  const selection = await s.select(doc);
+  await eventually('새 선택', () => inbox.texts.slice(before).some((x) => x.includes(selection)));
+
+  // 받기만 하고 대화에 전하지 않는 편지함일 수 있다. 도구를 부를 때마다 되살리면 aic watch 를 켜라는 말이 끝내 가지 않는다
+  await wait(1700);
+  await s.select(doc);
+  await eventually('두 번째로 그만둔다', () => chat.errors.split('did not call a tool after two notices').length === 3);
+  const lost = (await chat.call('start_work', { client: 'claude-code' })).wake;
+  assert.equal(lost.how, 'background_command');
+  assert.match(lost.note, /this replaces the earlier instruction/);
+  assert.match(JSON.stringify(await chat.call('read_memos', { document: doc })), new RegExp(WATCH));
+  assert.equal((await s.watching(doc)).inbox, 0);
 });
 
 test('번호를 모르는 대화(옛 bridge)에는 다른 대화의 지켜보기가 있어도 aic watch 를 켜라고 알리고, 그 대화의 aic watch 가 도는 동안은 선택을 그쪽에 둔다', { timeout: 90_000 }, async (t) => {

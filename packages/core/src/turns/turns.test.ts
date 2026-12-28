@@ -753,7 +753,7 @@ type Calm = Awaited<ReturnType<typeof calm>>;
 const viewOf = (s: Calm) => s.turns.view(DOC)!;
 const memberOf = (s: Calm, name: string) => viewOf(s).members.find((m) => m.name === name)!;
 const wakeOf = (s: Calm, name: string) => s.turns.waitingFor(DOC, name === CONTROL ? CONTROL : `codex:${name}`);
-const quiet = (s: Calm, what: 'wait' | 'skip' | 'drop', to: string[], extra: { id?: string; steps?: number } = {}) => s.send(CONTROL, { do: what, to }, { steps: 0, ...extra });
+const quiet = (s: Calm, what: 'wait' | 'skip' | 'drop' | 'back', to: string[], extra: { id?: string; steps?: number } = {}) => s.send(CONTROL, { do: what, to }, { steps: 0, ...extra });
 /** 진행 대화의 read_changes 가 지금의 글을 모두 준 것과 같다. */
 const leadReads = (s: Calm) => {
   const { posts } = s.turns.heldBy(DOC, CONTROL)!;
@@ -1195,6 +1195,327 @@ test('이미 빠진 참가자의 버튼: 도는 토론에서는 빠졌다는 까
   await thrown(() => s.turns.drop(DOC, id, '가'), 'turn_member_out');
   await thrown(() => s.turns.skip(DOC, id, '가'), 'turn_member_out');
   await refused((async () => s.turns.drop(DOC, id, '없음'))(), 'TARGET_NOT_FOUND', 'TARGET_NOT_FOUND');
+});
+
+// ---- 빠진 참가자를 다시 넣기 ----
+
+/** 진행 대화의 read_changes 가 turn 줄까지 준 것과 같다. 준 말을 돌려준다. */
+const leadLearns = (s: Calm) => {
+  const { note } = s.turns.stateFor(DOC, CONTROL)!;
+  leadReads(s);
+  s.turns.toldBack(DOC, CONTROL);
+  return note;
+};
+
+test('사람이 다시 넣기: 맡은 것과 횟수는 그대로이고, 차례는 다음 맡기기부터 받으며 맥락을 모두 받는다. 답하면 합의로 끝난다', async () => {
+  const s = await calm(['가', '나'], { rounds: 3 });
+  turnOf(await s.send('codex:나', { do: 'answer' }));
+  turnOf(await s.send('codex:가', { do: 'answer', agree: true }));
+  turnOf(await s.send(CONTROL, { do: 'give', to: ['가', '나'] }));
+  const { id } = viewOf(s);
+  await thrown(() => s.turns.back(DOC, id, '나'), 'turn_not_out');
+  await thrown(() => s.turns.back(DOC, 'turn-other', '나'), 'turn_changed');
+  await refused((async () => s.turns.back(DOC, id, '없음'))(), 'TARGET_NOT_FOUND', 'TARGET_NOT_FOUND');
+  s.turns.skip(DOC, id, '나');
+  s.turns.drop(DOC, id, '나');
+  // 빠진 참가자가 스스로 돌아오지 못한다
+  for (const turn of [{ do: 'back', to: ['나'] }, { do: 'answer' }] as TurnRequest[]) assert.match((await refused(s.send('codex:나', turn, { steps: turn.do === 'back' ? 0 : 1 }), 'turn_not_member')).message, /cannot come back by yourself.*puts you back in, AIC tells you when it is your turn/);
+  await refused(s.send('codex:나', { do: 'join', as: s.lineOf('나') }), 'turn_not_member');
+
+  const before = s.changes.length;
+  s.turns.back(DOC, id, '나');
+  assert.equal(s.changes.length, before + 1);
+  const m = memberOf(s, '나');
+  assert.deepEqual([m.dropped, m.out, m.back, m.holds, m.answers, m.left, m.pasteLine], [null, undefined, true, false, 1, 1, null]);
+  assert.deepEqual(viewOf(s).waiting, ['가']);
+  assert.equal(wakeOf(s, '나'), null);
+  assert.equal(wakeOf(s, CONTROL), null, '진행 대화를 바로 깨우지 않는다');
+  assert.match(s.turns.stateFor(DOC, 'codex:나')!.note, /not your turn/);
+  await refused(s.send('codex:나', { do: 'answer' }), 'turn_not_yours');
+
+  turnOf(await s.send('codex:가', { do: 'answer', agree: true }));
+  const w = wakeOf(s, CONTROL)!;
+  assert.deepEqual([w.back, w.dropped, w.notAgreed], [['나'], undefined, ['나']]);
+  assert.match(turnWakeText(DOC, w), /\nBack in the discussion: "나"\. Your user put it back in\. /);
+  assert.match(leadLearns(s), /Back in the discussion: "나"\./);
+  turnOf(await s.send(CONTROL, { do: 'give', to: ['가', '나'] }));
+  assert.deepEqual([memberOf(s, '나').back, wakeOf(s, '나')!.give, wakeOf(s, '나')!.wake], [undefined, 3, 1]);
+  assert.equal(s.turns.talkFor(DOC, 'codex:나')!.full, true, '빠진 사이를 모르므로 처음처럼 모두 준다');
+  assert.equal(s.turns.talkFor(DOC, 'codex:가')!.full, false);
+  s.tool('codex:나');
+  turnOf(await s.send('codex:나', { do: 'answer', agree: true }));
+  turnOf(await s.send('codex:가', { do: 'answer', agree: true }));
+  assert.equal(wakeOf(s, CONTROL)!.back, undefined, '다음 맡기기 뒤에는 말하지 않는다');
+  assert.equal(turnOf(await s.send(CONTROL, { do: 'finish', result: { answer: '결론' } })).reason, 'agreed');
+});
+
+test('진행 대화가 다시 넣기: 자기나 AIC 가 뺀 참가자만 되고, 여럿이면 모두 되거나 모두 안 된다. 알리는 줄과 거절은 없다', async () => {
+  const s = await calm(['가', '나', '다'], { rounds: 1 });
+  const { id } = viewOf(s);
+  await refused(quiet(s, 'back', ['나']), 'turn_not_out');
+  turnOf(await s.send('codex:가', { do: 'answer', agree: true }));
+  turnOf(await quiet(s, 'drop', ['가', '나']));
+  assert.match((await refused(quiet(s, 'back', ['가']), 'turn_no_rounds')).message, /"가" has no rounds left/);
+  await thrown(() => s.turns.back(DOC, id, '가'), 'turn_no_rounds');
+  await refused(quiet(s, 'back', ['나', '가']), 'turn_no_rounds');
+  assert.equal(memberOf(s, '나').dropped, 'quiet', '하나라도 안 되면 아무것도 바꾸지 않는다');
+  await refused(quiet(s, 'back', ['없음']), 'turn_name');
+  await refused(quiet(s, 'back', ['나'], { steps: 1 }), 'INVALID_INPUT', 'INVALID_INPUT');
+  await refused(s.send('codex:다', { do: 'back', to: ['나'] }, { steps: 0 }), 'turn_not_yours');
+
+  const saves = s.world.saves.length;
+  const a = turnOf(await quiet(s, 'back', ['나'], { id: 'b1' }));
+  assert.match(a.note, /^Back in the discussion: "나"\. No turn is given yet: name it in your next turn give\. End your reply/);
+  assert.equal(s.world.saves.length, saves);
+  assert.deepEqual([memberOf(s, '나').dropped, memberOf(s, '나').out, memberOf(s, '나').back], [null, undefined, true]);
+  turnOf(await s.send('codex:다', { do: 'answer', agree: true }));
+  assert.equal(wakeOf(s, CONTROL)!.back, undefined);
+  turnOf(await s.send(CONTROL, { do: 'give', to: ['나'] }));
+  turnOf(await s.send('codex:나', { do: 'answer', agree: true }));
+  // 사람이 뺐어도 횟수가 없으면 화면에 버튼이 없다. 없는 버튼을 누르라고 하지 않는다
+  s.turns.drop(DOC, id, '나');
+  assert.doesNotMatch((await refused(quiet(s, 'back', ['나']), 'turn_no_rounds')).message, /button/);
+  assert.doesNotMatch((await refused(s.send('claude:new', { do: 'join', as: s.lineOf('나') }), 'turn_not_member')).message, /put the member back/);
+
+  // 횟수가 남았으면 사람이 뺀 것은 사람만 다시 넣는다
+  const more = await calm(['가', '나']);
+  more.turns.drop(DOC, viewOf(more).id, '나');
+  assert.match((await refused(quiet(more, 'back', ['나']), 'turn_person_out')).message, /ask them to press the button/);
+  assert.match((await refused(more.send('claude:new', { do: 'join', as: more.lineOf('나') }), 'turn_not_member')).message, /They can put the member back in/);
+});
+
+test('차례를 쥔 채 빠졌다가 다시 들어와 새 차례를 받은 대화: 모르고 보낸 옛 글은 받되 새 글에 합의한 것이 아니다. 읽고 보낸 답은 합의다', async () => {
+  const again = async () => {
+    const s = await calm(['가', '나']);
+    s.tool('codex:나');
+    s.turns.drop(DOC, viewOf(s).id, '나');
+    turnOf(await s.send('codex:가', { do: 'answer', agree: true }));
+    s.turns.back(DOC, viewOf(s).id, '나');
+    leadLearns(s);
+    turnOf(await s.send(CONTROL, { do: 'give', to: ['가', '나'] }));
+    return s;
+  };
+  const s = await again();
+  assert.match(turnOf(await s.send('codex:나', { do: 'answer', agree: true })).note, /answers the text you were given before/);
+  assert.deepEqual([s.world.saves.at(-1)!.facts.turnBase, s.world.saves.at(-1)!.facts.turn], ['h11', { do: 'answer' }], '옛 글의 기준으로 저장한다');
+  turnOf(await s.send('codex:가', { do: 'answer', agree: true }));
+  assert.deepEqual(wakeOf(s, CONTROL)!.notAgreed, ['나']);
+  assert.equal(turnOf(await s.send(CONTROL, { do: 'finish', result: { answer: '결론' } })).reason, 'finished');
+
+  // 거절된 옛 답은 새 차례를 받은 것으로 하지 않아 알림이 남는다. 새 글을 읽었으면 그 글의 답이다
+  const read = await again();
+  read.world.refuse = 'cursor_with_other_ai';
+  assert.equal((await read.send('codex:나', { do: 'answer', agree: true })).ok, false);
+  read.world.refuse = null;
+  assert.ok(wakeOf(read, '나'));
+  assert.match(read.tool('codex:나')!, /your turn now/);
+  for (const name of ['가', '나']) turnOf(await read.send(`codex:${name}`, { do: 'answer', agree: true }));
+  assert.equal(turnOf(await read.send(CONTROL, { do: 'finish', result: { answer: '결론' } })).reason, 'agreed');
+});
+
+test('끝맺는 글을 저장하는 사이에 사람이 다시 넣으면 합의로 끝난 것이 아니고, 답이 그것을 말한다', async () => {
+  for (const answered of [false, true]) {
+    const s = await calm(['가', '나']);
+    if (answered) turnOf(await s.send('codex:나', { do: 'answer', agree: true }));
+    s.turns.drop(DOC, viewOf(s).id, '나');
+    turnOf(await s.send('codex:가', { do: 'answer', agree: true }));
+    leadReads(s);
+    let go!: () => void;
+    s.world.hold = new Promise((r) => (go = r));
+    const ends = s.send(CONTROL, { do: 'finish', result: { answer: '결론' } });
+    while (s.world.saves.at(-1)!.facts.turn!.do !== 'finish') await new Promise((r) => setImmediate(r));
+    s.turns.back(DOC, viewOf(s).id, '나');
+    go();
+    const end = turnOf(await ends);
+    // 이 글에 이미 합의하고 빠진 참가자면 그대로 합의다
+    assert.equal(end.reason, answered ? 'agreed' : 'finished');
+    assert.equal(/^Your user put "나" back in the discussion while your text was being saved/.test(end.note), !answered);
+    assert.match(end.note, /The discussion is closed\. Tell your user the result/);
+  }
+});
+
+test('앞 글에 합의했어도 마지막 맡기기에 답하지 않고 돌아온 참가자는 합의하지 않은 것으로 알린다', async () => {
+  const s = await calm(['가', '나']);
+  for (const name of ['가', '나']) turnOf(await s.send(`codex:${name}`, { do: 'answer', agree: true }));
+  leadReads(s);
+  turnOf(await s.send(CONTROL, { do: 'give', to: ['가', '나'] }));
+  s.turns.drop(DOC, viewOf(s).id, '나');
+  s.turns.back(DOC, viewOf(s).id, '나');
+  turnOf(await s.send('codex:가', { do: 'answer', agree: true }));
+  assert.deepEqual([wakeOf(s, CONTROL)!.back, wakeOf(s, CONTROL)!.notAgreed], [['나'], ['나']]);
+  // 마지막 맡기기에 합의하고 빠졌던 참가자는 그대로다
+  turnOf(await s.send(CONTROL, { do: 'give', to: ['가', '나'] }));
+  s.tool('codex:나');
+  turnOf(await s.send('codex:나', { do: 'answer', agree: true }));
+  s.turns.drop(DOC, viewOf(s).id, '나');
+  s.turns.back(DOC, viewOf(s).id, '나');
+  turnOf(await s.send('codex:가', { do: 'answer', agree: true }));
+  assert.deepEqual([wakeOf(s, CONTROL)!.back, wakeOf(s, CONTROL)!.notAgreed], [['나'], undefined]);
+});
+
+test('AIC 가 뺀 닫힌 창: 다시 넣으면 붙여 넣을 줄이 나와 다른 대화가 이어받고 맥락을 모두 받는다', async () => {
+  const s = await calm(['가', '나'], { rounds: 3 });
+  const closed = new Set(['codex:나']);
+  s.turns.shut = (_, chat) => closed.has(chat);
+  turnOf(await s.send('codex:가', { do: 'answer' }));
+  s.time.advance(36 * MIN);
+  assert.deepEqual([memberOf(s, '나').out, memberOf(s, '나').pasteLine], ['closed', null]);
+  const a = turnOf(await quiet(s, 'back', ['나']));
+  assert.match(a.note, /The chat window of "나" is closed\. A turn reaches it only after your user opens that chat again/);
+  assert.match(a.note, /it is your turn: call read_changes/);
+  const m = memberOf(s, '나');
+  assert.deepEqual([m.closed, m.back, m.pasteLine!.includes(s.lineOf('나'))], [true, true, true]);
+  // 닫힌 채 차례를 받아도 곧바로 다시 빼지 않는다
+  leadReads(s);
+  turnOf(await s.send(CONTROL, { do: 'give', to: ['나'] }));
+  s.time.advance(29 * MIN);
+  assert.equal(memberOf(s, '나').dropped, null);
+  turnOf(await s.send('claude:new', { do: 'join', as: s.lineOf('나') }));
+  assert.equal(s.turns.talkFor(DOC, 'claude:new')!.full, true);
+  turnOf(await s.send('claude:new', { do: 'answer', agree: true }));
+  assert.equal(memberOf(s, '나').answers, 1);
+});
+
+test('모른 채 끝내기: 차례를 쥔 진행 대화가 읽지 않았으면 finish 를 한 번만 거절한다. 읽었거나 차례가 없거나 자기가 넣었으면 받는다', async () => {
+  const finish = (s: Calm) => s.send(CONTROL, { do: 'finish', result: { answer: '결론' } });
+  const ready = async () => {
+    const s = await calm(['가', '나']);
+    s.turns.drop(DOC, viewOf(s).id, '나');
+    turnOf(await s.send('codex:가', { do: 'answer', agree: true }));
+    leadReads(s);
+    return s;
+  };
+  const s = await ready();
+  s.turns.back(DOC, viewOf(s).id, '나');
+  const saved = s.world.saves.length;
+  assert.match((await refused(finish(s), 'turn_member_back')).message, /Your user put "나" back in the discussion.*still your turn/);
+  assert.equal(s.world.saves.length, saved, '저장 전에 거절한다');
+  assert.equal(turnOf(await finish(s)).reason, 'finished', '돌아온 참가자는 이번 글에 합의한 것이 아니다');
+
+  const reads = await ready();
+  reads.turns.back(DOC, viewOf(reads).id, '나');
+  leadLearns(reads);
+  assert.equal(turnOf(await finish(reads)).reason, 'finished');
+
+  // 다시 빼면 알릴 것도 없다
+  const gone = await ready();
+  gone.turns.back(DOC, viewOf(gone).id, '나');
+  gone.turns.drop(DOC, viewOf(gone).id, '나');
+  assert.equal(turnOf(await finish(gone)).reason, 'agreed');
+
+  // 차례가 없는 finish 는 사용자가 시킨 것이다
+  const early = await calm(['가', '나']);
+  early.turns.drop(DOC, viewOf(early).id, '나');
+  early.turns.back(DOC, viewOf(early).id, '나');
+  assert.equal(turnOf(await finish(early)).reason, 'finished');
+
+  // give 는 막지 않는다. 모르고 넘긴 것이면 그 답이 말한다
+  const gave = await ready();
+  gave.turns.back(DOC, viewOf(gave).id, '나');
+  assert.match(turnOf(await gave.send(CONTROL, { do: 'give', to: ['가'] })).note, /^The members have the turn.*Back in the discussion: "나"/);
+  turnOf(await gave.send('codex:가', { do: 'answer', agree: true }));
+  assert.equal(wakeOf(gave, CONTROL)!.back, undefined);
+  assert.equal(memberOf(gave, '나').back, true, '차례를 받을 때까지는 다시 들어온 것으로 보인다');
+});
+
+test('묻는 차례에서 다시 넣은 것: 그 글에도 줄이 있고, 조용한 참가자는 그대로 묻는다', async () => {
+  const s = await calm(['가', '나', '다']);
+  s.turns.drop(DOC, viewOf(s).id, '다');
+  turnOf(await s.send('codex:가', { do: 'answer' }));
+  s.turns.back(DOC, viewOf(s).id, '다');
+  s.time.advance(TURN_SILENT_MS);
+  const w = wakeOf(s, CONTROL)!;
+  assert.deepEqual([w.quiet!.map((q) => q.name), w.back], [['나'], ['다']]);
+  // 이때는 give 를 받지 않으므로, 끝내기의 거절도 먼저 정하라고 한다
+  const { message } = await refused(s.send(CONTROL, { do: 'finish', result: { answer: '결론' } }), 'turn_member_back');
+  assert.match(message, /If an answer of "다" is wanted, first decide about "나" with turn \{ do: "wait" \| "skip" \| "drop", to: \[names\] \} and steps \[\], then name "다" in your next turn give\. Or, if/);
+  assert.doesNotMatch(message, /still your turn/);
+  for (const text of [turnWakeText(DOC, w), yourTurnNote(w)]) assert.match(text, /Back in the discussion: "다"/);
+  assert.match(turnOf(await quiet(s, 'skip', ['나'])).note, /it is your turn: call read_changes/);
+  assert.deepEqual(wakeOf(s, CONTROL)?.back ?? s.turns.heldBy(DOC, CONTROL)!.back, ['다']);
+});
+
+test('빠진 사이에 다른 작업의 토론에 든 대화는 다시 넣지 못한다. 그 토론이 끝나면 된다. 시작 전과 끝난 뒤에도 못 한다', async () => {
+  const s = await calm(['가', '나']);
+  const { id } = viewOf(s);
+  s.turns.drop(DOC, id, '나');
+  await opens(s, [], { doc: 'doc-2', lead: 'claude:other', members: [{ chat: 'codex:나', app: 'Codex', name: '검토' }] });
+  await thrown(() => s.turns.back(DOC, id, '나'), 'turn_chat_busy');
+  s.turns.stop('doc-2', s.turns.view('doc-2')!.id);
+  s.turns.back(DOC, id, '나');
+  assert.equal(s.turns.partOf(DOC, 'codex:나')!.role, '나');
+  s.turns.stop(DOC, id);
+  await thrown(() => s.turns.back(DOC, id, '나'), 'turn_ended');
+
+  const waits = stage();
+  turnOf(await waits.send(CONTROL, { do: 'ask', topic: '주제', words: ['말'], members: ['가', '나'] }));
+  waits.turns.drop(DOC, waits.turns.view(DOC)!.id, '나');
+  await thrown(() => waits.turns.back(DOC, waits.turns.view(DOC)!.id, '나'), 'turn_not_started');
+});
+
+test('백그라운드 참가자를 다시 넣기: 멈춘 까닭을 지우고, 다음 차례에 새로 켠다', async () => {
+  const s = await backed();
+  s.fail();
+  s.turns.drop(DOC, viewOf(s).id, '가');
+  assert.equal(memberOf(s, '가').background!.cause, 'limit');
+  assert.deepEqual(s.turns.runMembers(), []);
+  s.turns.back(DOC, viewOf(s).id, '가');
+  assert.deepEqual([memberOf(s, '가').background!.state, memberOf(s, '가').background!.cause, memberOf(s, '가').pasteLine], ['idle', undefined, null]);
+  assert.equal(s.turns.runMembers()[0].at, null, '차례가 오기 전에는 켜지 않는다');
+  turnOf(await s.send('codex:나', { do: 'answer' }));
+  assert.deepEqual(wakeOf(s, CONTROL)!.background!.members, ['가']);
+  turnOf(await s.send(CONTROL, { do: 'give', to: ['가'] }));
+  const [run] = s.turns.runMembers();
+  assert.deepEqual([run.chat, run.failed, run.at !== null], [s.chat, false, true]);
+});
+
+test('다시 넣은 뒤 다시 켜기: 알릴 것과 맥락이 이어지고, 같은 번호는 같은 답이며, 옛 코어가 모르는 값은 새 칸에만 있다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-turns-'));
+  try {
+    const file = path.join(dir, 'turns.json');
+    const clock = fakeClock();
+    let s = await calm(['가', '나', '다'], {}, { store: new FileTurnStore(file), clock });
+    const again = async () => {
+      s.turns.close();
+      s = stage({ store: new FileTurnStore(file), clock, revision: s.world.revision, saved: s.world.saved }) as Calm;
+      s.turns.shut = () => false;
+      await s.turns.resume(async () => ({ storage: 'Default', createdAt: '2026-12-23T00:00:00.000Z', trashed: false }));
+    };
+    const { id } = viewOf(s);
+    turnOf(await quiet(s, 'drop', ['나'], { id: 'd1' }));
+    const a = turnOf(await quiet(s, 'back', ['나'], { id: 'b1' }));
+    s.turns.drop(DOC, id, '다');
+    s.turns.back(DOC, id, '다');
+    turnOf(await s.send('codex:가', { do: 'answer' }));
+    await again();
+    assert.deepEqual([memberOf(s, '나').back, memberOf(s, '다').back, wakeOf(s, CONTROL)!.back], [true, true, ['다']]);
+    // 앞의 답을 되풀이할 뿐 다시 하지 않는다
+    s.turns.drop(DOC, id, '나');
+    assert.deepEqual(turnOf(await quiet(s, 'back', ['나'], { id: 'b1' })), a);
+    assert.equal(memberOf(s, '나').dropped, 'quiet');
+    for (const [what, r] of [['drop', 'b1'], ['back', 'd1']] as const) await refused(quiet(s, what, ['나'], { id: r }), 'REQUEST_ID_REUSED', 'REQUEST_ID_REUSED');
+    s.turns.back(DOC, id, '나');
+    turnOf(await s.send(CONTROL, { do: 'give', to: ['나', '다'] }));
+    await again();
+    for (const name of ['나', '다']) assert.deepEqual([wakeOf(s, name)!.give, s.turns.talkFor(DOC, `codex:${name}`)!.full], [2, true]);
+
+    const row = JSON.parse(fs.readFileSync(file, 'utf8')).exchanges[0];
+    const old = row.requests.find((r: { id: string }) => r.id === 'b1');
+    assert.deepEqual([old.do, old.quiet, old.back], ['give', undefined, true]);
+    assert.ok(row.members.every((m: { dropped: unknown }) => m.dropped === null));
+    // 틀린 칸은 그 칸만 버린다
+    s.turns.close();
+    Object.assign(row.members[1], { back: 'x', backNews: 'later', over: 'x' });
+    Object.assign(row.members[2], { back: true, backNews: 'new', over: 'h3' });
+    old.back = 1;
+    fs.writeFileSync(file, JSON.stringify({ format: 'aic-turns/1', exchanges: [row] }));
+    const [e] = new FileTurnStore(file).read();
+    assert.deepEqual(e.members.map((m) => [m.back, m.backNews, m.took]), [[undefined, undefined, undefined], [undefined, undefined, true], [true, 'new', true]]);
+    assert.deepEqual(e.members.map((m) => m.over), [undefined, undefined, 'h3']);
+    assert.equal(e.requests.find((r) => r.id === 'b1')!.back, undefined);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('다시 켜기와 다시 온 요청: 묻기와 건너뛰기와 늦은 답이 이어지고, 같은 번호는 같은 답이다', async () => {

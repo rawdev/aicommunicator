@@ -542,9 +542,13 @@ export interface TalksRead {
  * 토론을 시작하며 창에서 정한 것. POST turns 의 talk 칸이다. 번호는 모두 0 부터다.
  *
  * { action: 'start', id, seen, rounds?, talk?, setup? }: talk 를 빼면 AI 가 요청한 그대로 시작한다. setup 은 TurnSetup 이다.
- * { action: 'assign', id, member, seen, background: 'claude' }: chat 대신 적으면 백그라운드 Claude Code 가 그 역할을 맡는다.
+ * { action: 'assign', id, member, seen, background: 'claude' | 'codex', model?, effort? }: chat 대신 적으면 백그라운드 AI 가 그 역할을 맡는다. model 과 effort 는 BackgroundChoice 의 것이고, 빼면
+ *   프로그램의 기본값이다. 이미 백그라운드인 역할에 다시 보내면 통째로 바꾼다. 쓸 수 없는 것이면 turn_background_model 로 거절한다. start 도 그때의 목록으로 다시 본다.
+ * { action: 'back', id, member }: 도는 토론에서 빠진(dropped 가 quiet) 참가자를 다시 넣는다. 차례는 진행 대화의 다음 give 부터 받는다. 거절의 까닭은 turn_not_started, turn_only_discussion(함께 작업),
+ *   turn_not_out(빠지지 않았다), turn_no_rounds(남은 횟수가 없다), turn_chat_busy(다른 작업의 토론에 들었다)와, skip 과 drop 에도 있는 것이다.
  * { action: 'retry', id, member, pays }: 실행이 실패해 멈춘 백그라운드 참가자를 다시 켠다. 이 컴퓨터의 사람만 한다.
- * - pays: 화면이 보인 값을 내는 방법(turns.background 의 now, 없으면 pays). 백그라운드 참가자가 있는 start 와 retry 에 꼭 있어야 한다. 지금의 로그인과 다르면 turn_changed 로 거절한다.
+ * - pays: 화면이 보인 값을 내는 방법({ ...turns.background.pays, ...turns.background.now }). 백그라운드 참가자가 있는 start 와 retry 에 꼭 있어야 한다. 토론에 든 engine 이 하나라도 빠졌으면
+ *   turn_make_unseen 으로, 지금의 로그인과 다르면 turn_changed 로 거절한다. start 는 토론에 든 engine 모두를, retry 는 그 참가자의 engine 만 견준다.
  * - after: 'new' 이거나 GET turns?talks=1 의 id 다. AI 가 요청한 것과 달라도 된다.
  * - removed: [지우기] 한 말의 번호. AI 가 요청한 말의 차례로, turns.talk.after 가 null 이면 [first, ...words] 의 번호이고 아니면 words 의 번호다. 고른 after 와는
  *   상관없다. 'new' 면 남은 첫 말이 처음 말씀이 되므로 하나는 있어야 한다(more 도 된다).
@@ -620,36 +624,53 @@ export interface TurnSetup {
   rules?: string;
   rulesBy?: 'ai';
   team?: string;
-  /** 백그라운드 참가자가 읽을 폴더의 전체 경로. 빈 글이면 폴더가 없고, 빼면 요청한 그대로다. 백그라운드 참가자가 있는 토론의 start 에만 쓴다. */
+  /** 백그라운드 Claude Code 가 읽을 폴더의 전체 경로. 빈 글이면 폴더가 없고, 빼면 요청한 그대로다. 그런 참가자가 있는 토론의 start 에만 쓴다. */
   folder?: string;
 }
 
 // ---- 백그라운드 참가자 ----
 
-/** 백그라운드 참가자의 차례에 AIC 가 창 없이 실행하는 AI 프로그램. 첫 버전은 Claude Code 하나다. */
-export type BackgroundEngine = 'claude';
+/** 백그라운드 참가자의 차례에 AIC 가 창 없이 실행하는 AI 프로그램. */
+export type BackgroundEngine = 'claude' | 'codex';
+/** 그 프로그램의 이름. */
+export type BackgroundApp = 'Claude Code' | 'Codex';
 /** 실행이 차례를 마치지 못한 까닭. limit 은 사용 한도, login 은 로그인이 없음, account 는 시작한 뒤 계정이 바뀜, missing 은 프로그램이 없음, other 는 그 밖이다. */
 export type BackgroundCause = 'limit' | 'login' | 'account' | 'missing' | 'other';
 /** 무엇으로 값을 내는가. plan 은 구독의 사용량, key 는 API 요금이다. */
 export type BackgroundPays = 'plan' | 'key' | 'unknown';
+/** 백그라운드 참가자가 쓸 수 있는 모델 하나. efforts 는 고를 수 있는 강도이고 낮은 것부터다. isDefault 는 고르지 않으면 쓰는 모델이다. 프로그램이 알려 주지 않으면 없다. */
+export interface BackgroundModel {
+  id: string;
+  name: string;
+  efforts: string[];
+  isDefault?: boolean;
+}
 
 /** 역할에 넣을 수 있는 백그라운드 AI 하나. GET /api/documents/:id/turn-chats 의 background 에 있고, 이 컴퓨터의 사람에게만 준다. 기능이 없는 코어면 빈 목록이다. */
 export interface BackgroundChoice {
   engine: BackgroundEngine;
-  app: 'Claude Code';
+  app: BackgroundApp;
   /** 지금 고를 수 있는가. 아니면 why 가 까닭이다. */
   ready: boolean;
   /** checking 은 아직 보는 중이다. 잠시 뒤 다시 읽으면 바뀐다. */
   why: 'missing' | 'signed_out' | 'unchecked' | 'checking' | null;
   pays: BackgroundPays;
+  /** 고를 수 있는 모델. ready 면 하나는 있다. */
+  models: BackgroundModel[];
+  /** 이 컴퓨터의 파일을 읽는가. 아니면 토론의 폴더와 상관없다. */
+  readsFiles: boolean;
 }
 
 /**
  * 백그라운드 참가자 하나의 지금. running 은 답하는 중, waiting 은 커서를 기다리는 중, failed 는 실행이 실패해 멈춘 것([다시 하기]), idle 은 차례가 아닌 것이다. since 는 지금의 실행을 켠
- * 때(ms)이고 도는 실행이 없으면 null 이다. runs 는 지금까지 실행한 횟수다.
+ * 때(ms)이고 도는 실행이 없으면 null 이다. runs 는 지금까지 실행한 횟수다. model(BackgroundModel 의 id)과 effort 는 고른 것만 있고, 없으면 프로그램의 기본값이다.
  */
 export interface BackgroundView {
-  app: 'Claude Code';
+  app: BackgroundApp;
+  model?: string;
+  /** 그 모델의 이름. 코어가 아직 목록을 읽지 못했으면 없다. */
+  modelName?: string;
+  effort?: string;
   state: 'idle' | 'running' | 'waiting' | 'failed';
   since: number | null;
   runs: number;
@@ -701,6 +722,8 @@ export interface WaitingTurn {
   quiet?: Array<{ name: string; minutes: number; closed?: true }>;
   /** 이번 차례를 건너뛴 참가자. 진행 대화의 차례에는 그 이름들이고, 건너뛴 차례를 쥔 참가자에게는 자기 이름이다. 늦은 답도 받는다. */
   skipped?: string[];
+  /** 토론에서 진행 대화의 차례에만 있다. 지난 맡기기 뒤에 사람이 다시 넣은 참가자다. 하나도 없으면 이 칸이 없다. */
+  back?: string[];
   /** 진행 대화의 차례에만 있다. 이번 차례를 건너뛰었고 실행도 멈춘 백그라운드 참가자다. 사람이 다시 켜야만 답이 오므로 skipped 에는 넣지 않는다. */
   stopped?: string[];
   /** 토론에서 진행 대화의 차례에만 있다. 마지막 답에 합의하지 않았고 답할 횟수가 남은 참가자다. 하나도 없으면 이 칸이 없다. */
@@ -712,8 +735,8 @@ export interface WaitingTurn {
   opening?: { topic: string; members: string[] };
   /** 함께 작업에만 있다. 사람이 시작하며 허락한 폴더와 명령, 이 차례의 일(진행 대화면 없다), 마지막 변경의 번호와 그것을 만든 쪽의 이름이다. AI 의 글은 없다. */
   make?: { folder?: string; commands?: string[]; task?: TurnTask; change: number; by?: string };
-  /** 진행 대화의 차례에, 백그라운드 참가자가 있을 때만 있다. 그 이름과, 그들이 읽을 수 있는 폴더다. 폴더가 없으면 파일을 읽지 못한다. */
-  background?: { members: string[]; folder?: string };
+  /** 진행 대화의 차례에, 백그라운드 참가자가 있을 때만 있다. 그 이름과, 그들이 읽을 수 있는 폴더다. 폴더가 없으면 파일을 읽지 못한다. noFiles 는 폴더가 있어도 파일을 읽지 못하는 참가자이고, 없으면 이 칸이 없다. */
+  background?: { members: string[]; folder?: string; noFiles?: string[] };
 }
 
 /**
@@ -767,10 +790,11 @@ export interface TurnSettings {
   /**
    * 사용자가 역할에 맡기라고 말한 대화. name 은 역할이고 chat 은 사용자가 부른 말 그대로다(앱의 이름, 화면의 이름과 번호, 대화창의 제목이나 작업의 이름. 한 줄, 60자까지). 코어가 열린
    * 대화에서 찾아 넣는다. 찾았는지는 AI 에게 알리지 않는다. 알리면 제목을 짐작해 맞혀 볼 수 있다. 사람의 화면만 결과를 본다(TurnMemberView 의 asked).
-   * chat 대신 background 를 주면 그 역할을 백그라운드 AI 가 맡는다. 둘 가운데 하나만 준다.
+   * chat 대신 background 를 주면 그 역할을 백그라운드 AI 가 맡는다. 둘 가운데 하나만 준다. model 과 effort 는 background 와만 주고, 사용자가 말한 그대로 적는다. 코어가 쓸 수 있는 것에서
+   * 찾고, 없으면 turn_background_model 로 거절하며 모두 알려 준다. 빈 글은 기본값이다. change 에서 같은 프로그램인 역할에 하나만 적으면 다른 것은 그대로 두고, 바꾼 모델에 없는 강도만 기본값이 된다.
    */
-  chats?: Array<{ name: string; chat?: string; background?: 'Claude Code' }>;
-  /** 백그라운드 참가자가 읽을 폴더의 전체 경로. 진행하는 AI 가 일하는 폴더다. 백그라운드 참가자가 있을 때만 받는다. change 에서 빈 글이면 폴더를 없앤다. */
+  chats?: Array<{ name: string; chat?: string; background?: BackgroundApp; model?: string; effort?: string }>;
+  /** 백그라운드 Claude Code 가 읽을 폴더의 전체 경로. 진행하는 AI 가 일하는 폴더다. 그런 참가자가 있을 때만 받는다. change 에서 빈 글이면 폴더를 없앤다. */
   folder?: string;
   /** 함께 작업으로 요청한다. change 에서는 통째로 바꾸고, null 이면 다시 토론이 된다. 저장한 팀에는 들지 않는다. */
   make?: TurnMake | null;
@@ -789,9 +813,9 @@ export type TurnRequest =
   | TurnQuiet
   | ({ do: 'finish'; result?: { answer: string; aside?: Array<{ what: string; why: string }>; unchecked?: string } } & TurnReport);
 
-/** 토론에서 진행 대화가 조용한 참가자를 어떻게 할지 정한다. 글은 쓰지 않는다. wait 는 더 기다리기, skip 은 이번 차례만 건너뛰기, drop 은 토론에서 빼기다. */
+/** 토론에서 진행 대화가 조용한 참가자를 어떻게 할지 정한다. 글은 쓰지 않는다. wait 는 더 기다리기, skip 은 이번 차례만 건너뛰기, drop 은 토론에서 빼기, back 은 빠진 참가자를 다시 넣기다. */
 export interface TurnQuiet {
-  do: 'wait' | 'skip' | 'drop';
+  do: 'wait' | 'skip' | 'drop' | 'back';
   to: string[];
 }
 
@@ -853,10 +877,10 @@ export interface TurnsView {
    * 일(진행 대화의 차례면 null)이다. outcome 은 끝난 뒤에만 있다. [시작] 은 이것을 보여 준 창만 make: true 를 보내 누를 수 있다.
    */
   make?: { folder?: string; git?: boolean; commands?: string[]; change: number; checked: boolean; task: TurnTask | null; outcome?: TurnOutcome };
-  /** 백그라운드 참가자가 읽는 폴더. 백그라운드 참가자가 있을 때만 이 칸이 있고, 폴더를 정하지 않았으면 null 이다. */
+  /** 백그라운드 Claude Code 가 읽는 폴더. 그런 참가자가 있을 때만 이 칸이 있고(백그라운드가 Codex 뿐이면 없다), 폴더를 정하지 않았으면 null 이다. */
   folder?: string | null;
-  /** 백그라운드 참가자가 하나라도 있을 때만 있다. runs 는 지금까지 실행한 횟수, most 는 횟수 x 백그라운드 참가자, pays 는 무엇으로 값을 내는가다. now 는 멈춘 참가자가 있고 지금의 로그인이 pays 와 다르게 값을 낼 때만 있다. */
-  background?: { runs: number; most: number; pays: BackgroundPays; now?: BackgroundPays };
+  /** 백그라운드 참가자가 하나라도 있을 때만 있다. runs 는 지금까지 실행한 횟수, most 는 횟수 x 백그라운드 참가자, pays 는 이 토론에 든 engine 마다 무엇으로 값을 내는가다. now 에는 멈춘 참가자가 있고 지금의 로그인이 pays 와 다르게 값을 내는 engine 만 든다. 하나도 없으면 이 칸이 없다. */
+  background?: { runs: number; most: number; pays: Partial<Record<BackgroundEngine, BackgroundPays>>; now?: Partial<Record<BackgroundEngine, BackgroundPays>> };
   /** 함께 작업에만 있다. 차례를 쥔 대화가 조용한 지 얼마나 지나면 알리고(note) 빼는가(out). ms 다. 옛 코어에는 없다. */
   quiet?: { note: number; out: number };
   /**
@@ -870,13 +894,13 @@ export interface TurnsView {
 export type LimitedTurnsView = Pick<TurnsView, 'id' | 'state' | 'screen' | 'round' | 'rounds' | 'reason' | 'waiting'> & {
   /** 함께 작업이라는 표시와 끝난 상태. 폴더, 명령, 파일 이름, 바뀐 횟수는 원격 사람에게 주지 않는다. */
   joint?: { outcome?: TurnOutcome };
-  /** 백그라운드 참가자마다 상태만. 폴더, 까닭, 오류의 글은 원격 사람에게 주지 않는다. */
+  /** 백그라운드 참가자마다 상태만. 폴더, 모델, 강도, 까닭, 오류의 글은 원격 사람에게 주지 않는다. */
   background?: Array<{ name: string } & Pick<BackgroundView, 'app' | 'state'>>;
 };
 
 /**
  * 토론의 대화 하나. app 은 대화창의 이름이고 아직 들어오지 않았으면 null 이다. wakeable 은 지금 깨울 수 있는가, note 는 깨울 수 없는 까닭이다
- * (watch_missing: 이 작업을 지켜보는 aic watch 가 없음, codex_ 로 시작: Codex 를 깨우는 명령의 상태, background_ 로 시작: 백그라운드 AI 를 켤 수 없는 까닭). quietSince 는 차례를 쥔 대화가 조용해진 때이고
+ * (watch_missing: 이 작업을 지켜보는 aic watch 가 없음, codex_ 로 시작: Codex 를 깨우는 명령의 상태, background_ 로 시작: 백그라운드 AI 를 켤 수 없는 까닭이고 어느 프로그램인지는 TurnMemberView 의 background.app 이다). quietSince 는 차례를 쥔 대화가 조용해진 때이고
  * cursor 는 그 대화가 사람의 커서를 기다리는 중이라는 표시다.
  */
 export interface TurnPartyView {
@@ -918,6 +942,8 @@ export interface TurnMemberView extends TurnPartyView {
   out?: 'lead' | 'person' | 'closed' | 'failed' | 'silent';
   /** 이번 차례를 건너뛰었지만 하던 일을 마치고 보내는 답은 받는다. holds 는 false 다. */
   skipped?: true;
+  /** 도는 토론에서 빠졌다가 다시 들어와 아직 차례를 받지 않았다. 진행 대화의 다음 give 에서 차례를 받으면 없어진다. */
+  back?: true;
   /** 이 참가자의 대화창에 붙여 넣을 한 줄. 시작 전의 남은 참가자와, 도는 중에 창이 닫힌 남은 참가자(다른 대화창이 이어받는다)에게만 있고 사람에게만 준다. */
   pasteLine: string | null;
   /** 맡은 일. 없으면 이 칸이 없다. */

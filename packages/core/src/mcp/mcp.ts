@@ -1046,7 +1046,10 @@ export function buildMcpServer(
       // 차례를 받은 대화가 이 작업의 도구를 불렀다(turn-taking.md 5절 5번). 차례가 왔다거나 토론이 끝났다는 안내를 한 번 붙인다
       const chat = turnChat();
       const turnNote = chat ? turns.called(documentId, chat, startedAt, call.quietTurn || run !== undefined, call.doing) : null;
-      if (turnNote) noteForCall(turnNote);
+      if (turnNote) {
+        noteForCall(turnNote);
+        turns.toldBack(documentId, chat!);
+      }
       if (chat && !run) questions.called(documentId, chat);
       // read_concept 는 질문 칸에 싣고 스스로 적는다
       if (call.tool !== 'read_concept') await noteQuestions(documentId, call.tool === 'read_changes').catch(() => undefined);
@@ -1538,7 +1541,10 @@ export function buildMcpServer(
         // 그림이 있으면 글 뒤에 그림을 이어 싣는다. 없으면 지금까지처럼 글 하나다
         const answer = (text: string) => (texts?.pictures?.length ? new ContentAnswer([{ type: 'text', text }, ...contentReply(texts.pictures)]) : text);
         const turnLine = turn ? `\n\nturn: ${JSON.stringify(turn)}` : '';
-        if (turn && chat) turns.called(c.documentId, chat, Date.now());
+        if (turn && chat) {
+          turns.called(c.documentId, chat, Date.now());
+          turns.toldBack(c.documentId, chat);
+        }
         if (texts?.posts && chat) turns.delivered(c.documentId, chat, texts.posts);
         if (!securityShown && SECURITY_SECTION) {
           securityShown = true;
@@ -1590,7 +1596,7 @@ export function buildMcpServer(
         // do 마다 칸이 다르지만 객체 하나로 둔다. 갈래가 있는 모양(oneOf)을 읽지 못하고 글로 보내는 대화창이 있다. do 에 맞는 칸인지는 turnRequest 가 본다
         turn: z
           .strictObject({
-            do: z.enum(['ask', 'change', 'join', 'give', 'answer', 'finish', 'wait', 'skip', 'drop']),
+            do: z.enum(['ask', 'change', 'join', 'give', 'answer', 'finish', 'wait', 'skip', 'drop', 'back']),
             topic: z.string().optional(),
             members: z.array(z.string()).optional(),
             to: z.array(z.string()).optional(),
@@ -1603,7 +1609,7 @@ export function buildMcpServer(
             team: z.string().optional(),
             jobs: z.array(z.object({ name: z.string(), job: z.string() })).optional(),
             rules: z.string().optional(),
-            chats: z.array(z.strictObject({ name: z.string(), chat: z.string().optional(), background: z.literal('Claude Code').optional() })).optional(),
+            chats: z.array(z.strictObject({ name: z.string(), chat: z.string().optional(), background: z.enum(['Claude Code', 'Codex']).optional(), model: z.string().optional(), effort: z.string().optional() })).optional(),
             folder: z.string().optional(),
             result: z.object({ answer: z.string(), aside: z.array(z.object({ what: z.string(), why: z.string() })).optional(), unchecked: z.string().optional() }).optional(),
             make: z.strictObject({ folder: z.string().optional(), commands: z.array(z.string()).optional() }).nullable().optional(),
