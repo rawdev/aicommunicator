@@ -4192,7 +4192,8 @@ function refusalText(res) {
     turn_talk_unknown: () => t('고른 앞 토론의 기록이 이 작업에 없어 시작하지 않았습니다. 창을 닫았다가 다시 열고 고르세요'),
     turn_talk_empty: () => t('처음 말씀이 없어 시작하지 않았습니다'),
     turn_talk_not_saved: () => t('AIC 가 앞 토론의 기록을 아직 저장하지 못해 새 토론을 시작하지 않았습니다. 잠시 뒤에 다시 누르세요. 계속 그러면 이 작업의 저장소에 접속되는지 확인하세요'),
-    turn_chat_busy: () => t('고른 대화 가운데 다른 토론에 참가하는 대화가 있습니다. 다른 대화를 고르세요'),
+    // 도는 토론에서는 [다시 넣기] 의 거절이다
+    turn_chat_busy: () => (turnsNow?.state === 'running' ? t('그 AI 의 대화가 다른 작업의 토론에 참가하고 있어 다시 넣지 않았습니다. 그 토론이 끝난 뒤에 다시 누르세요') : t('고른 대화 가운데 다른 토론에 참가하는 대화가 있습니다. 다른 대화를 고르세요')),
     turn_chat_taken: () => t('그 대화는 이 토론에서 이미 다른 역할을 맡았습니다'),
     turn_chat_gone: () => t('고른 대화 가운데 닫힌 대화가 있습니다. 목록을 보고 다시 고르세요'),
     turn_name_person: () => t('이 작업에 있는 사람의 이름은 역할 이름으로 쓸 수 없습니다'),
@@ -4205,7 +4206,9 @@ function refusalText(res) {
     turn_last_member: () => (turnsNow?.state === 'running' ? t('마지막 하나는 뺄 수 없습니다. 토론을 끝내려면 [멈추기] 를 누르세요') : t('마지막 하나는 뺄 수 없습니다. 하지 않으려면 [안 하기] 를 누르세요')),
     turn_member_out: () => t('그 AI 는 이미 토론에서 빠졌습니다'),
     turn_not_waiting: () => t('지금은 그 AI 의 답을 기다리고 있지 않아 건너뛰지 않았습니다'),
-    turn_only_discussion: () => t('공동 작업에서는 차례를 건너뛸 수 없습니다'),
+    turn_only_discussion: () => t('공동 작업에서는 차례를 건너뛰거나 빠진 AI 를 다시 넣을 수 없습니다'),
+    turn_not_out: () => t('그 AI 는 이미 토론에 들어 있습니다'),
+    turn_no_rounds: () => t('그 AI 는 답할 횟수를 모두 써서 다시 넣지 않았습니다'),
     // 함께 작업(joint-work.md)
     turn_make_unseen: () => t('이 화면이 옛 버전이라 어떤 작업을 하는지 보여 주지 못합니다. 화면을 새로 고친 뒤 다시 시작하세요'),
     turn_folder: () => (turnsNow?.background ? t('읽는 폴더를 쓸 수 없습니다. 이 컴퓨터에 있는 프로젝트 폴더의 전체 경로를 적거나 비워 두세요. 드라이브 전체, 내 사용자 폴더, AIC 의 데이터 폴더는 쓸 수 없습니다') : t('작업할 폴더를 쓸 수 없습니다. 요청한 AI 에게 폴더를 다시 정해 달라고 하세요')),
@@ -10065,12 +10068,16 @@ function turnAlerts(v) {
   });
 }
 
-/** 도는 중에 빠진 참가자. 까닭(out)마다 한 줄이다. 함께 작업과 옛 기록에는 까닭이 없다. */
+/**
+ * 도는 중에 빠진 참가자. 까닭(out)마다 한 줄이다. 함께 작업과 옛 기록에는 까닭이 없다. back 은 사람이 다시 넣을 수 있는 참가자의 이름이다. 도는 토론에서 답할 횟수가 남은
+ * 것만이고, many 면 한 줄에 여럿이라 버튼에 이름을 적는다.
+ */
 function turnGone(v) {
   const quiet = v.limited ? [] : v.members.filter((m) => m.dropped === 'quiet');
+  const row = (members, text) => ({ text, back: v.state === 'running' && !v.make ? members.filter((m) => m.left > 0).map((m) => m.name) : [], many: members.length > 1 });
   const of = (out, line) => {
-    const names = turnNames(quiet.filter((m) => m.out === out && (out || !m.background)));
-    return names ? [line(names)] : [];
+    const members = quiet.filter((m) => m.out === out && (out || !m.background));
+    return members.length ? [row(members, line(turnNames(members)))] : [];
   };
   const stopped = (m) => (m.background.cause ? turnRunCause(m.background)[0] : null);
   return [
@@ -10079,7 +10086,7 @@ function turnGone(v) {
     ...of('closed', (names) => t('대화창이 닫혀서 빠진 AI: {names}', { names })),
     ...of('silent', (names) => t('12시간 동안 답이 없어 빠진 AI: {names}', { names })),
     ...of(undefined, (names) => (v.make ? t('오래 조용해서 빠진 AI: {names}', { names }) : t('30분 동안 조용해서 빠진 AI: {names}', { names }))),
-    ...quiet.filter((m) => m.background && (!m.out || m.out === 'failed')).map((m) => [m.out ? t('멈춘 뒤 30분이 지나 빠진 백그라운드 AI: {name}.', { name: m.name }) : t('30분 동안 답이 없어 빠진 백그라운드 AI: {name}.', { name: m.name }), stopped(m)].filter(Boolean).join(' ')),
+    ...quiet.filter((m) => m.background && (!m.out || m.out === 'failed')).map((m) => row([m], [m.out ? t('멈춘 뒤 30분이 지나 빠진 백그라운드 AI: {name}.', { name: m.name }) : t('30분 동안 답이 없어 빠진 백그라운드 AI: {name}.', { name: m.name }), stopped(m)].filter(Boolean).join(' '))),
   ];
 }
 
@@ -10096,6 +10103,7 @@ function renderTurnBand() {
   let takes = [];
   let runs = []; // 백그라운드에서 답하는 AI
   let rows = []; // 버튼이 있는 알림. 실패해 멈춘 백그라운드 AI 와, 건너뛰거나 뺄 수 있는 참가자
+  let outs = []; // 다시 넣을 수 있는, 빠진 참가자
   const buttons = [];
   // 끝난 띠는 토론의 화면에만 보인다. 여기서 멈춘 사람에게는 닫을 때까지 어느 화면에서나 보여, 멈춘 것과 남은 할 일을 알린다. 도는 띠는 어느 화면에서나 멈출 수 있게 보이고, 다른 화면이면 토론의 화면을 적는다
   const away = Boolean(v?.screen && shownInstance && v.screen !== shownInstance);
@@ -10115,6 +10123,9 @@ function renderTurnBand() {
       const skipped = v.limited || v.state !== 'running' ? [] : turnPresent(v).filter((m) => m.skipped && m.background?.state !== 'failed'); // 멈춘 것은 아래의 알림이 말한다
       const all = turnRuns(v);
       if (v.state === 'running') runs = all.filter((r) => r.state === 'running');
+      const returned = v.limited || v.state !== 'running' ? [] : turnPresent(v).filter((m) => m.back);
+      const gone = turnGone(v);
+      outs = gone.filter((g) => g.back.length);
       const alerts = v.state === 'running' && !v.limited ? turnAlerts(v) : [];
       attention = alerts.some((a) => a.ends);
       takes = alerts.flatMap((a) => (a.take ? [a.take] : []));
@@ -10132,7 +10143,8 @@ function renderTurnBand() {
       lines = [...(place ? [turnJoint(v)
         ? place.active ? t('AI 가 작업하는 화면: {screen}', { screen: place.name }) : t('AI 가 작업하는 화면(지운 화면): {screen}', { screen: place.name })
         : place.active ? t('토론하는 화면: {screen}', { screen: place.name }) : t('토론하는 화면(지운 화면): {screen}', { screen: place.name })] : []), ...(v.state === 'running' ? now : [turnEndText(v)]), ...(started ? [started] : []),
-        ...(skipped.length ? [t('이번 차례를 건너뛴 AI: {names}. 하던 일을 마치면 답이 다음 회에 들어갑니다.', { names: turnNames(skipped) })] : []), ...turnGone(v),
+        ...(skipped.length ? [t('이번 차례를 건너뛴 AI: {names}. 하던 일을 마치면 답이 다음 회에 들어갑니다.', { names: turnNames(skipped) })] : []),
+        ...(returned.length ? [t('토론에 다시 들어온 AI: {names}. 다음 차례부터 답합니다.', { names: turnNames(returned) })] : []), ...gone.filter((g) => !outs.includes(g)).map((g) => g.text),
         // 원격 사람은 다시 할 수 없다. 까닭도 오지 않는다
         ...(v.limited && v.state === 'running' ? all.filter((r) => ['waiting', 'failed'].includes(r.state)).map((r) => (r.state === 'waiting' ? t('{name} 역할의 백그라운드 AI 가 커서를 기다립니다.', { name: r.name }) : t('{name} 역할의 백그라운드 AI 가 멈췄습니다. AIC 를 켠 컴퓨터의 화면에서 다시 할 수 있습니다.', { name: r.name }))) : []),
         ...(!v.limited && v.background?.runs ? [t('지금까지 백그라운드 AI 를 {count}번 실행했습니다.', { count: v.background.runs })] : []),
@@ -10146,7 +10158,7 @@ function renderTurnBand() {
   }
   // 토론하는 화면을 보지 않아도 무엇을 위해 시작했는지 본다. 원격 사람에게는 말을 주지 않는다
   if (lines.length && v.talk) buttons.splice(buttons.length - 1, 0, button(t('처음 말씀 보기'), openTalkDialog, 'btn', { 'data-turn': 'talk', 'data-home-field': 'turn-talk' }));
-  const key = lines.length || runs.length || rows.length ? JSON.stringify([v.id, v.state, mark, lines, attention, asked, buttons.length, takes.map((m) => m.pasteLine), runs.map((r) => [r.name, r.since, ...turnRunPicks(r)]), rows.map((a) => [a.text, a.pays, a.retry?.background.note, a.member, a.skip, a.drop])]) : null;
+  const key = lines.length || runs.length || rows.length ? JSON.stringify([v.id, v.state, mark, lines, attention, asked, buttons.length, takes.map((m) => m.pasteLine), runs.map((r) => [r.name, r.since, ...turnRunPicks(r)]), rows.map((a) => [a.text, a.pays, a.retry?.background.note, a.member, a.skip, a.drop]), outs]) : null;
   if (key === turnBandKey) return;
   turnBandKey = key;
   // 흐른 시간은 다시 그리지 않고 글만 고친다. 1초마다 소리 내어 읽지 않게 상태 칸(role=status) 밖에 둔다
@@ -10160,7 +10172,7 @@ function renderTurnBand() {
   turnBandEl.hidden = key === null;
   turnBandEl.classList.toggle('attention', attention);
   keepFocus(turnBandEl, () => turnBandEl.replaceChildren(
-    ...(key === null ? [] : [h('span', { class: 'mark' }, mark), h('div', { class: 'text' }, h('div', { role: 'status' }, lines.map((l) => h('div', null, l))), turnRunClocks.map((c) => c.el), rows.map(turnAlertRow)), ...buttons, ...takes.map(turnTakeRow)]),
+    ...(key === null ? [] : [h('span', { class: 'mark' }, mark), h('div', { class: 'text' }, h('div', { role: 'status' }, lines.map((l) => h('div', null, l))), turnRunClocks.map((c) => c.el), rows.map(turnAlertRow), outs.map(turnOutRow)), ...buttons, ...takes.map(turnTakeRow)]),
   ));
 }
 
@@ -10172,6 +10184,16 @@ function turnAlertRow({ text, retry: m, pays, member, skip, drop }) {
       m ? button(tIn('run', '다시 하기'), () => turnAction('retry', { member, pays }), 'btn primary', { 'aria-label': t('다시 하기: {name}', { name: member }), 'data-turn-retry': member, 'data-home-field': `turn-retry-${member}` }) : null,
       skip ? button(t('이번 차례 건너뛰기'), () => turnAction('skip', { member }), 'btn', { 'aria-label': t('이번 차례 건너뛰기: {name}', { name: member }), 'data-turn-skip': member, 'data-home-field': `turn-skip-${member}` }) : null,
       drop ? button(t('토론에서 빼기'), () => turnAction('drop', { member }), 'btn', { 'aria-label': t('토론에서 빼기: {name}', { name: member }), 'data-turn-out': member, 'data-home-field': `turn-out-${member}` }) : null));
+}
+
+/** 빠진 참가자의 줄과 [다시 넣기]. 돌아온 참가자는 진행하는 대화의 다음 차례부터 답한다. */
+function turnOutRow({ text, back, many }) {
+  return h('div', { class: 'turn-alert turn-gone' },
+    h('div', { role: 'status' }, text),
+    h('span', { class: 'turn-acts' }, back.map((member) => {
+      const label = t('다시 넣기: {name}', { name: member });
+      return button(many ? label : t('다시 넣기'), () => turnAction('back', { member }), 'btn', { 'aria-label': label, 'data-turn-back': member, 'data-home-field': `turn-back-${member}` });
+    })));
 }
 
 /** 닫힌 대화의 역할을 이어받을 대화창에 붙여 넣을 글. 띠에 보인다. */

@@ -164,6 +164,8 @@ export function pidOf(value: unknown): number | null {
 export const WAKE_HEADER = 'x-aic-wake';
 export const WAKE_INBOX = 'inbox';
 export const WAKE_ENDED = 'ended';
+/** 긴 일로 알림에 움직이지 않아 그만둔 bridge 가 다시 깨우기 시작한 때(ms). 코어는 이것이 바뀌면 지켜보기 연결을 처음부터 기다린다. */
+export const WAKE_AGAIN_HEADER = 'x-aic-wake-again';
 
 /** 스스로 깨우는 aic bridge 가 휴대폰의 요청도 안다는 표시(phone-link.md). 이것이 없는 옛 bridge 의 대화는 휴대폰의 요청을 받겠다고 등록하지 못한다. */
 export const PHONE_HEADER = 'x-aic-phone';

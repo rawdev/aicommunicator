@@ -544,6 +544,8 @@ export interface TalksRead {
  * { action: 'start', id, seen, rounds?, talk?, setup? }: talk 를 빼면 AI 가 요청한 그대로 시작한다. setup 은 TurnSetup 이다.
  * { action: 'assign', id, member, seen, background: 'claude' | 'codex', model?, effort? }: chat 대신 적으면 백그라운드 AI 가 그 역할을 맡는다. model 과 effort 는 BackgroundChoice 의 것이고, 빼면
  *   프로그램의 기본값이다. 이미 백그라운드인 역할에 다시 보내면 통째로 바꾼다. 쓸 수 없는 것이면 turn_background_model 로 거절한다. start 도 그때의 목록으로 다시 본다.
+ * { action: 'back', id, member }: 도는 토론에서 빠진(dropped 가 quiet) 참가자를 다시 넣는다. 차례는 진행 대화의 다음 give 부터 받는다. 거절의 까닭은 turn_not_started, turn_only_discussion(함께 작업),
+ *   turn_not_out(빠지지 않았다), turn_no_rounds(남은 횟수가 없다), turn_chat_busy(다른 작업의 토론에 들었다)와, skip 과 drop 에도 있는 것이다.
  * { action: 'retry', id, member, pays }: 실행이 실패해 멈춘 백그라운드 참가자를 다시 켠다. 이 컴퓨터의 사람만 한다.
  * - pays: 화면이 보인 값을 내는 방법({ ...turns.background.pays, ...turns.background.now }). 백그라운드 참가자가 있는 start 와 retry 에 꼭 있어야 한다. 토론에 든 engine 이 하나라도 빠졌으면
  *   turn_make_unseen 으로, 지금의 로그인과 다르면 turn_changed 로 거절한다. start 는 토론에 든 engine 모두를, retry 는 그 참가자의 engine 만 견준다.
@@ -720,6 +722,8 @@ export interface WaitingTurn {
   quiet?: Array<{ name: string; minutes: number; closed?: true }>;
   /** 이번 차례를 건너뛴 참가자. 진행 대화의 차례에는 그 이름들이고, 건너뛴 차례를 쥔 참가자에게는 자기 이름이다. 늦은 답도 받는다. */
   skipped?: string[];
+  /** 토론에서 진행 대화의 차례에만 있다. 지난 맡기기 뒤에 사람이 다시 넣은 참가자다. 하나도 없으면 이 칸이 없다. */
+  back?: string[];
   /** 진행 대화의 차례에만 있다. 이번 차례를 건너뛰었고 실행도 멈춘 백그라운드 참가자다. 사람이 다시 켜야만 답이 오므로 skipped 에는 넣지 않는다. */
   stopped?: string[];
   /** 토론에서 진행 대화의 차례에만 있다. 마지막 답에 합의하지 않았고 답할 횟수가 남은 참가자다. 하나도 없으면 이 칸이 없다. */
@@ -809,9 +813,9 @@ export type TurnRequest =
   | TurnQuiet
   | ({ do: 'finish'; result?: { answer: string; aside?: Array<{ what: string; why: string }>; unchecked?: string } } & TurnReport);
 
-/** 토론에서 진행 대화가 조용한 참가자를 어떻게 할지 정한다. 글은 쓰지 않는다. wait 는 더 기다리기, skip 은 이번 차례만 건너뛰기, drop 은 토론에서 빼기다. */
+/** 토론에서 진행 대화가 조용한 참가자를 어떻게 할지 정한다. 글은 쓰지 않는다. wait 는 더 기다리기, skip 은 이번 차례만 건너뛰기, drop 은 토론에서 빼기, back 은 빠진 참가자를 다시 넣기다. */
 export interface TurnQuiet {
-  do: 'wait' | 'skip' | 'drop';
+  do: 'wait' | 'skip' | 'drop' | 'back';
   to: string[];
 }
 
@@ -938,6 +942,8 @@ export interface TurnMemberView extends TurnPartyView {
   out?: 'lead' | 'person' | 'closed' | 'failed' | 'silent';
   /** 이번 차례를 건너뛰었지만 하던 일을 마치고 보내는 답은 받는다. holds 는 false 다. */
   skipped?: true;
+  /** 도는 토론에서 빠졌다가 다시 들어와 아직 차례를 받지 않았다. 진행 대화의 다음 give 에서 차례를 받으면 없어진다. */
+  back?: true;
   /** 이 참가자의 대화창에 붙여 넣을 한 줄. 시작 전의 남은 참가자와, 도는 중에 창이 닫힌 남은 참가자(다른 대화창이 이어받는다)에게만 있고 사람에게만 준다. */
   pasteLine: string | null;
   /** 맡은 일. 없으면 이 칸이 없다. */

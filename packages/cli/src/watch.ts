@@ -130,7 +130,7 @@ function isWaitingTurn(t: WaitingTurn): boolean {
     (t.dropped === undefined || (Array.isArray(t.dropped) && t.dropped.every((n) => plainName(n)))) &&
     (t.first === undefined || count(t.first)) &&
     (t.quiet === undefined || (Array.isArray(t.quiet) && t.quiet.length > 0 && t.quiet.every((q) => plainName(q?.name) && count(q.minutes) && (q.closed === undefined || q.closed === true)))) &&
-    [t.skipped, t.stopped].every((list) => list === undefined || (Array.isArray(list) && list.every((n) => plainName(n)))) &&
+    [t.skipped, t.stopped, t.back].every((list) => list === undefined || (Array.isArray(list) && list.every((n) => plainName(n)))) &&
     // 사람이 화면에서 시작한 토론의 여는 차례. 주제는 따옴표에 넣는 한 줄이고 보이지 않는 글자가 없다(turns.ts)
     (t.opening === undefined || (typeof t.opening?.topic === 'string' && t.opening.topic.length <= 200 && !/[\p{C}\p{Default_Ignorable_Code_Point}\u2028\u2029]/u.test(t.opening.topic) && Array.isArray(t.opening.members) && t.opening.members.every((n) => plainName(n)))) &&
     (t.make === undefined || isWaitingMake(t.make)) &&

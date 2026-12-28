@@ -2,7 +2,7 @@
 // 그 대화가 AIC 의 도구를 처음 부르면(다시 연 대화는 기다리는 일이 있으면 열자마자) 코어의 알림을 듣기 시작하고, 이 대화에 온 것(토론의 차례, 질문함의 답, 넘어온 커서, 옮기기 제안, 사람의 선택,
 // 시작할 작업의 결과, 휴대폰 앱의 요청)을 짧은 글로 편지함에 넣는다. AI 가 aic watch 를 켜고 다시 켤 일이 없다.
 // 코어를 켜지 않고, 코어가 꺼지면 대화가 닫힐 때까지 다시 잇는다. 넣지 못하거나 넣어도 대화가 움직이지 않으면 그만두고, 그 뒤에는 코어가 AI 에게
-// aic watch 를 알린다. 여기의 오류가 bridge 의 메시지 옮기기를 막지 않게 모두 안에서 잡는다. 편지함의 주소와 토큰은 어디에도 적지 않는다.
+// aic watch 를 알린다. 움직이지 않아 그만둔 것은 그 대화가 다시 도구를 부르면 한 번 새로 시작한다. 여기의 오류가 bridge 의 메시지 옮기기를 막지 않게 모두 안에서 잡는다. 편지함의 주소와 토큰은 어디에도 적지 않는다.
 import type { ChatWatchView } from '@aic/protocol';
 import { phoneWakeText, selectionWakeText } from '../../core/src/activity/wake-words.ts';
 import { questionWakeText } from '../../core/src/questions/text.ts';
@@ -100,6 +100,8 @@ export class BridgeWake {
   /** 그 시간 사이에 다른 알림도 넣었는가. */
   private sentMeanwhile = false;
   private quiet = 0;
+  /** 넣은 알림에 도구 호출이 없어 그만두었다. 긴 일을 하느라 부르지 못했을 수 있다. 그 대화가 다시 도구를 부르면 bridge 가 한 번 새로 시작한다. */
+  unheard = false;
   private startAgain: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly o: BridgeWakeOptions) {
@@ -272,8 +274,10 @@ export class BridgeWake {
     this.waitingCall = setTimeout(() => {
       this.waitingCall = null;
       this.quiet += 1;
-      if (this.quiet >= 2) this.end('the chat did not call a tool after two notices');
-      else if (this.sentMeanwhile) this.awaitCall();
+      if (this.quiet >= 2) {
+        this.unheard = true;
+        this.end('the chat did not call a tool after two notices');
+      } else if (this.sentMeanwhile) this.awaitCall();
     }, this.timing.reactMs);
   }
 }

@@ -97,7 +97,14 @@ async function hostEval(expression) {
 async function click(selector) {
   await waitFor(() => hostEval(`document.querySelector(${JSON.stringify(selector)})?.getClientRects().length > 0`), selector);
   await hostEval(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: 'nearest' })`);
-  const p = await hostEval(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  // 막 열린 창이 내용을 채우며 버튼을 옮기는 사이에 누르면 빗나간다. 자리가 멈춘 뒤에 누른다
+  const where = () => hostEval(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e?.getClientRects().length) return null; const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  const p = await waitFor(async () => {
+    const before = await where();
+    await sleep(60);
+    const now = await where();
+    return before && now && before.x === now.x && before.y === now.y ? now : null;
+  }, `${selector} 의 자리`);
   for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', clickCount: 1 });
 }
 const text = (selector) => hostEval(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); return e && e.getClientRects().length ? e.innerText.replace(/\\s+/g, ' ').trim() : ''; })()`);
@@ -136,12 +143,15 @@ async function chat(name, extra) {
   headers['mcp-session-id'] = init.headers.get('mcp-session-id');
   await init.text();
   await (await rpc('notifications/initialized', {}, true)).text();
-  return async (tool, args) => {
+  const call = async (tool, args) => {
     const raw = await (await rpc('tools/call', { name: tool, arguments: args })).text();
     const j = JSON.parse(raw.startsWith('{') ? raw : /^data: (.*)$/m.exec(raw)[1]);
     const out = j.result.content.map((c) => c.text ?? '').join('\n');
     return out.startsWith('{') ? JSON.parse(out) : out;
   };
+  /** 대화창을 닫은 것처럼 연결을 끝낸다. */
+  call.close = async () => void (await (await fetch(`${core.url}/mcp`, { method: 'DELETE', headers })).text());
+  return call;
 }
 /** 그 대화의 aic watch 처럼 알림을 듣는다. 이것이 열려 있는 동안 코어는 그 대화를 깨울 수 있는 것으로 본다. */
 async function watch(doc, n) {
@@ -1350,6 +1360,101 @@ try {
     await waitFor(async () => (await turns(work)).control.holds, '진행 대화의 차례');
     await click('[data-turn="stop"]');
     await waitFor(async () => /멈췄습니다/.test(await text('#turnBand')), '멈춤');
+  });
+
+  await step('빠진 참가자를 [다시 넣기] 로 넣는다: 이름마다 버튼이 있고, 누르면 다음 차례부터 답한다는 줄이 차례를 받을 때까지 있으며, 닫힌 채 돌아오면 붙여 넣을 글이 있다', async () => {
+    const PHONE = { ...NARROW, width: 390 };
+    const both = async (name) => {
+      for (const [n, s] of [['넓은-창', WIDE], ['390', PHONE]]) {
+        await size(s);
+        await sleep(200);
+        assert.equal(await fits(), true, `${name} 가 ${n} 에서 옆으로 넘치지 않는다`);
+        await shot(`${name}-${n}`);
+      }
+      await size(WIDE);
+      await sleep(200);
+    };
+    const cost = await chat('claude-code', { 'x-aic-chat': uuid(31) });
+    const made = await control('create_document', { title: '빠진 참가자', plugin: 'aic.process-log' });
+    const work = (await http(`/api/starts/${encodeURIComponent(made.start)}/choose`, { title: made.title })).start.document;
+    for (const n of [1, 2]) await watch(work, n);
+    const costWatch = await watch(work, 31);
+    const home = async (language = 'ko') => {
+      await http('/api/settings/language', { language });
+      await send('Page.navigate', { url: 'about:blank' });
+      await send('Page.navigate', { url: `${core.url}/#key=${core.keys.human}` });
+      await waitFor(() => hostEval(`document.getElementById('workTitle')?.textContent.length > 0`), '화면');
+      await show(work, '빠진 참가자');
+    };
+    await home();
+    await say(control, work, { do: 'ask', topic: '무엇을 먼저 할지 정한다', after: 'new', words: ['무엇을 먼저 할까'], members: ['검토', '보안', '비용'], rounds: 3 });
+    for (const [i, who] of [review, security, cost].entries()) await say(who, work, { do: 'join', as: asOf((await turns(work)).members[i].pasteLine) }, []);
+    await enabled('start');
+    await click('[data-turn="start"]');
+    // 누른 [시작] 의 답이 화면에 닿기 전에 밖에서 빼면, 늦게 온 그 답이 앞의 상태를 다시 그린다
+    await waitFor(() => hostEval(`turnsNow?.state === 'running' && !turnUi.busy`), '시작');
+    const backs = () => hostEval(`[...document.querySelectorAll('#turnBand [data-turn-back]')].map((b) => [b.innerText, b.getAttribute('aria-label')])`);
+    const id = (await turns(work)).id;
+    assert.deepEqual(await backs(), []);
+    await http(`/api/documents/${work}/turns`, { action: 'drop', id, member: '검토' });
+    await waitFor(async () => (await backs()).length === 1, '뺀 참가자 하나');
+    assert.deepEqual(await backs(), [['다시 넣기', '다시 넣기: 검토']]);
+    await both('60-하나-빠짐');
+    await http(`/api/documents/${work}/turns`, { action: 'drop', id, member: '비용' });
+    await waitFor(async () => (await backs()).length === 2, '뺀 참가자 둘');
+    assert.deepEqual((await backs()).map(([label]) => label), ['다시 넣기: 검토', '다시 넣기: 비용']);
+    await both('61-둘-빠짐');
+    // 글쇠로 누른다. 버튼이 없어지고 초점은 띠에 있다
+    await hostEval(`document.querySelector('[data-turn-back="검토"]').focus()`);
+    for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' ? { text: '\r' } : {}) });
+    await waitFor(async () => /토론에 다시 들어온 AI: 검토\(Claude Code\)\. 다음 차례부터 답합니다\./.test(await text('#turnBand')), '돌아온 줄');
+    assert.equal(await hostEval('document.activeElement.id'), 'turnBand');
+    assert.deepEqual([await backs(), (await turns(work)).members.map((m) => m.dropped), (await turns(work)).waiting], [[['다시 넣기', '다시 넣기: 비용']], [null, null, 'quiet'], ['보안']]);
+    await both('62-돌아옴');
+    // 늦게 그려진 띠에서 또 눌러도 화면의 말로 답한다
+    await hostEval(`turnAction('back', { member: '검토' })`);
+    await waitFor(async () => /그 AI 는 이미 토론에 들어 있습니다/.test(await hostEval('document.body.innerText')), '이미 들어 있음');
+    // 창이 닫힌 채 돌아온 참가자는 차례가 없어도 붙여 넣을 글이 있다
+    costWatch.abort();
+    await cost.close();
+    await click('[data-turn-back="비용"]');
+    await waitFor(() => hostEval(`Boolean(document.querySelector('#turnBand [data-turn-take="비용"]'))`), '붙여 넣을 글');
+    assert.match(await text('#turnBand'), /다시 들어온 AI: 검토\(Claude Code\), 비용\(Claude Code\)\. .*비용\(Claude Code\) 의 대화창이 닫힌 것 같습니다/);
+    assert.equal(await valueOf('[data-turn-take="비용"]'), (await turns(work)).members[2].pasteLine);
+    await both('63-닫힌-채-돌아옴');
+    // 다음 차례를 받으면 그 줄은 없어지고 답을 받는다
+    await say(security, work, { do: 'answer' });
+    await waitFor(async () => (await turns(work)).control.holds, '진행 대화의 차례');
+    await control('read_changes', { document: work });
+    await say(control, work, { do: 'give', to: ['검토'] });
+    await waitFor(async () => /답을 기다리는 AI: 검토/.test(await text('#turnBand')), '돌아온 참가자의 차례');
+    assert.match(await text('#turnBand'), /다시 들어온 AI: 비용\(Claude Code\)\./);
+    assert.doesNotMatch(await text('#turnBand'), /다시 들어온 AI: 검토/);
+    await say(review, work, { do: 'answer' });
+    assert.equal((await turns(work)).members[0].answers, 1);
+    // 원격 사람에게는 버튼이 없고, 요청해도 거절된다
+    await http(`/api/documents/${work}/turns`, { action: 'drop', id, member: '보안' });
+    const phone = await http('/api/participants', { kind: 'human', name: '셋째 휴대폰' });
+    assert.equal((await http(`/api/documents/${work}/participants`, { participant: phone.participant.id, allowed: true })).ok, true);
+    await size(PHONE);
+    await send('Page.navigate', { url: 'about:blank' });
+    await send('Page.navigate', { url: `${core.url}/#key=${phone.key}` });
+    await waitFor(async () => /AI 토론/.test(await text('#turnBand')), '원격 사람의 띠', 20000);
+    assert.deepEqual([await backs(), await hostEval('turnsNow.limited')], [[], true]);
+    await shot('64-휴대폰');
+    assert.equal((await http(`/api/documents/${work}/turns`, { action: 'back', id, member: '보안' }, phone.key)).ok, false);
+    assert.equal((await turns(work)).members[1].dropped, 'quiet');
+    // 이름이 길고 많이 빠진 띠와 영어 화면. 코어가 준 상태를 화면에서만 바꿔 그리고, 보는 동안 다시 읽지 않게 한다
+    await size(WIDE);
+    await home('en');
+    await waitFor(async () => (await backs()).join() === 'Put back,Put back: 보안', '영어의 버튼');
+    await hostEval(`(() => { refreshTurns = async () => {}; turnRun = null; const v = structuredClone(turnsNow); const [one] = v.members; v.members = [{ ...one, back: true }, ...['lead', 'lead', 'lead', 'silent', 'closed'].map((out, i) => ({ ...one, name: 'Role-with-a-very-long-name-to-wrap-' + i, dropped: 'quiet', out, left: i === 1 ? 0 : 2 }))]; turnsNow = v; renderTurnBand(); })()`);
+    assert.equal((await backs()).length, 4, '남은 횟수가 없는 참가자에게는 없다');
+    await both('65-많이-빠짐-영어');
+    await home();
+    await click('[data-turn="stop"]');
+    await waitFor(async () => /멈췄습니다/.test(await text('#turnBand')), '멈춤');
+    assert.deepEqual(await backs(), [], '끝난 토론에는 없다');
   });
 
   await step('화면에 스크립트 오류가 없다', async () => assert.deepEqual(problems, []));

@@ -440,7 +440,7 @@ test('도는 띠: 누구의 답인지, 조용한 대화, 사람의 커서, 깨�
   assert.match(a.band.text, /깨울 수 없는 AI: 설계\(Claude Code\)\. 차례가 와도 답이 없으면 30분마다 진행하는 대화가/);
   assert.equal(a.band.classes.has('attention'), false);
   await a.show(running({ members: [ready('검토'), ready('설계', 'Codex', { dropped: 'quiet', wakeable: false, note: 'codex_stopped' })] }));
-  assert.equal(a.band.text, 'AI 토론 2/5회 진행하는 대화가 다음 차례를 정하는 중입니다. 30분 동안 조용해서 빠진 AI: 설계(Codex) 멈추기');
+  assert.equal(a.band.text, 'AI 토론 2/5회 진행하는 대화가 다음 차례를 정하는 중입니다. 30분 동안 조용해서 빠진 AI: 설계(Codex) 다시 넣기 멈추기');
   assert.equal(a.band.classes.has('attention'), false, '빠진 참가자를 깨우라고 하지 않는다');
 });
 
@@ -484,7 +484,7 @@ test('도는 토론의 조용한 참가자: [이번 차례 건너뛰기] 와 [�
   // 빠진 까닭마다 한 줄. 까닭이 없는 옛 기록은 전의 글이다
   const gone = (name: string, out?: TurnMemberView['out']) => ready(name, 'Codex', { dropped: 'quiet', ...(out ? { out } : {}) });
   await a.show(running({ members: [ready('검토'), gone('가', 'lead'), gone('나', 'person'), gone('다', 'closed'), gone('라', 'silent'), gone('마'), inBackground('바', { cause: 'login' }, { dropped: 'quiet', out: 'failed' }), inBackground('사', {}, { dropped: 'quiet', out: 'lead' })], ...runsOf() }));
-  assert.match(a.band.text, /진행하는 대화가 뺀 AI: 가\(Codex\), 사\(백그라운드 Claude Code\) 화면에서 뺀 AI: 나\(Codex\) 대화창이 닫혀서 빠진 AI: 다\(Codex\) 12시간 동안 답이 없어 빠진 AI: 라\(Codex\) 30분 동안 조용해서 빠진 AI: 마\(Codex\) 멈춘 뒤 30분이 지나 빠진 백그라운드 AI: 바\. Claude Code 에 로그인되어 있지 않습니다\. 멈추기$/);
+  assert.match(a.band.text, /진행하는 대화가 뺀 AI: 가\(Codex\), 사\(백그라운드 Claude Code\) 다시 넣기: 가 다시 넣기: 사 화면에서 뺀 AI: 나\(Codex\) 다시 넣기 대화창이 닫혀서 빠진 AI: 다\(Codex\) 다시 넣기 12시간 동안 답이 없어 빠진 AI: 라\(Codex\) 다시 넣기 30분 동안 조용해서 빠진 AI: 마\(Codex\) 다시 넣기 멈춘 뒤 30분이 지나 빠진 백그라운드 AI: 바\. Claude Code 에 로그인되어 있지 않습니다\. 다시 넣기 멈추기$/);
   // 누르는 사이에 이미 빠졌거나, 그사이 답이 와 기다리지 않는 참가자였다
   await a.show(running({ waiting: ['설계'], members: [ready('검토'), ready('설계', 'Codex', quiet(7))] }));
   a.s.reply = { ok: false, error: 'INVALID_STATE', reason: 'turn_member_out', summary: 'no' };
@@ -495,6 +495,56 @@ test('도는 토론의 조용한 참가자: [이번 차례 건너뛰기] 와 [�
   a.s.reply = { ok: false, reason: 'turn_not_waiting', summary: 'no' };
   await a.press(a.band.find('data-turn-skip', '설계'));
   assert.deepEqual(a.statuses.at(-1), ['지금은 그 AI 의 답을 기다리고 있지 않아 건너뛰지 않았습니다', true]);
+});
+
+test('[다시 넣기]: 도는 토론에서 빠진 참가자마다 있고, 누르면 없어지며, 차례를 받기 전까지 다음 차례부터 답한다고 적는다', async () => {
+  const a = host();
+  const backs = () => a.band.all((n) => n.props['data-turn-back'] !== undefined).map((n) => [n.props['data-turn-back'], n.text, n.props['aria-label']]);
+  const gone = (name: string, o: Partial<TurnMemberView> = {}) => ready(name, 'Codex', { dropped: 'quiet', out: 'person', ...o });
+  // 한 줄에 하나면 짧게, 여럿이면 버튼에 이름을 적는다. 사람이 뺀 것도 다시 넣는다
+  await a.show(running({ members: [ready('검토'), gone('설계'), gone('비용', { out: 'silent' }), gone('조사', { out: 'silent' })] }));
+  assert.deepEqual(backs(), [['설계', '다시 넣기', '다시 넣기: 설계'], ['비용', '다시 넣기: 비용', '다시 넣기: 비용'], ['조사', '다시 넣기: 조사', '다시 넣기: 조사']]);
+  assert.equal(a.band.classes.has('attention'), false);
+  a.s.turns = running({ members: [ready('검토'), ready('설계', 'Codex', { back: true }), gone('비용', { out: 'silent' }), gone('조사', { out: 'silent' })] });
+  await a.press(a.band.find('data-turn-back', '설계'));
+  assert.deepEqual(a.posts, [{ action: 'back', id: 'turn-1', member: '설계' }]);
+  assert.deepEqual(backs().map(([name]) => name), ['비용', '조사']);
+  assert.match(a.band.text, /토론에 다시 들어온 AI: 설계\(Codex\)\. 다음 차례부터 답합니다\./);
+  assert.doesNotMatch(a.band.text, /화면에서 뺀 AI/);
+  // 진행하는 대화가 차례를 주면 그 줄은 없다
+  await a.show(running({ waiting: ['설계'], members: [ready('검토'), ready('설계', 'Codex', { holds: true, quietSince: new Date(NOW).toISOString() })] }));
+  assert.equal(a.band.text, 'AI 토론 2/5회 답을 기다리는 AI: 설계(Codex) 멈추기');
+  // 창이 닫힌 채 돌아오면 차례가 없어도 붙여 넣을 글이 있고, 깨울 수 없으면 까닭이 있다
+  await a.show(running({ members: [ready('검토'), ready('설계', 'Codex', { back: true, closed: true, wakeable: false, pasteLine: 'take over' })] }));
+  assert.match(a.band.text, /다시 들어온 AI: 설계\(Codex\)\..*설계\(Codex\) 의 대화창이 닫힌 것 같습니다\..*아래 글을 다른 대화창에/);
+  assert.equal(a.band.find('data-turn-take', '설계')!.props.value, 'take over');
+  await a.show(running({ members: [ready('검토'), ready('설계', 'Codex', { back: true, wakeable: false, note: 'watch_missing' })] }));
+  assert.match(a.band.text, /다시 들어온 AI: 설계\(Codex\)\..*지금 깨울 수 없는 AI: 설계\(Codex\)\./);
+  await a.show(running({ members: [ready('검토'), inBackground('설계', {}, { back: true })], ...runsOf({ runs: 1 }) }));
+  assert.match(a.band.text, /다시 들어온 AI: 설계\(백그라운드 Claude Code\)\./);
+  // 남은 횟수가 없는 참가자, 함께 작업, 끝난 토론, 원격 사람에게는 버튼이 없다. 빠진 줄은 남는다
+  await a.show(running({ members: [ready('검토'), gone('비용', { left: 0 }), gone('조사')] }));
+  assert.deepEqual(backs(), [['조사', '다시 넣기: 조사', '다시 넣기: 조사']]);
+  for (const o of [{ members: [ready('검토'), gone('비용', { left: 0 })] }, { members: [ready('검토'), gone('비용')], make: MAKE }, { members: [ready('검토'), gone('비용'), ready('설계', 'Codex', { back: true })], state: 'ended', reason: 'stopped' }] satisfies Array<Partial<TurnsView>>) {
+    await a.show(running(o));
+    assert.deepEqual(backs(), []);
+    assert.match(a.band.text, /화면에서 뺀 AI: 비용\(Codex\)/);
+    assert.doesNotMatch(a.band.text, /다시 들어온/);
+  }
+  a.s.read = async () => ({ ok: true, limited: true, turns: { id: 'turn-1', state: 'running', screen: null, round: 1, rounds: 3, reason: null, waiting: ['검토'], background: [] } });
+  await a.run('refreshTurns()');
+  assert.deepEqual(backs(), []);
+  a.s.read = null;
+  // 거절마다 화면의 말이 있다. 다른 토론에 든 대화라는 말은 시작할 때의 것과 다르다
+  await a.show(running({ members: [ready('검토'), gone('설계')] }));
+  for (const [reason, says] of [['turn_not_out', '그 AI 는 이미 토론에 들어 있습니다'], ['turn_no_rounds', '그 AI 는 답할 횟수를 모두 써서 다시 넣지 않았습니다'], ['turn_chat_busy', '그 AI 의 대화가 다른 작업의 토론에 참가하고 있어 다시 넣지 않았습니다. 그 토론이 끝난 뒤에 다시 누르세요'], ['turn_only_discussion', '공동 작업에서는 차례를 건너뛰거나 빠진 AI 를 다시 넣을 수 없습니다']]) {
+    a.s.reply = { ok: false, error: 'INVALID_STATE', reason, summary: 'no' };
+    await a.press(a.band.find('data-turn-back', '설계'));
+    assert.deepEqual(a.statuses.at(-1), [says, true]);
+  }
+  a.s.reply = null;
+  await a.show(view());
+  assert.match(a.run(`refusalText({ reason: 'turn_chat_busy' })`), /^고른 대화 가운데/);
 });
 
 test('그대로 두면 어떻게 되는가: 답을 기다리는 참가자만 빠지므로, 차례가 없는 참가자가 있으면 토론이 이어진다', async () => {
@@ -866,6 +916,7 @@ test('영어 화면: 창과 띠에 한국어가 없고 사전에 빠진 글이 �
   const outs = (['lead', 'person', 'closed', 'silent'] as const).map((out, i) => ready(`Out${i}`, 'Codex', { dropped: 'quiet', out }));
   for (const o of [
     { asking: ['Review', 'Law'], members: [ready('Review', 'Codex', old), inBackground('Law', { state: 'running', since: NOW }, old), ready('Cost', 'Codex', { skipped: true }), ...outs] },
+    { members: [ready('Review', 'Codex', { back: true }), ready('Cost', 'Codex', { dropped: 'quiet', out: 'lead' }), ...outs] },
     { members: [ready('Review', 'Codex', { ...old, closed: true }), inBackground('Law', { state: 'running', since: NOW }, old), inBackground('Cost', { cause: 'limit' }, { dropped: 'quiet', out: 'failed' })] },
     { members: [ready('Review', 'Codex', { ...old, closed: true }), inBackground('Law', {}, { wakeable: false, note: 'background_missing' })] },
     { members: [inBackground('Law', {}, { wakeable: false, note: 'background_missing' }), ready('Cost')] },
@@ -881,8 +932,9 @@ test('영어 화면: 창과 띠에 한국어가 없고 사전에 빠진 글이 �
   }
   await a.show(running());
   assert.match(a.run(`refusalText({ reason: 'turn_last_member' })`), /Press \[Stop\]/);
+  assert.match(a.run(`refusalText({ reason: 'turn_chat_busy' })`), /^Not put back, /);
   await a.show(view());
-  for (const reason of ['turn_not_ready', 'turn_changed', 'turn_started', 'turn_not_started', 'turn_ended', 'turn_last_member', 'turn_not_waiting', 'turn_member_out', 'turn_only_discussion']) assert.doesNotMatch(a.run(`refusalText({ reason: '${reason}' })`), HANGUL);
+  for (const reason of ['turn_not_ready', 'turn_changed', 'turn_started', 'turn_not_started', 'turn_ended', 'turn_last_member', 'turn_not_waiting', 'turn_member_out', 'turn_only_discussion', 'turn_not_out', 'turn_no_rounds']) assert.doesNotMatch(a.run(`refusalText({ reason: '${reason}' })`), HANGUL);
   assert.deepEqual(a.warnings, []);
 });
 

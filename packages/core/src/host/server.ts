@@ -75,7 +75,7 @@ import type { PickFolder } from './pick-folder.ts';
 import { Door, LanSwitch, type LanView } from './lan.ts';
 import { blockedPort } from './ports.ts';
 import { acceptEventSockets } from './socket-events.ts';
-import { CHAT_HEADER, chatOf, CODEX_THREAD, CODEX_THREAD_HEADER, codexThreadOf, newAiConnection, PHONE_HEADER, PID_HEADER, startGuideView, WAKE_ENDED, WAKE_HEADER, WAKE_INBOX, WINDOW_HEADER, windowOf, type AiConnection, type CodexWatchChat, type InboxState, type SessionHooks } from './start-guide.ts';
+import { CHAT_HEADER, chatOf, CODEX_THREAD, CODEX_THREAD_HEADER, codexThreadOf, newAiConnection, PHONE_HEADER, PID_HEADER, startGuideView, WAKE_AGAIN_HEADER, WAKE_ENDED, WAKE_HEADER, WAKE_INBOX, WINDOW_HEADER, windowOf, type AiConnection, type CodexWatchChat, type InboxState, type SessionHooks } from './start-guide.ts';
 import { StorageUnavailableError } from '../store/routing.ts';
 import { checkHandoff, exportHandoffWork, importHandoff, type HandoffDeps } from './handoff.ts';
 import { BUNDLE_MAX_BYTES } from '../store/bundle.ts';
@@ -220,6 +220,8 @@ interface Chat {
   waked: boolean;
   /** 그 머리글이 있는 대화가 도구를 처음 부른 때(ms). 이때부터 지켜보기 연결을 기다린다. */
   wakeSince: number | null;
+  /** 그 bridge 가 그만두었다가 다시 시작한 때의 머리글(WAKE_AGAIN_HEADER). */
+  wakeAgain: unknown;
   /** 그 bridge 가 휴대폰의 요청을 아는가(PHONE_HEADER). */
   phone: boolean;
   /** 토론의 백그라운드 참가자가 표로 연 세션이면 그 실행. 대화창이 아니므로 대화의 목록과 수, 받을 대화, 커서의 주인에 넣지 않는다. */
@@ -674,6 +676,8 @@ export function startCoreServer(opts: {
     if (chat.wake && !wake) bridges.forget(chat.id);
     if (wake || req.headers[WAKE_HEADER] === WAKE_ENDED) chat.waked = true;
     chat.wake = wake;
+    const again = req.headers[WAKE_AGAIN_HEADER];
+    if (again !== chat.wakeAgain) Object.assign(chat, { wakeAgain: again, wakeSince: null });
     chat.phone = wake && req.headers[PHONE_HEADER] === '1';
   };
   const noteMet = (chat: Chat) => {
@@ -1742,7 +1746,7 @@ export function startCoreServer(opts: {
     const kind = bridgeThread ? 'codex' : appKind(appName(clientName));
     const sent = local && !run && kind === 'claude' ? chatOf(req.headers[CHAT_HEADER]) : null;
     const window = sent ? windowOf(req.headers[WINDOW_HEADER]) : null;
-    const chat: Chat = { client: null, codexThread: null, work: null, kind, id: sent && windows.resolve(sent, window), own: window?.own ?? null, wake: false, waked: false, wakeSince: null, phone: false, run };
+    const chat: Chat = { client: null, codexThread: null, work: null, kind, id: sent && windows.resolve(sent, window), own: window?.own ?? null, wake: false, waked: false, wakeSince: null, wakeAgain: undefined, phone: false, run };
     noteWake(chat, req);
     // 밀린 창에 세션이 없는 동안 원래 번호로 이은 aic watch 가 있으면 이 창의 번호로 다시 잇게 한다
     if (chat.own && chat.id) reconnectWatches(chat.own, chat.id);
@@ -3402,10 +3406,10 @@ export function startCoreServer(opts: {
       }
       case 'turns': {
         // 여러 AI 대화의 번갈아 쓰기(turn-taking.md 6절, 9절). GET 은 { turns } 이고 토론이 없으면 null 이다.
-        // POST { action: start | decline | stop | drop | assign | retry, id, rounds?, member?, chat?, background?, model?, effort?, seen? }. id 와 seen 은 GET 이 준 것이다. 모두 바뀐 뒤의 turns 를
+        // POST { action: start | decline | stop | drop | skip | back | assign | retry, id, rounds?, member?, chat?, background?, model?, effort?, seen? }. id 와 seen 은 GET 이 준 것이다. 모두 바뀐 뒤의 turns 를
         // 답한다. POST { action: open, instance, topic, lead, members: [{ ref, name }], rounds? } 는 사람이 고른 대화들로 바로 시작한다. lead, ref, chat 은
         // turn-chats 가 준 ref 다. start 의 make: true 는 함께 작업의 폴더와 명령을 보여 준 창이라는 표시다. start 와 open 의 talk 는 사람이 창에서 정한 맥락이고(protocol 의 TalkChoice), setup 은 창에 보인 맡은 일과 규칙이다(TurnSetup).
-        // drop 은 시작 전과 도는 토론에서 참가자를 빼고, skip 은 도는 토론에서 기다리던 참가자의 이번 차례를 건너뛴다. 둘 다 { id, member } 다.
+        // drop 은 시작 전과 도는 토론에서 참가자를 빼고, skip 은 도는 토론에서 기다리던 참가자의 이번 차례를 건너뛰고, back 은 도는 토론에서 빠진 참가자를 다시 넣는다. 셋 다 { id, member } 다.
         // assign 은 chat 대신 background: 'claude' | 'codex' 로 백그라운드 AI 를 넣는다. model 과 effort 는 고른 것만 준다. retry 는 실행이 실패해 멈춘 백그라운드 참가자를 다시 켠다.
         // 백그라운드 참가자가 있는 start 와 retry 의 pays 는 화면이 보인, engine 마다의 값을 내는 방법이다. 지금과 다르면 거절한다.
         // GET ?talks=1 은 끝난 토론의 기록까지 준다(TalksRead). 이 컴퓨터의 사람만이다
@@ -3492,6 +3496,9 @@ export function startCoreServer(opts: {
         } else if (b.action === 'skip') {
           if (typeof b.member !== 'string') throw new AicError('INVALID_INPUT', 'member is the name of the member to skip this time');
           turns.skip(ctx.documentId, b.id, b.member);
+        } else if (b.action === 'back') {
+          if (typeof b.member !== 'string') throw new AicError('INVALID_INPUT', 'member is the name of the member to put back');
+          turns.back(ctx.documentId, b.id, b.member);
         } else if (b.action === 'assign') {
           if (typeof b.member !== 'string') throw new AicError('INVALID_INPUT', 'member is the name of the role');
           if (typeof b.seen !== 'string') throw new AicError('INVALID_INPUT', 'seen is what GET turns gave');
@@ -3507,7 +3514,7 @@ export function startCoreServer(opts: {
         } else if (b.action === 'retry') {
           if (typeof b.member !== 'string') throw new AicError('INVALID_INPUT', 'member is the name of the background member to run again');
           turns.retryRun(ctx.documentId, { id: b.id, member: b.member, background: await runs.status(turns.runEngines(ctx.documentId, b.member), true), ...pays });
-        } else throw new AicError('INVALID_INPUT', 'action is open, start, decline, stop, drop, skip, assign or retry');
+        } else throw new AicError('INVALID_INPUT', 'action is open, start, decline, stop, drop, skip, back, assign or retry');
         return view();
       }
       case 'turn-chats': {

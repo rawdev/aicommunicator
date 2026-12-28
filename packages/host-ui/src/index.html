@@ -723,6 +723,9 @@
   .turn-alert { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; }
   .turn-alert > div { flex: 1 1 200px; min-width: 0; }
   .turn-alert .note { font-size: 12px; opacity: .85; }
+  /* 빠진 AI 의 줄은 짧다. [다시 넣기] 가 넓은 창의 오른쪽 끝이 아니라 이름 바로 옆에 있다 */
+  .turn-gone > div { flex: 0 1 auto; }
+  .turn-gone .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
   #turnBand.attention { background: var(--band); color: var(--band-text); border-color: var(--band-line); border-left-color: var(--warn); }
   #turnBand.attention .mark { color: inherit; }
   #turnBand textarea { box-sizing: border-box; min-height: 0; font-size: 12px; border-color: var(--line); color: var(--text); }

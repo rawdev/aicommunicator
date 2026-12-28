@@ -37,7 +37,7 @@ export interface HeldTurn {
   heldFrom?: number;
   /** 이 차례에서 그 대화가 마지막으로 도구의 doing 칸에 적은 한 줄. 다른 AI 의 글이라 깨우는 글에는 싣지 않는다. */
   doing?: string;
-  /** 건너뛴 차례를 쥔 채 새 차례를 받았으면 앞 차례의 revision. 새 차례를 아직 받지 않은 채 온 답은 앞 차례의 글이다. */
+  /** 건너뛴 차례를 쥔 채 새 차례를 받았거나 차례를 쥔 채 빠졌다가 다시 받았으면 앞 차례의 revision. 새 차례를 아직 받지 않은 채 온 답은 앞 차례의 글이다. */
   over?: RevisionId;
   /** 진행 대화의 차례에만 있다. ask 는 조용한 이 참가자들을 어떻게 할지 묻는 차례라는 표시다. fresh 는 차례를 받아 읽은 뒤에 온 늦은 답을 쓴 참가자이고, 이름을 모르면 빈 목록이다. */
   ask?: string[];
@@ -77,8 +77,14 @@ export interface TurnMember extends TurnParty {
   pick?: 'elsewhere' | 'leads';
   /** 맡은 일. 시작하기 전에는 요청한 것이고 시작한 뒤에는 사람이 창에서 본 것이다. */
   job?: RoleText;
-  /** 도는 중에 이 역할을 이어받아 아직 답하지 않은 대화다. 처음 받는 차례처럼 맥락을 모두 준다. */
+  /** 도는 중에 이 역할을 이어받았거나 빠졌다가 다시 들어와 아직 답하지 않은 대화다. 처음 받는 차례처럼 맥락을 모두 준다. */
   took?: true;
+  /** 빠졌다가 다시 들어와 아직 차례를 받지 않았다. */
+  back?: true;
+  /** 차례를 쥔 채 빠졌으면 그 차례의 revision. 다시 들어와 받는 다음 차례의 over(HeldTurn)가 된다. */
+  over?: RevisionId;
+  /** 사람이 다시 넣은 것을 진행 대화가 아는가. new 는 아직 모르는 것, told 는 read_changes 나 도구의 답이나 거절로 안 것이다. 다음 맡기기에서 없앤다. */
+  backNews?: 'new' | 'told';
   /** 사용자가 이 역할의 대화를 부른 말. 사람이 대화를 정하면 없앤다. AIC 가 찾아 넣었으면 before 도 있다. */
   asked?: string;
   /** 백그라운드 AI 가 맡은 역할이면 있다. 이때 chat 은 run:<임의 번호> 다. 틀렸으면 이 칸만 버리고 처음부터 적는다. */
@@ -112,10 +118,11 @@ export interface ReplacedChat {
 export interface TurnRecord {
   chat: string;
   id: string;
-  /** 고친 요청(change)은 ask 로, 조용한 참가자를 정한 요청(TurnQuiet)은 give 로 적고 change 와 quiet 를 따로 둔다. 옛 코어는 모르는 do 가 든 토론을 버린다. */
+  /** 고친 요청(change)은 ask 로, 조용한 참가자를 정한 요청(TurnQuiet)은 give 로 적고 change, quiet, back 을 따로 둔다. 옛 코어는 모르는 do 가 든 토론을 버린다. */
   do: Exclude<TurnRequest['do'], 'change' | TurnQuiet['do']>;
   change?: true;
-  quiet?: TurnQuiet['do'];
+  quiet?: Exclude<TurnQuiet['do'], 'back'>;
+  back?: true;
   saved: boolean;
   answer: TurnAnswer;
 }
@@ -260,9 +267,9 @@ export class FileTurnStore implements TurnStore {
           keepGood(p, { halt: (v) => (v === true || isNumber(v) ? v : undefined) });
           if (p.turn) keepGood(p.turn, { first: positive, skipped: onlyTrue, give: positive, heldFrom: (v) => (isNumber(v) ? v : undefined), doing: (v) => savedLine(v, DOING_MAX), over: (v) => (isRevisionId(v) ? v : undefined), ask: savedNames, fresh: savedNames });
         }
-        for (const r of e.requests) keepGood(r, { quiet: (v) => (v === 'wait' || v === 'skip' || v === 'drop' ? v : undefined) });
+        for (const r of e.requests) keepGood(r, { quiet: (v) => (v === 'wait' || v === 'skip' || v === 'drop' ? v : undefined), back: onlyTrue });
         for (const m of e.members) if (isRow(m.run)) keepGood(m.run, { model: runWord, effort: runWord });
-        for (const m of e.members) keepGood(m, { job: (v) => savedText(v, JOB_MAX), pick: (v) => (v === 'elsewhere' || v === 'leads' ? v : undefined), asked: (v) => savedLine(v, CHAT_ASKED_MAX), took: onlyTrue, skips: positive, out: (v) => (OUTS.includes(v) ? v : undefined), run: (v) => (isRunChat(m.chat) && isRun(v) ? (v as RunState) : undefined) });
+        for (const m of e.members) keepGood(m, { job: (v) => savedText(v, JOB_MAX), pick: (v) => (v === 'elsewhere' || v === 'leads' ? v : undefined), asked: (v) => savedLine(v, CHAT_ASKED_MAX), took: onlyTrue, back: onlyTrue, over: (v) => (isRevisionId(v) ? v : undefined), backNews: (v) => (v === 'new' || v === 'told' ? v : undefined), skips: positive, out: (v) => (OUTS.includes(v) ? v : undefined), run: (v) => (isRunChat(m.chat) && isRun(v) ? (v as RunState) : undefined) });
         settleRead(e);
       }
       if (all.length < raw.exchanges.length) this.log(`turns.json: ignored ${raw.exchanges.length - all.length} damaged discussion(s)`);

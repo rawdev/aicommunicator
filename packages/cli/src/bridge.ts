@@ -16,7 +16,7 @@ import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from '@modelcontextprotocol/sdk/shared/stdio.js';
 import { toolCallWires, WIRE_META_KEY, type ToolCallWire } from '../../core/src/mcp/tool-usage.ts';
 import { codexThreadId } from '../../core/src/data-folder.ts';
-import { CHAT_HEADER, chatOf, CODEX_THREAD_HEADER, codexThreadOf, PHONE_HEADER, PID_HEADER, pidOf, WAKE_ENDED, WAKE_HEADER, WAKE_INBOX, WINDOW_HEADER } from '../../core/src/host/start-guide.ts';
+import { CHAT_HEADER, chatOf, CODEX_THREAD_HEADER, codexThreadOf, PHONE_HEADER, PID_HEADER, pidOf, WAKE_AGAIN_HEADER, WAKE_ENDED, WAKE_HEADER, WAKE_INBOX, WINDOW_HEADER } from '../../core/src/host/start-guide.ts';
 import { BridgeWake, wakesByInbox, type BridgeWakeOptions } from './bridge-wake.ts';
 import { dropInboxEnv } from './claude-inbox.ts';
 
@@ -290,19 +290,31 @@ export async function runBridge(source: string | BridgeTarget, key?: string, wak
   // 머리글은 요청마다 이 객체에서 새로 읽는다. 스스로 깨우지 못하게 되면 그 뒤의 요청부터 그만두었다고 싣는다
   const headers: Record<string, string> = { ...extra };
   let waker: BridgeWake | null = null;
+  const wakeChat = (chat: string) => {
+    headers[WAKE_HEADER] = WAKE_INBOX;
+    waker = new BridgeWake({ ...wake!, chat, pid: extra[PID_HEADER], window: headers[WINDOW_HEADER], onEnd: () => (headers[WAKE_HEADER] = WAKE_ENDED), log: (l) => console.error(l) });
+    return waker;
+  };
   const seen = (m: JSONRPCMessage) => {
     if (!('method' in m)) return;
-    if (m.method === 'tools/call') waker?.called();
+    // 오래 일하느라 알림에 움직이지 못해 그만둔 대화가 다시 도구를 불렀으면 새로 깨운다. 토론에서 빠졌다가 다시 들어온 대화도 다음 차례를 받는다.
+    // 한 번만이다. 새로 깨워도 또 움직이지 않으면 글을 받기만 하고 전하지 않는 편지함일 수 있어, 코어가 aic watch 를 알리게 둔다
+    if (m.method === 'tools/call') {
+      if (waker?.unheard && !headers[WAKE_AGAIN_HEADER]) {
+        headers[WAKE_AGAIN_HEADER] = String(Date.now());
+        wakeChat(headers[CHAT_HEADER]);
+      }
+      waker?.called();
+    }
     if (m.method !== 'initialize' || waker) return;
     const client = (m.params as { clientInfo?: unknown } | undefined)?.clientInfo;
     // 이 요청의 머리글부터 바뀐다. 코어는 initialize 의 번호로 대화를 가린다
     if (same && isClaudeCode(client)) Object.assign(headers, { [CHAT_HEADER]: same, [WINDOW_HEADER]: window });
     const chat = headers[CHAT_HEADER];
     if (!wake || !chat || !wakesByInbox(client)) return;
-    headers[WAKE_HEADER] = WAKE_INBOX;
     headers[PHONE_HEADER] = '1';
-    waker = new BridgeWake({ ...wake, chat, pid: extra[PID_HEADER], window: headers[WINDOW_HEADER], onEnd: () => (headers[WAKE_HEADER] = WAKE_ENDED), log: (l) => console.error(l) });
-    if (headers[WINDOW_HEADER]) void waker.opened();
+    const made = wakeChat(chat);
+    if (headers[WINDOW_HEADER]) void made.opened();
   };
   const connect = async (): Promise<Transport> => {
     const t = await target();
