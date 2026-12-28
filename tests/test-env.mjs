@@ -3,6 +3,7 @@
 // 이 값을 지우거나 env 를 따로 주고 가짜 npm 과 가짜 사이트를 쓴다. 시험 프로세스와 그 아래에서 켜는 프로세스가 이 값을 물려받는다.
 import os from 'node:os';
 import path from 'node:path';
+import './ports.mjs';
 
 process.env.AIC_NO_UPDATE_CHECK = '1';
 // 시험이 켜는 코어가 이 컴퓨터의 실제 claude 를 부르지 않게 한다. 토론의 백그라운드 참가자를 보는 시험(packages/cli/src/background-ai.test.ts)은 가짜 프로그램을 쓴다

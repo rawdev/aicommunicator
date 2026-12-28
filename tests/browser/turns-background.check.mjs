@@ -346,6 +346,43 @@ try {
     await looks('10-멈춘-뒤');
   });
 
+  await step('실패해 멈춘 백그라운드 AI 를 건너뛰고 빼며, 15분 넘게 답하는 AI 에도 버튼이 있다', async () => {
+    await http('/api/settings/cursor', { toAi: true });
+    const from = runs.length;
+    await ask({ topic: '무엇을 먼저 만들지 정한다', chats: [{ name: '검토', background: 'Claude Code' }, { name: '보안', background: 'Claude Code' }] });
+    await enabled('start');
+    await click('[data-turn="start"]');
+    await waitFor(() => running().length === 2, '둘을 켬');
+    await band(/보안 역할이 백그라운드에서 답하는 중/, '답하는 중');
+    const count = () => hostEval(`['retry', 'skip', 'out'].map((b) => document.querySelectorAll('#turnBand [data-turn-' + b + ']').length)`);
+    // 15분을 기다릴 수 없어, 코어가 준 상태를 화면에서만 바꿔 그린다
+    await hostEval(`(() => { const v = structuredClone(turnsNow); Object.assign(v.members[1].background, { since: Date.now() - 16 * 60_000 }); turnsNow = v; renderTurnBand(); })()`);
+    assert.match(await text('#turnBand'), /보안 역할의 백그라운드 AI 가 16분째 답하는 중입니다\. .*30분 동안 조용하면 .*그대로 두어도 됩니다/);
+    assert.deepEqual(await count(), [0, 1, 1]);
+    await looks('10b-오래-답하는-중');
+    await hostEval('refreshTurns()');
+    await waitFor(async () => (await count()).join() === '0,0,0', '코어의 상태');
+    runs[from].end({ cause: 'limit', note: '' });
+    await band(/사용 한도를 모두 썼습니다.*그대로 두면 멈춘 지 30분 뒤에 AIC 가 빼고 이어 갑니다/, '실패');
+    assert.deepEqual(await count(), [1, 1, 1]);
+    await looks('10c-멈춘-AI-의-버튼');
+    const failed = (await turns(doc)).members.find((m) => m.background.state === 'failed').name;
+    await click(`[data-turn-skip="${failed}"]`);
+    await band(/이번 차례는 건너뛰었습니다\./, '건너뜀');
+    assert.doesNotMatch(await text('#turnBand'), /이번 차례를 건너뛴 AI|하던 일을 마치면/, '멈춘 AI 가 일하고 있다고 하지 않는다');
+    assert.equal((await turns(doc)).members.find((m) => m.name === failed).skipped, true);
+    assert.deepEqual(await count(), [1, 0, 1], '건너뛴 뒤에도 다시 하거나 뺄 수 있다');
+    assert.doesNotMatch(await text('#turnBand'), /30분/, '건너뛴 차례는 시간을 재지 않는다');
+    await click(`[data-turn-out="${failed}"]`);
+    await band(/화면에서 뺀 AI: /, '뺌');
+    assert.deepEqual([(await turns(doc)).members.find((m) => m.name === failed).out, await count()], ['person', [0, 0, 0]]);
+    // 늦게 그려진 띠에서 이미 빠진 참가자를 또 눌러도 한국어로 답한다
+    await hostEval(`turnAction('drop', { member: '${failed}' })`);
+    await waitFor(async () => /그 AI 는 이미 토론에서 빠졌습니다/.test(await hostEval('document.body.innerText')), '이미 빠짐');
+    await click('[data-turn="stop"]');
+    await waitFor(() => running().length === 0, '모두 꺼짐');
+  });
+
   await step('영어 화면: AI 가 말대로 채운 백그라운드와 폴더, API 요금, 답하는 중', async () => {
     claude.pays = 'key';
     await http('/api/settings/cursor', { toAi: true });
@@ -362,6 +399,8 @@ try {
     await band(/Review is answering in the background \(\d+ s\)/, '답하는 중');
     running()[0].end({ cause: 'login', note: '' });
     await band(/Claude Code is not signed in\..*Try again/, '멈춤');
+    assert.match(await text('#turnBand'), /the discussion ends 30 minutes after it stopped.*Skip this turn/);
+    assert.equal(await hostEval(`document.querySelectorAll('[data-turn-out]').length`), 0, '마지막 하나는 뺄 수 없다');
     await looks('12-영어-멈춤');
     await click('[data-turn="stop"]');
   });

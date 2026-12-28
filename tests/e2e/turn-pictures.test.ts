@@ -79,6 +79,24 @@ async function stage(t: TestContext) {
   return { chats, doc, instance, human, write, good, say, read: (call: Call) => call('read_changes', { document: doc }) };
 }
 
+test('모두 건너뛴 뒤에 온 첫 늦은 답의 그림도 진행 대화에게 온다. 글의 수는 자기 글 하나와 같다', { timeout: 120_000 }, async (t) => {
+  const s = await stage(t);
+  const [lead, review, design] = s.chats;
+  await s.read(lead);
+  await s.good(lead, [{ op: 'topic.add', as: '$t', input: { title: 'Sign-up' } }, s.say('$t'), { op: 'summary.set', input: { topic: '$t', conclusion: 'Open.' } }], { do: 'give', to: ['Review', 'Design'] });
+  await s.read(review);
+  await s.read(design);
+  const skipped = JSON.parse(textOf(await lead('apply_operation', { document: s.doc, request_id: 'skip', base_revision: 'h1', steps: [], turn: { do: 'skip', to: ['Review', 'Design'] } })));
+  assert.equal(skipped.ok, true, JSON.stringify(skipped).slice(0, 800));
+  assert.equal(images(await s.read(lead)).length, 0);
+  await s.good(review, [s.say('tp1', [['Late', drawing('Late')]], 'A late text.')], { do: 'answer' });
+  assert.equal((await s.write(lead, [s.say('tp1')], { do: 'give', to: ['Design'] })).reason, 'turn_late_answer');
+  const got = await s.read(lead);
+  assert.match(textOf(got), /A late text\./);
+  assert.equal(images(got).length, 1);
+  assert.equal(images(await s.read(lead)).length, 0, '같은 글을 다시 읽으면 그림은 다시 오지 않는다');
+});
+
 test('차례를 받은 AI 의 read_changes: 새 글의 그림이 글 뒤에 이미지로 오고, 같은 차례에는 한 번이며, 두 장을 넘으면 이름과 읽는 방법이 온다', { timeout: 120_000 }, async (t) => {
   const s = await stage(t);
   const [lead, review, design] = s.chats;

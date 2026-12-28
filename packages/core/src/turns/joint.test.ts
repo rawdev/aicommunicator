@@ -1429,13 +1429,13 @@ test('토론은 글자까지 전과 같다: 깨우는 글, note, 붙여 넣는 �
   assert.deepEqual(s.world.saves.at(-1)!.turn, { do: 'answer' });
   await refused(s.send(CONTROL, { do: 'give', to: ['검토'], task: 'make' }), 'turn_not_joint');
   await refused(s.send(CONTROL, { do: 'finish', result: { answer: 'x', unchecked: 'y' } }), 'turn_not_joint');
-  s.time.advance(30 * MIN);
+  s.time.advance(12 * 60 * MIN);
   assert.equal(s.view().reason, 'no_answer');
   assert.equal(s.ended.at(-1)!.content.made, undefined);
   assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /"joint"|"halt"/);
 });
 
-test('토론의 글은 진행 대화의 규칙 하나(rawdev 2026-12-25)와 오래 걸리면 알리라는 말을 빼면 함께 작업이 생기기 전의 커밋(cf07581)이 만든 것과 한 글자도 다르지 않다', () => {
+test('토론의 글은 진행 대화의 규칙 하나(rawdev 2026-12-25), 오래 걸리면 알리라는 말, 조용한 참가자의 글(2026-12-26)을 빼면 함께 작업이 생기기 전의 커밋(cf07581)이 만든 것과 한 글자도 다르지 않다', () => {
   const base = { exchange: 'turn-1', give: 1, wake: 1, round: 1, rounds: 3, role: 'member', name: '검토', posts: [{ instance: 'p1', records: ['say-11'] }] } as WaitingTurn;
   const turns: WaitingTurn[] = [
     base,
@@ -1446,7 +1446,7 @@ test('토론의 글은 진행 대화의 규칙 하나(rawdev 2026-12-25)와 오�
   ];
   const talk = { first: { text: '처음 말씀', by: 'person', at: '2026-12-25T00:00:00.000Z', where: 'chat' }, words: [], leavesOut: [] };
   const roles = { leads: false, rules: { text: '규칙', by: 'ai' }, mine: { text: '맡은 일', by: 'person' }, others: [{ name: '나', job: { text: '다른 일', by: 'ai' } }] };
-  const { droppedOutJoint: _, ...rest } = TURN_REFUSALS;
+  const { droppedOutJoint: _, quietAsk: _1, lateAnswer: _2, quietSteps: _3, quietJoint: _4, quietMember: _5, notWaiting: _6, notAsked: _7, lastMember: _8, ...rest } = TURN_REFUSALS;
   // 이 둘은 2026-12-26 에 토론의 상태마다 다른 글이 되었다. 그때의 글을 넣어 나머지를 견준다
   const refusals = {
     ...rest,
@@ -1470,7 +1470,11 @@ test('토론의 글은 진행 대화의 규칙 하나(rawdev 2026-12-25)와 오�
   const text = JSON.stringify(texts)
     .replaceAll(TURN_RULES.control[2], before)
     .replaceAll(`\\n${LONG_WORK}`, '')
-    .replaceAll('If you are still working on this turn, go on, and call read_changes with doing about every 10 minutes. ', '');
+    .replaceAll('If you are still working on this turn, go on, and call read_changes with doing about every 10 minutes. ', '')
+    // 조용하다고 30분 만에 빼거나 끝내지 않게 되어(rawdev 2026-12-26) 고친 셋. 그때의 글로 되돌린다
+    .replaceAll('no answer came for a long time', 'nobody answered for 30 minutes')
+    .replaceAll('Taken out of the discussion: ', 'Taken out after 30 quiet minutes: ')
+    .replaceAll('You were taken out of the discussion: your user or the leading conversation decided it, or AIC did not hear from this chat for too long. This request changed nothing. AIC does not wake you again.', 'You were taken out of the discussion after 30 quiet minutes. This request changed nothing.');
   assert.equal(createHash('sha256').update(text).digest('hex'), 'f5fd5f38cd43eeea29549b2fff86f2f060802ee0353187247bac76781a317978');
 });
 
@@ -1494,7 +1498,7 @@ test('깨우는 글: 폴더와 명령을 그대로 싣고, 만드는 차례와 �
 
 test('글의 길이: 안내는 4,800자, 깨우는 글은 폴더와 명령을 빼고 6,000자까지다. 줄표와 가운뎃점이 없다', () => {
   assert.ok(JOINT_GUIDE.length <= 4800, String(JOINT_GUIDE.length));
-  assert.ok(TURN_GUIDE.length <= 7900, String(TURN_GUIDE.length));
+  assert.ok(TURN_GUIDE.length <= 8200, String(TURN_GUIDE.length));
   const base: WaitingTurn = { exchange: 'turn-1', give: 9, wake: 2, round: 99, rounds: 100, role: 'control', name: 'x'.repeat(20), posts: [{ instance: 'p1', records: Array.from({ length: 6 }, (_, i) => `say-${i}00`) }], dropped: ['x'.repeat(20)] };
   const make = { folder: 'F:/p', commands: ['c'], change: 100, by: 'x'.repeat(40) };
   for (const turn of [{ ...base, make }, { ...base, role: 'member' as const, make: { ...make, task: 'make' as const } }, { ...base, role: 'member' as const, make: { ...make, task: 'check' as const } }]) {

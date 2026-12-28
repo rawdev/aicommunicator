@@ -347,7 +347,7 @@ try {
     await waitFor(async () => /보안\(Codex\) 의 글이 커서를 기다립니다\. .*AIC 가 저절로 넘기고/.test(await text('#turnBand')), '커서를 기다림');
     assert.doesNotMatch(await text('#turnBand'), /조용합니다/, '5분까지는 알리지 않는다');
     await hostEval('window.__ahead = 6 * 60 * 1000; refreshTurns()');
-    await waitFor(async () => /검토\(Claude Code\) 의 대화가 6분째 조용합니다\. 30분이 되면 AIC 가 이 대화를 빼고 이어 가니/.test(await text('#turnBand')), '조용함');
+    await waitFor(async () => /검토\(Claude Code\) 의 대화가 6분째 조용합니다\. 오래 걸리는 일을 하고 있을 수 있습니다\. 30분마다 진행하는 대화가/.test(await text('#turnBand')), '조용함');
     assert.equal(await hostEval(`document.getElementById('turnBand').classList.contains('attention')`), false);
     await shot('06-커서와-조용한-대화');
     await scheme('dark');
@@ -385,12 +385,22 @@ try {
     await shot('06-커서를-거둔-뒤');
   });
 
-  await step('띠의 글: 그대로 두면 끝나는 때, 깨울 수 없는 대화, 영어. 넓은 창과 좁은 창에 들어간다', async () => {
+  await step('띠의 글: 조용한 진행 대화와 하나 남은 참가자, 묻는 중, 건너뜀, 빠진 까닭, 깨울 수 없는 대화, 영어. 넓은 창과 좁은 창에 들어간다', async () => {
     // 30분 가까이 기다릴 수 없어, 코어가 준 상태를 화면에서만 바꿔 그린다
     const states = {
       '진행-대화가-조용함': `v.waiting = []; v.members.forEach((m) => { m.holds = false; }); Object.assign(v.control, { holds: true, wakeable: true, quietSince: at })`,
       '하나-남은-참가자가-조용함': `v.waiting = ['검토']; Object.assign(v.members[0], { holds: true, wakeable: true, quietSince: at }); Object.assign(v.members[1], { holds: false, dropped: 'quiet' })`,
       '깨울-수-없음': `v.waiting = ['검토']; Object.assign(v.members[0], { holds: true, wakeable: true, quietSince: new Date().toISOString() }); Object.assign(v.members[1], { holds: false, wakeable: false, note: 'codex_stopped' })`,
+      '묻는-중': `v.waiting = ['검토']; v.asking = ['검토']; Object.assign(v.control, { holds: true, wakeable: true, quietSince: new Date().toISOString() }); Object.assign(v.members[0], { holds: true, wakeable: true, quietSince: new Date(Date.now() - 31 * 60_000).toISOString() }); Object.assign(v.members[1], { holds: false, wakeable: false, skipped: true })`,
+      '빠진-까닭': `v.waiting = []; const [one] = v.members; Object.assign(one, { holds: false, wakeable: true }); v.members = [one, ...['lead', 'person', 'closed', 'silent'].map((out, i) => ({ ...one, name: 'AI-' + i, dropped: 'quiet', out }))]`,
+    };
+    // 글과, 노란색인가와, [이번 차례 건너뛰기] 와 [토론에서 빼기] 의 수
+    const wants = {
+      '진행-대화가-조용함': [/7분째 조용합니다\. AIC 는 12시간까지 기다립니다\. .*\[멈추기\] 를 누르세요/, /quiet for 7 minutes\. AIC waits up to 12 hours\./, true, [0, 0]],
+      '하나-남은-참가자가-조용함': [/7분째 조용합니다\. .*그대로 두어도 됩니다/, /quiet for 7 minutes\. It may be busy/, false, [1, 0]],
+      '깨울-수-없음': [/지금 깨울 수 없는 AI: 보안\(Codex\)\. .*30분마다 진행하는 대화가 어떻게 할지 정합니다/, /cannot be woken now\. .*decides every 30 minutes/, false, [0, 1]],
+      '묻는-중': [/이번 차례를 건너뛴 AI: 보안\(Codex\)\. .*31분째 조용합니다\. .*진행하는 대화가 정하는 중입니다/, /Skipped this turn: .*quiet for 31 minutes\. .*is deciding whether to wait/, false, [1, 1]],
+      '빠진-까닭': [/진행하는 대화가 뺀 AI: AI-0.*화면에서 뺀 AI: AI-1.*닫혀서 빠진 AI: AI-2.*12시간 동안 답이 없어 빠진 AI: AI-3/, /Taken out by the chat that leads: AI-0.*on the screen: AI-1.*was closed: AI-2.*after 12 hours without an answer: AI-3/, false, [0, 0]],
     };
     const real = await hostEval('JSON.stringify(turnsNow)');
     for (const language of ['ko', 'en']) {
@@ -398,8 +408,12 @@ try {
       for (const [name, change] of Object.entries(states)) {
         await hostEval(`(() => { const v = JSON.parse(${JSON.stringify(real)}); const at = new Date(Date.now() - 7 * 60_000).toISOString(); ${change}; turnsNow = v; renderTurnBand(); })()`);
         const band = await text('#turnBand');
-        assert.match(band, language === 'ko' ? (name === '깨울-수-없음' ? /지금 깨울 수 없는 AI: 보안\(Codex\)\. .*AIC 가 빼고 이어 갑니다/ : /7분째 조용합니다\. 30분이 되면 토론이 끝납니다/) : (name === '깨울-수-없음' ? /cannot be woken now\. .*AIC goes on without it/ : /quiet for 7 minutes\. At 30 minutes the discussion ends/));
-        assert.equal(await hostEval(`document.getElementById('turnBand').classList.contains('attention')`), name !== '깨울-수-없음');
+        const [ko, en, attention, count] = wants[name];
+        assert.match(band, language === 'ko' ? ko : en);
+        assert.equal(await hostEval(`document.getElementById('turnBand').classList.contains('attention')`), attention, name);
+        assert.deepEqual(await hostEval(`['skip', 'out'].map((b) => document.querySelectorAll('#turnBand [data-turn-' + b + ']').length)`), count, name);
+        // 역할과 대화 이름은 AI 가 쓴 그대로라 뺀다
+        if (language === 'en') assert.doesNotMatch(band.replaceAll('검토', '').replaceAll('보안', ''), /[가-힣]/);
         await shot(`06-${name}-${language}`);
         await size(NARROW);
         await sleep(150);
@@ -1263,6 +1277,79 @@ try {
     await looks('43-영어-팀으로-저장', '[data-team-field="name"]');
     await click('[data-turn="team-back"]');
     await click('[data-turn="open-close"]');
+  });
+
+  await step('조용한 참가자를 화면에서 건너뛰고 뺀다: 다시 그려도 초점이 남고, 늦은 답은 받고, 마지막 하나와 원격 사람에게는 빼는 버튼이 없다', async () => {
+    const made = await control('create_document', { title: '조용한 참가자', plugin: 'aic.process-log' });
+    const work = (await http(`/api/starts/${encodeURIComponent(made.start)}/choose`, { title: made.title })).start.document;
+    for (const n of [1, 2]) await watch(work, n);
+    await http('/api/settings/language', { language: 'ko' });
+    await send('Page.navigate', { url: 'about:blank' });
+    await send('Page.navigate', { url: `${core.url}/#key=${core.keys.human}` });
+    await waitFor(() => hostEval(`document.getElementById('workTitle')?.textContent.length > 0`), '화면');
+    await show(work, '조용한 참가자');
+    await say(control, work, { do: 'ask', topic: '무엇을 먼저 할지 정한다', after: 'new', words: ['무엇을 먼저 할까'], members: ['검토', '보안'], rounds: 3 });
+    for (const [i, who] of [review, security].entries()) await say(who, work, { do: 'join', as: asOf((await turns(work)).members[i].pasteLine) }, []);
+    await enabled('start');
+    await click('[data-turn="start"]');
+    await waitFor(async () => (await turns(work)).state === 'running', '시작');
+    const count = () => hostEval(`['skip', 'out'].map((b) => document.querySelectorAll('#turnBand [data-turn-' + b + ']').length)`);
+    const ahead = (minutes) => hostEval(`window.__ahead = ${minutes} * 60 * 1000; refreshTurns()`);
+    assert.deepEqual(await count(), [0, 0], '막 시작한 참가자에게는 없다');
+    await ahead(7);
+    await waitFor(async () => (await count()).join() === '2,2', '두 참가자의 버튼');
+    await looks('50-조용한-참가자');
+    // 1분이 지나 글이 바뀌면 띠를 다시 그린다. 초점은 같은 버튼에 있다
+    await hostEval(`window.__was = document.querySelector('[data-turn-skip="보안"]'); window.__was.focus()`);
+    await ahead(8);
+    await waitFor(async () => /8분째 조용합니다/.test(await text('#turnBand')), '1분 뒤');
+    assert.deepEqual(await hostEval(`[window.__was.isConnected, document.activeElement.dataset.turnSkip]`), [false, '보안']);
+    // 글쇠로 건너뛴다. 누른 버튼이 없어지면 초점은 띠에 있다
+    for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' ? { text: '\r' } : {}) });
+    await waitFor(async () => (await turns(work)).members[1].skipped === true, '코어에서 건너뜀');
+    await waitFor(async () => /이번 차례를 건너뛴 AI: 보안\(Codex\)\. 하던 일을 마치면 답이 다음 회에 들어갑니다/.test(await text('#turnBand')), '건너뛴 줄');
+    assert.equal(await hostEval('document.activeElement.id'), 'turnBand');
+    assert.deepEqual([(await turns(work)).waiting, await count()], [['검토'], [1, 1]]);
+    await looks('51-건너뛴-뒤');
+    // 늦은 답도 받는다
+    await say(security, work, { do: 'answer' });
+    await waitFor(async () => !/건너뛴 AI/.test(await text('#turnBand')), '늦은 답');
+    assert.deepEqual([(await turns(work)).members[1].answers, (await turns(work)).waiting], [1, ['검토']]);
+    // 원격 사람에게는 버튼이 없고, 요청해도 거절된다
+    const phone = await http('/api/participants', { kind: 'human', name: '다른 휴대폰' });
+    assert.equal((await http(`/api/documents/${work}/participants`, { participant: phone.participant.id, allowed: true })).ok, true);
+    await size(NARROW);
+    await send('Page.navigate', { url: 'about:blank' });
+    await send('Page.navigate', { url: `${core.url}/#key=${phone.key}` });
+    await waitFor(async () => /답을 기다리는 AI: 검토/.test(await text('#turnBand')), '원격 사람의 띠', 20000);
+    await ahead(40);
+    await sleep(500);
+    assert.deepEqual([await count(), await hostEval('turnsNow.limited')], [[0, 0], true]);
+    await shot('52-휴대폰');
+    const id = (await turns(work)).id;
+    for (const action of ['skip', 'drop']) assert.equal((await http(`/api/documents/${work}/turns`, { action, id, member: '검토' }, phone.key)).ok, false, action);
+    assert.deepEqual((await turns(work)).waiting, ['검토']);
+    // 조용한 참가자를 빼면 까닭이 남고, 마지막 하나는 뺄 수 없다
+    await size(WIDE);
+    await send('Page.navigate', { url: 'about:blank' });
+    await send('Page.navigate', { url: `${core.url}/#key=${core.keys.human}` });
+    await waitFor(() => hostEval(`document.getElementById('workTitle')?.textContent.length > 0`), '화면');
+    await show(work, '조용한 참가자');
+    await ahead(7);
+    await click('[data-turn-out="검토"]');
+    await waitFor(async () => /진행하는 대화가 다음 차례를 정하는 중입니다\. .*화면에서 뺀 AI: 검토\(Claude Code\)/.test(await text('#turnBand')), '뺀 줄');
+    assert.deepEqual([(await turns(work)).members[0].out, (await turns(work)).control.holds], ['person', true]);
+    const lead = await control('read_changes', { document: work });
+    assert.ok(JSON.stringify(lead).length > 0);
+    await say(control, work, { do: 'give', to: ['보안'] });
+    await waitFor(async () => (await turns(work)).waiting.join() === '보안', '하나 남은 참가자의 차례');
+    await ahead(7);
+    await waitFor(async () => (await count()).join() === '1,0', '건너뛰기만 있다');
+    await looks('53-마지막-참가자');
+    await click('[data-turn-skip="보안"]');
+    await waitFor(async () => (await turns(work)).control.holds, '진행 대화의 차례');
+    await click('[data-turn="stop"]');
+    await waitFor(async () => /멈췄습니다/.test(await text('#turnBand')), '멈춤');
   });
 
   await step('화면에 스크립트 오류가 없다', async () => assert.deepEqual(problems, []));

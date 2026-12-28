@@ -196,6 +196,7 @@ try {
       await show(v());
       assert.match(await text('#turnBand'), says);
       assert.equal(await hostEval(`document.getElementById('turnBand').classList.contains('attention')`), yellow);
+      assert.equal(await hostEval(`document.querySelectorAll('[data-turn-skip], [data-turn-out]').length`), 0, '함께 작업에는 건너뛰거나 빼는 버튼이 없다');
       await shot(name);
     });
   }

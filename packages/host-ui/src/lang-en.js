@@ -1805,13 +1805,26 @@ globalThis.AIC_LANG_EN = {
   '30분 동안 조용해서 빠진 AI: {names}': 'Taken out after 30 quiet minutes: {names}',
   '{name} 의 글이 커서를 기다립니다. 커서를 쥔 사람이 2분 동안 고치지 않으면 AIC 가 저절로 넘기고 토론을 이어 갑니다. 다 고쳤으면 위쪽의 [완료] 를 누르세요.':
     'The text of {name} waits for the cursor. When the person who has it edits nothing for 2 minutes, AIC passes it on and the discussion continues. If you are done, press [Done] at the top.',
-  '{name} 의 대화가 {minutes}분째 조용합니다. 30분이 되면 AIC 가 이 대화를 빼고 이어 가니 그대로 두어도 됩니다. 권한을 묻고 멈췄다면 그 대화창에서 답할 때 더 빨리 이어집니다.':
-    'The chat of {name} has been quiet for {minutes} minutes. At 30 minutes AIC goes on without it, so you do not have to do anything. If it stopped to ask for a permission, answering in that chat gets it going sooner.',
-  '{name} 의 대화가 {minutes}분째 조용합니다. 30분이 되면 토론이 끝납니다. 권한을 묻고 멈췄을 수 있으니 그 대화창을 한번 보세요.':
-    'The chat of {name} has been quiet for {minutes} minutes. At 30 minutes the discussion ends. It may have stopped to ask for a permission, so take a look at that chat.',
+  '{name} 의 대화가 {minutes}분째 조용합니다. 오래 걸리는 일을 하고 있을 수 있습니다.': 'The chat of {name} has been quiet for {minutes} minutes. It may be busy with long work.',
+  '30분마다 진행하는 대화가 더 기다릴지 정하니 그대로 두어도 됩니다.': 'Every 30 minutes the chat that leads decides whether to wait longer, so you do not have to do anything.',
+  '더 기다릴지, 건너뛸지, 뺄지 진행하는 대화가 정하는 중입니다.': 'The chat that leads is deciding whether to wait, skip it or take it out.',
+  '권한을 묻고 멈췄다면 그 대화창에서 답하면 이어집니다.': 'If it stopped to ask for a permission, answer in that chat and it goes on.',
+  '{name} 의 대화가 {minutes}분째 조용합니다. AIC 는 12시간까지 기다립니다. 권한을 묻고 멈췄을 수 있으니 그 대화창을 한번 보세요. 먼저 끝내려면 [멈추기] 를 누르세요.':
+    'The chat of {name} has been quiet for {minutes} minutes. AIC waits up to 12 hours. It may have stopped to ask for a permission, so take a look at that chat. To end the discussion sooner, press [Stop].',
+  '이번 차례 건너뛰기': 'Skip this turn',
+  '이번 차례 건너뛰기: {name}': 'Skip this turn: {name}',
+  '토론에서 빼기': 'Take out',
+  '토론에서 빼기: {name}': 'Take out: {name}',
+  '이번 차례를 건너뛴 AI: {names}. 하던 일을 마치면 답이 다음 회에 들어갑니다.': 'Skipped this turn: {names}. When it finishes its work, its answer goes into the next round.',
+  '진행하는 대화가 뺀 AI: {names}': 'Taken out by the chat that leads: {names}',
+  '화면에서 뺀 AI: {names}': 'Taken out on the screen: {names}',
+  '대화창이 닫혀서 빠진 AI: {names}': 'Taken out because the chat was closed: {names}',
+  '12시간 동안 답이 없어 빠진 AI: {names}': 'Taken out after 12 hours without an answer: {names}',
   '지금 깨울 수 없는 AI: {name}.': '{name} cannot be woken now.',
-  '차례를 받고 30분 동안 답이 없으면 AIC 가 빼고 이어 갑니다.': 'If it does not answer for 30 minutes in its turn, AIC goes on without it.',
-  '차례를 받고 30분 동안 답이 없으면 토론이 끝납니다.': 'If it does not answer for 30 minutes in its turn, the discussion ends.',
+  '차례가 와도 답이 없으면 30분마다 진행하는 대화가 어떻게 할지 정합니다.': 'If it does not answer in its turn, the chat that leads decides every 30 minutes what to do.',
+  '차례를 받고 12시간 동안 답이 없으면 토론이 끝납니다. 먼저 끝내려면 [멈추기] 를 누르세요.': 'If it does not answer for 12 hours in its turn, the discussion ends. To end it sooner, press [Stop].',
+  '30분 넘게 답이 없으면 AIC 가 빼거나, 어떻게 할지 진행하는 대화가 정합니다.': 'After 30 minutes without an answer, AIC takes it out, or the chat that leads decides what to do.',
+  '30분 넘게 답이 없으면 토론이 끝날 수 있습니다.': 'After 30 minutes without an answer, the discussion may end.',
   '2분 동안 고치지 않아 AI 토론이 이어지도록 AIC 가 커서를 넘겼습니다. 쓰던 글은 화면에 그대로 있습니다. 더 고치려면 [{edit}] 를 누르세요.':
     'You edited nothing for 2 minutes, so AIC passed the cursor on and the AI discussion continues. What you were writing is still on the screen. To edit more, press [{edit}].',
   '지금 이 작업의 커서를 쥐고 있습니다. 고치는 동안 AI 토론은 기다립니다. 2분 동안 고치지 않으면 기다리는 AI 에게 커서가 저절로 넘어갑니다. 다 고쳤으면 [{done}] 를 누르세요.':
@@ -1821,7 +1834,7 @@ globalThis.AIC_LANG_EN = {
   '결론을 쓰고 끝났습니다. 모두가 합의한 것은 아닙니다.': 'It ended with a conclusion, without the agreement of all.',
   '멈췄습니다. 더 깨우지 않습니다. 지금 일하는 AI 는 그 대화창에서 멈추세요.': 'Stopped. AIC wakes no one any more. Stop an AI that is working now in its own chat.',
   '내가 정할 것이 AI 의 글에 남아 있을 수 있습니다.': 'The texts of the AIs may still have points for you to decide.',
-  '30분 동안 답이 없어 끝났습니다. AI 대화창이 멈춰 있는지 보세요.': 'It ended because no one answered for 30 minutes. Check whether the AI chats are stuck.',
+  '오랫동안 답이 없어 끝났습니다. AI 대화창이 멈춰 있는지 보세요.': 'It ended because no one answered for a long time. Check whether the AI chats are stuck.',
   '작업을 휴지통으로 옮겼거나 저장소를 뺀 뒤 끝났습니다.': 'It ended because the work was moved to the trash or its storage was removed.',
   // 백그라운드 참가자. 확인 창의 고르는 칸과 "백그라운드" 칸, 띠, 끝난 까닭, 거절
   '백그라운드': 'Background',
@@ -1866,10 +1879,19 @@ globalThis.AIC_LANG_EN = {
   '다시 하기: {name}': 'Try again: {name}',
   '지금 실행할 수 없는 백그라운드 AI: {name}.': 'The background AI for {name} cannot run now.',
   '30분 동안 답이 없어 빠진 백그라운드 AI: {name}.': 'Background AI taken out after 30 minutes without an answer: {name}.',
+  '멈춘 뒤 30분이 지나 빠진 백그라운드 AI: {name}.': 'Background AI taken out 30 minutes after it stopped: {name}.',
+  '그대로 두면 멈춘 지 30분 뒤에 AIC 가 빼고 이어 갑니다.': 'If you leave it, AIC goes on without it 30 minutes after it stopped.',
+  '그대로 두면 멈춘 지 30분 뒤에 토론이 끝납니다.': 'If you leave it, the discussion ends 30 minutes after it stopped.',
+  '차례가 와도 30분 동안 실행하지 못하면 AIC 가 빼고 이어 갑니다.': 'If it cannot run for 30 minutes in its turn, AIC goes on without it.',
+  '그대로 두면 토론이 끝날 수 있습니다.': 'If you leave it, the discussion may end.',
+  '이번 차례는 건너뛰었습니다.': 'This turn was skipped.',
+  '차례가 와도 30분 동안 실행하지 못하면 토론이 끝날 수 있습니다.': 'If it cannot run for 30 minutes in its turn, the discussion may end.',
+  '{name} 역할의 백그라운드 AI 가 {minutes}분째 답하는 중입니다. 오래 걸리는 일을 하고 있을 수 있습니다.': 'The background AI for {name} has been answering for {minutes} minutes. It may be busy with long work.',
+  '30분 동안 조용하면 진행하는 대화가 더 기다릴지 정하니 그대로 두어도 됩니다.': 'If it is quiet for 30 minutes, the chat that leads decides whether to wait longer, so you do not have to do anything.',
   '지금까지 백그라운드 AI 를 {count}번 실행했습니다.': 'Background runs so far: {count}.',
   '멈췄습니다. 더 깨우지 않고 백그라운드 AI 도 껐습니다. 대화창에서 일하는 AI 는 그 대화창에서 멈추세요.': 'Stopped. AIC wakes no one any more, and the background AIs are off. Stop an AI that is working in a chat in that chat.',
-  '30분 동안 답이 없어 끝났습니다.': 'It ended because no one answered for 30 minutes.',
-  '30분 동안 답이 없어 끝났습니다. 토론을 진행한 대화창이 멈춰 있는지 보세요.': 'It ended because no one answered for 30 minutes. Check whether the chat that led it is stuck.',
+  '오랫동안 답이 없어 끝났습니다.': 'It ended because no one answered for a long time.',
+  '오랫동안 답이 없어 끝났습니다. 토론을 진행한 대화창이 멈춰 있는지 보세요.': 'It ended because no one answered for a long time. Check whether the chat that led it is stuck.',
   '읽는 폴더를 쓸 수 없습니다. 이 컴퓨터에 있는 프로젝트 폴더의 전체 경로를 적거나 비워 두세요. 드라이브 전체, 내 사용자 폴더, AIC 의 데이터 폴더는 쓸 수 없습니다':
     'The folder cannot be used. Give the full path of a project folder on this computer, or leave it empty. A whole drive, your user folder and the data folder of AIC cannot be used',
   '백그라운드 AI 는 의견만 낼 수 있어 공동 작업을 맡지 못합니다. 열려 있는 대화를 고르세요': 'A background AI only gives opinions, so it cannot take part in a joint work. Pick an open chat',
@@ -1914,8 +1936,10 @@ globalThis.AIC_LANG_EN = {
   '그대로 두면 AIC 가 그 AI 를 빼거나 작업을 끝냅니다.': 'If you leave it, AIC takes that AI out or ends the work.',
   '{name} 의 대화창이 닫힌 것 같습니다. 그 대화창을 다시 열면 이어서 합니다. 다시 열 수 없으면 아래 글을 다른 대화창에 붙여 넣으세요.':
     'The window of {name} seems to be closed. Open that chat again to go on. If you cannot, paste the text below into another chat.',
-  '{name} 의 대화창이 닫힌 것 같습니다. 그 대화창을 다시 열면 이어서 합니다. 30분 동안 답이 없으면 토론이 끝납니다.':
-    'The window of {name} seems to be closed. Open that chat again to go on. The discussion ends after 30 minutes without an answer.',
+  '{name} 의 대화창이 닫힌 것 같습니다. 그 대화창을 다시 열면 이어서 합니다. 30분 넘게 답이 없으면 토론이 끝날 수 있습니다.':
+    'The window of {name} seems to be closed. Open that chat again to go on. The discussion may end after 30 minutes without an answer.',
+  '{name} 의 대화창이 닫힌 것 같습니다. 그 대화창을 다시 열면 이어서 합니다. 닫힌 채로 차례를 받으면 30분 뒤에 토론이 끝날 수 있습니다.':
+    'The window of {name} seems to be closed. Open that chat again to go on. If it gets its turn while closed, the discussion may end 30 minutes later.',
   'AI 가 공동 작업을 요청했습니다. AIC 를 켠 컴퓨터의 화면에서 시작합니다.': 'An AI asked for a joint work. It is started on the screen of the computer that runs AIC.',
   '먼저 만듦': 'makes first',
   '이 역할을 맡았던 대화가 공동 작업을 요청해서 진행을 맡습니다. 이 역할은 다른 대화에 맡기세요.': 'The chat that had this role asked for the joint work, so it leads. Give this role to another chat.',
@@ -1995,6 +2019,10 @@ globalThis.AIC_LANG_EN = {
   '이미 시작한 토론입니다': 'This discussion has already started',
   '아직 시작하지 않은 토론입니다': 'This discussion has not started yet',
   '이미 끝난 토론입니다': 'This discussion has already ended',
+  '마지막 하나는 뺄 수 없습니다. 토론을 끝내려면 [멈추기] 를 누르세요': 'The last one cannot be taken out. Press [Stop] to end the discussion',
+  '그 AI 는 이미 토론에서 빠졌습니다': 'That AI has already been taken out of the discussion',
+  '지금은 그 AI 의 답을 기다리고 있지 않아 건너뛰지 않았습니다': 'AIC is not waiting for an answer from that AI now, so nothing was skipped',
+  '공동 작업에서는 차례를 건너뛸 수 없습니다': 'A turn cannot be skipped in a joint work',
   '마지막 하나는 뺄 수 없습니다. 하지 않으려면 [안 하기] 를 누르세요': 'The last one cannot be removed. Press [Decline] if you do not want it',
   // 맡은 일과 저장한 팀(discussion-teams.md)
   '구성 불러오기': 'Load a setup',

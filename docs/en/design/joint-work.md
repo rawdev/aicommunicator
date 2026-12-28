@@ -89,11 +89,11 @@ If the allowed folder, or a reported file in it, becomes a link to a place outsi
 
 **The first turn.** A member gets the first turn, a turn to make, only if the ask named exactly one member in `to`. In every other case the leading conversation gets the first turn, and makes something itself or hands out the work. Nothing has changed yet, so there is nothing to check, and a conversation that is there to check should not get a turn to make.
 
-**Times.** A turn to change and test takes longer than a turn to write, and a conversation that waits for the person at a permission question looks to AIC only like a quiet one. AIC waits long, so that a permission question in the night does not end the work. The 5 and 30 minutes of a discussion stay as they are.
+**Times.** A turn to change and test takes longer than a turn to write, and a conversation that waits for the person at a permission question looks to AIC only like a quiet one. AIC waits long, so that a permission question in the night does not end the work. Unlike in a discussion, AIC does not ask the leading conversation after 30 minutes, and `wait`, `skip` and `drop` are refused ([taking turns](turn-taking.md) section 7).
 
 | Who has the turn | Woken once more | Taken out, or the end | The band says it is quiet |
 | --- | --- | --- | --- |
-| Discussion | 5 minutes | 30 minutes | 5 minutes |
+| Discussion | 5 minutes | 12 hours. For a member, AIC asks the leading conversation after 30 minutes. 30 minutes after AIC noticed it, if the window is surely closed | 5 minutes |
 | A conversation that checks, while another member remains | 20 minutes | 60 minutes | 10 minutes |
 | A conversation that makes, the leading conversation, the only member left | 20 minutes | 12 hours | 10 minutes |
 | A Claude Code conversation whose window looks closed | 20 minutes | 30 minutes after AIC noticed it | At once when AIC notices it (15 seconds after it is gone) |

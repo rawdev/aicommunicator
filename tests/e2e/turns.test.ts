@@ -572,6 +572,49 @@ test('토론이 도는 동안 사람의 선택은 진행 대화의 watch 에만 
   assert.equal(await got(9), null, '토론에 없는 대화도 받지 않는다');
 });
 
+test('조용한 참가자: 사람의 [건너뛰기]와 [빼기], 진행 대화의 wait, skip, drop, 늦은 답을 read_changes 로 읽기까지 실제 도구로 지난다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const { control, members: [review, design, extra], doc } = await running(s, ['검토', '설계', '보안']);
+  // 사람이 하나를 건너뛰고 하나를 뺀다. AI 의 키로는 하지 못한다
+  const { id } = await s.turns(doc);
+  assert.equal((await s.http(`/api/documents/${doc}/turns`, { action: 'skip', id, member: '설계' }, s.core.keys.ai)).ok, false);
+  assert.equal((await s.act(doc, 'skip')).error, 'INVALID_INPUT');
+  const skipped = (await s.act(doc, 'skip', { member: '설계' })).turns;
+  const row = (v: any, name: string) => v.members.find((m: any) => m.name === name);
+  assert.deepEqual([row(skipped, '설계').skipped, row(skipped, '설계').holds, skipped.waiting], [true, false, ['검토', '보안']]);
+  assert.equal((await s.act(doc, 'skip', { member: '설계' })).reason, 'turn_not_waiting');
+  const out = (await s.act(doc, 'drop', { member: '보안' })).turns;
+  assert.deepEqual([row(out, '보안').dropped, row(out, '보안').out, out.waiting], ['quiet', 'person', ['검토']]);
+  assert.equal((await send(s, extra, doc, { do: 'answer' })).reason, 'turn_not_member');
+
+  // 조용해서 묻는 것이 아니면 wait 는 거절한다. skip 은 사용자가 말로 시킬 수 있어 된다
+  assert.equal((await send(s, control, doc, { do: 'wait', to: ['검토'] }, { steps: [] })).reason, 'turn_not_waiting');
+  assert.equal((await send(s, control, doc, { do: 'skip' }, { steps: [] })).ok, false);
+  assert.equal((await send(s, control, doc, { do: 'skip', to: ['검토'], agree: true }, { steps: [] })).ok, false);
+  const base = await s.latest(doc);
+  const went = await send(s, control, doc, { do: 'skip', to: ['검토'] }, { steps: [] });
+  assert.match(went.turn.note, /it is your turn: call read_changes/);
+  assert.equal(await s.latest(doc), base, '글도 revision 도 남기지 않는다');
+  assert.equal((await send(s, control, doc, { do: 'drop', to: ['검토', '설계'] }, { steps: [] })).reason, 'turn_last_member');
+
+  // 읽은 뒤에 온 늦은 답은 읽기 전에 넘기지 못한다
+  assert.match((await control.call('read_changes', { document: doc })).text, /Skipped for now, may still be working: \\"검토\\", \\"설계\\"/);
+  assert.match((await review.call('read_changes', { document: doc })).text, /your turn was skipped/);
+  const late = await send(s, review, doc, { do: 'answer' }, { steps: text('늦은 검토의 글') });
+  assert.equal(late.ok, true, JSON.stringify(late));
+  const give = (steps = text('다음 글')) => send(s, control, doc, { do: 'give', to: ['검토'] }, { steps });
+  assert.equal((await give()).reason, 'turn_late_answer');
+  assert.match((await control.call('read_changes', { document: doc })).text, /늦은 검토의 글/);
+  assert.equal((await give()).ok, true);
+  // 그 뒤에 온 다른 늦은 답은 새 맡기기의 답과 함께 간다
+  assert.equal((await send(s, design, doc, { do: 'answer' }, { steps: text('늦은 설계의 글') })).ok, true);
+  assert.equal((await send(s, review, doc, { do: 'answer' }, { steps: text('둘째 답') })).ok, true);
+  const both = (await control.call('read_changes', { document: doc })).text;
+  for (const x of ['늦은 설계의 글', '둘째 답']) assert.ok(both.includes(x), x);
+  const end = await send(s, control, doc, { do: 'finish', result: { answer: '결론' } }, { steps: text('결론') });
+  assert.equal(end.turn.reason, 'finished', JSON.stringify(end));
+});
+
 test('멈추기와 휴지통: 그 뒤의 답은 저장 전에 거절하고 다시 깨우지 않는다', { timeout: 60_000 }, async (t) => {
   const s = await stage(t);
   const { members: [a], doc } = await running(s, ['검토']);
