@@ -70,4 +70,4 @@
 
 ## 8. What it does not do
 
-It does not have: reading files with background Codex, saving a background role in a team, using it in a discussion that the person opens on the screen or that takes over the members of an earlier one, joint works, and searching the internet. Before it is released, the terms of Anthropic and OpenAI still have to be checked.
+It does not have: reading files with background Codex, saving a background role in a team, using it in a discussion that the person opens on the screen or that takes over the members of an earlier one, joint works, and searching the internet. The terms of Anthropic and OpenAI were read on 2026-12-29, before the release: no sentence clearly forbids it and none clearly allows it for a plan login. AIC starts the unmodified program with the login of the user and never reads or passes on the login tokens.
