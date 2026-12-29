@@ -4209,6 +4209,8 @@ function refusalText(res) {
     turn_only_discussion: () => t('공동 작업에서는 차례를 건너뛰거나 빠진 AI 를 다시 넣을 수 없습니다'),
     turn_not_out: () => t('그 AI 는 이미 토론에 들어 있습니다'),
     turn_no_rounds: () => t('그 AI 는 답할 횟수를 모두 써서 다시 넣지 않았습니다'),
+    turn_rounds_changed: () => t('그사이 횟수가 바뀌어 더하지 않았습니다. 지금 횟수를 보고 다시 누르세요'),
+    turn_rounds_full: () => t('AI 마다 100회까지만 답할 수 있어 더하지 않았습니다'),
     // 함께 작업(joint-work.md)
     turn_make_unseen: () => t('이 화면이 옛 버전이라 어떤 작업을 하는지 보여 주지 못합니다. 화면을 새로 고친 뒤 다시 시작하세요'),
     turn_folder: () => (turnsNow?.background ? t('읽는 폴더를 쓸 수 없습니다. 이 컴퓨터에 있는 프로젝트 폴더의 전체 경로를 적거나 비워 두세요. 드라이브 전체, 내 사용자 폴더, AIC 의 데이터 폴더는 쓸 수 없습니다') : t('작업할 폴더를 쓸 수 없습니다. 요청한 AI 에게 폴더를 다시 정해 달라고 하세요')),
@@ -9728,6 +9730,8 @@ const CURSOR_RETURNED_MS = 10 * 60 * 1000; // 커서를 거둔 까닭을 보이�
 const TURN_ROUNDS_MAX = 10;
 const TURN_ROUNDS_LONG = 100; // 사람만 고르는 긴 토론. 고르면 경고를 보인다
 const TURN_ROUNDS_DEFAULT = 5;
+let turnMoreAt = -Infinity;
+const TURN_ROUNDS_MORE = 5; // 도는 동안 띠의 버튼으로 한 번에 더하는 횟수
 const TURN_MEMBERS_MAX = 4;
 const TURN_NAME_MAX = 20;
 const TURN_TOPIC_MAX = 200;
@@ -10104,6 +10108,8 @@ function renderTurnBand() {
   let runs = []; // 백그라운드에서 답하는 AI
   let rows = []; // 버튼이 있는 알림. 실패해 멈춘 백그라운드 AI 와, 건너뛰거나 뺄 수 있는 참가자
   let outs = []; // 다시 넣을 수 있는, 빠진 참가자
+  let small = []; // 상태 아래의 작은 글. AI 가 횟수를 늘린 것
+  let say = null; // AI 에게 말해도 된다는 줄
   const buttons = [];
   // 끝난 띠는 토론의 화면에만 보인다. 여기서 멈춘 사람에게는 닫을 때까지 어느 화면에서나 보여, 멈춘 것과 남은 할 일을 알린다. 도는 띠는 어느 화면에서나 멈출 수 있게 보이고, 다른 화면이면 토론의 화면을 적는다
   const away = Boolean(v?.screen && shownInstance && v.screen !== shownInstance);
@@ -10153,12 +10159,18 @@ function renderTurnBand() {
       if (place?.active) buttons.push(button(t('그 화면 보기'), () => openView(v.screen), 'btn', { 'data-turn': 'screen', 'data-home-field': 'turn-screen' }));
       // 토론의 화면에 답하지 않은 질문이 있으면 도는 토론의 띠에서 바로 연다(questions.md 7절)
       if (v.state === 'running' && asked) buttons.push(button(t('질문 {count}개', { count: asked }), () => openQuestions(away), 'btn', { 'data-turn': 'questions', 'data-home-field': 'turn-questions' }));
+      if (v.state === 'running' && !v.limited) {
+        // 횟수는 사용량의 한도이므로, 시키지 않았는데 늘었으면 사람이 알아차리게 한다
+        if (v.added?.by === 'ai') small = [t('진행 AI 가 횟수를 {count}회 늘렸습니다', { count: v.added.rounds })];
+        if (!v.control.closed) say = turnSay(v);
+        if (v.rounds + TURN_ROUNDS_MORE <= TURN_ROUNDS_LONG) buttons.push(button(t('5회 더 하기'), () => turnMore(v.rounds), 'btn', { title: t('AI 마다 답하는 횟수를 5회 늘립니다'), 'aria-label': `${t('5회 더 하기')}. ${t('AI 마다 답하는 횟수를 5회 늘립니다')}`, 'data-turn': 'more', 'data-home-field': 'turn-more' }));
+      }
       buttons.push(v.state === 'running' ? button(t('멈추기'), () => turnAction('stop'), 'btn', { 'data-turn': 'stop', 'data-home-field': 'turn-stop' }) : button(t('닫기'), () => { closeTurn(v); renderTurns(); }, 'btn', { 'data-turn': 'close', 'data-home-field': 'turn-close' }));
     }
   }
   // 토론하는 화면을 보지 않아도 무엇을 위해 시작했는지 본다. 원격 사람에게는 말을 주지 않는다
   if (lines.length && v.talk) buttons.splice(buttons.length - 1, 0, button(t('처음 말씀 보기'), openTalkDialog, 'btn', { 'data-turn': 'talk', 'data-home-field': 'turn-talk' }));
-  const key = lines.length || runs.length || rows.length ? JSON.stringify([v.id, v.state, mark, lines, attention, asked, buttons.length, takes.map((m) => m.pasteLine), runs.map((r) => [r.name, r.since, ...turnRunPicks(r)]), rows.map((a) => [a.text, a.pays, a.retry?.background.note, a.member, a.skip, a.drop]), outs]) : null;
+  const key = lines.length || runs.length || rows.length ? JSON.stringify([v.id, v.state, mark, lines, attention, asked, buttons.length, takes.map((m) => m.pasteLine), runs.map((r) => [r.name, r.since, ...turnRunPicks(r)]), rows.map((a) => [a.text, a.pays, a.retry?.background.note, a.member, a.skip, a.drop]), outs, v.rounds, small, say]) : null;
   if (key === turnBandKey) return;
   turnBandKey = key;
   // 흐른 시간은 다시 그리지 않고 글만 고친다. 1초마다 소리 내어 읽지 않게 상태 칸(role=status) 밖에 둔다
@@ -10172,9 +10184,23 @@ function renderTurnBand() {
   turnBandEl.hidden = key === null;
   turnBandEl.classList.toggle('attention', attention);
   keepFocus(turnBandEl, () => turnBandEl.replaceChildren(
-    ...(key === null ? [] : [h('span', { class: 'mark' }, mark), h('div', { class: 'text' }, h('div', { role: 'status' }, lines.map((l) => h('div', null, l))), turnRunClocks.map((c) => c.el), rows.map(turnAlertRow), outs.map(turnOutRow)), ...buttons, ...takes.map(turnTakeRow)]),
+    ...(key === null ? [] : [h('span', { class: 'mark' }, mark), h('div', { class: 'text' }, h('div', { role: 'status' }, lines.map((l) => h('div', null, l)), small.map((l) => h('div', { class: 'note', 'data-turn': 'added' }, l))), turnRunClocks.map((c) => c.el), rows.map(turnAlertRow), outs.map(turnOutRow), say ? h('div', { class: 'note', 'data-turn': 'band-say' }, say) : null), ...buttons, ...takes.map(turnTakeRow)]),
   ));
 }
+
+/** 처음 보는 사람은 도는 동안 AI 에게 말을 걸어도 되는 줄 모른다(rawdev 2026-12-29). 어느 대화창에 무엇을 말할 수 있는지 예를 든다. */
+const turnSay = (v) => {
+  const chat = turnLeadName(v);
+  return v.make ? t('바라는 것이 있으면 언제든 진행을 맡은 "{chat}" 대화창에 말하세요. 예: "3회 더 해", "이 부분은 빼 줘", "먼저 시험부터 해"', { chat }) : t('바라는 것이 있으면 언제든 진행을 맡은 "{chat}" 대화창에 말하세요. 예: "3회 더 해", "비용도 따져 봐", "이제 정리해"', { chat });
+};
+/** 답이 금방 와서 두 번째 누르기가 새 버튼에 떨어진다. 줄일 수 없는 수이므로 잇달아 누른 것은 한 번으로 본다. */
+const turnMore = (from) => {
+  const now = Date.now();
+  const again = Math.abs(now - turnMoreAt) < 800;
+  turnMoreAt = now;
+  if (!again) turnAction('more', { rounds: TURN_ROUNDS_MORE, from });
+};
+const turnLeadName = (v) => turnName(v.control) || 'AI';
 
 /** 참가자 하나의 알림과 그 버튼. 실패해 멈춘 백그라운드 AI 면 [다시 하기] 가 먼저다. 프로그램이 낸 오류는 글자로만 넣는다. */
 function turnAlertRow({ text, retry: m, pays, member, skip, drop }) {
@@ -10674,7 +10700,7 @@ function renderTurnDialog() {
   });
   const news = turnUi.news.length ? t('방금 AI 가 바꾼 것: {list}', { list: turnUi.news.join(', ') }) : '';
   drawTurnBody(
-    h('p', { class: 'meta', 'data-turn': 'filled' }, t('AI 가 말씀대로 채웠습니다. 맞으면 [시작] 을 누르세요.')),
+    h('p', { class: 'meta', 'data-turn': 'filled' }, t('AI 가 말씀대로 채웠습니다. 맞으면 [시작] 을 누르세요.'), ' ', t('고칠 것은 여기서 바꾸거나 진행을 맡은 "{chat}" 대화창에 말하세요. 예: "보안 역할도 넣어 줘"', { chat: turnLeadName(v) })),
     h('p', { class: 'turn-news', role: 'status', 'data-turn': 'news' }, news),
     turnPart('topic', t('주제'), null, h('span', { 'data-turn': 'topic' }, v.topic)),
     v.make ? turnWorkPart(v.make) : null,
@@ -11262,8 +11288,9 @@ async function loadTurnSet(pick) {
     const parts = lastParts();
     const lead = parts.find((p) => p.leads);
     set = { pick, team: null, lead: lead?.ref ?? null, rules: lead?.rules ?? null, roles: parts.filter((p) => !p.leads).map((p) => ({ key: p.role, name: p.role, job: p.job ?? null, ref: p.ref })) };
+    // 도는 동안 늘린 횟수는 그 토론만의 것이고 고를 수 있는 값이 아닐 수 있어, 시작할 때의 횟수를 쓴다
     // 이 작업의 끝난 토론이 거절한 요청이면 앞 토론의 횟수를 알지 못한다
-    rounds = turnsNow?.state === 'ended' && turnsNow.reason !== 'declined' ? turnsNow.rounds : null;
+    rounds = turnsNow?.state === 'ended' && turnsNow.reason !== 'declined' ? turnsNow.startRounds ?? turnsNow.rounds : null;
   } else if (pick) {
     renderTurns();
     const name = pick.slice(5);
@@ -11405,7 +11432,7 @@ function openTeamSave(ended) {
   const chats = o.set ? o.set.roles.map(({ key, ref, elsewhere }) => ({ was: key, ref, elsewhere })) : turnOpen ? [...turnRoles(o)].map(([ref, name]) => ({ was: name, ref })) : roles.map((r) => ({ was: r.name }));
   const saved = teamNamed(team);
   const note = (name) => saved?.roles.find((r) => turnSame(r.name, name))?.note;
-  turnSave = { ended, team, lead: o.set ? o.set.lead : o.lead, drafts: o.drafts, key: o.set?.pick ?? '', name: team ?? '', rounds: ended ? turnsNow.rounds : turnOpen.rounds, rules: rules.text, roles: roles.map((r, i) => ({ ...chats[i], name: r.name, job: r.text, note: r.note ?? note(r.name) ?? '' })), error: '', busy: false, composing: false };
+  turnSave = { ended, team, lead: o.set ? o.set.lead : o.lead, drafts: o.drafts, key: o.set?.pick ?? '', name: team ?? '', rounds: ended ? turnsNow.startRounds ?? turnsNow.rounds : turnOpen.rounds, rules: rules.text, roles: roles.map((r, i) => ({ ...chats[i], name: r.name, job: r.text, note: r.note ?? note(r.name) ?? '' })), error: '', busy: false, composing: false };
   turnSave.from = teamWords(turnSave);
   const kept = o.drafts.get(turnSave.key);
   if (kept) keepTeamDraft(turnSave, kept);

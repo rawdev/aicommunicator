@@ -1446,7 +1446,7 @@ test('토론의 글은 진행 대화의 규칙 하나(rawdev 2026-12-25), 오래
   ];
   const talk = { first: { text: '처음 말씀', by: 'person', at: '2026-12-25T00:00:00.000Z', where: 'chat' }, words: [], leavesOut: [] };
   const roles = { leads: false, rules: { text: '규칙', by: 'ai' }, mine: { text: '맡은 일', by: 'person' }, others: [{ name: '나', job: { text: '다른 일', by: 'ai' } }] };
-  const { droppedOutJoint: _, quietAsk: _1, lateAnswer: _2, quietSteps: _3, quietJoint: _4, quietMember: _5, notWaiting: _6, notAsked: _7, lastMember: _8, ...rest } = TURN_REFUSALS;
+  const { droppedOutJoint: _, quietAsk: _1, lateAnswer: _2, quietSteps: _3, quietJoint: _4, quietMember: _5, notWaiting: _6, notAsked: _7, lastMember: _8, moreSteps: _9, moreMember: _10, notStartedChange: _11, ...rest } = TURN_REFUSALS;
   // 이 둘은 2026-12-26 에 토론의 상태마다 다른 글이 되었다. 그때의 글을 넣어 나머지를 견준다
   const refusals = {
     ...rest,
@@ -1469,6 +1469,10 @@ test('토론의 글은 진행 대화의 규칙 하나(rawdev 2026-12-25), 오래
   // 오래 걸리면 알리라는 말(rawdev 2026-12-26)도 뺀다
   const text = JSON.stringify(texts)
     .replaceAll(TURN_RULES.control[2], before)
+    // 사용자에게 언제든 말해도 된다고 알리는 문장(rawdev 2026-12-29)
+    .replaceAll(' Also tell your user in one line that they can tell you anything in this chat at any time during the discussion, such as more rounds, another point to look at or wrapping up.', '')
+    // 도는 동안 횟수는 늘릴 수 있게 되어(rawdev 2026-12-29) 더한 문장
+    .replaceAll(String.raw` Only rounds can still be added: if your user wants more, send turn { do: \\\"more\\\", rounds } with how many to add, not the new total.`, '')
     .replaceAll(`\\n${LONG_WORK}`, '')
     .replaceAll('If you are still working on this turn, go on, and call read_changes with doing about every 10 minutes. ', '')
     // 조용하다고 30분 만에 빼거나 끝내지 않게 되어(rawdev 2026-12-26) 고친 셋. 그때의 글로 되돌린다
@@ -1532,4 +1536,20 @@ test('함께 작업에서도 새 대화창을 바라는 역할은 비워 두고,
   assert.deepEqual(s.view().members.map((m) => [m.joinedBy, m.opening]), [['self', undefined], ['line', undefined]]);
   s.start();
   assert.equal(s.view().state, 'running');
+});
+
+test('도는 동안 횟수 늘리기: 함께 작업에서도 사람과 진행 AI 가 늘리고, 모두 쓴 참가자가 다시 차례를 받으며, 모른 채 보낸 finish 는 한 번만 거절한다', async () => {
+  const s = await running({}, { rounds: 1 });
+  turnOf(await s.send('codex:만듦', { do: 'answer' }));
+  await refused(s.send(CONTROL, { do: 'give', to: ['만듦'], task: 'make' }), 'turn_no_rounds');
+  s.turns.more(DOC, { id: s.view().id, rounds: 5, from: 1 });
+  assert.deepEqual([s.view().rounds, s.view().startRounds, s.view().members[0].left], [6, 1, 5]);
+  const again = await refused(s.send(CONTROL, finish({}, '확인하지 않음')), 'turn_more_rounds');
+  assert.match(again.message, /gave 5 more rounds .* up to 6 times in all/);
+  assert.equal(turnOf(await s.send(CONTROL, { do: 'give', to: ['만듦'], task: 'make' })).left!.만듦, 5);
+  // 진행 AI 의 요청은 글도 단계도 받지 않고, 차례를 기다리는 동안의 글은 토론에서만 되는 요청을 권하지 않는다
+  await refused(s.send(CONTROL, { do: 'more', rounds: 2 }), 'INVALID_INPUT');
+  const { note } = s.turns.stateFor(DOC, CONTROL)!;
+  assert.match(note, /answer them in this chat.*do: "more", rounds/);
+  assert.doesNotMatch(note, /skip, drop or back/);
 });

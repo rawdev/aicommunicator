@@ -131,7 +131,7 @@ function isWaitingTurn(t: WaitingTurn): boolean {
     (t.role === 'control' || (t.role === 'member' && plainName(t.name))) &&
     Array.isArray(t.posts) && t.posts.every((p) => (p?.instance === '' || plainId(p?.instance)) && Array.isArray(p.records) && p.records.every(plainId)) &&
     (t.dropped === undefined || (Array.isArray(t.dropped) && t.dropped.every((n) => plainName(n)))) &&
-    (t.first === undefined || count(t.first)) &&
+    [t.first, t.more].every((n) => n === undefined || count(n)) &&
     (t.quiet === undefined || (Array.isArray(t.quiet) && t.quiet.length > 0 && t.quiet.every((q) => plainName(q?.name) && count(q.minutes) && (q.closed === undefined || q.closed === true)))) &&
     [t.skipped, t.stopped, t.back].every((list) => list === undefined || (Array.isArray(list) && list.every((n) => plainName(n)))) &&
     // 사람이 화면에서 시작한 토론의 여는 차례. 주제는 따옴표에 넣는 한 줄이고 보이지 않는 글자가 없다(turns.ts)

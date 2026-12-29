@@ -71,14 +71,15 @@ test('read_tool_guide: 번갈아 쓰기의 요청과 규칙이 apply_operation �
   const section = TOOL_GUIDE.apply_operation;
   for (const form of ['{ do: "ask", topic, members: [names], after: "new" | "talk1", words: [texts], leaves_out?: [{ what, why }], to?, rounds?, jobs?: [{ name, job }], rules?, team?, chats?: [{ name, chat }] }', '{ do: "change", ...the fields of ask }', '{ do: "join", as }', '{ do: "give", to: [names] }', '{ do: "answer", agree? }', '{ do: "finish", result: { answer, aside?: [{ what, why }] } }']) assert.ok(section.includes(form), form);
   assert.ok(section.includes('{ do: "wait" | "skip" | "drop" | "back", to: [names] }'));
+  assert.ok(section.includes(`{ do: "more", rounds }, steps []: The leading chat gives each member 1 to ${TURN_ROUNDS_MAX} more rounds while it runs, only when your user says so in this chat. Never on your own`));
   for (const rule of [...TURN_RULES.all, ...TURN_RULES.member, ...TURN_RULES.control]) assert.ok(section.includes(rule), rule);
   // 글에 적은 한도는 코어의 것이다
-  assert.ok(section.includes(`up to ${TURN_TOPIC_MAX} characters`) && section.includes(`1 to ${TURN_MEMBERS_MAX} names of up to ${TURN_NAME_MAX}`) && section.includes(`default ${TURN_ROUNDS_DEFAULT}, at most ${TURN_ROUNDS_MAX}; ${TURN_ROUNDS_LONG} only when your user said ${TURN_ROUNDS_LONG}`));
-  assert.ok(section.includes(`words are 1 to ${TALK_WORDS_MAX} of their sayings`) && section.includes(`each up to ${TALK_WORD_MAX} characters and ${TALK_WORDS_TOTAL_MAX.toLocaleString('en')} together`));
+  assert.ok(section.includes(`up to ${TURN_TOPIC_MAX} characters`) && section.includes(`1 to ${TURN_MEMBERS_MAX} role names of up to ${TURN_NAME_MAX}`) && section.includes(`default ${TURN_ROUNDS_DEFAULT}, at most ${TURN_ROUNDS_MAX}; ${TURN_ROUNDS_LONG} only if your user said so`));
+  assert.ok(section.includes(`words to every member: 1 to ${TALK_WORDS_MAX} sayings of your user, copied exactly`) && section.includes(`each up to ${TALK_WORD_MAX} characters and ${TALK_WORDS_TOTAL_MAX.toLocaleString('en')} together`));
   assert.ok(section.includes(`(up to ${TALK_ASIDES_MAX}, each text up to ${TALK_ASIDE_MAX} characters)`) && section.includes(`answer (up to ${TALK_ANSWER_MAX} characters)`));
-  assert.ok(section.includes(`jobs are what each member looks at, up to ${JOB_ASKED_MAX} characters each`) && section.includes(`rules hold for all members, up to ${RULES_ASKED_MAX} characters`) && section.includes('never what to leave out (that belongs in leaves_out)') && section.includes('Ask first with team and without members'));
-  assert.match(TURN_GUIDE, /steps may be \[\]; then give instance, the id of the screen that has it/);
-  assert.match(TURN_GUIDE, /Give instance, the id of the discussion screen/);
+  assert.ok(section.includes(`jobs are what each member looks at, up to ${JOB_ASKED_MAX} characters each`) && section.includes(`rules hold for all members, up to ${RULES_ASKED_MAX} characters`) && section.includes('never what to leave out (use leaves_out)') && section.includes('Ask first with team, without members'));
+  assert.match(TURN_GUIDE, /steps may be \[\]; then give instance, the id of its screen/);
+  assert.match(TURN_GUIDE, /need a plugin operation in the same request, and instance, the id of the discussion screen/);
   assert.doesNotMatch(TURN_GUIDE, /[—·]/);
   // 많은 대화가 읽는 글이라 새 칸을 더할 때 다른 글을 줄인다
   assert.ok(TURN_GUIDE.length <= 8200, String(TURN_GUIDE.length));

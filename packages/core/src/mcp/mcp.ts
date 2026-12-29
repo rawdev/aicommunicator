@@ -1048,7 +1048,7 @@ export function buildMcpServer(
       const turnNote = chat ? turns.called(documentId, chat, startedAt, call.quietTurn || run !== undefined, call.doing) : null;
       if (turnNote) {
         noteForCall(turnNote);
-        turns.toldBack(documentId, chat!);
+        turns.toldNews(documentId, chat!);
       }
       if (chat && !run) questions.called(documentId, chat);
       // read_concept 는 질문 칸에 싣고 스스로 적는다
@@ -1543,7 +1543,7 @@ export function buildMcpServer(
         const turnLine = turn ? `\n\nturn: ${JSON.stringify(turn)}` : '';
         if (turn && chat) {
           turns.called(c.documentId, chat, Date.now());
-          turns.toldBack(c.documentId, chat);
+          turns.toldNews(c.documentId, chat);
         }
         if (texts?.posts && chat) turns.delivered(c.documentId, chat, texts.posts);
         if (!securityShown && SECURITY_SECTION) {
@@ -1596,7 +1596,7 @@ export function buildMcpServer(
         // do 마다 칸이 다르지만 객체 하나로 둔다. 갈래가 있는 모양(oneOf)을 읽지 못하고 글로 보내는 대화창이 있다. do 에 맞는 칸인지는 turnRequest 가 본다
         turn: z
           .strictObject({
-            do: z.enum(['ask', 'change', 'join', 'give', 'answer', 'finish', 'wait', 'skip', 'drop', 'back']),
+            do: z.enum(['ask', 'change', 'join', 'give', 'answer', 'finish', 'wait', 'skip', 'drop', 'back', 'more']),
             topic: z.string().optional(),
             members: z.array(z.string()).optional(),
             to: z.array(z.string()).optional(),

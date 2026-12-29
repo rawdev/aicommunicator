@@ -629,6 +629,35 @@ test('조용한 참가자: 사람의 [건너뛰기]와 [빼기], 진행 대화�
   assert.equal(end.turn.reason, 'finished', JSON.stringify(end));
 });
 
+test('도는 동안 횟수 늘리기: 사람의 버튼과 진행 대화의 more, 두 번 누르기, 읽기 전의 finish 까지 실제 도구로 지난다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const { control, members: [review], doc } = await running(s, ['검토']);
+  const { id, rounds } = await s.turns(doc);
+  assert.equal((await s.http(`/api/documents/${doc}/turns`, { action: 'more', id, rounds: 5, from: rounds }, s.core.keys.ai)).ok, false, 'AI 의 키로는 하지 못한다');
+  assert.equal((await s.act(doc, 'more', { rounds: 11, from: rounds })).error, 'INVALID_INPUT');
+  const up = await s.act(doc, 'more', { rounds: 5, from: rounds });
+  assert.deepEqual([up.turns.rounds, up.turns.startRounds, up.turns.added], [rounds + 5, rounds, { by: 'person', rounds: 5 }]);
+  assert.equal((await s.act(doc, 'more', { rounds: 5, from: rounds })).reason, 'turn_rounds_changed');
+
+  // 진행 대화의 요청은 글과 revision 을 남기지 않는다. 참가자와 단계가 든 요청은 거절한다
+  const base = await s.latest(doc);
+  assert.equal((await send(s, control, doc, { do: 'more', rounds: 2 })).ok, false);
+  assert.equal((await send(s, review, doc, { do: 'more', rounds: 2 }, { steps: [] })).reason, 'turn_not_yours');
+  const more = await send(s, control, doc, { do: 'more', rounds: 2 }, { steps: [] });
+  assert.match(more.turn.note, new RegExp(`up to ${rounds + 7} times in all \\(2 more\\)`));
+  assert.equal(await s.latest(doc), base);
+  assert.equal((await send(s, control, doc, { do: 'more', rounds: 100 }, { steps: [] })).ok, false);
+
+  // 사람이 늘린 것을 모른 채 보낸 finish 는 거절하고, read_changes 로 읽으면 받는다
+  assert.equal((await send(s, review, doc, { do: 'answer', agree: true })).ok, true);
+  const finish = () => send(s, control, doc, { do: 'finish', result: { answer: '결론' } }, { steps: text('결론') });
+  assert.equal((await finish()).reason, 'turn_more_rounds');
+  assert.equal((await s.act(doc, 'more', { rounds: 1, from: rounds + 7 })).ok, true);
+  assert.match((await control.call('read_changes', { document: doc })).text, /gave 6 more rounds on the AIC screen/);
+  assert.equal((await finish()).turn.reason, 'agreed');
+  assert.equal((await s.act(doc, 'more', { rounds: 1, from: rounds + 8 })).ok, false);
+});
+
 test('다시 들어온 참가자: 진행 대화가 read_changes 나 다른 도구의 답으로 읽었으면 첫 finish 를 받고, 빠질 때 하던 일의 글은 새 글의 합의가 되지 않는다', { timeout: 60_000 }, async (t) => {
   const s = await stage(t);
   const finish = (control: any, doc: string) => send(s, control, doc, { do: 'finish', result: { answer: '결론' } }, { steps: text('결론') });

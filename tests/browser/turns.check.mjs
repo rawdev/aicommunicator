@@ -307,14 +307,14 @@ try {
     await shot('04-준비됨');
     await click('[data-turn="start"]');
     await waitFor(async () => (await text('#turnDialog')) === '', '시작');
-    assert.equal(await text('#turnBand'), 'AI 토론 1/2회 답을 기다리는 AI: 검토(Claude Code), 보안(Codex) 토론을 시작했습니다. 참가자들이 먼저 답하고, 모두 답하면 진행하는 대화가 이어받습니다. 몇 분 걸릴 수 있으니 그대로 두어도 됩니다. 처음 말씀 보기 멈추기');
+    assert.equal(await text('#turnBand'), 'AI 토론 1/2회 답을 기다리는 AI: 검토(Claude Code), 보안(Codex) 토론을 시작했습니다. 참가자들이 먼저 답하고, 모두 답하면 진행하는 대화가 이어받습니다. 몇 분 걸릴 수 있으니 그대로 두어도 됩니다. 바라는 것이 있으면 언제든 진행을 맡은 "Claude Code" 대화창에 말하세요. 예: "3회 더 해", "비용도 따져 봐", "이제 정리해" 5회 더 하기 처음 말씀 보기 멈추기');
     assert.equal((await turns(doc)).rounds, 2);
     await shot('05-도는-띠');
   });
 
   await step('답할 때마다 띠가 바뀌고, 진행 대화의 글과 다음 회가 이어진다', async () => {
     await say(review, doc, { do: 'answer' });
-    await waitFor(async () => /기다리는 AI: 보안\(Codex\) 토론을 시작했습니다\. 참가자들이 먼저 답하고, 모두 답하면 진행하는 대화가 이어받습니다\. 몇 분 걸릴 수 있으니 그대로 두어도 됩니다\. 처음 말씀 보기 멈추기/.test(await text('#turnBand')), '하나만 남음');
+    await waitFor(async () => /기다리는 AI: 보안\(Codex\) 토론을 시작했습니다\. 참가자들이 먼저 답하고, 모두 답하면 진행하는 대화가 이어받습니다\. 몇 분 걸릴 수 있으니 그대로 두어도 됩니다\. 바라는 것이 .* 5회 더 하기 처음 말씀 보기 멈추기/.test(await text('#turnBand')), '하나만 남음');
     await say(security, doc, { do: 'answer' });
     await waitFor(async () => /진행하는 대화가 다음 차례를 정하는 중/.test(await text('#turnBand')), '진행 대화의 차례');
     await say(control, doc, { do: 'give', to: ['검토', '보안'] });
@@ -629,7 +629,7 @@ try {
     await scheme('light');
     await click('[data-turn="open-start"]');
     await waitFor(async () => (await text('#turnDialog')) === '', '시작');
-    assert.equal(await text('#turnBand'), 'AI 토론 진행하는 대화가 여는 글을 쓰는 중입니다. 토론을 시작했습니다. 여는 글이 나오면 참가자들이 답합니다. 몇 분 걸릴 수 있으니 그대로 두어도 됩니다. 처음 말씀 보기 멈추기');
+    assert.equal(await text('#turnBand'), 'AI 토론 진행하는 대화가 여는 글을 쓰는 중입니다. 토론을 시작했습니다. 여는 글이 나오면 참가자들이 답합니다. 몇 분 걸릴 수 있으니 그대로 두어도 됩니다. 바라는 것이 있으면 언제든 진행을 맡은 "Claude Code" 대화창에 말하세요. 예: "3회 더 해", "비용도 따져 봐", "이제 정리해" 5회 더 하기 처음 말씀 보기 멈추기');
     const v = await turns(work);
     assert.deepEqual([v.state, v.openedBy, v.topic, v.members.length, v.members.some((m) => m.name === '반대 의견' && m.app === 'Codex')], ['running', 'person', '두 번째 가게를 열까', 3 - 1, true], JSON.stringify(v));
     await shot('14-여는-글을-쓰는-띠');
@@ -1455,6 +1455,86 @@ try {
     await click('[data-turn="stop"]');
     await waitFor(async () => /멈췄습니다/.test(await text('#turnBand')), '멈춤');
     assert.deepEqual(await backs(), [], '끝난 토론에는 없다');
+  });
+
+  await step('도는 동안 [5회 더 하기] 를 누르면 횟수가 바로 바뀌고, AI 에게 말하라는 줄이 있으며, 진행 AI 가 늘리면 작은 글로 보인다', async () => {
+    const PHONE = { ...NARROW, width: 390 };
+    const made = await control('create_document', { title: '횟수 늘리기', plugin: 'aic.process-log' });
+    const work = (await http(`/api/starts/${encodeURIComponent(made.start)}/choose`, { title: made.title })).start.document;
+    for (const n of [1, 2]) await watch(work, n);
+    const home = async (language = 'ko') => {
+      await http('/api/settings/language', { language });
+      await send('Page.navigate', { url: 'about:blank' });
+      await send('Page.navigate', { url: `${core.url}/#key=${core.keys.human}` });
+      await waitFor(() => hostEval(`document.getElementById('workTitle')?.textContent.length > 0`), '화면');
+      await show(work, '횟수 늘리기');
+    };
+    const both = async (name) => {
+      for (const [n, s] of [['넓은-창', WIDE], ['390', PHONE]]) {
+        await size(s);
+        await sleep(200);
+        assert.equal(await fits(), true, `${name} 가 ${n} 에서 옆으로 넘치지 않는다`);
+        await shot(`${name}-${n}`);
+      }
+      await size(WIDE);
+      await sleep(200);
+    };
+    const has = (name) => hostEval(`Boolean(document.querySelector('#turnBand [data-turn="${name}"]'))`);
+    await size(WIDE);
+    await home();
+    await say(control, work, { do: 'ask', topic: '무엇을 먼저 할지 정한다', after: 'new', words: ['무엇을 먼저 할까'], members: ['검토'], rounds: 3 });
+    await say(review, work, { do: 'join', as: asOf((await turns(work)).members[0].pasteLine) }, []);
+    await enabled('start');
+    assert.match(await text('#turnDialog'), /고칠 것은 여기서 바꾸거나 진행을 맡은 "Claude Code" 대화창에 말하세요\. 예: "보안 역할도 넣어 줘"/);
+    await both('70-시작-창');
+    assert.deepEqual([await has('more'), await has('band-say')], [false, false]);
+    await click('[data-turn="start"]');
+    await waitFor(() => hostEval(`turnsNow?.state === 'running' && !turnUi.busy`), '시작');
+    assert.match(await text('#turnBand'), /AI 토론 1\/3회 .*바라는 것이 있으면 언제든 진행을 맡은 "Claude Code" 대화창에 말하세요\. 예: "3회 더 해", "비용도 따져 봐", "이제 정리해" 5회 더 하기/);
+    await both('71-도는-띠');
+    await hostEval(`document.querySelector('[data-turn="more"]').focus()`);
+    await click('[data-turn="more"]');
+    await waitFor(async () => /1\/8회/.test(await text('#turnBand')), '늘린 횟수');
+    assert.equal(await hostEval('document.activeElement.dataset.turn'), 'more', '초점은 버튼에 남는다');
+    assert.deepEqual([(await turns(work)).rounds, await has('added')], [8, false]);
+    // 마우스로 두 번 누르거나 Enter 를 누르고 있어도 한 번만 늘린다. 답은 두 번째 누르기 전에 온다
+    await sleep(900);
+    await hostEval(`document.querySelector('[data-turn="more"]').click()`);
+    await waitFor(async () => /1\/13회/.test(await text('#turnBand')), '두 번 누르기의 첫째');
+    await hostEval(`document.querySelector('[data-turn="more"]').click()`);
+    await sleep(300);
+    assert.equal((await turns(work)).rounds, 13);
+    // 화면이 옛 횟수를 보인 채 누르면 늘리지 않고 화면의 말로 알린다
+    await hostEval(`turnAction('more', { rounds: 5, from: 3 })`);
+    await waitFor(async () => /그사이 횟수가 바뀌어 더하지 않았습니다/.test(await hostEval('document.body.innerText')), '바뀐 횟수');
+    assert.equal((await turns(work)).rounds, 13);
+    await say(control, work, { do: 'more', rounds: 2 }, []);
+    await waitFor(async () => /1\/15회.*진행 AI 가 횟수를 2회 늘렸습니다/.test(await text('#turnBand')), 'AI 가 늘린 줄');
+    await both('72-AI-가-늘림');
+    // 원격 사람에게는 버튼도 줄도 없고, 요청해도 거절된다
+    const id = (await turns(work)).id;
+    const phone = await http('/api/participants', { kind: 'human', name: '넷째 휴대폰' });
+    assert.equal((await http(`/api/documents/${work}/participants`, { participant: phone.participant.id, allowed: true })).ok, true);
+    assert.equal((await http(`/api/documents/${work}/turns`, { action: 'more', id, rounds: 5, from: 15 }, phone.key)).ok, false);
+    await size(PHONE);
+    await send('Page.navigate', { url: 'about:blank' });
+    await send('Page.navigate', { url: `${core.url}/#key=${phone.key}` });
+    await waitFor(async () => /AI 토론/.test(await text('#turnBand')), '원격 사람의 띠', 20000);
+    assert.deepEqual([await has('more'), await has('band-say'), await has('added')], [false, false, false]);
+    await size(WIDE);
+    await home('en');
+    await waitFor(async () => /5 more rounds/.test(await text('#turnBand')), '영어');
+    assert.doesNotMatch((await text('#turnBand')).replaceAll('검토', ''), /[가-힣]/);
+    await both('73-영어');
+    // 더하면 100회를 넘을 때는 버튼이 없다
+    for (let i = 0; i < 8; i += 1) await say(control, work, { do: 'more', rounds: 10 }, []);
+    await say(control, work, { do: 'more', rounds: 1 }, []);
+    await waitFor(async () => /1\/96/.test(await text('#turnBand')), '96회');
+    assert.deepEqual([await has('more'), await has('band-say')], [false, true]);
+    await home();
+    await click('[data-turn="stop"]');
+    await waitFor(async () => /멈췄습니다/.test(await text('#turnBand')), '멈춤');
+    assert.deepEqual([await has('more'), await has('band-say'), await has('added')], [false, false, false], '끝난 토론에는 없다');
   });
 
   await step('화면에 스크립트 오류가 없다', async () => assert.deepEqual(problems, []));

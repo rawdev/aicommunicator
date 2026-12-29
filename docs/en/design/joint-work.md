@@ -101,7 +101,7 @@ If the allowed folder, or a reported file in it, becomes a link to a place outsi
 - A closed window cannot be waiting for an answer, so AIC waits only a short time and names that conversation in the band. For Codex, AIC cannot tell a closed window from a waiting one, so the long time applies.
 - When a conversation that was making something is taken out, half a change may be there. AIC counts it as a change, raises the number by one and tells the leading conversation to look for half-done changes first.
 - In long work, a conversation is told to call `read_changes` with `doing` about every 10 minutes, to show that it goes on.
-- Rounds are as in a discussion. What the leading conversation makes or checks in its own turn uses no round.
+- Rounds are as in a discussion, and the person can add more while it runs ([turn-taking](turn-taking.md) section 3 item 14). What the leading conversation makes or checks in its own turn uses no round.
 
 ## 7. The end
 

@@ -2,7 +2,7 @@
 // 싣지 않는다. AIC 의 안내 글에 섞이면 다른 AI 가 쓴 것이 지시로 읽힌다. 다른 AI 의 글은 read_changes 의 답에 읽은 내용으로만 싣는다. 진행 대화가 옮겨 적은 사용자의 말도 그 답에만 싣는다(talks/text.ts). 깨우는 글은 aic watch(Claude Code)와 Codex 의 watcher 가 함께 쓴다.
 import type { TalkTeam, TurnEndReason, TurnQuiet, WaitingTurn } from '@aic/protocol';
 import type { AppKind } from '../cursor/cursor.ts';
-import { JOINT_ASKED, JOINT_ASKED_SCREENS, JOINT_AWAY, JOINT_CONTROL, JOINT_ENDED, JOINT_ENDED_FILES, JOINT_KEEP_ROUND, JOINT_MEMBER, JOINT_NO_ROUNDS, JOINT_NEW_CHAT, JOINT_PASTE, JOINT_REMINDER, JOINT_STARTED, JOINT_TOOLS, jointAllowed, jointHow, jointSend, jointTask, TURN_GUIDE_BULLET, LONG_WORK, type JointTurn } from './joint-text.ts';
+import { JOINT_ASKED, JOINT_ASKED_SCREENS, JOINT_AWAY, JOINT_CONTROL, JOINT_ENDED, JOINT_ENDED_FILES, JOINT_KEEP_ROUND, JOINT_MEMBER, JOINT_NO_ROUNDS, JOINT_NEW_CHAT, JOINT_PASTE, JOINT_REMINDER, JOINT_STARTED, JOINT_TOOLS, jointAllowed, jointHow, jointSend, jointTask, TURN_GUIDE_BULLET, JOINT_WAITS, LONG_WORK, type JointTurn } from './joint-text.ts';
 
 /**
  * 토론에 든 AI 가 지킬 것(turn-taking.md 7절). 깨우는 글과 read_tool_guide 의 apply_operation 절이 함께 쓴다. 토론은 사용자가 일부러 끼어들지 않는 한
@@ -35,31 +35,33 @@ export const TURN_RULES = {
 /** ask 의 온전한 모양. 대화창이 옛 도구 모양을 갖고 있을 수 있어 거절에도 싣는다. */
 const ASK_FORM = '{ do: "ask", topic, members: [names], after: "new" | "talk1", words: [texts], leaves_out?: [{ what, why }], to?, rounds?, jobs?: [{ name, job }], rules?, team?, chats?: [{ name, chat }] }';
 const CHANGE_FORM = '{ do: "change", ...the fields of ask }';
+const MORE_FORM = '{ do: "more", rounds }';
 const QUIET_FORM = '{ do: "wait" | "skip" | "drop", to: [names] }';
 const FINISH_FORM = '{ do: "finish", result: { answer, aside?: [{ what, why }] } }';
 
 const bullets = (lines: readonly string[]) => lines.map((l) => `- ${l}`).join('\n');
 
 /** read_tool_guide 의 apply_operation 절에 붙는 turn 칸의 설명. 한도의 수는 turns.ts 와 같다(시험이 견준다). */
-export const TURN_GUIDE = `- turn: Only for a discussion where several AI conversations (Claude Code, Codex) on this computer write in turns on one screen. The person starts it on the AIC screen, and AIC wakes each one for its turn, so do not poll. The answer and read_changes have turn with the state, the rounds left and what you do next (note). In your turn, read_changes also has the discussion screen, the new texts and the base revision. Whatever the result, a request with turn gives the cursor back
-  - ${ASK_FORM}: Asks the person to start one, only when your user asks for a discussion with other AIs. Put in every setting they said; they only check and press Start. Ask only when the matter is unclear; for a setting take the default and say which. You lead; you cannot take a role. topic is one line of up to 200 characters; members are 1 to 4 names of up to 20 characters for the roles; to picks who gets the first turn (default all); rounds is how many times each member answers (default 5, at most 10; 100 only when your user said 100). Write the opening text in the same request; if it is already there, steps may be []; then give instance, the id of the screen that has it
-    - AIC gives the words of your user to every member. words are 1 to 20 of their sayings, copied exactly and in order, each up to 2000 characters and 12,000 together with leaves_out; split a longer one. In a new discussion start with the very first saying about this matter, also when it was long ago or for an earlier discussion without a record. When you continue one, only what they said since. Add opinions they wrote on the screen that still count. If the words are gone, write what you know after "From memory:"
-    - after is the id of the earlier discussion this one continues (talk2), or "new". When you continue, AIC passes on its first saying and its answer. Needed when the work has one; a refusal lists them
-    - leaves_out is what you want to leave out, and why (up to 10, each text up to 300 characters). Your user sees it first and can take it back
-    - jobs are what each member looks at, up to 200 characters each. Give every member one: what it checks in any discussion, not what to do about this topic (for the opening text) and never what to leave out (that belongs in leaves_out)
+export const TURN_GUIDE = `- turn: Only for a discussion where several AI conversations (Claude Code, Codex) on this computer write in turns on one screen. The person starts it on the AIC screen. AIC wakes each one for its turn: do not poll. The answer and read_changes have turn: state, rounds left and what to do next (note). In your turn, read_changes also has the discussion screen, the new texts and the base revision. A request with turn always gives the cursor back
+  - ${ASK_FORM}: Asks the person to start one, only when your user asks for a discussion with other AIs. Put in every setting they said; they only check and press Start. Ask only if the matter is unclear; for a setting take the default and say which. You lead; you cannot take a role. topic is one line, up to 200 characters; members are 1 to 4 role names of up to 20 characters; to picks who gets the first turn (default all); rounds is how many times each member answers (default 5, at most 10; 100 only if your user said so). Write the opening text in the same request; if it is already there, steps may be []; then give instance, the id of its screen
+    - AIC gives words to every member: 1 to 20 sayings of your user, copied exactly and in order, each up to 2000 characters and 12,000 together with leaves_out; split a longer one. In a new discussion start with the very first saying about this matter, also when long ago or for an earlier discussion without a record. When you continue one, only what they said since. Add opinions they wrote on the screen that still count. If the words are gone, write what you know after "From memory:"
+    - after is the id of the earlier discussion this one continues (talk2), or "new". AIC passes on its first saying and answer. Needed when the work has one; a refusal lists them
+    - leaves_out is what you want to leave out, and why (up to 10, each text up to 300 characters). Your user sees it first and can undo it
+    - jobs are what each member looks at, up to 200 characters each. Give every member one: what it checks in any discussion, not what to do on this topic (for the opening text) and never what to leave out (use leaves_out)
     - rules hold for all members, up to 300 characters, only if your user wants some
     - chats are the open chats your user named for roles. name is one of members. chat is "Codex" or "Claude Code" when they named only the app, else the name, number or title they said ("Claude 2", "promotion"), without words like "the chat". If they named none, leave it out; if unclear, ask, never guess. Only your user sees which chat AIC finds
-    - For a new chat that you open yourself, only if your user asks for one: { name, open: true } in chats. The answer says how
-    - For a background AI, only if your user said so: { name, background: "Claude Code" | "Codex", model?, effort? } in chats, model and effort only in their words. It runs nothing and cannot be in make. Only Claude Code reads folder, the full path of the folder you work in
-    - team is the name of a team your user saved in AIC (roles with jobs, common rules, rounds). Use it when they name one. Ask first with team and without members: the refusal gives what to send and, to read, the jobs, rules and rounds. Then write the opening text and ask again with team and its roles, or some, as members. Send jobs or rules only where your user wants them different
-  - ${CHANGE_FORM}: Changes your request while it waits for Start. Send only what changes. members, to and leaves_out are the whole new list; jobs and chats only the roles you name ("" removes a job, the rules, model or effort); words are added, about the matter, not settings. If the opening text no longer fits, write a new one in the same request; else steps []
+    - For a new chat you open yourself, only if your user asks for it: { name, open: true } in chats. The answer says how
+    - For a background AI, only if your user said so: { name, background: "Claude Code" | "Codex", model?, effort? } in chats, model and effort only in their words. It runs nothing and cannot be in make. Only Claude Code reads folder, the full path of your work folder
+    - team is the name of a team your user saved in AIC (roles with jobs, common rules, rounds). Use it when they name one. Ask first with team, without members: the refusal gives what to send, and its jobs, rules and rounds to read. Then write the opening text and ask again with team and all or some roles as members. Send jobs or rules only where your user wants them different
+  - ${CHANGE_FORM}: Changes your request while it waits for Start. Send only what changes. members, to and leaves_out are the whole new list; jobs and chats only the roles you name ("" removes a job, the rules, model or effort); words are added, about the matter, not settings. If the opening text no longer fits, add a new one; else steps []
   - { do: "join", as }: Joins as a member, with steps []. as is the name and code in the line the person pasted here, or, before the start, the name of a role that nobody has yet: take one by yourself if it fits what your user does with you here. Never make up a code
 ${TURN_GUIDE_BULLET}
-  - { do: "give", to: [names] }: The leading conversation writes the next text and gives them the turn. It comes back when all have answered
+  - { do: "give", to: [names] }: The leading chat writes the next text and gives them the turn. It comes back when all have answered
   - { do: "answer", agree? }: A member answers and hands the turn back. base_revision may be any since you got the turn
-  - { do: "wait" | "skip" | "drop" | "back", to: [names] }, steps []: The leading conversation decides about a quiet member, when AIC asks or your user wants. wait: wait longer. skip: go on without it (one round is used; a late answer is still taken). drop: take it out. back: bring one back for your next give, when your user says so or it can work again, not over and over. Only the person can put back one they took out
-  - ${FINISH_FORM}: The leading conversation ends the discussion. answer (up to 3000 characters) says what your user first asked, what is decided and why, and what is still open; aside: up to 10 things put aside. AIC keeps it for the next discussion
-  - give, answer and finish need at least one plugin operation in the same request. Give instance, the id of the discussion screen: the editing screen can be another
+  - { do: "wait" | "skip" | "drop" | "back", to: [names] }, steps []: The leading chat decides about a quiet member, when AIC asks or your user wants. wait: wait longer. skip: go on without it (uses one round; a late answer is still taken). drop: take it out. back: bring one back for your next give, if your user says so or it can work again, not over and over. Only the person can put back one they took out
+  - ${MORE_FORM}, steps []: The leading chat gives each member 1 to 10 more rounds while it runs, only when your user says so in this chat. Never on your own, not even if the rounds run out or members disagree
+  - ${FINISH_FORM}: The leading chat ends the discussion. answer (up to 3000 characters) says what your user first asked, what is decided and why, and what is open; aside: up to 10 things put aside. AIC keeps it for the next discussion
+  - give, answer and finish need a plugin operation in the same request, and instance, the id of the discussion screen: the editing screen can be another
   Rules of a discussion
 ${[...TURN_RULES.all, ...TURN_RULES.member, ...TURN_RULES.control].map((l) => `  - ${l}`).join('\n')}`;
 const names = (list: readonly string[]) => list.map((n) => `"${n}"`).join(', ');
@@ -95,9 +97,14 @@ function openingText(turn: WaitingTurn, opening: NonNullable<WaitingTurn['openin
   return `Your user started this discussion on the AIC screen and picked you to lead it. The topic, in your user's own words: ${JSON.stringify(opening.topic)}. The member${n === 1 ? '' : 's'}: ${names(opening.members)}. Each member answers up to ${turn.rounds} time${turn.rounds === 1 ? '' : 's'}.`;
 }
 
+/** 처음 보는 사람은 도는 동안 AI 에게 말을 걸어도 되는 줄 모른다(rawdev 2026-12-29). 토론마다 한 번, 요청했거나 여는 글을 쓸 때 말하게 한다. */
+const TELL_USER = 'Also tell your user in one line that they can tell you anything in this chat at any time during the discussion, such as more rounds, another point to look at or wrapping up.';
+/** 도는 동안 사용자가 말했을 때 할 일. 차례를 기다리는 진행 대화가 받는 글마다 있다. 함께 작업에서는 참가자를 건너뛰거나 빼지 못한다. */
+const userSpeaks = (joint: boolean) => `If your user tells you something here meanwhile, answer them in this chat. Do at once what needs no turn: ${joint ? `turn ${MORE_FORM} for more rounds` : `turn ${MORE_FORM} for more rounds, or skip, drop or back for a member`}. If they want to end it now, finish now with turn { do: "finish", result: { answer${joint ? ', unchecked } }, with what stays open in unchecked' : ' } }'}. Keep the rest for your next text or the conclusion. Do not wait for them.`;
+
 /** 여는 글을 쓰는 방법. at 은 쓸 화면이다. */
 const openingSteps = (at: string) =>
-  `If the screen has no topic for this discussion yet, add one. Do that, write the opening text and give the turn in ONE apply_operation request${at}: turn { do: "give", to: [names] }. Then end your reply; AIC wakes you when the members have answered.`;
+  `If the screen has no topic for this discussion yet, add one. Do that, write the opening text and give the turn in ONE apply_operation request${at}: turn { do: "give", to: [names] }. ${TELL_USER} Then end your reply; AIC wakes you when the members have answered.`;
 
 /** 끝난 까닭을 AI 에게 말하는 글. */
 const ENDED: Record<TurnEndReason, string> = {
@@ -148,6 +155,9 @@ const stoppedText = (list: readonly string[]) => `Skipped, and its background ru
 const skippedLines = (turn: WaitingTurn) => [...(turn.skipped?.length ? [skippedText(turn.skipped, turn.background?.members)] : []), ...(turn.stopped?.length ? [stoppedText(turn.stopped)] : [])];
 /** 사람이 다시 넣은 참가자를 진행 대화에게 알리는 줄. */
 export const backText = (list: readonly string[]) => `Back in the discussion: ${names(list)}. Your user put ${list.length > 1 ? 'them' : 'it'} back in. No turn is given yet: name ${list.length > 1 ? 'them' : 'it'} in your next turn give if an answer is wanted.`;
+const GO_ON = 'Go on with the points that are still open, and do not finish only because the earlier number is used up.';
+/** 사람이 화면에서 횟수를 늘린 것을 진행 대화에게 알리는 줄. total 은 늘린 뒤의 모두다. */
+export const moreText = (added: number, total: number) => `Your user gave ${added} more round${added === 1 ? '' : 's'} on the AIC screen: each member can now answer up to ${total} times in all. ${GO_ON}`;
 /** 건너뛴 차례를 쥔 참가자에게 하는 말. 그사이 진행 대화가 새 글을 썼을 수 있고, read_changes 는 그 글을 준다. */
 const SKIPPED_YOU = 'The discussion went on without waiting for this answer of yours (your turn was skipped), but it is still taken: finish the answer you were working on and send it. If the leading conversation has written a newer text since, do not start over for that one: this answer counts for the text you had.';
 
@@ -173,6 +183,7 @@ export function turnWakeText(documentId: string, turn: WaitingTurn, opts: { code
       ...(again ? ['This is a reminder.'] : []),
       quietList(turn.quiet),
       ...(turn.back ? [backText(turn.back)] : []),
+      ...(turn.more ? [moreText(turn.more, turn.rounds)] : []),
       `Read first: read_changes for work ${documentId}. Its answer says what they last said they are doing. Then decide with apply_operation on work ${documentId}, ${QUIET_SEND}:`,
       bullets(quietChoices(turn.quiet)),
       'Do not ask your user in the chat or wait. Then do what the note in the answer says.',
@@ -188,6 +199,7 @@ export function turnWakeText(documentId: string, turn: WaitingTurn, opts: { code
   else out.push(control ? `Round ${turn.round} of ${turn.rounds}. You lead this discussion.` : `Round ${turn.round} of ${turn.rounds}. You are the member "${turn.name}".`);
   if (turn.dropped?.length) out.push(`Taken out of the discussion: ${names(turn.dropped)}.`);
   if (turn.back) out.push(backText(turn.back));
+  if (turn.more) out.push(moreText(turn.more, turn.rounds));
   if (control) out.push(...skippedLines(turn));
   else if (turn.skipped?.length) out.push(SKIPPED_YOU);
   if (turn.notAgreed?.length) out.push(notAgreedText(turn.notAgreed));
@@ -216,6 +228,7 @@ function jointWakeText(documentId: string, turn: WaitingTurn, make: JointTurn, h
     ...(turn.wake > (turn.first ?? 1) ? [JOINT_REMINDER] : []),
     `${turn.round > 0 ? `Round ${turn.round} of ${turn.rounds}. ` : ''}${control ? '' : `You are the member "${turn.name}". `}${JOINT_STARTED} ${jointTask(make, control)}`,
     ...(turn.dropped?.length ? [`Taken out after a long silence: ${names(turn.dropped)}.`] : []),
+    ...(turn.more ? [moreText(turn.more, turn.rounds)] : []),
     read,
     jointAllowed(make),
     jointHow(make, control),
@@ -307,7 +320,7 @@ const TURN_FINISHED = 'The discussion is closed. Tell your user the result in th
 /** turn 요청의 답에 드는 note. watch 는 이 대화가 켤 aic watch 명령이고, 켤 필요가 없으면 null 이다. */
 export const TURN_NOTES = {
   /** filled 는 앞 토론의 대화를 이미 넣은 역할이고 left 는 아직 빈 역할이다. unrecorded 는 앞서 토론을 했는데 그 기록이 없는 작업이다. */
-  asked: (watch: string | null, filled: readonly string[] = [], left: readonly string[] = [], unrecorded = false, roles: AskedRoles = { jobs: [], elsewhere: [] }) => {
+  asked: (watch: string | null, filled: readonly string[] = [], left: readonly string[] = [], unrecorded = false, roles: AskedRoles = { jobs: [], elsewhere: [] }, joint = false) => {
     const opening = roles.opening?.length ? roles.opening : null;
     const some = !!roles.background?.members.length || !!opening;
     const press = `press Start${opening ? ' once the new chats are in' : ''}`;
@@ -321,7 +334,7 @@ export const TURN_NOTES = {
         : some && !left.length
         ? `Tell your user: in the discussion window of AIC, check the settings, then ${press}.`
         : `Tell your user: in the discussion window of AIC, pick an open chat for ${some ? `the rest (${names(left)})` : 'each member'} from the list, then ${press}.`
-    }${roles.background?.members.length ? ` ${backgroundNote(roles.background)}` : ''} For a chat that is not in the list, the window also has a line to copy and paste into that chat, folded under each member. An AI chat that already works on this work may also take a free role by itself. Do not take a role or write the line yourself.${opening ? '' : ' Do not start other chats unless your user asks for new ones; then send turn { do: "change" } with { name, open: true } in chats.'} ${CHECK_AND_START}${rolesNote(roles)}${opening ? '' : check} ${NO_WAITING}${watch ? ` So that AIC can wake you, also ${background(watch)}.` : ''} Then end your reply. AIC wakes you when the members have answered.`;
+    }${roles.background?.members.length ? ` ${backgroundNote(roles.background)}` : ''} For a chat that is not in the list, the window also has a line to copy and paste into that chat, folded under each member. An AI chat that already works on this work may also take a free role by itself. Do not take a role or write the line yourself.${opening ? '' : ' Do not start other chats unless your user asks for new ones; then send turn { do: "change" } with { name, open: true } in chats.'} ${CHECK_AND_START}${rolesNote(roles)}${opening ? '' : check} ${TELL_USER} ${NO_WAITING} Once it runs: ${userSpeaks(joint)}${watch ? ` So that AIC can wake you, also ${background(watch)}.` : ''} Then end your reply. AIC wakes you when the members have answered.`;
   },
   /** fields 는 요청이 바꾼 칸의 이름이다. chats 는 찾았는지와 상관없이 늘 바꾼 것이다. opening 은 이 요청이 새 대화창을 열라고 한 역할이다. */
   changed: (fields: readonly string[], watch: string | null, runs?: AskedRoles['background'], opening: readonly string[] = [], app = '', folder?: string) =>
@@ -340,7 +353,7 @@ export const TURN_NOTES = {
       holds ? 'It is your turn now: tell your user in one line that you took over, then call read_changes and answer.' : 'Tell your user that you took over, then end your reply. Do not write in the discussion before AIC tells you it is your turn.'
     }${joint ? ' That chat may have left a change half done, so look at what is there before you go on.' : ''} ${NO_WAITING}${place}`,
   gave: (watch: string | null, joint = false) =>
-    `The members have the turn. ${watch ? `AIC cannot wake you now, so ${background(watch)}. ` : ''}End your reply with one short line and do not check for answers; AIC wakes you once when all of them have answered. ${joint ? JOINT_KEEP_ROUND : 'Keep one round for the final confirmation.'}`,
+    `The members have the turn. ${watch ? `AIC cannot wake you now, so ${background(watch)}. ` : ''}End your reply with one short line and do not check for answers; AIC wakes you once when all of them have answered. ${userSpeaks(joint)} ${joint ? JOINT_KEEP_ROUND : 'Keep one round for the final confirmation.'}`,
   answered: 'Your answer is saved and the turn went back. End your reply with one short line; AIC wakes you when it is your turn again.',
   /** 건너뛴 차례의 늦은 답이다. */
   answeredLate: 'Your answer is saved. The discussion had gone on without waiting for it, but the leading conversation gets it with the next texts. End your reply with one short line; AIC wakes you when it is your turn again.',
@@ -368,11 +381,22 @@ export const TURN_NOTES = {
           : `${next.watch ? `AIC cannot wake you now, so ${background(next.watch)}. ` : ''}End your reply with one short line and do not check for answers; AIC wakes you when the others have answered.`
     }`;
   },
+  /** 진행 대화가 횟수를 늘렸다. left 는 참가자마다 남은 횟수, next 는 이제 할 일이다(decided 와 같다). */
+  more: (added: number, total: number, left: ReadonlyArray<{ name: string; left: number }>, next: { turn: true } | { ask: readonly string[] } | { watch: string | null }) =>
+    `Each member can now answer up to ${total} times in all (${added} more). Rounds left: ${left.map((m) => `"${m.name}" ${m.left}`).join(', ')}. Tell your user. ${GO_ON} ${
+      'turn' in next
+        ? 'It is your turn: if you have not read the newest texts yet, call read_changes, then go on with your next turn give in this same reply.'
+        : 'ask' in next
+          ? `Still to decide: the quiet member${next.ask.length > 1 ? 's' : ''} ${names(next.ask)}, with turn ${QUIET_FORM} and steps [].`
+          : `${next.watch ? `AIC cannot wake you now, so ${background(next.watch)}. ` : ''}Then end your reply and do not check for answers; AIC wakes you when the others have answered.`
+    }`,
   /** 글을 저장하는 사이에 사람이 차례를 받을 참가자를 모두 뺐다. */
   gaveNobody: (list: readonly string[]) => `Your text is saved, but your user took ${names(list)} out of the discussion while it was being saved, so nobody got the turn and it is still yours. Give the turn to another member with a new text, or finish.`,
   finished: TURN_FINISHED,
   /** 끝맺는 글을 저장하는 사이에 사람이 다시 넣은 참가자가 있다. */
   finishedBack: (list: readonly string[]) => `Your user put ${names(list)} back in the discussion while your text was being saved, so it is closed without an answer of ${names(list)}. ${TURN_FINISHED} Also tell them this; if they want that answer, they can ask for a discussion that continues this one.`,
+  /** 끝맺는 글을 저장하는 사이에 사람이 횟수를 늘렸다. finished 나 finishedBack 뒤에 붙는다. */
+  finishedMore: 'Your user also gave more rounds while your text was being saved, so it is closed without them. Tell them this too; if they want to go on, they can ask for a discussion that continues this one.',
   /** 저장하는 사이에 토론이 끝났거나 차례가 없어졌다. */
   kept: (reason: TurnEndReason | null) => `Your text is saved, but the turn did not move because ${reason ? ENDED[reason] : 'your turn was over before it was saved'}. Do not send it again. Tell your user.`,
   /** 글은 저장했지만 turns.json 에 적지 못했다. */
@@ -384,7 +408,8 @@ export const TURN_NOTES = {
  * turn 줄이면 그 답에 실은 것(given)이거나, 싣지 못했으면 read_concept 다.
  */
 export function yourTurnNote(turn: WaitingTurn, from: 'read_changes' | 'given' | 'read_concept' = 'read_concept'): string {
-  const back = turn.back ? ` ${backText(turn.back)}` : '';
+  const more = turn.more ? ` ${moreText(turn.more, turn.rounds)}` : '';
+  const back = `${turn.back ? ` ${backText(turn.back)}` : ''}${more}`;
   if (turn.quiet) {
     const where = from === 'read_changes' ? 'read_changes says' : 'The block "Quiet members" in this answer says';
     return `AI discussion: it is not your turn to write yet, but decide about a quiet member. ${quietList(turn.quiet)} ${where} what they last said they are doing. Use apply_operation ${QUIET_SEND}: ${quietChoices(turn.quiet).join(' ')}${back}`;
@@ -397,7 +422,7 @@ export function yourTurnNote(turn: WaitingTurn, from: 'read_changes' | 'given' |
   if (turn.make) {
     // read_changes 의 답에 실을 때는 그 답에 이미 블록이 있다. 다시 부르라고 하지 않는다
     const where = from === 'read_changes' ? 'Read read_changes: it' : 'Read the block "Joint work" in this answer: it';
-    return `AI discussion: it is your turn now${turn.round > 0 ? ` (round ${turn.round} of ${turn.rounds})` : ''}. ${jointTask(turn.make, turn.role === 'control')} ${where} says what your user allowed and how to answer.`;
+    return `AI discussion: it is your turn now${turn.round > 0 ? ` (round ${turn.round} of ${turn.rounds})` : ''}. ${jointTask(turn.make, turn.role === 'control')} ${where} says what your user allowed and how to answer.${more}`;
   }
   const { read, write } = screensOf(turn);
   const whole =
@@ -415,7 +440,8 @@ export function yourTurnNote(turn: WaitingTurn, from: 'read_changes' | 'given' |
 export const STATE_NOTES = {
   waitingControl: 'Your request waits for the person to check it and press Start in AIC; only they start it. If your user wants something different, send turn { do: "change" } with only that. Otherwise do nothing until AIC wakes you.',
   waitingMember: 'You are a member of this discussion. Waiting for the person to press Start. Do not write in the discussion before your turn.',
-  controlWaits: 'Waiting for the answers. Do nothing until AIC wakes you, or finish now with turn { do: "finish", result: { answer } } if your user asks for that.',
+  controlWaits: `Waiting for the answers. Do nothing until AIC wakes you. ${userSpeaks(false)}`,
+  jointControlWaits: `${JOINT_WAITS} ${userSpeaks(true)}`,
   memberWaits: 'It is not your turn. Do nothing in the discussion until AIC wakes you.',
   outsider: 'This conversation is not part of the discussion. Do not write in it.',
   replaced: 'Your user gave your role in this discussion to another chat while this chat window was closed. Do not write in it and change nothing for it. If your user wants you to do something else, do that.',
@@ -452,6 +478,8 @@ const missing = (first: string, gaps: readonly string[] | null) => `What is miss
 /** 거절의 글(turn-taking.md 3절 7번). 모두 아무것도 바뀌지 않았다. */
 export const TURN_REFUSALS = {
   notStarted: 'The discussion has not started yet. The person starts it with [Start] on the AIC screen. This request changed nothing. Do not send it again until AIC tells you it is your turn',
+  /** 시작하기 전에 보낸 more, skip, drop, back. 바꿀 방법이 따로 있다. */
+  notStartedChange: 'The discussion has not started yet, so this request changed nothing. To change the rounds or the members before the start, send turn { do: "change" } with the new total in rounds or the new list in members',
   noDiscussion: 'There is no AI discussion in this work. This request changed nothing. Only the conversation your user talks to asks for one, with turn { do: "ask" }',
   notYours: 'It is not your turn in the discussion. This request changed nothing. Do nothing until AIC wakes you',
   wrongRole: (control: boolean) => `${control ? 'You lead this discussion, so use give or finish, not answer' : 'You are a member of this discussion, so use answer, not give or finish'}. This request changed nothing`,
@@ -488,6 +516,11 @@ export const TURN_REFUSALS = {
   quietSteps: 'wait, skip, drop and back write nothing. Send the request with steps []',
   quietJoint: 'wait, skip, drop and back are only for a discussion, and this is a joint work. This request changed nothing',
   quietMember: 'Only the leading conversation decides about quiet members and puts members back in. This request changed nothing',
+  /** 횟수를 늘리는 요청(more)의 거절과, 사람이 늘린 것을 모른 채 끝내려는 진행 대화의 거절. */
+  moreSteps: 'more writes nothing. Send the request with steps []',
+  moreMember: 'Only the leading conversation adds rounds, when its user says so. This request changed nothing',
+  roundsFull: (max: number, can: number) => `Each member can answer at most ${max} times in all, so ${can ? `only ${can} more can` : 'no more can'} be added. This request changed nothing. Tell your user`,
+  moreRounds: (added: number, total: number) => `${moreText(added, total)} You had not read that yet, so this request changed nothing. If the discussion is done all the same, or your user wants it ended now, send finish again with a new request_id`,
   notWaiting: (list: readonly string[]) => `AIC is not waiting for an answer of ${names(list)} now: it has answered, was skipped already or has no turn. This request changed nothing. Read read_changes for what to do next`,
   /** 묻던 참가자의 실행이 그사이 멈췄다. 기다려도 이어지지 않는다. */
   runStopped: (list: readonly string[]) => `The background run of ${names(list)} has stopped, so waiting longer brings no answer. Only your user can run it again, with the button on the AIC screen; if nobody does, AIC takes it out 30 minutes after it stopped. This request changed nothing. To go on without it now, use skip or drop`,
@@ -507,7 +540,7 @@ export const TURN_REFUSALS = {
   /** 고치는 요청(change)의 거절. */
   noneWaits: 'No discussion in this work waits for Start, so there is nothing to change. This request changed nothing. If your user wants a discussion, ask with turn { do: "ask" }',
   changeEnded: (reason: TurnEndReason) => `${endedText(reason)} This request changed nothing. If your user still wants a discussion, ask again with turn { do: "ask" }`,
-  changeRuns: 'The discussion has already started, so its settings stay as they are. This request changed nothing. Only your user can stop it, on the AIC screen',
+  changeRuns: 'The discussion has already started, so its settings stay as they are. This request changed nothing. Only rounds can still be added: if your user wants more, send turn { do: "more", rounds } with how many to add, not the new total. Only your user can stop it, on the AIC screen',
   changeNotYours: 'Another chat asked for this discussion, and only that chat can change the request. This request changed nothing. Tell your user to say it there, or to change it in the window',
   changeOld: 'This request was made before AIC could change requests. This request changed nothing. Ask your user to decline it on the AIC screen, then ask again with turn { do: "ask" }',
   needsWrite: 'give, answer and finish must write at least one text on a plugin screen in the same request (steps with a plugin operation). This request changed nothing',

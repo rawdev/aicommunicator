@@ -1204,7 +1204,7 @@ test('이미 빠진 참가자의 버튼: 도는 토론에서는 빠졌다는 까
 const leadLearns = (s: Calm) => {
   const { note } = s.turns.stateFor(DOC, CONTROL)!;
   leadReads(s);
-  s.turns.toldBack(DOC, CONTROL);
+  s.turns.toldNews(DOC, CONTROL);
   return note;
 };
 
@@ -1517,6 +1517,212 @@ test('다시 넣은 뒤 다시 켜기: 알릴 것과 맥락이 이어지고, 같
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// ---- 도는 동안 횟수 늘리기 ----
+
+const press = (s: Calm, rounds: unknown = 5, from: unknown = viewOf(s).rounds) => s.turns.more(DOC, { id: viewOf(s).id, rounds, from });
+const more = (s: Calm, rounds: number, extra: { id?: string; steps?: number } = {}, chat = CONTROL) => s.send(chat, { do: 'more', rounds }, { steps: 0, ...extra });
+const closing = (s: Calm, id?: string) => s.send(CONTROL, { do: 'finish', result: { answer: '결론' } }, id ? { id } : {});
+
+test('사람이 횟수를 늘린다: 모두 쓴 참가자가 다시 차례를 받고, 같은 횟수를 보고 두 번 누르면 한 번만 늘며, 아무도 깨우지 않는다', async () => {
+  const s = await calm(['가', '나'], { rounds: 1 });
+  for (const n of ['가', '나']) turnOf(await s.send(`codex:${n}`, { do: 'answer' }));
+  s.turns.drop(DOC, viewOf(s).id, '나');
+  await refused(s.send(CONTROL, { do: 'give', to: ['가'] }), 'turn_no_rounds');
+  await thrown(() => s.turns.back(DOC, viewOf(s).id, '나'), 'turn_no_rounds');
+  const { saves } = s.world;
+  const before = saves.length;
+  press(s, 5, 1);
+  const v = viewOf(s);
+  assert.deepEqual([v.rounds, v.startRounds, v.added, memberOf(s, '가').left], [6, 1, { by: 'person', rounds: 5 }, 5]);
+  await thrown(() => press(s, 5, 1), 'turn_rounds_changed');
+  assert.equal(viewOf(s).rounds, 6);
+  assert.equal(saves.length, before, '작업에는 아무것도 적지 않는다');
+  s.turns.back(DOC, v.id, '나');
+  leadLearns(s);
+  assert.deepEqual(turnOf(await s.send(CONTROL, { do: 'give', to: ['가', '나'] })).left, { 가: 5, 나: 5 });
+
+  // 답하는 중에 늘려도 차례는 그대로이고 진행 대화를 깨우지 않는다
+  press(s);
+  assert.deepEqual([viewOf(s).waiting, wakeOf(s, CONTROL)], [['가', '나'], null]);
+});
+
+test('사람의 횟수 늘리기의 거절: 틀린 횟수, 100회를 넘음, 시작 전, 끝난 뒤, 없는 토론. 아무것도 바뀌지 않는다', async () => {
+  const s = await calm();
+  for (const bad of [0, -1, 11, 1.5, '5', null]) await refused((async () => press(s, bad))(), 'INVALID_INPUT', 'INVALID_INPUT');
+  await thrown(() => s.turns.more(DOC, { id: 'none', rounds: 5, from: 5 }), 'turn_changed');
+  await thrown(() => press(s, 5, null), 'turn_rounds_changed');
+  assert.deepEqual([viewOf(s).rounds, viewOf(s).added, viewOf(s).startRounds], [5, undefined, undefined]);
+  for (let i = 0; i < 9; i += 1) press(s, 10);
+  assert.equal(viewOf(s).rounds, 95);
+  let full: unknown;
+  try { press(s, 6); } catch (e) { full = e; }
+  assert.deepEqual([(full as AicError).reason, /only 5 more can be added/.test((full as AicError).message)], ['turn_rounds_full', true]);
+  press(s, 5);
+  assert.equal(viewOf(s).rounds, 100);
+  await thrown(() => press(s, 1), 'turn_rounds_full');
+  s.turns.stop(DOC, viewOf(s).id);
+  await thrown(() => press(s, 1), 'turn_ended');
+
+  const waiting = stage() as Calm;
+  turnOf(await waiting.send(CONTROL, { do: 'ask', topic: '주제', words: ['처음 말씀'], members: ['가'] }));
+  await thrown(() => press(waiting), 'turn_not_started');
+  for (const r of [more(waiting, 2), quiet(waiting, 'drop', ['가'])]) assert.match((await refused(r, 'turn_not_started')).message, /send turn \{ do: "change" \} with the new total in rounds/);
+});
+
+test('진행 AI 가 횟수를 늘린다: 차례가 있어도 없어도 되고, 다시 온 요청은 한 번만 늘리며, 답이 모두의 횟수와 남은 횟수를 알린다', async () => {
+  const s = await calm(['가', '나'], { rounds: 2 });
+  const { revision, saves: { length: saved } } = s.world;
+  const a = turnOf(await more(s, 3, { id: 'm1' }));
+  assert.match(a.note, /^Each member can now answer up to 5 times in all \(3 more\)\. Rounds left: "가" 5, "나" 5\. Tell your user\. /);
+  assert.match(a.note, /Then end your reply and do not check for answers/);
+  assert.deepEqual([a.rounds, a.left, s.world.revision, s.world.saves.length], [5, { 가: 5, 나: 5 }, revision, saved]);
+  assert.deepEqual(turnOf(await more(s, 3, { id: 'm1' })), a);
+  assert.deepEqual([viewOf(s).rounds, viewOf(s).startRounds, viewOf(s).added], [5, 2, { by: 'ai', rounds: 3 }]);
+  await refused(more(s, 4, { id: 'm1' }), 'REQUEST_ID_REUSED', 'REQUEST_ID_REUSED');
+  await refused(quiet(s, 'drop', ['가'], { id: 'm1' }), 'REQUEST_ID_REUSED', 'REQUEST_ID_REUSED');
+  assert.equal(wakeOf(s, CONTROL), null);
+
+  // 차례가 있으면 이어서 차례를 넘기게 한다. 자기가 늘린 것은 새 소식이 아니다
+  for (const n of ['가', '나']) turnOf(await s.send(`codex:${n}`, { do: 'answer', agree: true }));
+  assert.match(turnOf(await more(s, 1)).note, /It is your turn: .*go on with your next turn give in this same reply/);
+  assert.deepEqual([viewOf(s).rounds, viewOf(s).added, wakeOf(s, CONTROL)!.more], [6, { by: 'ai', rounds: 4 }, undefined]);
+  leadReads(s);
+  assert.equal(turnOf(await closing(s)).reason, 'agreed');
+
+  // 조용한 참가자를 정하는 차례이면 그것을 정하게 한다
+  const q = await calm();
+  turnOf(await q.send('codex:가', { do: 'answer' }));
+  q.time.advance(TURN_SILENT_MS + MIN);
+  assert.deepEqual(viewOf(q).asking, ['나']);
+  assert.match(turnOf(await more(q, 1)).note, /Still to decide: .*"나"/);
+  assert.deepEqual(viewOf(q).asking, ['나']);
+});
+
+test('AI 의 횟수 늘리기의 거절: 모양, 글을 함께 보냄, 참가자, 토론에 없는 대화, 100회를 넘음, 끝난 뒤', async () => {
+  for (const rounds of [0, 11, 1.5, '3', undefined]) assert.throws(() => turnRequest({ do: 'more', rounds } as TurnRequest), /whole number from 1 to 10/);
+  assert.throws(() => turnRequest({ do: 'more', rounds: 1, to: ['가'] }));
+  const s = await calm();
+  await refused(more(s, 3, { steps: 1 }), 'INVALID_INPUT', 'INVALID_INPUT');
+  assert.match((await refused(more(s, 3, {}, 'codex:가'), 'turn_not_yours')).message, /Only the leading conversation adds rounds, when its user says so/);
+  await refused(more(s, 3, {}, 'codex:다른'), 'turn_not_member');
+  assert.equal(viewOf(s).rounds, 5);
+  for (let i = 0; i < 9; i += 1) turnOf(await more(s, 10));
+  assert.match((await refused(more(s, 10), 'turn_rounds_full')).message, /at most 100 times in all, so only 5 more can be added.*Tell your user/);
+  turnOf(await more(s, 5));
+  assert.match((await refused(more(s, 1), 'turn_rounds_full')).message, /no more can be added/);
+  s.turns.stop(DOC, viewOf(s).id);
+  await refused(more(s, 1), 'turn_ended');
+});
+
+test('사람이 늘린 것을 진행 대화가 안다: 차례의 글이 말하고, 모른 채 보낸 finish 는 한 번만 거절하며, 알고 있으면 거절하지 않는다', async () => {
+  const says = /Your user gave 5 more rounds on the AIC screen: each member can now answer up to 10 times in all\./;
+  const s = await calm();
+  for (const n of ['가', '나']) turnOf(await s.send(`codex:${n}`, { do: 'answer', agree: true }));
+  press(s);
+  assert.equal(wakeOf(s, CONTROL)!.more, 5);
+  assert.match(turnWakeText(DOC, wakeOf(s, CONTROL)!), says);
+  leadReads(s);
+  const saved = s.world.saves.length;
+  assert.match((await refused(closing(s, 'f1'), 'turn_more_rounds')).message, says);
+  assert.deepEqual([s.world.saves.length, viewOf(s).state], [saved, 'running']);
+  assert.equal(turnOf(await closing(s, 'f2')).reason, 'agreed');
+
+  // read_changes 나 도구의 답으로 이미 알았다
+  const read = await calm();
+  for (const n of ['가', '나']) turnOf(await read.send(`codex:${n}`, { do: 'answer', agree: true }));
+  press(read);
+  assert.match(leadLearns(read), says);
+  assert.equal(turnOf(await closing(read)).reason, 'agreed');
+
+  // 차례가 없는 동안에도 알린다. 두 번 늘린 것은 합해서 말한다
+  const early = await calm();
+  press(early);
+  press(early, 2);
+  assert.match((await refused(closing(early), 'turn_more_rounds')).message, /gave 7 more rounds .* up to 12 times/);
+  assert.equal(turnOf(await closing(early)).reason, 'finished');
+
+  // 차례가 없을 때의 거절은 횟수만 말하므로, 다시 들어온 참가자는 아직 모르는 것으로 둔다
+  const both = await calm();
+  both.turns.drop(DOC, viewOf(both).id, '나');
+  both.turns.back(DOC, viewOf(both).id, '나');
+  press(both);
+  assert.doesNotMatch((await refused(closing(both), 'turn_more_rounds')).message, /"나"/);
+  turnOf(await both.send('codex:가', { do: 'answer', agree: true }));
+  assert.match((await refused(closing(both), 'turn_member_back')).message, /"나"/);
+
+  // 다음 맡기기는 막지 않고 그 답이 한 번 말한다. 그 뒤에는 말하지 않는다
+  const gave = await calm();
+  for (const n of ['가', '나']) turnOf(await gave.send(`codex:${n}`, { do: 'answer' }));
+  leadReads(gave);
+  press(gave);
+  assert.match(turnOf(await gave.send(CONTROL, { do: 'give', to: ['가'] })).note, says);
+  turnOf(await gave.send('codex:가', { do: 'answer' }));
+  assert.equal(wakeOf(gave, CONTROL)!.more, undefined);
+  assert.equal(turnOf(await (leadReads(gave), closing(gave))).reason, 'finished');
+});
+
+test('횟수를 늘린 뒤 다시 켜기: 늘린 것과 새 소식과 다시 온 요청이 이어지고, 틀린 칸은 그 칸만 버린다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-turns-'));
+  try {
+    const file = path.join(dir, 'turns.json');
+    const clock = fakeClock();
+    let s = await calm(['가'], { rounds: 3 }, { store: new FileTurnStore(file), clock });
+    const again = async () => {
+      s.turns.close();
+      s = stage({ store: new FileTurnStore(file), clock, revision: s.world.revision, saved: s.world.saved }) as Calm;
+      s.turns.shut = () => false;
+      await s.turns.resume(async () => ({ storage: 'Default', createdAt: '2026-12-23T00:00:00.000Z', trashed: false }));
+    };
+    const a = turnOf(await more(s, 2, { id: 'm1' }));
+    press(s);
+    turnOf(await s.send('codex:가', { do: 'answer', agree: true }));
+    await again();
+    assert.deepEqual([viewOf(s).rounds, viewOf(s).startRounds, viewOf(s).added, wakeOf(s, CONTROL)!.more], [10, 3, { by: 'person', rounds: 5 }, 5]);
+    assert.deepEqual(turnOf(await more(s, 2, { id: 'm1' })), a);
+    assert.equal(viewOf(s).rounds, 10);
+    leadReads(s);
+    await refused(closing(s), 'turn_more_rounds');
+    await again();
+    leadReads(s);
+    assert.equal(turnOf(await closing(s)).reason, 'agreed', '한 번 거절한 것도 이어진다');
+
+    s.turns.close();
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const [row] = raw.exchanges;
+    const old = row.requests.find((r: { id: string }) => r.id === 'm1');
+    assert.deepEqual([old.do, old.more, row.rounds, row.added], ['give', 2, 10, 7]);
+    const read = (o: Record<string, unknown>) => {
+      fs.writeFileSync(file, JSON.stringify({ ...raw, exchanges: [{ ...row, ...o }] }));
+      return new FileTurnStore(file).read()[0];
+    };
+    for (const added of [10, 11, -1, 1.5, 'x']) assert.deepEqual([read({ added }).added, read({ added }).rounds], [undefined, 10], String(added));
+    for (const addedLast of [{ by: 'x', rounds: 1 }, { by: 'ai', rounds: 0 }, 3]) assert.equal(read({ addedLast }).addedLast, undefined);
+    for (const moreNews of [{ rounds: 0 }, { rounds: 1, told: false }, 'x']) assert.deepEqual([read({ moreNews }).moreNews, read({ moreNews }).added], [undefined, 7]);
+    // 시작할 때의 횟수를 모르면 고를 수 있는 값 가운데 가까운 것을 준다
+    row.rounds = 14;
+    read({ added: 'x' });
+    s = stage({ store: new FileTurnStore(file), clock }) as Calm;
+    assert.deepEqual([viewOf(s).rounds, viewOf(s).startRounds], [14, undefined]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('사용자가 말을 걸어도 되는 것: 요청의 답이 사용자에게 알리게 하고, 도는 동안의 글이 차례 없이 할 것과 미룰 것을 말한다', async () => {
+  const tells = /tell your user in one line that they can tell you anything in this chat at any time/;
+  const s = stage() as Calm;
+  assert.match(turnOf(await s.send(CONTROL, { do: 'ask', topic: '주제', words: ['처음 말씀'], members: ['가'] })).note, tells);
+  turnOf(await s.join('codex:가', '가'));
+  s.start();
+  assert.match(s.turns.stateFor(DOC, CONTROL)!.note, /answer them in this chat\. Do at once what needs no turn: turn \{ do: "more", rounds \}.*Keep the rest for your next text or the conclusion/);
+  turnOf(await s.send('codex:가', { do: 'answer' }));
+  leadReads(s);
+  const { note } = turnOf(await s.send(CONTROL, { do: 'give', to: ['가'] }));
+  assert.match(note, /If your user tells you something here meanwhile/);
+  assert.doesNotMatch(note, /suggest|offer|recommend/i, '횟수를 늘리라고 권하지 않는다');
+  assert.doesNotMatch(s.turns.stateFor(DOC, 'codex:가')!.note, /do: "more"/);
 });
 
 test('다시 켜기와 다시 온 요청: 묻기와 건너뛰기와 늦은 답이 이어지고, 같은 번호는 같은 답이다', async () => {

@@ -3459,10 +3459,11 @@ export function startCoreServer(opts: {
       }
       case 'turns': {
         // 여러 AI 대화의 번갈아 쓰기(turn-taking.md 6절, 9절). GET 은 { turns } 이고 토론이 없으면 null 이다.
-        // POST { action: start | decline | stop | drop | skip | back | assign | retry, id, rounds?, member?, chat?, background?, model?, effort?, seen? }. id 와 seen 은 GET 이 준 것이다. 모두 바뀐 뒤의 turns 를
+        // POST { action: start | decline | stop | drop | skip | back | more | assign | retry, id, rounds?, member?, chat?, background?, model?, effort?, seen? }. id 와 seen 은 GET 이 준 것이다. 모두 바뀐 뒤의 turns 를
         // 답한다. POST { action: open, instance, topic, lead, members: [{ ref, name }], rounds? } 는 사람이 고른 대화들로 바로 시작한다. lead, ref, chat 은
         // turn-chats 가 준 ref 다. start 의 make: true 는 함께 작업의 폴더와 명령을 보여 준 창이라는 표시다. start 와 open 의 talk 는 사람이 창에서 정한 맥락이고(protocol 의 TalkChoice), setup 은 창에 보인 맡은 일과 규칙이다(TurnSetup).
         // drop 은 시작 전과 도는 토론에서 참가자를 빼고, skip 은 도는 토론에서 기다리던 참가자의 이번 차례를 건너뛰고, back 은 도는 토론에서 빠진 참가자를 다시 넣는다. 셋 다 { id, member } 다.
+        // more 는 도는 동안 AI 마다 답하는 횟수를 rounds 만큼 늘린다. { id, rounds, from } 이고 from 은 화면이 보인 지금의 횟수다.
         // assign 은 chat 대신 background: 'claude' | 'codex' 로 백그라운드 AI 를 넣는다. model 과 effort 는 고른 것만 준다. retry 는 실행이 실패해 멈춘 백그라운드 참가자를 다시 켠다.
         // 백그라운드 참가자가 있는 start 와 retry 의 pays 는 화면이 보인, engine 마다의 값을 내는 방법이다. 지금과 다르면 거절한다.
         // GET ?talks=1 은 끝난 토론의 기록까지 준다(TalksRead). 이 컴퓨터의 사람만이다
@@ -3477,7 +3478,7 @@ export function startCoreServer(opts: {
         }
         if (req.method === 'GET') return view();
         if (req.method !== 'POST') return json(res, 405, { error: 'GET or POST' });
-        const b = (await body(req)) as { action?: unknown; talk?: unknown; setup?: unknown; id?: unknown; rounds?: unknown; member?: unknown; seen?: unknown; chat?: unknown; instance?: unknown; topic?: unknown; lead?: unknown; members?: unknown; make?: unknown; background?: unknown; model?: unknown; effort?: unknown; pays?: unknown };
+        const b = (await body(req)) as { action?: unknown; talk?: unknown; setup?: unknown; id?: unknown; rounds?: unknown; member?: unknown; seen?: unknown; chat?: unknown; instance?: unknown; topic?: unknown; lead?: unknown; members?: unknown; make?: unknown; background?: unknown; model?: unknown; effort?: unknown; pays?: unknown; from?: unknown };
         if (ctx.local === false && b.action !== 'stop') return localOnly(res);
         const pays = typeof b.pays === 'object' && b.pays !== null ? { pays: b.pays as Record<string, unknown> } : {};
         const goodRounds = () => {
@@ -3552,7 +3553,8 @@ export function startCoreServer(opts: {
         } else if (b.action === 'back') {
           if (typeof b.member !== 'string') throw new AicError('INVALID_INPUT', 'member is the name of the member to put back');
           turns.back(ctx.documentId, b.id, b.member);
-        } else if (b.action === 'assign') {
+        } else if (b.action === 'more') turns.more(ctx.documentId, { id: b.id, rounds: b.rounds, from: b.from });
+        else if (b.action === 'assign') {
           if (typeof b.member !== 'string') throw new AicError('INVALID_INPUT', 'member is the name of the role');
           if (typeof b.seen !== 'string') throw new AicError('INVALID_INPUT', 'seen is what GET turns gave');
           if (b.background === undefined) turns.assign(ctx.documentId, { id: b.id, member: b.member, seen: b.seen, to: pickedChat(await turnChats(ctx.documentId), b.chat) });
@@ -3567,7 +3569,7 @@ export function startCoreServer(opts: {
         } else if (b.action === 'retry') {
           if (typeof b.member !== 'string') throw new AicError('INVALID_INPUT', 'member is the name of the background member to run again');
           turns.retryRun(ctx.documentId, { id: b.id, member: b.member, background: await runs.status(turns.runEngines(ctx.documentId, b.member), true), ...pays });
-        } else throw new AicError('INVALID_INPUT', 'action is open, start, decline, stop, drop, skip, back, assign or retry');
+        } else throw new AicError('INVALID_INPUT', 'action is open, start, decline, stop, drop, skip, back, more, assign or retry');
         return view();
       }
       case 'turn-chats': {

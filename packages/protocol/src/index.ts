@@ -546,6 +546,8 @@ export interface TalksRead {
  *   프로그램의 기본값이다. 이미 백그라운드인 역할에 다시 보내면 통째로 바꾼다. 쓸 수 없는 것이면 turn_background_model 로 거절한다. start 도 그때의 목록으로 다시 본다.
  * { action: 'back', id, member }: 도는 토론에서 빠진(dropped 가 quiet) 참가자를 다시 넣는다. 차례는 진행 대화의 다음 give 부터 받는다. 거절의 까닭은 turn_not_started, turn_only_discussion(함께 작업),
  *   turn_not_out(빠지지 않았다), turn_no_rounds(남은 횟수가 없다), turn_chat_busy(다른 작업의 토론에 들었다)와, skip 과 drop 에도 있는 것이다.
+ * { action: 'more', id, rounds, from }: 도는 토론이나 함께 작업에서 AI 마다 답하는 횟수를 rounds(1부터 10)만큼 늘린다. from 은 화면이 보인 지금의 횟수(turns.rounds)다. 지금과 다르면 turn_rounds_changed 로,
+ *   모두 합해 100 을 넘으면 turn_rounds_full 로 거절한다. 시작 전이면 turn_not_started 다.
  * { action: 'retry', id, member, pays }: 실행이 실패해 멈춘 백그라운드 참가자를 다시 켠다. 이 컴퓨터의 사람만 한다.
  * - pays: 화면이 보인 값을 내는 방법({ ...turns.background.pays, ...turns.background.now }). 백그라운드 참가자가 있는 start 와 retry 에 꼭 있어야 한다. 토론에 든 engine 이 하나라도 빠졌으면
  *   turn_make_unseen 으로, 지금의 로그인과 다르면 turn_changed 로 거절한다. start 는 토론에 든 engine 모두를, retry 는 그 참가자의 engine 만 견준다.
@@ -724,6 +726,8 @@ export interface WaitingTurn {
   skipped?: string[];
   /** 토론에서 진행 대화의 차례에만 있다. 지난 맡기기 뒤에 사람이 다시 넣은 참가자다. 하나도 없으면 이 칸이 없다. */
   back?: string[];
+  /** 진행 대화의 차례에만 있다. 지난 맡기기 뒤에 사람이 화면에서 늘린 횟수다. 늘린 뒤의 모두는 rounds 다. 늘리지 않았으면 이 칸이 없다. */
+  more?: number;
   /** 진행 대화의 차례에만 있다. 이번 차례를 건너뛰었고 실행도 멈춘 백그라운드 참가자다. 사람이 다시 켜야만 답이 오므로 skipped 에는 넣지 않는다. */
   stopped?: string[];
   /** 토론에서 진행 대화의 차례에만 있다. 마지막 답에 합의하지 않았고 답할 횟수가 남은 참가자다. 하나도 없으면 이 칸이 없다. */
@@ -812,6 +816,8 @@ export type TurnRequest =
   | ({ do: 'give'; to: string[]; task?: TurnTask } & TurnReport)
   | ({ do: 'answer'; agree?: boolean } & TurnReport)
   | TurnQuiet
+  /** 진행 대화가 사용자의 말을 듣고 도는 토론이나 함께 작업의 횟수를 늘린다. rounds 는 더할 횟수(1부터 10)다. 글은 쓰지 않는다. */
+  | { do: 'more'; rounds: number }
   | ({ do: 'finish'; result?: { answer: string; aside?: Array<{ what: string; why: string }>; unchecked?: string } } & TurnReport);
 
 /** 토론에서 진행 대화가 조용한 참가자를 어떻게 할지 정한다. 글은 쓰지 않는다. wait 는 더 기다리기, skip 은 이번 차례만 건너뛰기, drop 은 토론에서 빼기, back 은 빠진 참가자를 다시 넣기다. */
@@ -845,7 +851,12 @@ export interface TurnsView {
   screen: RecordId | null;
   /** 누가 시작했는가. person 은 사람이 화면에서 대화를 골라 바로 시작한 것, ai 는 진행 대화가 요청한 것이다. */
   openedBy: 'person' | 'ai';
+  /** AI 마다 답하는 횟수. 도는 동안 늘렸으면 늘린 뒤의 모두다. */
   rounds: number;
+  /** 도는 동안 횟수를 늘렸을 때만 있다. 시작할 때의 횟수이고, 새 토론이나 팀의 설정으로 다시 쓸 때는 이것을 쓴다. 늘린 뒤의 것은 고를 수 있는 값이 아닐 수 있다. */
+  startRounds?: number;
+  /** 도는 동안 마지막으로 횟수를 늘린 쪽과, 그쪽이 잇달아 늘린 횟수. 늘리지 않았으면 이 칸이 없다. */
+  added?: { by: 'person' | 'ai'; rounds: number };
   /** 지금 몇 회째인가. 시작 전에는 0 이다. */
   round: number;
   reason: TurnEndReason | null;

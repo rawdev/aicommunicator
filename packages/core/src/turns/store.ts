@@ -120,11 +120,13 @@ export interface ReplacedChat {
 export interface TurnRecord {
   chat: string;
   id: string;
-  /** 고친 요청(change)은 ask 로, 조용한 참가자를 정한 요청(TurnQuiet)은 give 로 적고 change, quiet, back 을 따로 둔다. 옛 코어는 모르는 do 가 든 토론을 버린다. */
-  do: Exclude<TurnRequest['do'], 'change' | TurnQuiet['do']>;
+  /** 고친 요청(change)은 ask 로, 조용한 참가자를 정한 요청(TurnQuiet)과 횟수를 늘린 요청(more)은 give 로 적고 change, quiet, back, more 를 따로 둔다. 옛 코어는 모르는 do 가 든 토론을 버린다. */
+  do: Exclude<TurnRequest['do'], 'change' | 'more' | TurnQuiet['do']>;
   change?: true;
   quiet?: Exclude<TurnQuiet['do'], 'back'>;
   back?: true;
+  /** 늘린 횟수. */
+  more?: number;
   saved: boolean;
   answer: TurnAnswer;
 }
@@ -184,7 +186,14 @@ export interface Exchange {
   /** 작업을 만든 때. 저장소를 바꾼 뒤 같은 id 의 다른 작업에 허락이 붙지 않게 한다. */
   documentCreatedAt: string;
   topic: string;
+  /** AI 마다 답하는 횟수. 도는 동안 늘리면 이것이 커진다. */
   rounds: number;
+  /** 도는 동안 늘린 횟수의 합. rounds 에서 이것을 빼면 시작할 때의 횟수다. 늘리지 않았으면 이 칸이 없다. */
+  added?: number;
+  /** 마지막으로 늘린 쪽과, 그쪽이 잇달아 늘린 횟수. */
+  addedLast?: { by: 'person' | 'ai'; rounds: number };
+  /** 지난 맡기기 뒤에 사람이 화면에서 늘린 횟수. told 는 진행 대화가 read_changes 나 도구의 답이나 거절로 안 것이다. 다음 맡기기에서 없앤다. */
+  moreNews?: { rounds: number; told?: true };
   state: 'waiting' | 'running' | 'ended';
   reason: TurnEndReason | null;
   askedAt: number;
@@ -266,12 +275,12 @@ export class FileTurnStore implements TurnStore {
       const all = raw.exchanges.filter(isExchange);
       for (const e of all) {
         readLogins(e);
-        keepGood(e, { rules: (v) => savedText(v, TEAM_RULES_MAX), team: savedName, changes: positive, touched: (v) => (isRow(v) && Object.values(v).every(Number.isSafeInteger) ? v : undefined), joint: (v) => (isJoint(v) ? v : undefined), replaced: (v) => (isReplaced(v) ? (v as ReplacedChat[]) : undefined), folder: (v) => (isFolder(v) ? (v as string) : undefined), woken: positive, hush: onlyTrue });
+        keepGood(e, { rules: (v) => savedText(v, TEAM_RULES_MAX), team: savedName, changes: positive, touched: (v) => (isRow(v) && Object.values(v).every(Number.isSafeInteger) ? v : undefined), joint: (v) => (isJoint(v) ? v : undefined), replaced: (v) => (isReplaced(v) ? (v as ReplacedChat[]) : undefined), folder: (v) => (isFolder(v) ? (v as string) : undefined), woken: positive, hush: onlyTrue, added: (v) => (positive(v) && (v as number) < e.rounds ? v : undefined), addedLast: (v) => (isAdded(v) ? v : undefined), moreNews: (v) => (isMoreNews(v) ? v : undefined) });
         for (const p of [e.control, ...e.members]) {
           keepGood(p, { halt: (v) => (v === true || isNumber(v) ? v : undefined) });
           if (p.turn) keepGood(p.turn, { first: positive, skipped: onlyTrue, give: positive, heldFrom: (v) => (isNumber(v) ? v : undefined), doing: (v) => savedLine(v, DOING_MAX), over: (v) => (isRevisionId(v) ? v : undefined), ask: savedNames, fresh: savedNames });
         }
-        for (const r of e.requests) keepGood(r, { quiet: (v) => (v === 'wait' || v === 'skip' || v === 'drop' ? v : undefined), back: onlyTrue });
+        for (const r of e.requests) keepGood(r, { quiet: (v) => (v === 'wait' || v === 'skip' || v === 'drop' ? v : undefined), back: onlyTrue, more: positive });
         for (const m of e.members) if (isRow(m.run)) keepGood(m.run, { model: runWord, effort: runWord });
         for (const m of e.members) keepGood(m, { job: (v) => savedText(v, JOB_MAX), pick: (v) => (v === 'elsewhere' || v === 'leads' ? v : undefined), asked: (v) => savedLine(v, CHAT_ASKED_MAX), opening: (v) => (v === true && m.chat === null ? v : undefined), took: onlyTrue, back: onlyTrue, over: (v) => (isRevisionId(v) ? v : undefined), backNews: (v) => (v === 'new' || v === 'told' ? v : undefined), skips: positive, out: (v) => (OUTS.includes(v) ? v : undefined), run: (v) => (isRunChat(m.chat) && isRun(v) ? (v as RunState) : undefined) });
         settleRead(e);
@@ -309,6 +318,8 @@ const isFlag = (v: unknown) => typeof v === 'boolean';
 
 const positive = (v: unknown) => (Number.isSafeInteger(v) && (v as number) > 0 ? v : undefined);
 const onlyTrue = (v: unknown) => (v === true ? v : undefined);
+const isAdded = (v: unknown) => isRow(v) && (v.by === 'person' || v.by === 'ai') && positive(v.rounds) !== undefined;
+const isMoreNews = (v: unknown) => isRow(v) && positive(v.rounds) !== undefined && (v.told === undefined || v.told === true);
 const savedNames = (v: unknown) => (listOf(isText)(v) ? v : undefined);
 const OUTS: readonly unknown[] = ['lead', 'person', 'closed', 'failed', 'silent'];
 /** 틀린 칸을 버린 뒤에도 답을 기다리는 참가자가 있으면 진행 대화는 묻는 차례만 쥔다. 보통 차례로 남아 답을 기다리는 참가자에게 또 맡기지 않게 한다. */
