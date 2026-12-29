@@ -189,8 +189,9 @@ export function cleanCatalog(stdout: string): string | null {
   }
 }
 
-/** 남아 있어도 되는 도구. 파일도 명령도 인터넷도 없다. */
-const HARMLESS = new Set(['wait', 'request_user_input', 'request_user_input_async', 'send_message_to_user_async', 'send_user_message_async', 'update_plan', 'list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource']);
+const TO_USER = ['request_user_input', 'request_user_input_async', 'send_message_to_user_async', 'send_user_message_async'];
+/** 남아 있어도 되는 도구. 파일도 명령도 인터넷도 없다. Codex 0.180 은 사용자에게 묻고 말하는 도구를 message_user 로 묶는다. 묶음에 다른 도구가 생길 수 있어 묶음째 받지 않고 이름마다 받는다. */
+const HARMLESS = new Set([...TO_USER, ...TO_USER.flatMap((n) => [`message_user.${n}`, `message_user__${n}`]), 'wait', 'update_plan', 'list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource']);
 const harmless = (name: string) => HARMLESS.has(name) || /^(?:clock(?:$|[._])|mcp__aic__)/.test(name);
 /** 도구를 자바스크립트로 묶어 부르는 도구. 그 안에서 부를 수 있는 것은 따로 물어야 한다. */
 const EXEC = 'exec';

@@ -194,6 +194,8 @@ test('도구의 검사: 끄지 못한 도구가 있거나 확인하지 못하면
     [{ outer: ['exec', 'wait', 'shell'] }, /could not turn off.*: shell$/],
     [{ inner: ['read_mcp_resource', 'exec_command'] }, /: exec_command$/],
     [{ inner: ['exec'] }, /: exec$/],
+    [{ inner: ['message_user__request_user_input', 'message_user__run'] }, /: message_user__run$/],
+    [{ tools: [{ type: 'namespace', name: 'message_user', tools: [{ name: 'request_user_input' }, { name: 'open' }] }] }, /: message_user\.open$/],
     [{ byLogin: ['image_gen__imagegen'] }, /: image_gen__imagegen$/],
     [{ byHome: ['mcp__plugin__run'] }, /: mcp__plugin__run$/],
     [{ version: null }, /could not read the version/],
@@ -221,6 +223,11 @@ test('도구의 검사: 끄지 못한 도구가 있거나 확인하지 못하면
   assert.equal(f.calls('openai').length, 2);
   f.behave({});
   assert.deepEqual(await once(f.runner, job()), DONE);
+  // Codex 0.180 은 사용자에게 묻는 도구를 message_user 로 묶는다
+  f.behave({ inner: ['message_user__request_user_input', 'message_user__send_message_to_user_async'] });
+  assert.deepEqual(await once(f.runner, job({ effort: 'high' })), DONE);
+  f.behave({ outer: null, tools: [{ type: 'namespace', name: 'message_user', tools: [{ type: 'function', name: 'request_user_input' }] }] });
+  assert.deepEqual(await once(f.runner, job({ effort: 'low' })), DONE);
   // exec 이 없는 모델은 한 번의 요청으로 안다
   f.behave({ outer: null, tools: [{ type: 'function', name: 'update_plan' }] });
   assert.deepEqual(await once(f.runner, job({ model: 'gpt-b' })), DONE);
