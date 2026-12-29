@@ -81,6 +81,8 @@ export class ChatWindows {
 
   private take(chat: string, c: Opened, window: BridgeWindow, met: boolean): void {
     const before = c.top?.own ?? null;
+    // 닫힌 창은 잊는다. 아래의 onTaken 이 그 창의 남은 연결을 끊을 때 touch 를 불러, 두면 열린 창으로 보고 번호를 다시 넘긴다. 살아 있던 창이면 다음 요청 때 다시 알게 된다
+    for (const own of [...c.known.keys()]) if (own !== window.own && !this.open(own)) c.known.delete(own);
     c.top = window;
     this.onTaken(chat, window, before, before !== null || met);
   }

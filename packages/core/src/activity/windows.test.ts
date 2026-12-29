@@ -59,6 +59,27 @@ test('나중 창이 닫혀 재연결 시간이 지나면 열려 있는 앞 창�
   assert.equal(s.taken.length, 4);
 });
 
+test('번호를 되찾으면서 닫힌 창의 남은 연결을 끊어도 그 창에 번호를 다시 넘기지 않는다. 살아 있던 창이면 다음 요청 때 되찾는다', () => {
+  // 요청으로 되찾을 때와 시간이 지나 되찾을 때
+  for (const back of [(s: ReturnType<typeof stage>, x: { own: string; at: number }) => void s.on(x), (s: ReturnType<typeof stage>) => s.w.settle()]) {
+    const s = stage();
+    const [a, b] = [win(1, 100), win(2, 200)];
+    for (const x of [a, b]) s.on(x);
+    s.off(b);
+    s.now += BRIDGE_GAP_MS + 1;
+    // 서버는 번호를 넘기면서 앞의 주인이던 창의 연결을 끊고, 그때 touch 가 온다
+    const taken = s.w.onTaken;
+    s.w.onTaken = (chat, now, before, again) => { taken(chat, now, before, again); if (before) s.w.touch(before); };
+    back(s, a);
+    const count = s.taken.length;
+    s.w.settle();
+    assert.equal(s.on(a), CHAT);
+    assert.equal(s.taken.length, count, '번호가 다시 오가지 않는다');
+    assert.equal(s.on(b), CHAT);
+    assert.equal(s.on(a), a.own);
+  }
+});
+
 test('켜진 때는 열려 있는 창끼리만 견준다. 시계가 뒤로 간 뒤에 다시 연 창도 닫힌 창에 밀리지 않는다', () => {
   const s = stage();
   s.on(win(1, 500));
