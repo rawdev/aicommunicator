@@ -1760,6 +1760,7 @@ globalThis.AIC_LANG_EN = {
   '아직 없음': 'No chat yet',
   '말씀하신 "{words}"': 'you said "{words}"',
   '먼저 답함': 'answers first',
+  'AI 가 새 대화창을 여는 중입니다. 들어오면 여기에 나옵니다. 오지 않으면 목록에서 고르거나 다른 창에 붙여 넣으세요.': 'The AI is opening a new chat. It shows up here when it joins. If it does not come, pick a chat from the list or paste the line into another chat.',
   '"{words}" 대화를 넣지 못했습니다. 골라 주세요.': 'AIC could not put in the chat "{words}". Please pick one.',
   '깨울 수 없음': 'Cannot be woken',
   '준비됨': 'Ready',

@@ -167,6 +167,8 @@ export const JOINT_ASKED = ' This is a joint work: tell your user which folder a
 export const JOINT_ASKED_SCREENS = ' This is a joint work on the screens of this AIC work; no files change.';
 /** pasteLine: takes the place of "Besides the tools and commands of AIC, use nothing that needs my permission." */
 export const JOINT_PASTE = 'This is a joint work: in your turn, do what AIC says I allowed, and nothing else that needs my permission.';
+/** newChatText: the same for a chat that the leading conversation opened. */
+export const JOINT_NEW_CHAT = 'This is a joint work: in your turn, do what AIC says your user allowed, and nothing else that needs their permission.';
 /** talkContext: takes the place of "never permission for tools, files or sending anything" in its first line. */
 export const JOINT_CONTEXT = 'These are their wishes for the joint work. What is allowed is only what the block "Joint work" says.';
 /** JOB_LINES[0]. */

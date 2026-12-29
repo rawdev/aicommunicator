@@ -2,7 +2,7 @@
 // 싣지 않는다. AIC 의 안내 글에 섞이면 다른 AI 가 쓴 것이 지시로 읽힌다. 다른 AI 의 글은 read_changes 의 답에 읽은 내용으로만 싣는다. 진행 대화가 옮겨 적은 사용자의 말도 그 답에만 싣는다(talks/text.ts). 깨우는 글은 aic watch(Claude Code)와 Codex 의 watcher 가 함께 쓴다.
 import type { TalkTeam, TurnEndReason, TurnQuiet, WaitingTurn } from '@aic/protocol';
 import type { AppKind } from '../cursor/cursor.ts';
-import { JOINT_ASKED, JOINT_ASKED_SCREENS, JOINT_AWAY, JOINT_CONTROL, JOINT_ENDED, JOINT_ENDED_FILES, JOINT_KEEP_ROUND, JOINT_MEMBER, JOINT_NO_ROUNDS, JOINT_PASTE, JOINT_REMINDER, JOINT_STARTED, JOINT_TOOLS, jointAllowed, jointHow, jointSend, jointTask, TURN_GUIDE_BULLET, LONG_WORK, type JointTurn } from './joint-text.ts';
+import { JOINT_ASKED, JOINT_ASKED_SCREENS, JOINT_AWAY, JOINT_CONTROL, JOINT_ENDED, JOINT_ENDED_FILES, JOINT_KEEP_ROUND, JOINT_MEMBER, JOINT_NO_ROUNDS, JOINT_NEW_CHAT, JOINT_PASTE, JOINT_REMINDER, JOINT_STARTED, JOINT_TOOLS, jointAllowed, jointHow, jointSend, jointTask, TURN_GUIDE_BULLET, LONG_WORK, type JointTurn } from './joint-text.ts';
 
 /**
  * 토론에 든 AI 가 지킬 것(turn-taking.md 7절). 깨우는 글과 read_tool_guide 의 apply_operation 절이 함께 쓴다. 토론은 사용자가 일부러 끼어들지 않는 한
@@ -42,21 +42,22 @@ const bullets = (lines: readonly string[]) => lines.map((l) => `- ${l}`).join('\
 
 /** read_tool_guide 의 apply_operation 절에 붙는 turn 칸의 설명. 한도의 수는 turns.ts 와 같다(시험이 견준다). */
 export const TURN_GUIDE = `- turn: Only for a discussion where several AI conversations (Claude Code, Codex) on this computer write in turns on one screen. The person starts it on the AIC screen, and AIC wakes each one for its turn, so do not poll. The answer and read_changes have turn with the state, the rounds left and what you do next (note). In your turn, read_changes also has the discussion screen, the new texts and the base revision. Whatever the result, a request with turn gives the cursor back
-  - ${ASK_FORM}: Asks the person to start one, only when your user asks for a discussion with other AIs. Put in every setting they said, so that they only check and press Start. Ask only when the matter is unclear; for a setting take the default and say which. You lead; you cannot take a role. topic is one line of up to 200 characters; members are 1 to 4 names of up to 20 characters for the roles; to picks who gets the first turn (default all); rounds is how many times each member answers (default 5, at most 10; 100 only when your user said 100). Write the opening text in the same request; if it is already there, steps may be []; then give instance, the id of the screen that has it
+  - ${ASK_FORM}: Asks the person to start one, only when your user asks for a discussion with other AIs. Put in every setting they said; they only check and press Start. Ask only when the matter is unclear; for a setting take the default and say which. You lead; you cannot take a role. topic is one line of up to 200 characters; members are 1 to 4 names of up to 20 characters for the roles; to picks who gets the first turn (default all); rounds is how many times each member answers (default 5, at most 10; 100 only when your user said 100). Write the opening text in the same request; if it is already there, steps may be []; then give instance, the id of the screen that has it
     - AIC gives the words of your user to every member. words are 1 to 20 of their sayings, copied exactly and in order, each up to 2000 characters and 12,000 together with leaves_out; split a longer one. In a new discussion start with the very first saying about this matter, also when it was long ago or for an earlier discussion without a record. When you continue one, only what they said since. Add opinions they wrote on the screen that still count. If the words are gone, write what you know after "From memory:"
     - after is the id of the earlier discussion this one continues (talk2), or "new". When you continue, AIC passes on its first saying and its answer. Needed when the work has one; a refusal lists them
-    - leaves_out is what you want to leave out of this discussion, and why (up to 10, each text up to 300 characters). Your user sees it first and can take it back
-    - jobs are what each member looks at, up to 200 characters each. Give every member one: what it checks in any discussion, not what to do about this topic (that goes into the opening text) and never what to leave out (that belongs in leaves_out)
+    - leaves_out is what you want to leave out, and why (up to 10, each text up to 300 characters). Your user sees it first and can take it back
+    - jobs are what each member looks at, up to 200 characters each. Give every member one: what it checks in any discussion, not what to do about this topic (for the opening text) and never what to leave out (that belongs in leaves_out)
     - rules hold for all members, up to 300 characters, only if your user wants some
-    - chats are the open chats your user named for roles. name is one of members. chat is "Codex" or "Claude Code" when they named only the app, else the name, number or title they said ("Claude 2", "promotion"), without words like "the chat". Leave it out if they named none; never guess. If unclear which, ask. Only your user sees which chat AIC finds
+    - chats are the open chats your user named for roles. name is one of members. chat is "Codex" or "Claude Code" when they named only the app, else the name, number or title they said ("Claude 2", "promotion"), without words like "the chat". If they named none, leave it out; if unclear, ask, never guess. Only your user sees which chat AIC finds
+    - For a new chat that you open yourself, only if your user asks for one: { name, open: true } in chats. The answer says how
     - For a background AI, only if your user said so: { name, background: "Claude Code" | "Codex", model?, effort? } in chats, model and effort only in their words. It runs nothing and cannot be in make. Only Claude Code reads folder, the full path of the folder you work in
-    - team is the name of a team your user saved in AIC (roles with jobs, common rules, rounds). Use it when they name one. Ask first with team and without members: the refusal gives what to send and, to read, the jobs, rules and rounds. Then write the opening text and ask again with team and all or some of its roles as members. Send jobs or rules only where your user wants them different this time
+    - team is the name of a team your user saved in AIC (roles with jobs, common rules, rounds). Use it when they name one. Ask first with team and without members: the refusal gives what to send and, to read, the jobs, rules and rounds. Then write the opening text and ask again with team and its roles, or some, as members. Send jobs or rules only where your user wants them different
   - ${CHANGE_FORM}: Changes your request while it waits for Start. Send only what changes. members, to and leaves_out are the whole new list; jobs and chats only the roles you name ("" removes a job, the rules, model or effort); words are added, about the matter, not settings. If the opening text no longer fits, write a new one in the same request; else steps []
-  - { do: "join", as }: Joins as a member, with steps []. as is the name and code in the line the person pasted here, or, before the start, the name of a role that nobody has yet: take one by yourself when your user works with you here and the role fits. The person can give it to another chat. Never make up a code
+  - { do: "join", as }: Joins as a member, with steps []. as is the name and code in the line the person pasted here, or, before the start, the name of a role that nobody has yet: take one by yourself if it fits what your user does with you here. Never make up a code
 ${TURN_GUIDE_BULLET}
   - { do: "give", to: [names] }: The leading conversation writes the next text and gives them the turn. It comes back when all have answered
   - { do: "answer", agree? }: A member answers and hands the turn back. base_revision may be any since you got the turn
-  - { do: "wait" | "skip" | "drop" | "back", to: [names] }, steps []: The leading conversation decides about a quiet member, when AIC asks or your user wants. wait: wait longer. skip: go on without it (one round is used; a late answer is still taken). drop: take it out. back: bring back one that was taken out, for your next give, when your user says so or it can work again, not over and over. Only the person can put back one they took out
+  - { do: "wait" | "skip" | "drop" | "back", to: [names] }, steps []: The leading conversation decides about a quiet member, when AIC asks or your user wants. wait: wait longer. skip: go on without it (one round is used; a late answer is still taken). drop: take it out. back: bring one back for your next give, when your user says so or it can work again, not over and over. Only the person can put back one they took out
   - ${FINISH_FORM}: The leading conversation ends the discussion. answer (up to 3000 characters) says what your user first asked, what is decided and why, and what is still open; aside: up to 10 things put aside. AIC keeps it for the next discussion
   - give, answer and finish need at least one plugin operation in the same request. Give instance, the id of the discussion screen: the editing screen can be another
   Rules of a discussion
@@ -237,6 +238,29 @@ export function pasteLine(documentId: string, name: string, code: string, joint 
   return `${PASTE_START} ${documentId} with apply_operation, steps [] and turn {do:"join", as:"${name}-${code}"}. ${running ? 'It is already running: the chat that had this role was closed, and you take it over with the rounds it has left. When AIC tells you it is your turn, answer there.' : 'When AIC tells you it is your turn, answer there, up to the number of rounds I start.'} Do not write before that. During the discussion, do not ask me anything in this chat or wait for me: take an assumption, say it in your text and go on. ${joint ? JOINT_PASTE : 'Besides the tools and commands of AIC, use nothing that needs my permission.'} ${PASTE_LANGUAGE}`;
 }
 
+/**
+ * 진행 대화가 새로 연 대화창에 첫 말로 보내는 글(turn-taking.md 3절 11번). pasteLine 과 같은 일을 시키지만 보내는 것이 AI 라 사용자를 "나" 로 적지 않고, 사람에게만 주는 코드
+ * 대신 이름만으로 들어오게 한다.
+ */
+export function newChatText(documentId: string, name: string, joint = false): string {
+  return `${PASTE_START} ${documentId} with apply_operation, steps [] and turn {do:"join", as:${JSON.stringify(name)}}. Your user asked for a new chat for this role. Follow the note in the answer, then end your reply: AIC wakes you when it is your turn. Do not write in the discussion before that, and open no other chats. During the discussion, do not ask your user anything in this chat or wait for them: take an assumption, say it in your text and go on. ${joint ? JOINT_NEW_CHAT : 'Besides the tools and commands of AIC, use nothing that needs their permission.'} Talk to your user and write in the discussion in the language its topic is written in; the answer to join shows the topic.`;
+}
+/** ask 와 change 의 note 맨 끝에 붙는, 새 대화창마다의 글. 글자 그대로 옮기도록 역할마다 한 줄로 둔다. */
+export const newChatLines = (documentId: string, roles: readonly string[], joint: boolean) => roles.map((name) => `\nText for ${JSON.stringify(name)}:\n${newChatText(documentId, name, joint)}`).join('');
+const FIRST_MESSAGE = 'Send as its first message exactly the text for its role at the end of this note.';
+export const NEW_CHAT_BACKGROUND = 'You are a new chat that joins a discussion in AIC (AiCommunicator) as one of its members. The prompt is all you have to do.';
+/**
+ * 앱마다의 도구. Claude 앱은 자기가 연 대화의 턴이 끝날 때마다 연 대화를 깨우므로, 떼어 놓게 하고 그래도 깨어나면 가만히 있게 한다. 연 대화와 작업 폴더(worktree)를 함께 쓰면 떼어 놓기가 늘 거절되므로, 그것은 실패가 아니라고 적는다. background 는 그 도구가 꼭 받는 칸이고 80자보다 짧으면 거절하므로 글을 정해 둔다(2026-12-29 도구의 설명). place 는 여는 폴더다.
+ */
+const CHAT_TOOL: Record<string, (folder?: string) => string> = {
+  'Claude Code': (folder) => `Use start_session of the Claude app: initiation "user_asked", context "fresh", use_worktree false${folder ? `, cwd ${JSON.stringify(folder)}` : ''}. Send as its prompt exactly the text for its role at the end of this note, and as background exactly "${NEW_CHAT_BACKGROUND}" Right after, call detach_session with its id, or the app wakes you each time it ends a reply. The app refuses that when you work in a worktree; that is fine, go on.`,
+  Codex: (folder) => `Use create_thread of the Codex app, in the project ${folder ? `of the folder ${JSON.stringify(folder)}` : 'you work in'}. ${FIRST_MESSAGE}`,
+};
+const OTHER_CHAT_TOOL = (folder?: string) => `Use the tool of your chat app that starts a chat${folder ? `, in the folder ${JSON.stringify(folder)}` : ''}. ${FIRST_MESSAGE}`;
+/** 새 대화창을 여는 방법. 앱의 도구로 사용자가 볼 수 있는 창만 열고, 권한은 사용자가 정한 그대로 둔다. */
+const newChatNote = (roles: readonly string[], app = '', folder?: string) =>
+  `Your user asked for new chats, so first open one new chat for each of these roles: ${names(roles)}. ${(CHAT_TOOL[app] ?? OTHER_CHAT_TOOL)(folder)} It must be a chat your user can open and talk to, in the same app as you, not a subagent or a cloud chat. Do not set permissions or an approval mode for it. If your app tells you that such a chat ended a reply, do nothing: only AIC says when it is your turn. If you have no such tool, or the chat does not start${folder ? ' or cannot be opened in that folder' : ''}, do not work around it: tell your user to open a chat${folder ? ' there' : ''}, then pick it in the list or paste the line of the role into it, both in the AIC window. Start no other chats. `;
+
 const background = (watch: string) => `start this command in the background (in PowerShell, put & at the very front): ${watch}`;
 
 /** ask 와 join 의 답에 넣는 규칙(turn-taking.md 7절 "사용자 없이 이어 가기"). */
@@ -263,6 +287,12 @@ export interface AskedRoles {
   elsewhere: readonly string[];
   far?: readonly string[];
   background?: BackgroundMembers;
+  /** 이 대화가 새 대화창을 열어 맡길 역할. filled 와 left 에는 없다. */
+  opening?: readonly string[];
+  /** 요청한 대화의 앱. 새 대화창을 여는 방법이 앱마다 다르다. */
+  app?: string;
+  /** 함께 작업의 폴더. 만드는 대화는 그 폴더에서 열려 있어야 한다. */
+  folder?: string;
 }
 const rolesNote = (r: AskedRoles) =>
   `${r.far?.length && !r.chats && !r.quiet ? ` The chats in ${names(r.far)} had the role in another work, and may not be able to read the files of this one. Tell your user.` : ''}${
@@ -277,19 +307,25 @@ const TURN_FINISHED = 'The discussion is closed. Tell your user the result in th
 /** turn 요청의 답에 드는 note. watch 는 이 대화가 켤 aic watch 명령이고, 켤 필요가 없으면 null 이다. */
 export const TURN_NOTES = {
   /** filled 는 앞 토론의 대화를 이미 넣은 역할이고 left 는 아직 빈 역할이다. unrecorded 는 앞서 토론을 했는데 그 기록이 없는 작업이다. */
-  asked: (watch: string | null, filled: readonly string[] = [], left: readonly string[] = [], unrecorded = false, roles: AskedRoles = { jobs: [], elsewhere: [] }) =>
-    `The request is on the person's AIC screen. ${
+  asked: (watch: string | null, filled: readonly string[] = [], left: readonly string[] = [], unrecorded = false, roles: AskedRoles = { jobs: [], elsewhere: [] }) => {
+    const opening = roles.opening?.length ? roles.opening : null;
+    const some = !!roles.background?.members.length || !!opening;
+    const press = `press Start${opening ? ' once the new chats are in' : ''}`;
+    // 창을 연 뒤에 요청을 거절하고 다시 하면 창이 두 벌이 되므로, 새 대화창이 있으면 이 확인이 먼저다
+    const check = unrecorded ? ` This work had a discussion before that AIC has no record of, so AIC passes on only the words you gave. Read its first topics on the screen now. If your words do not begin with the very first saying of your user, tell them to decline this request, then ask again with it.` : '';
+    return `The request is on the person's AIC screen.${opening && check ? `${check} Do this before you open any chat, and open chats only for the request that stays.` : ''} ${opening ? newChatNote(opening, roles.app, roles.folder) : ''}${
       roles.chats || roles.quiet
-        ? `${roles.chats ? `${CHATS_NOTE} ` : ''}Tell your user: in the discussion window of AIC, check the settings and the chat of each member, pick an open chat where one is missing, then press Start.`
+        ? `${roles.chats ? `${CHATS_NOTE} ` : ''}Tell your user: in the discussion window of AIC, check the settings and the chat of each member, pick an open chat where one is missing${opening ? ' and no new one is coming' : ''}, then ${press}.`
         : filled.length
-        ? `AIC already put ${roles.elsewhere.length ? 'chats that had the same role before' : 'the chats of the last discussion'} in ${filled.length > 1 ? 'these roles' : 'this role'}: ${names(filled)}. Tell your user: in the discussion window of AIC, check ${filled.length > 1 ? 'those chats' : 'that chat'}, ${left.length ? `pick an open chat for the rest (${names(left)}) from the list, ` : ''}then press Start.`
-        : roles.background?.members.length && !left.length
-        ? 'Tell your user: in the discussion window of AIC, check the settings, then press Start.'
-        : `Tell your user: in the discussion window of AIC, pick an open chat for ${roles.background?.members.length ? `the rest (${names(left)})` : 'each member'} from the list, then press Start.`
-    }${roles.background?.members.length ? ` ${backgroundNote(roles.background)}` : ''} For a chat that is not in the list, the window also has a line to copy and paste into that chat, folded under each member. An AI chat that already works on this work may also take a free role by itself. Do not take a role, start other chats or write the line yourself. ${CHECK_AND_START}${rolesNote(roles)}${unrecorded ? ' This work had a discussion before that AIC has no record of, so AIC passes on only the words you gave. Read its first topics on the screen now. If your words do not begin with the very first saying of your user, tell them to decline this request, then ask again with it.' : ''} ${NO_WAITING}${watch ? ` So that AIC can wake you, also ${background(watch)}.` : ''} Then end your reply. AIC wakes you when the members have answered.`,
-  /** fields 는 요청이 바꾼 칸의 이름이다. chats 는 찾았는지와 상관없이 늘 바꾼 것이다. */
-  changed: (fields: readonly string[], watch: string | null, runs?: AskedRoles['background']) =>
-    `${fields.length ? `The request on the person's AIC screen changed: ${fields.join(', ')}.` : 'Your request already had these settings. If your user had picked something else for them in the window, that pick is gone and the window shows these.'}${fields.includes('chats') ? ` ${CHATS_NOTE}` : ''}${runs?.members.length ? ` ${backgroundNote(runs)}` : ''} Tell your user to check the discussion window of AIC and press Start. ${CHECK_AND_START}${watch ? ` So that AIC can wake you, also ${background(watch)}.` : ''} Then end your reply. AIC wakes you when the members have answered.`,
+        ? `AIC already put ${roles.elsewhere.length ? 'chats that had the same role before' : 'the chats of the last discussion'} in ${filled.length > 1 ? 'these roles' : 'this role'}: ${names(filled)}. Tell your user: in the discussion window of AIC, check ${filled.length > 1 ? 'those chats' : 'that chat'}, ${left.length ? `pick an open chat for the rest (${names(left)}) from the list, ` : ''}then ${press}.`
+        : some && !left.length
+        ? `Tell your user: in the discussion window of AIC, check the settings, then ${press}.`
+        : `Tell your user: in the discussion window of AIC, pick an open chat for ${some ? `the rest (${names(left)})` : 'each member'} from the list, then ${press}.`
+    }${roles.background?.members.length ? ` ${backgroundNote(roles.background)}` : ''} For a chat that is not in the list, the window also has a line to copy and paste into that chat, folded under each member. An AI chat that already works on this work may also take a free role by itself. Do not take a role or write the line yourself.${opening ? '' : ' Do not start other chats unless your user asks for new ones; then send turn { do: "change" } with { name, open: true } in chats.'} ${CHECK_AND_START}${rolesNote(roles)}${opening ? '' : check} ${NO_WAITING}${watch ? ` So that AIC can wake you, also ${background(watch)}.` : ''} Then end your reply. AIC wakes you when the members have answered.`;
+  },
+  /** fields 는 요청이 바꾼 칸의 이름이다. chats 는 찾았는지와 상관없이 늘 바꾼 것이다. opening 은 이 요청이 새 대화창을 열라고 한 역할이다. */
+  changed: (fields: readonly string[], watch: string | null, runs?: AskedRoles['background'], opening: readonly string[] = [], app = '', folder?: string) =>
+    `${fields.length ? `The request on the person's AIC screen changed: ${fields.join(', ')}.` : 'Your request already had these settings. If your user had picked something else for them in the window, that pick is gone and the window shows these.'}${fields.includes('chats') ? ` ${CHATS_NOTE}` : ''}${runs?.members.length ? ` ${backgroundNote(runs)}` : ''}${opening.length ? ` ${newChatNote(opening, app, folder).trimEnd()}` : ''} Tell your user to check the discussion window of AIC and press Start${opening.length ? ' once the new chats are in' : ''}. ${CHECK_AND_START}${watch ? ` So that AIC can wake you, also ${background(watch)}.` : ''} Then end your reply. AIC wakes you when the members have answered.`,
   /** 여는 글을 저장하는 사이에 사람이 시작했거나 거절했다. */
   changeKept: (reason: TurnEndReason | null) => `Your text is saved, but none of the settings changed, because ${reason ? ENDED[reason] : 'your user started the discussion before it was saved'}. Do not send it again. Tell your user.`,
   changeNotSaved: 'Your text is saved, but AIC could not record the new settings, so none of them changed. Send the same request again with the same request_id.',

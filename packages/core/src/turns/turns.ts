@@ -17,7 +17,7 @@ import { abandoned, backgroundFolder, checkReport, jointGate, jointHalted, joint
 import { JOINT_KEEP_MAKE, JOINT_REFUSALS, JOINT_WAITS, jointBlock, jointPlace } from './joint-text.ts';
 import { askedChats, askedTeam, askedTexts, chosenSetup, teamTexts, withAsked, type AskedTexts, type RoleTexts } from './setup.ts';
 import { MemoryTurnStore, type Exchange, type HeldTurn, type TurnMember, type TurnParty, type TurnRecord, type TurnStore } from './store.ts';
-import { backText, endedNote, endedText, jointAsked, pasteLine, quietBlock, STATE_NOTES, TURN_NOTES, TURN_REFUSALS, yourTurnNote } from './text.ts';
+import { backText, endedNote, endedText, jointAsked, newChatLines, pasteLine, quietBlock, STATE_NOTES, TURN_NOTES, TURN_REFUSALS, yourTurnNote } from './text.ts';
 
 /**
  * 차례를 받은 대화가 조용하면 한 번 더 깨우기까지(turn-taking.md 5절 2번)와, 조용한 참가자를 어떻게 할지 진행 대화에게 묻기까지(7절, rawdev 2026-12-26). AIC 는 멈춘 AI 와 오래 계산하는 AI 를
@@ -213,6 +213,7 @@ const vacate = (m: TurnMember) => {
   delete m.before;
   delete m.pick;
   delete m.asked;
+  delete m.opening;
   delete m.run;
 };
 /** 백그라운드 참가자의 프로그램. 파일의 run 칸이 틀려 버렸으면 앱의 이름으로 안다. */
@@ -331,6 +332,8 @@ interface AskedSettings {
   chats: Array<{ name: string; chat: string }>;
   /** 백그라운드 AI 가 맡을 역할과, 그들이 읽을 폴더. 모델과 강도가 빈 글이면 기본값이고, 폴더가 빈 글이면 없앤다. */
   background: Array<{ name: string } & RunPick>;
+  /** 요청한 AI 가 새 대화창을 열어 맡길 역할. */
+  opening: string[];
   folder?: string;
   /** 불러온 팀에서 다시 넣는 역할의, 저장한 맡은 일. */
   saved: RoleTexts['jobs'];
@@ -685,14 +688,14 @@ export class Turns implements RunTurns {
    * 안다. 찾았는지와 상관없이 정해지는 것만 본다.
    */
   private hushed(): boolean {
-    return this.all.some((e) => live(e) && e.members.some((m) => m.asked !== undefined));
+    return this.all.some((e) => live(e) && (e.hush || e.members.some((m) => m.asked !== undefined)));
   }
 
-  /** AI 가 스스로 맡을 수 있는 역할. 사용자가 대화를 부른 역할은 찾지 못했어도 넣지 않는다. 앞서 맡은 대화가 있는데 빈 역할은 그 대화를 부른 말로 찾았다는 뜻일 수 있다(hushed). */
+  /** AI 가 스스로 맡을 수 있는 역할. 사용자가 대화를 부른 역할은 찾지 못했어도 넣지 않는다. 앞서 맡은 대화가 있는데 빈 역할은 그 대화를 부른 말로 찾았다는 뜻일 수 있다(hushed). 새 대화창을 열어 맡길 역할도 다른 대화가 먼저 맡지 않게 넣지 않는다. */
   private freeRoles(e: Exchange): string[] {
     const quiet = this.hushed();
     const had = (role: string) => [this.before(e.document, role), ...(e.team === undefined ? [] : this.elsewhere(e.document, role))].some((c) => c && c.chat !== e.control.chat);
-    return present(e).filter((m) => m.chat === null && m.asked === undefined && !(quiet && had(m.name))).map((m) => m.name);
+    return present(e).filter((m) => m.chat === null && m.asked === undefined && !m.opening && !(quiet && had(m.name))).map((m) => m.name);
   }
 
   /**
@@ -848,6 +851,7 @@ export class Turns implements RunTurns {
         ...(isRunChat(m.chat) ? { background: this.runView(m) } : {}),
         ...(m.pick && e.state === 'waiting' ? { pick: m.pick } : {}),
         ...(m.asked && e.state === 'waiting' ? { asked: m.asked } : {}),
+        ...(m.opening && e.state === 'waiting' ? { opening: true as const } : {}),
       };
     });
     const first = e.joint ? firstMaker(e) : firstOf(e);
@@ -1578,7 +1582,8 @@ export class Turns implements RunTurns {
       requests: [],
     };
     const far = this.put(e, asked, open);
-    const roles = (filled: boolean) => e.members.filter((m) => (m.chat !== null) === filled && !isRunChat(m.chat)).map((m) => m.name);
+    const roles = (filled: boolean) => e.members.filter((m) => (m.chat !== null) === filled && !isRunChat(m.chat) && !m.opening).map((m) => m.name);
+    const opening = e.members.filter((m) => m.opening).map((m) => m.name);
     const answer = this.answerOf(e, `${TURN_NOTES.asked(this.watchFor(e, chat, caller), roles(true), roles(false), talk.unrecorded, {
       ...(team ? { team: team.name, rules: team.rules !== undefined && e.rules !== undefined, own: turn.jobs !== undefined || turn.rules !== undefined } : {}),
       chats: asked.chats.length > 0,
@@ -1587,7 +1592,10 @@ export class Turns implements RunTurns {
       elsewhere: e.members.filter((m) => m.pick === 'elsewhere').map((m) => m.name),
       far,
       background: runsOf(e),
-    })}${e.joint ? jointAsked(e.joint.folder !== undefined) : ''}`);
+      opening,
+      app,
+      folder: e.joint?.folder,
+    })}${e.joint ? jointAsked(e.joint.folder !== undefined) : ''}${newChatLines(documentId, opening, !!e.joint)}`);
     e.requests.push({ chat, id: call.requestId, do: 'ask', saved: saving, answer });
     try {
       this.write([...this.all, e]);
@@ -1643,11 +1651,13 @@ export class Turns implements RunTurns {
         const touched = [
           ...fields, ...Object.keys(sent), ...(leavesOut ? ['leaves_out'] : []), ...(asked.team ? ['rounds', 'rules'] : []), ...(saving ? ['text'] : []),
           ...[...jobbed, ...asked.texts.jobs.map((j) => j.name), ...(asked.team ? n.members.map((m) => m.name) : [])].map((name) => `job:${name}`),
-          ...[...rolesChanged(chats, chatsIn(n)), ...[...asked.chats, ...asked.background].map((c) => c.name)].map((name) => `chat:${name}`),
+          ...[...rolesChanged(chats, chatsIn(n)), ...[...asked.chats, ...asked.background].map((c) => c.name), ...asked.opening].map((name) => `chat:${name}`),
         ];
         n.touched = { ...n.touched, ...Object.fromEntries(touched.map((k) => [k, n.changes!])) };
+        // 이번에 적은 역할의 것만 알린다. 앞에서 적은 역할의 창은 이미 열었을 수 있다
+        const opening = n.members.filter((m) => m.opening && asked.opening.includes(m.name)).map((m) => m.name);
         // 부른 대화를 찾았는지가 답에 나타나지 않게, chats 가 있으면 늘 바뀐 것으로 적는다
-        const a = this.answerOf(n, `${TURN_NOTES.changed([...fields, ...(jobbed.length ? ['jobs'] : []), ...(asked.chats.length ? ['chats'] : []), ...(asked.background.length ? ['background members'] : [])], this.watchFor(n, chat, caller), runsOf(n))}${n.joint ? jointAsked(n.joint.folder !== undefined) : ''}`);
+        const a = this.answerOf(n, `${TURN_NOTES.changed([...fields, ...(jobbed.length ? ['jobs'] : []), ...(asked.chats.length ? ['chats'] : []), ...(asked.background.length ? ['background members'] : []), ...(opening.length ? ['new chats'] : [])], this.watchFor(n, chat, caller), runsOf(n), opening, app, n.joint?.folder)}${n.joint ? jointAsked(n.joint.folder !== undefined) : ''}${newChatLines(documentId, opening, !!n.joint)}`);
         keepRequest(n, record(a));
         return a;
       });
@@ -1692,8 +1702,8 @@ export class Turns implements RunTurns {
     const back = team || !e?.team ? [] : members.filter((n) => !e.members.some((m) => m.name === n));
     const loaded = back.length ? this.teams().find((t) => sameName(t.name, e!.team!)) : undefined;
     const saved = loaded ? teamTexts(loaded).jobs.filter((j) => back.some((n) => same(n, j.name))) : [];
-    const { chats, background } = askedChats(turn.chats ?? [], members);
-    const named = (name: string) => chats.some((c) => c.name === name);
+    const { chats, background, opening } = askedChats(turn.chats ?? [], members);
+    const named = (name: string) => chats.some((c) => c.name === name) || opening.includes(name);
     // 요청에 적힌 것과, 다시 부르지 않아 남는 것
     const stay = e ? runsIn(e).filter((m) => members.includes(m.name) && !named(m.name) && !background.some((b) => b.name === m.name)) : [];
     const runs = background.length > 0 || stay.length > 0;
@@ -1705,7 +1715,7 @@ export class Turns implements RunTurns {
     const again = e && (turn.after === undefined || turn.after === (e.talk!.after ?? 'new'));
     const unrecorded = again ? e.talk!.unrecorded : this.unrecorded(documentId, work.talks).unrecorded;
     const talk = { ...(e ? changedTalk(turn, talkView(e.talk!), work.talks) : askedTalk(turn, work.talks)), ...(unrecorded ? { unrecorded } : {}) };
-    return { ...(turn.topic === undefined ? {} : { topic: topicLine(turn.topic) }), ...(names ? { names } : {}), ...(to ? { to } : {}), ...(turn.rounds === undefined ? {} : { rounds: turn.rounds }), ...(team ? { team: team.team } : {}), ...(turn.make === undefined ? {} : { make: turn.make && jointSettings(turn.make, this.dataDir) }), texts, chats, background, ...(folder === undefined ? {} : { folder }), saved, talk };
+    return { ...(turn.topic === undefined ? {} : { topic: topicLine(turn.topic) }), ...(names ? { names } : {}), ...(to ? { to } : {}), ...(turn.rounds === undefined ? {} : { rounds: turn.rounds }), ...(team ? { team: team.team } : {}), ...(turn.make === undefined ? {} : { make: turn.make && jointSettings(turn.make, this.dataDir) }), texts, chats, background, opening, ...(folder === undefined ? {} : { folder }), saved, talk };
   }
 
   /**
@@ -1713,6 +1723,7 @@ export class Turns implements RunTurns {
    * 대화를 넣은 역할을 답한다.
    */
   private put(n: Exchange, a: AskedSettings, open: readonly OpenChat[]): string[] {
+    const quiet = n.members.some((m) => m.asked !== undefined);
     if (a.topic !== undefined) n.topic = a.topic;
     const fresh = new Set<string>();
     if (a.names) {
@@ -1754,7 +1765,16 @@ export class Turns implements RunTurns {
       runBackground(m, pick);
       fresh.delete(m.name);
     }
-    return this.fill(n, fresh, a.chats, open);
+    // 새 대화창을 바라는 역할이라 앞 토론의 대화를 넣지 않는다
+    for (const m of present(n).filter((x) => a.opening.includes(x.name))) {
+      vacate(m);
+      m.opening = true;
+      fresh.delete(m.name);
+    }
+    const far = this.fill(n, fresh, a.chats, open);
+    // AI 가 부른 말을 지워 감춤을 풀지 못하게 한다. 풀리면 다른 빈 역할이 부른 대화를 찾았는지를 드러낸다
+    if (quiet && !n.members.some((m) => m.asked !== undefined)) n.hush = true;
+    return far;
   }
 
   /**
@@ -1869,7 +1889,8 @@ export class Turns implements RunTurns {
     }
     if (now && e.state === 'running' && m.dropped) throw refuse('turn_not_member', e.joint ? TURN_REFUSALS.droppedOutJoint : TURN_REFUSALS.droppedOut);
     const free = this.freeRoles(e);
-    if (!lined && m.chat !== chat && !free.includes(m.name)) throw refuse('turn_role_taken', TURN_REFUSALS.roleTaken(m.name, free));
+    // opening 인 역할은 요청이 비우라고 해서 빈 것이라, 부른 대화를 찾았는지가 드러나지 않는다
+    if (!lined && m.chat !== chat && !m.opening && !free.includes(m.name)) throw refuse('turn_role_taken', TURN_REFUSALS.roleTaken(m.name, free));
     // 스스로 맡은 대화에 사람이 줄을 붙여 넣으면 사람이 정한 것이 된다. 이름만 다시 보낸 것은 바꾸지 않는다
     const by = lined ? 'line' : now ? (m.joinedBy ?? 'line') : 'self';
     const moved = !now || by !== (m.joinedBy ?? 'line') || (lined !== undefined && m.before === true);
@@ -1884,6 +1905,7 @@ export class Turns implements RunTurns {
           delete me.before;
           delete me.pick;
           delete me.asked;
+          delete me.opening;
           delete me.run;
         }
         me.app = appTitle(caller.app);

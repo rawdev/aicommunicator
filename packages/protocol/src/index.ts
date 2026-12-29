@@ -792,8 +792,9 @@ export interface TurnSettings {
    * 대화에서 찾아 넣는다. 찾았는지는 AI 에게 알리지 않는다. 알리면 제목을 짐작해 맞혀 볼 수 있다. 사람의 화면만 결과를 본다(TurnMemberView 의 asked).
    * chat 대신 background 를 주면 그 역할을 백그라운드 AI 가 맡는다. 둘 가운데 하나만 준다. model 과 effort 는 background 와만 주고, 사용자가 말한 그대로 적는다. 코어가 쓸 수 있는 것에서
    * 찾고, 없으면 turn_background_model 로 거절하며 모두 알려 준다. 빈 글은 기본값이다. change 에서 같은 프로그램인 역할에 하나만 적으면 다른 것은 그대로 두고, 바꾼 모델에 없는 강도만 기본값이 된다.
+   * open 은 요청한 AI 가 자기 앱의 도구로 새 대화창을 열어 그 역할을 맡긴다는 말이다. 사용자가 새 대화창을 말했을 때만 쓰고, 다른 칸과 함께 주지 않는다. AIC 는 창을 열지 않고 역할을 비워 둔다.
    */
-  chats?: Array<{ name: string; chat?: string; background?: BackgroundApp; model?: string; effort?: string }>;
+  chats?: Array<{ name: string; chat?: string; background?: BackgroundApp; model?: string; effort?: string; open?: true }>;
   /** 백그라운드 Claude Code 가 읽을 폴더의 전체 경로. 진행하는 AI 가 일하는 폴더다. 그런 참가자가 있을 때만 받는다. change 에서 빈 글이면 폴더를 없앤다. */
   folder?: string;
   /** 함께 작업으로 요청한다. change 에서는 통째로 바꾸고, null 이면 다시 토론이 된다. 저장한 팀에는 들지 않는다. */
@@ -928,6 +929,8 @@ export interface TurnMemberView extends TurnPartyView {
    * 없거나 여럿이라 비워 둔 것이다.
    */
   asked?: string;
+  /** 요청한 AI 가 이 역할을 맡길 새 대화창을 여는 중이다. 시작을 기다리는 동안 아무도 맡지 않은 역할에만 있고, 누가 맡으면 없어진다. */
+  opening?: true;
   /** 답한 횟수와 남은 횟수. 건너뛰어 답 없이 쓴 횟수도 남은 횟수에서 뺀다. */
   answers: number;
   left: number;

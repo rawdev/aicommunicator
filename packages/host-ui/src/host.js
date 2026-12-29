@@ -10469,7 +10469,7 @@ function turnRow(p, removable) {
   );
   const help = {
     stuck: () => turnWakeHelp(p.note, p.background?.app),
-    missing: () => (p.asked ? t('"{words}" 대화를 넣지 못했습니다. 골라 주세요.', { words: p.asked }) : p.pick === 'leads' ? (turnsNow.make ? t('이 역할을 맡았던 대화가 공동 작업을 요청해서 진행을 맡습니다. 이 역할은 다른 대화에 맡기세요.') : t('이 역할을 맡았던 대화가 토론을 요청해서 진행을 맡습니다. 이 역할은 다른 대화에 맡기세요.')) : null),
+    missing: () => (p.opening ? t('AI 가 새 대화창을 여는 중입니다. 들어오면 여기에 나옵니다. 오지 않으면 목록에서 고르거나 다른 창에 붙여 넣으세요.') : p.asked ? t('"{words}" 대화를 넣지 못했습니다. 골라 주세요.', { words: p.asked }) : p.pick === 'leads' ? (turnsNow.make ? t('이 역할을 맡았던 대화가 공동 작업을 요청해서 진행을 맡습니다. 이 역할은 다른 대화에 맡기세요.') : t('이 역할을 맡았던 대화가 토론을 요청해서 진행을 맡습니다. 이 역할은 다른 대화에 맡기세요.')) : null),
   }[state]?.();
   return partyRow(turnUi, { 'data-turn-row': p.name }, {
     key: member ? `role:${p.name}` : 'lead',

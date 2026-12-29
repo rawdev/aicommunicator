@@ -148,6 +148,7 @@ This was checked only on Windows. Whether a chat window inside the Claude deskto
 | What you see | What to do |
 | --- | --- |
 | A member is "Not joined yet" | Pick a chat for that name in "Pick from the open chats". If it is not in the list, press [Paste into another chat] and paste the copied text into the chat you want. You can also tell an AI chat that uses this work "Take the empty role" |
+| "The AI is opening a new chat" stays there | If the app asks for permission in the new chat, answer it there. If no chat opened, pick one from the list or use [Paste into another chat]. Another AI chat does not take this role when you say "Take the empty role" |
 | A chat you did not pick is there as "joined by itself" | You can leave it. To change it, pick another chat in the list before the start |
 | The chat you want is not in the list of the window that starts a discussion | Say "Start AIC" in that chat. Ordinary chats in the Claude app never appear in the list |
 | The window says "A chat from another work" | AIC put in the chat that had this role before in another work. If it has to read the files of this work, pick a chat that is open in the folder of this work |

@@ -1144,6 +1144,24 @@ test('AI 가 요청한 토론의 역할마다 열린 대화를 목록에서 고�
   assert.equal(pick(), undefined, '준비된 줄은 접으면 이름과 대화와 상태뿐이다');
 });
 
+test('AI 가 새 대화창을 여는 역할: 그렇다고 적고, 고르기와 붙여 넣기는 그대로이며 시작할 수 없다. 들어오면 글이 없어진다', async () => {
+  for (const [language, line, self] of [['ko', /AI 가 새 대화창을 여는 중입니다\. 들어오면 여기에 나옵니다\./, /AI 가 스스로 들어옴/], ['en', /The AI is opening a new chat\. It shows up here when it joins\./, /joined by itself/]] as const) {
+    const a = host({ language });
+    a.s.chats = [chat('c1', { name: 'A' })];
+    await a.show(view({ topic: 'x', members: [member('Review', { opening: true }), member('Design')] }));
+    await turnsAround();
+    assert.match(a.row('Review')!.text, line);
+    assert.doesNotMatch(a.row('Design')!.text, line);
+    assert.ok(a.body.find('data-turn-assign', 'Review') && a.body.find('data-turn-paste', 'Review'));
+    assert.equal(a.at('start')!.disabled, true);
+    await a.show(view({ topic: 'x', seen: 'seen-2', members: [ready('Review', 'Codex', { joinedBy: 'self' }), member('Design')] }));
+    await turnsAround();
+    assert.doesNotMatch(a.row('Review')!.text, line);
+    assert.match(a.row('Review')!.text, self);
+    assert.deepEqual(a.warnings, []);
+  }
+});
+
 test('비운 역할에는 앞의 대화가 고른 것으로 남지 않는다. 대화의 목록은 요청보다 조금 늦게 읽는다', async () => {
   const a = host({ fresh: false });
   a.s.chats = [chat('a', { app: 'Claude Code', number: 4, discussion: { leads: false, role: '검토' } }), chat('b')];

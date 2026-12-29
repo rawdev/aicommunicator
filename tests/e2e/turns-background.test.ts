@@ -344,6 +344,7 @@ test('make 와 함께는 거절하고, folder 는 백그라운드 참가자가 �
   assert.equal((await ask({ chats: [row('검토')], folder: 'relative/folder' })).reason, 'turn_folder');
   assert.equal((await ask({ chats: [row('검토')], folder: s.data })).reason, 'turn_folder', 'AIC 의 데이터 폴더');
   assert.equal((await ask({ chats: [{ name: '검토' }] })).ok, false);
+  assert.equal((await ask({ chats: [{ ...row('검토'), open: true }] })).ok, false);
   assert.equal((await ask({ chats: [{ name: '검토', chat: 'Codex', background: 'Claude Code' }] })).ok, false);
   Object.assign(s.status, { ready: false, why: 'signed_out' });
   const missing = await ask({ chats: [row('검토')] });

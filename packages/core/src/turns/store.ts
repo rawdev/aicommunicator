@@ -87,6 +87,8 @@ export interface TurnMember extends TurnParty {
   backNews?: 'new' | 'told';
   /** 사용자가 이 역할의 대화를 부른 말. 사람이 대화를 정하면 없앤다. AIC 가 찾아 넣었으면 before 도 있다. */
   asked?: string;
+  /** 요청한 AI 가 새 대화창을 열어 맡기기로 한 빈 역할. 누가 맡으면 없앤다. */
+  opening?: true;
   /** 백그라운드 AI 가 맡은 역할이면 있다. 이때 chat 은 run:<임의 번호> 다. 틀렸으면 이 칸만 버리고 처음부터 적는다. */
   run?: RunState;
 }
@@ -216,6 +218,8 @@ export interface Exchange {
   joint?: JointState;
   /** 백그라운드 참가자가 읽을 폴더. 시작할 때 확인하고 그 뒤로 바뀌지 않는다. */
   folder?: string;
+  /** AI 가 고쳐 부른 말(asked)이 모두 없어진 토론. 끝날 때까지, 부른 대화를 찾았는지를 계속 감춘다. */
+  hush?: true;
   /** 백그라운드 참가자가 있는 토론을 시작할 때의, engine 마다의 로그인과 값을 내는 방법. 로그인이 바뀌면 실행이 멈춘다. 옛 파일은 claude 의 것만 background 칸에 적었다. */
   logins?: Partial<Record<BackgroundEngine, RunLogin>>;
   control: TurnParty;
@@ -262,14 +266,14 @@ export class FileTurnStore implements TurnStore {
       const all = raw.exchanges.filter(isExchange);
       for (const e of all) {
         readLogins(e);
-        keepGood(e, { rules: (v) => savedText(v, TEAM_RULES_MAX), team: savedName, changes: positive, touched: (v) => (isRow(v) && Object.values(v).every(Number.isSafeInteger) ? v : undefined), joint: (v) => (isJoint(v) ? v : undefined), replaced: (v) => (isReplaced(v) ? (v as ReplacedChat[]) : undefined), folder: (v) => (isFolder(v) ? (v as string) : undefined), woken: positive });
+        keepGood(e, { rules: (v) => savedText(v, TEAM_RULES_MAX), team: savedName, changes: positive, touched: (v) => (isRow(v) && Object.values(v).every(Number.isSafeInteger) ? v : undefined), joint: (v) => (isJoint(v) ? v : undefined), replaced: (v) => (isReplaced(v) ? (v as ReplacedChat[]) : undefined), folder: (v) => (isFolder(v) ? (v as string) : undefined), woken: positive, hush: onlyTrue });
         for (const p of [e.control, ...e.members]) {
           keepGood(p, { halt: (v) => (v === true || isNumber(v) ? v : undefined) });
           if (p.turn) keepGood(p.turn, { first: positive, skipped: onlyTrue, give: positive, heldFrom: (v) => (isNumber(v) ? v : undefined), doing: (v) => savedLine(v, DOING_MAX), over: (v) => (isRevisionId(v) ? v : undefined), ask: savedNames, fresh: savedNames });
         }
         for (const r of e.requests) keepGood(r, { quiet: (v) => (v === 'wait' || v === 'skip' || v === 'drop' ? v : undefined), back: onlyTrue });
         for (const m of e.members) if (isRow(m.run)) keepGood(m.run, { model: runWord, effort: runWord });
-        for (const m of e.members) keepGood(m, { job: (v) => savedText(v, JOB_MAX), pick: (v) => (v === 'elsewhere' || v === 'leads' ? v : undefined), asked: (v) => savedLine(v, CHAT_ASKED_MAX), took: onlyTrue, back: onlyTrue, over: (v) => (isRevisionId(v) ? v : undefined), backNews: (v) => (v === 'new' || v === 'told' ? v : undefined), skips: positive, out: (v) => (OUTS.includes(v) ? v : undefined), run: (v) => (isRunChat(m.chat) && isRun(v) ? (v as RunState) : undefined) });
+        for (const m of e.members) keepGood(m, { job: (v) => savedText(v, JOB_MAX), pick: (v) => (v === 'elsewhere' || v === 'leads' ? v : undefined), asked: (v) => savedLine(v, CHAT_ASKED_MAX), opening: (v) => (v === true && m.chat === null ? v : undefined), took: onlyTrue, back: onlyTrue, over: (v) => (isRevisionId(v) ? v : undefined), backNews: (v) => (v === 'new' || v === 'told' ? v : undefined), skips: positive, out: (v) => (OUTS.includes(v) ? v : undefined), run: (v) => (isRunChat(m.chat) && isRun(v) ? (v as RunState) : undefined) });
         settleRead(e);
       }
       if (all.length < raw.exchanges.length) this.log(`turns.json: ignored ${raw.exchanges.length - all.length} damaged discussion(s)`);

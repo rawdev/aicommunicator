@@ -1609,7 +1609,7 @@ export function buildMcpServer(
             team: z.string().optional(),
             jobs: z.array(z.object({ name: z.string(), job: z.string() })).optional(),
             rules: z.string().optional(),
-            chats: z.array(z.strictObject({ name: z.string(), chat: z.string().optional(), background: z.enum(['Claude Code', 'Codex']).optional(), model: z.string().optional(), effort: z.string().optional() })).optional(),
+            chats: z.array(z.strictObject({ name: z.string(), chat: z.string().optional(), background: z.enum(['Claude Code', 'Codex']).optional(), model: z.string().optional(), effort: z.string().optional(), open: z.literal(true).optional() })).optional(),
             folder: z.string().optional(),
             result: z.object({ answer: z.string(), aside: z.array(z.object({ what: z.string(), why: z.string() })).optional(), unchecked: z.string().optional() }).optional(),
             make: z.strictObject({ folder: z.string().optional(), commands: z.array(z.string()).optional() }).nullable().optional(),

@@ -79,7 +79,7 @@ export const BACKGROUND_REFUSALS = {
   unseen: 'The AIC screen in the browser is from an older version and cannot show what the background members cost and which folder they read. Nothing was started. Reload the page and check it',
   folder: (why: string) => `The folder for the background members cannot be used: ${why}. Nothing changed. Give the full path of an existing project folder, or none`,
   folderAlone: 'folder is only for background Claude Code members, because background Codex reads no files, and this discussion has none. This request changed nothing. Leave folder out',
-  one: 'A row in chats has either chat or background, and only one of them. This request changed nothing',
+  one: 'A row in chats has one of chat, background and open, and only one of them. This request changed nothing',
   roleOpen: (name: string) => `The role "${name}" belongs to a background member, so no chat can take it over while the discussion runs. This request changed nothing. Tell your user`,
   notFailed: 'That member is not waiting for a new try. Read the discussion again',
 } as const;

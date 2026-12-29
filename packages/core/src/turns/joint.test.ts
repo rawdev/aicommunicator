@@ -15,7 +15,7 @@ import { backgroundFolder, jointFolder, jointSettings, jointTurn, newJoint, type
 import { JOINT_GUIDE, LONG_WORK } from './joint-text.ts';
 import * as jointText from './joint-text.ts';
 import { FileTurnStore, MemoryTurnStore, type TurnStore } from './store.ts';
-import { endedNote, endedText, PASTE_LANGUAGE, pasteLine, TURN_GUIDE, TURN_NOTES, TURN_REFUSALS, TURN_RULES, turnWakeText, yourTurnNote } from './text.ts';
+import { endedNote, endedText, newChatText, PASTE_LANGUAGE, pasteLine, TURN_GUIDE, TURN_NOTES, TURN_REFUSALS, TURN_RULES, turnWakeText, yourTurnNote } from './text.ts';
 import { turnRequest, Turns, type TurnFacts, type TurnReply } from './turns.ts';
 
 const DOC = 'doc-1';
@@ -1519,4 +1519,17 @@ test('turnRequest: 새 칸은 그 요청에만 있다', () => {
   assert.deepEqual(turnRequest({ do: 'change', make: null }), { do: 'change', make: null });
   assert.deepEqual(turnRequest({ do: 'answer' }), { do: 'answer' });
   for (const bad of [{ do: 'answer', task: 'make' }, { do: 'join', as: 'x', changed: [] }, { do: 'give', to: ['가'], make: {} }] as const) assert.throws(() => turnRequest(bad as never));
+});
+
+test('함께 작업에서도 새 대화창을 바라는 역할은 비워 두고, 보낼 글은 함께 작업의 허락을 말한다', async (t) => {
+  const s = stage();
+  const { note } = turnOf(await s.send(CONTROL, { do: 'ask', topic: '주제', words: ['처음 말씀'], members: ['만듦', '확인'], make: { folder: temp(t) }, chats: [{ name: '만듦', open: true }] }));
+  assert.match(note, /every chat that makes something must be open in that folder/);
+  assert.ok(note.endsWith(`\nText for "만듦":\n${newChatText(DOC, '만듦', true)}`), note);
+  assert.match(newChatText(DOC, '만듦', true), /This is a joint work: in your turn, do what AIC says your user allowed/);
+  turnOf(await s.send('codex:만듦', { do: 'join', as: '만듦' }));
+  turnOf(await s.join('codex:확인', '확인'));
+  assert.deepEqual(s.view().members.map((m) => [m.joinedBy, m.opening]), [['self', undefined], ['line', undefined]]);
+  s.start();
+  assert.equal(s.view().state, 'running');
 });

@@ -1438,6 +1438,27 @@ test('말로 지시한 요청: 부른 제목의 대화를 넣고 고치지만 �
   for (const x of TITLES) assert.ok(!`${told[0]}${files}`.includes(x), x);
 });
 
+test('새 대화창을 바라는 역할: 도구가 open 을 받고, note 의 글대로 하면 새 대화가 그 역할로 들어온다. 코드는 사람만 본다', async (t) => {
+  const s = await stage(t);
+  const control = await s.claude(1);
+  const doc = await s.work(control, '회의');
+  const ask = (chats: unknown[]) => send(s, control, doc, { do: 'ask', topic: TOPIC, after: 'new', words: ['처음 말씀'], members: ['검토'], chats });
+  assert.notEqual((await ask([{ name: '검토', open: false }])).ok, true);
+  assert.equal((await ask([{ name: '검토', open: true, chat: 'Codex' }])).ok, false);
+  assert.equal(await s.turns(doc), null);
+  const { note } = (await ask([{ name: '검토', open: true }])).turn;
+  const role = async () => (await s.turns(doc)).members[0];
+  const { opening, joined, pasteLine } = await role();
+  assert.deepEqual([opening, joined], [true, false]);
+  assert.ok(!note.includes(/as:"검토-(\w+)"/.exec(pasteLine)![1]));
+  const [, work, as] = /join the discussion in work (\S+) with apply_operation, steps \[\] and turn \{do:"join", as:"([^"]+)"\}/.exec(note)!;
+  const two = await s.claude(2);
+  const out = await send(s, two, work, { do: 'join', as }, { steps: [] });
+  assert.equal(out.ok, true, JSON.stringify(out));
+  const m = await role();
+  assert.deepEqual([m.opening, m.joinedBy], [undefined, 'self']);
+});
+
 test('Codex 알림 칸은 어느 대화창인지 알린다: 토론이 아니어도 창의 제목과 쓰는 작업이 있고, 토론이면 맡은 역할이 있으며, 닫힌 창도 알리고 사람에게만 준다', async (t) => {
   const s = await stage(t);
   const control = await s.claude(1);
