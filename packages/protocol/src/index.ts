@@ -810,7 +810,8 @@ export interface TurnSettings {
  * 않게 하려는 것이다.
  */
 export type TurnRequest =
-  | ({ do: 'ask'; topic: string } & TurnSettings)
+  /** hold 는 시간이 지났다고 조용한 참가자를 빼거나 토론을 끝내지 않는 요청이다(TurnsView 의 hold). ask 에만 있고 change 로는 바꾸지 못한다. */
+  | ({ do: 'ask'; topic: string; hold?: true } & TurnSettings)
   | ({ do: 'change'; topic?: string } & TurnSettings)
   | { do: 'join'; as: string }
   | ({ do: 'give'; to: string[]; task?: TurnTask } & TurnReport)
@@ -894,12 +895,33 @@ export interface TurnsView {
   /** 백그라운드 참가자가 하나라도 있을 때만 있다. runs 는 지금까지 실행한 횟수, most 는 횟수 x 백그라운드 참가자, pays 는 이 토론에 든 engine 마다 무엇으로 값을 내는가다. now 에는 멈춘 참가자가 있고 지금의 로그인이 pays 와 다르게 값을 내는 engine 만 든다. 하나도 없으면 이 칸이 없다. */
   background?: { runs: number; most: number; pays: Partial<Record<BackgroundEngine, BackgroundPays>>; now?: Partial<Record<BackgroundEngine, BackgroundPays>> };
   /** 함께 작업에만 있다. 차례를 쥔 대화가 조용한 지 얼마나 지나면 알리고(note) 빼는가(out). ms 다. 옛 코어에는 없다. */
-  quiet?: { note: number; out: number };
+  quiet?: { note: number; out?: number };
+  /**
+   * 조용해도 빼지 않는 요청(ask 의 hold)이다. 시간이 지났다고 참가자를 빼거나 토론을 끝내지 않고, 진행 대화에게 묻지 않으며, 건너뛰기(skip)를 받지 않는다. 한 번 더 깨우기와 커서 돌려주기는
+   * 그대로다. 이때 quiet 에는 out 이 없다. 그런 요청이 아니면 이 칸이 없다.
+   */
+  hold?: true;
+  /** 역할마다 지금 하는 것(TurnSeat). 진행 대화가 맨 앞이고, 빠지지 않은 참가자가 뒤에 온다. 판단은 코어가 하고 화면은 옮기기만 한다. 사람의 화면에만 준다. */
+  seats?: TurnSeat[];
   /**
    * 창에 보인 설정 모두(주제, 횟수, 첫 차례, 역할과 그 대화, 부른 말, 맡은 일, 규칙, 팀, 전하는 말)와 changes 의 표. [시작] 과 assign 이 그린 때의 것을 그대로 돌려주고, 그사이 하나라도
    * 바뀌었으면 turn_changed 로 거절한다. 사람이 보지 못한 것으로 시작하지 않게 한다.
    */
   seen: string;
+}
+
+/**
+ * 토론의 역할 하나가 지금 하는 것. 플러그인 화면이 받는 알림 { event: 'turns' } 의 seats 다. 대화의 번호, 제목, 폴더, 명령은 싣지 않는다.
+ * working 은 차례를 쥐었고 최근에 소식이 있음(since 는 차례를 받은 때), quiet 는 차례를 쥔 채 띠가 조용하다고 알리는 시간만큼 소식이 없음(since 는 마지막 소식),
+ * stopped 는 창이 닫혔거나 백그라운드 실행이 실패한 것이 확실함(since 는 그것을 안 때), idle 은 차례가 없음이다. lead 는 진행 대화의 것이다.
+ */
+export interface TurnSeat {
+  name: string;
+  lead?: true;
+  app: string | null;
+  background?: true;
+  state: 'working' | 'quiet' | 'stopped' | 'idle';
+  since?: string;
 }
 
 /** 원격 사람의 화면이 보는 줄인 모양. 띠와 [멈추기] 에 드는 것만이다. 답은 { ok, turns, limited: true } 다. */

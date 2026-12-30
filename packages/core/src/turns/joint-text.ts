@@ -161,7 +161,7 @@ Rules of a joint work, besides those of a discussion
 ${[JOINT_TOOLS, ...JOINT_MEMBER, ...JOINT_CONTROL].map((l) => `- ${l}`).join('\n')}`;
 
 /** One bullet of TURN_GUIDE, in place of "The person can also start a discussion on the AIC screen and pick the chats. ...". */
-export const TURN_GUIDE_BULLET = '  - The person can also start one on the AIC screen; AIC then wakes the chat picked to lead it. To make or change something together (files, screens), first read section joint_work';
+export const TURN_GUIDE_BULLET = '  - The person can also start one on the AIC screen; AIC wakes the chat picked to lead it. To make or change something together (files, screens), first read section joint_work';
 
 export const JOINT_ASKED = ' This is a joint work: tell your user which folder and commands the window shows, that every chat that makes something must be open in that folder, and that a chat whose app asks for permission stands still until they answer it there.';
 export const JOINT_ASKED_SCREENS = ' This is a joint work on the screens of this AIC work; no files change.';

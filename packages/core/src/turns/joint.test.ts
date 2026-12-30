@@ -1272,6 +1272,24 @@ test('시간: 만드는 대화는 12시간을 기다리고 한 번 다시 깨운
   turnOf(await late.send('codex:만듦', { do: 'answer', changed: [] }));
 });
 
+test('시간: hold 로 요청한 함께 작업은 만드는 대화와 확인하는 대화가 13시간 조용해도 빼지 않고, 다시 깨우기는 한 번이다. 늦은 답으로 이어 간다', async (t) => {
+  const dir = temp(t);
+  const s = stage();
+  turnOf(await s.send(CONTROL, ask({ folder: dir }, ['만듦', '확인'], { to: ['만듦'], hold: true })));
+  for (const n of ['만듦', '확인']) turnOf(await s.join(`codex:${n}`, n));
+  s.start();
+  assert.deepEqual([s.view().hold, s.view().quiet], [true, { note: 10 * MIN }]);
+  s.time.advance(13 * HOUR);
+  assert.deepEqual([s.turns.waitingFor(DOC, 'codex:만듦')!.wake, s.view().state, s.view().members[0].dropped], [2, 'running', null]);
+  assert.equal(s.view().seats!.find((x) => x.name === '만듦')!.state, 'quiet');
+  turnOf(await s.send('codex:만듦', { do: 'answer', changed: [] }));
+  turnOf(await s.send(CONTROL, { do: 'give', to: ['확인'], task: 'check', changed: [] }));
+  s.time.advance(13 * HOUR);
+  assert.deepEqual([s.turns.waitingFor(DOC, 'codex:확인')!.wake, s.view().members[1].dropped], [2, null]);
+  turnOf(await s.send('codex:확인', check()));
+  assert.equal(s.view().state, 'running');
+});
+
 test('시간: 확인하는 대화는 다른 참가자가 남아 있으면 60분, 혼자 남았으면 12시간이다', async () => {
   const s = await running({}, { names: ['만듦', '확인'] });
   s.screen('계획');
@@ -1446,7 +1464,7 @@ test('토론의 글은 진행 대화의 규칙 하나(rawdev 2026-12-25), 오래
   ];
   const talk = { first: { text: '처음 말씀', by: 'person', at: '2026-12-25T00:00:00.000Z', where: 'chat' }, words: [], leavesOut: [] };
   const roles = { leads: false, rules: { text: '규칙', by: 'ai' }, mine: { text: '맡은 일', by: 'person' }, others: [{ name: '나', job: { text: '다른 일', by: 'ai' } }] };
-  const { droppedOutJoint: _, quietAsk: _1, lateAnswer: _2, quietSteps: _3, quietJoint: _4, quietMember: _5, notWaiting: _6, notAsked: _7, lastMember: _8, moreSteps: _9, moreMember: _10, notStartedChange: _11, ...rest } = TURN_REFUSALS;
+  const { droppedOutJoint: _, quietAsk: _1, lateAnswer: _2, quietSteps: _3, quietJoint: _4, quietMember: _5, notWaiting: _6, notAsked: _7, lastMember: _8, moreSteps: _9, moreMember: _10, notStartedChange: _11, hold: _12, ...rest } = TURN_REFUSALS;
   // 이 둘은 2026-12-26 에 토론의 상태마다 다른 글이 되었다. 그때의 글을 넣어 나머지를 견준다
   const refusals = {
     ...rest,
