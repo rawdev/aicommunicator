@@ -1,5 +1,94 @@
 <!doctype html>
-<html><body><script>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Agents</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f5f5f2; --panel: #ffffff; --text: #1f2328; --muted: #5f6771; --line: #dcdfe3; --soft: #f0f1f3;
+    --accent: #2f6f73; --accent-text: #ffffff; --focus-bg: #e1f0f0;
+    --wait: #6b7280; --work: #1d5fbf; --work-bg: #e8f0fc; --done: #1d7a46; --done-bg: #e6f4ec; --warn: #9a6700; --warn-bg: #fdf5e3; --eval: #7a4fb5;
+    --ai-show: #c2255c; --ai-show-bg: rgba(194, 37, 92, 0.12); --bad: #a8321f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #191b1e; --panel: #22252a; --text: #e6e8eb; --muted: #a0a8b2; --line: #383d44; --soft: #2b2f35;
+      --accent: #7fcdd0; --accent-text: #10292a; --focus-bg: #1d3c3e;
+      --wait: #9aa1a9; --work: #79a8f0; --work-bg: #1c2a40; --done: #7bd6a0; --done-bg: #1b3326; --warn: #eec26e; --warn-bg: #332a18; --eval: #b99be6;
+      --ai-show: #f06595; --ai-show-bg: rgba(240, 101, 149, 0.2); --bad: #f1a597;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.55 system-ui, "Malgun Gothic", sans-serif; }
+  #stage { padding: 10px 12px 20px; }
+  h1, h2, h3 { margin: 0; }
+  .text { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .meta { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+  .empty { color: var(--muted); background: var(--panel); border: 1px dashed var(--line); border-radius: 8px; padding: 12px; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  .btn { background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 2px 10px; font-size: 13px; line-height: 1.6; }
+  .btn:hover { background: var(--soft); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); white-space: nowrap; }
+  .fold { background: transparent; border: 0; padding: 2px 0; color: var(--accent); font-weight: 600; font-size: 13px; }
+  .fold::before { content: "▸ "; }
+  .fold[aria-expanded="true"]::before { content: "▾ "; }
+  button:focus-visible, textarea:focus-visible, select:focus-visible, .desk:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  textarea, select { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; }
+  textarea { display: block; width: 100%; resize: none; max-height: 30vh; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .top { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; margin-bottom: 8px; }
+  .top h1 { font-size: 19px; line-height: 1.35; overflow-wrap: anywhere; }
+  .status { font-size: 14px; }
+  .box { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; }
+  .board { display: flex; gap: 12px; align-items: flex-start; }
+  .board.narrow { flex-direction: column; }
+  .mapwrap { flex: none; overflow: hidden; }
+  .map { position: relative; transform-origin: 0 0; }
+  .map svg { color: var(--wait); position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+  .map polyline { fill: none; stroke: var(--wait); stroke-width: 1.6; }
+  .map polyline.back { stroke: var(--warn); stroke-dasharray: 6 4; }
+  .map polyline.now { stroke: var(--work); stroke-width: 3.2; }
+  .map text { font-size: 11px; fill: var(--muted); paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+  .desk { position: absolute; background: var(--panel); border: 1.5px solid var(--line); border-left-width: 6px; border-radius: 10px; padding: 6px 10px; overflow: hidden; cursor: pointer; font-size: 13px; line-height: 1.45; }
+  .desk.free { border-style: dashed; }
+  .desk.s-waiting { border-left-color: var(--wait); }
+  .desk.s-working { border-left-color: var(--work); background: var(--work-bg); }
+  .desk.s-done { border-left-color: var(--done); background: var(--done-bg); }
+  .desk.s-warn, .desk.s-stopped { border-left-color: var(--warn); background: var(--warn-bg); }
+  .desk.eval { border-top: 3px double var(--eval); border-right: 3px double var(--eval); border-bottom: 3px double var(--eval); }
+  .desk .name { font-weight: 700; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .desk .part { color: var(--muted); font-size: 12px; }
+  .desk .step { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .desk .seat { position: absolute; left: 10px; right: 10px; bottom: 5px; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .c-waiting { color: var(--wait); } .c-working { color: var(--work); } .c-done { color: var(--done); } .c-problems, .c-stuck, .c-stopped { color: var(--warn); }
+  .badge { display: inline-block; font-size: 11px; border: 1px solid var(--eval); color: var(--eval); border-radius: 4px; padding: 0 4px; margin-left: 4px; vertical-align: 1px; }
+  .detail { flex: 1; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+  .board:not(.narrow) .detail { max-height: calc(100vh - 150px); overflow: auto; }
+  .detail h2 { font-size: 17px; }
+  .detail h3 { font-size: 14px; margin-top: 10px; }
+  .detail dl { margin: 4px 0; } .detail dt { font-size: 12px; color: var(--muted); margin-top: 4px; } .detail dd { margin: 0; }
+  .say { border-top: 1px solid var(--line); padding: 6px 0; }
+  .talk { display: flex; gap: 6px; align-items: flex-end; margin-top: 10px; }
+  .picked { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .ai-show { outline: 2px solid var(--ai-show); outline-offset: 2px; box-shadow: 0 0 0 6px var(--ai-show-bg); }
+  #toast { position: fixed; z-index: 50; left: 50%; bottom: 14px; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 5px 12px; border-radius: 6px; font-size: 14px; max-width: min(90vw, 640px); }
+  #toast.bad { background: var(--bad); }
+  #error { color: var(--bad); padding: 16px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="error" role="alert" hidden></div>
+<main id="stage"></main>
+<div id="toast" role="status" hidden></div>
+<script>
+// AI Agents(aic.agent)의 화면(설계 초안 7절 3번, 9절). 책상 배치, 선, 고른 책상의 설명을 한 화면에 그린다. AI 가 쓴 글은 모두 글자로만 넣는다(el 이 append 로 넣는다).
+// 사람이 하는 것은 보고, 고르고, 말하는 것뿐이다. 계획을 고치는 버튼은 없고, [시작] 과 [멈추기] 는 코어의 창과 띠에 있다. 단계의 상태는 논리가 계산해 준 것을 그린다.
+'use strict';
+// 배치 계산. build.mjs 가 src/layout.js 의 표시 사이 글을 넣는다
 // layout:begin
 /** 책상의 폭과 높이를 정하는 수. 높이는 맡은 단계의 수로 정한다(화면과 HTML 이 같은 높이를 쓴다). */
 const AG_DESK = { w: 230, head: 70, line: 20, foot: 28, gapX: 100, lane: 10, slot: 16 };
@@ -212,6 +301,7 @@ function agColumn(graph) {
   return { narrow: true, width: left + W + 16, height: y - gap + 16, desks: boxes, lines };
 }
 // layout:end
+// AI 가 보인 곳(show)의 메시지 읽기. build.mjs 가 @aic/plugin-sdk/show 의 표시 사이 글을 넣는다
 // show:begin
 /** 보인 곳에 맞출 때의 가장 큰 확대 배율(6절 4번). 화면의 확대 한도가 더 작으면 그것을 쓴다. */
 const SHOW_ZOOM_MAX = 4;
@@ -292,4 +382,560 @@ function showView(view, box, size, opts) {
   return { k, tx: W / 2 - (box.x + box.w / 2) * k, ty: H / 2 - (box.y + box.h / 2) * k };
 }
 // show:end
-</script></body></html>
+const stage = document.getElementById('stage');
+const errorEl = document.getElementById('error');
+const toastEl = document.getElementById('toast');
+// 고른 것을 보낼 때의 모양과 의견의 글자 한도. 논리의 SELECTION_FORMAT, LIMITS.opinion 과 같다
+const SELECTION_FORMAT = 'aic.agent/selection-1';
+const OPINION_MAX = 2000;
+// 좁은 화면의 기준(픽셀)과 넓은 화면에서 설명 칸에 남기는 폭
+const NARROW = 720;
+const DETAIL_MIN = 320;
+
+// ---- 화면 글의 언어 ----
+// 영어 글이 원문이다. t() 에는 글자 그대로의 영어 원문만 준다(src/lang.test.ts 가 사전과 맞춰 본다).
+const KO = {
+  'Nothing here yet. Ask the AI to write a plan for several AI chats.': '아직 계획이 없습니다. AI 에게 여러 AI 대화가 할 실행 계획을 써 달라고 말하세요.',
+  'Plan': '계획',
+  'Draft, not asked for yet': '초안, 아직 요청하지 않았습니다',
+  'Waiting for you to pick the AIs and press [Start] in the AIC window': 'AIC 창에서 AI 를 정하고 [시작] 을 누르기를 기다립니다',
+  'Running': '진행 중',
+  'Stopped before the plan ended': '계획이 끝나기 전에 멈췄습니다',
+  'Finished. The last evaluation passed': '끝났습니다. 마지막 평가를 통과했습니다',
+  'Stopped before the last evaluation passed': '마지막 평가를 통과하기 전에 멈췄습니다',
+  'Asked for, then replaced by a later plan': '요청했지만 뒤의 계획으로 바뀌었습니다',
+  'AIC could not confirm that every change was checked': 'AIC 가 모든 변경이 확인되었는지 확인하지 못했습니다',
+  '{who} working, {n} min': '{who} 일하는 중, {n}분째',
+  'working, {n} min': '일하는 중, {n}분째',
+  'no news for {n} min': '{n}분째 소식 없음',
+  'stopped, {n} min': '중지됨, {n}분째',
+  'background': '백그라운드',
+  'Pick an AI': 'AI 를 정하세요',
+  'Me': '나',
+  'conclusion': '결론',
+  'leads': '진행',
+  'works': '작업',
+  'evaluates': '평가',
+  'waiting': '기다림',
+  'working': '일하는 중',
+  'done': '끝남',
+  'problems': '문제 있음',
+  'not done': '못 함',
+  'stopped': '멈춤',
+  'passed': '통과',
+  'if problems, up to {n} ({u} used)': '문제가 있으면, 최대 {n}번({u}번 씀)',
+  'If problems: back to {step}, up to {n} times ({u} used)': '문제가 있으면: {step} 로 되돌아감, 최대 {n}번({u}번 씀)',
+  'Gets': '받는 것',
+  'Gives': '넘기는 것',
+  'Done when': '끝나는 조건',
+  'Result': '결과',
+  'Earlier texts ({n})': '앞의 글 {n}개',
+  'Between the steps, this desk gets the results and gives the turns as the plan says, and writes the conclusion at the end.': '단계 사이에서 결과를 받아 계획대로 차례를 주고, 끝에 결론을 씁니다.',
+  'This desk checks the work against the goal and the done conditions. It makes nothing.': '목적과 끝나는 조건에 견주어 작업을 확인합니다. 스스로 만들지는 않습니다.',
+  'No AI sits here yet. Press [Open] on the AIC band at the top to pick one.': '아직 AI 가 없습니다. 위쪽 AIC 띠의 [열기] 를 눌러 정하세요.',
+  'The result comes to you here.': '결과는 여기로 옵니다.',
+  'Why it ended': '끝난 까닭',
+  'Not done': '끝나지 않은 단계',
+  'Opinions after the end, not in the conclusion': '끝난 뒤에 와서 결론에 없는 의견',
+  'Opinions of the person': '사람의 의견',
+  'outside the plan': '계획 밖의 글',
+  'changed files outside the plan': '계획 밖의 변경',
+  'Goal (written by the AI that leads)': '목적(진행하는 AI 가 씀)',
+  'Rules': '공통 규칙',
+  'Goal and rules': '목적과 규칙',
+  'Earlier plan': '앞의 계획',
+  'Save': '저장',
+  'Save as an HTML file': 'HTML 파일로 저장',
+  'Cancel': '취소',
+  'Save this AI Agents screen as an HTML file.': '이 AI Agents 화면을 HTML 파일로 저장해 줘.',
+  'Asked the AI to save it': 'AI 에게 저장해 달라고 보냈습니다',
+  'Sends a request to the AI. The content also stays in this work without saving': 'AI 에게 저장해 달라고 보냅니다. 저장하지 않아도 내용은 이 작업에 남습니다',
+  'Write an opinion. The AI that leads reads it at its next turn': '의견을 적으세요. 진행하는 AI 가 다음 차례에 읽습니다',
+  'Tell the AI about what you selected': '고른 것에 대해 AI 에게 할 말',
+  'Send': '보내기',
+  'Write something first': '먼저 적어 주세요',
+  'Too long. Up to {n} characters': '너무 깁니다. {n}자까지 적을 수 있습니다',
+  'Opinion saved. The AI that leads reads it at its next turn': '의견을 저장했습니다. 진행하는 AI 가 다음 차례에 읽습니다',
+  'Sent to the AI (selection {id})': 'AI 에게 보냈습니다(선택 {id})',
+  'Could not send it to the AI': 'AI 에게 보내지 못했습니다',
+  'An AI is writing now, so your opinion is not saved yet. It stays here. Press [Send] again in a moment': '지금 AI 가 쓰고 있어 의견을 아직 저장하지 않았습니다. 쓴 글은 여기에 그대로 있습니다. 잠시 뒤 [보내기] 를 다시 누르세요',
+  'Click a desk to see it. Ctrl+click (Cmd+click on Mac) selects more. Esc clears': '책상을 누르면 설명이 보입니다. Ctrl+클릭(맥은 Cmd+클릭)으로 더 고르고 Esc 로 풉니다',
+  '{n} selected': '{n}개 고름',
+  'This is not the screen being edited, so you can only read it.': '지금 편집하는 화면이 아니라 읽기만 합니다.',
+  '{who} (AI)': '{who} (AI)',
+  '{who} (AI, {app})': '{who} (AI, {app})',
+};
+let ko = false;
+function t(text, vals) {
+  let s = ko && Object.prototype.hasOwnProperty.call(KO, text) ? KO[text] : text;
+  if (vals) s = s.replace(/\{(\w+)\}/g, (m, k) => (Object.prototype.hasOwnProperty.call(vals, k) ? String(vals[k]) : m));
+  return s;
+}
+function applyLanguage(language) {
+  ko = language === 'ko';
+  document.documentElement.lang = ko ? 'ko' : 'en';
+}
+
+let nextId = 1;
+const waiting = new Map();
+let concept = null;
+let caps = {};
+let canEdit = true;
+let readOnly = true;
+let pickOn = false;
+let picked = [];              // 고른 record id(책상은 역할 id, "나" 는 me). 화면 상태라 저장하지 않는다
+let planSel = null;           // 보는 계획. 없으면 지금의 계획
+let turnsNow = null;          // 코어가 알린 토론의 상태 { state, waiting, seats }. 오기 전에는 시간을 짐작해 적지 않는다
+let saveOpen = false;
+let aboutOpen = false;
+let sending = false;
+let composing = false;
+let pressing = false;
+let renderWanted = false;
+let drawPending = false;
+let aiShow = null;
+const showSeen = [];
+const opened = new Set();
+const drafts = new Map();     // 쓰는 중인 말. 계획 id 에서 글로
+
+document.addEventListener('pointerdown', () => { pressing = true; }, true);
+for (const ev of ['pointerup', 'pointercancel', 'contextmenu']) {
+  document.addEventListener(ev, () => setTimeout(() => { pressing = false; if (renderWanted) render(); }), true);
+}
+
+function call(method, params) {
+  return new Promise((resolve, reject) => {
+    const id = nextId++;
+    waiting.set(id, { resolve, reject });
+    parent.postMessage({ aic: 1, id, method, params }, '*');
+  });
+}
+const body = () => (concept ? (concept.withOthers ?? concept.body) ?? { plans: [] } : { plans: [] });
+const plansOf = () => body().plans ?? [];
+function planNow() {
+  const all = plansOf();
+  return all.find((p) => p.id === planSel) ?? all.find((p) => p.id === body().main) ?? all.at(-1) ?? null;
+}
+/** 그 record 가 보이는 책상. 단계는 맡은 역할, 글은 그 단계나 쓴 역할이다 */
+function deskOf(p, id) {
+  if (!p) return null;
+  if (p.roles.some((r) => r.id === id) || id === 'me') return id;
+  const st = p.steps.find((x) => x.id === id || x.key === id);
+  if (st) return st.role;
+  const say = p.says.find((x) => x.id === id);
+  if (say) {
+    const k = (say.did ?? [])[0]?.step ?? say.steps[0];
+    const at = p.steps.find((x) => x.key === k);
+    if (at) return at.role;
+    return p.roles.find((r) => r.name === say.by)?.id ?? p.roles.find((r) => r.part === 'lead')?.id ?? null;
+  }
+  return id === p.id ? p.roles.find((r) => r.part === 'lead')?.id ?? null : null;
+}
+
+window.addEventListener('message', (e) => {
+  if (e.source !== parent) return;
+  const d = e.data;
+  if (typeof d !== 'object' || d === null || d.aic !== 1) return;
+  if (d.event === 'change') { refresh(typeof d.rev === 'string' ? d.rev : null); return; }
+  if (d.event === 'turns') {
+    turnsNow = { state: typeof d.state === 'string' ? d.state : 'none', waiting: Array.isArray(d.waiting) ? d.waiting : [], seats: Array.isArray(d.seats) ? d.seats.filter((x) => x && typeof x.name === 'string') : [] };
+    render();
+    return;
+  }
+  if (d.event === 'focus' || d.event === 'show') {
+    const s = d.event === 'show' ? showRead(d, showSeen) : { id: null, targets: Array.isArray(d.targets) ? d.targets.filter((x) => typeof x === 'string') : [] };
+    if (s) { aiShow = s; render(); }
+    return;
+  }
+  if (d.event === 'show-clear') { if (showClears(d, aiShow)) { aiShow = null; render(); } return; }
+  const w = waiting.get(d.id);
+  if (!w) return;
+  waiting.delete(d.id);
+  if (d.error) w.reject(new Error(d.error));
+  else w.resolve(d.result);
+});
+
+let inflight = null;
+let queued = null;
+function refresh() {
+  if (inflight) { queued ??= inflight.then(() => { queued = null; return refresh(); }); return queued; }
+  inflight = (async () => {
+    try {
+      const c = await call('readConcept');
+      errorEl.hidden = true;
+      concept = c;
+      drawPending = typeof c.renderToken === 'string';
+      render();
+    } catch (err) {
+      errorEl.textContent = err.message;
+      errorEl.hidden = false;
+    }
+  })().finally(() => { inflight = null; });
+  return inflight;
+}
+
+let toastTimer = null;
+function toast(text, bad = false) {
+  toastEl.textContent = text;
+  toastEl.classList.toggle('bad', bad);
+  toastEl.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toastEl.hidden = true; }, bad ? 7000 : 5000);
+}
+
+function el(tag, props, ...children) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props ?? {})) {
+    if (k === 'class') n.className = v;
+    else if (k === 'on') for (const [ev, fn] of Object.entries(v)) n.addEventListener(ev, fn);
+    else if (k === 'value') n.value = v;
+    else if (k === 'style') Object.assign(n.style, v);
+    else if (v !== false && v !== null && v !== undefined) n.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat(Infinity)) {
+    if (c === null || c === undefined || c === false) continue;
+    n.append(c instanceof Node ? c : String(c));
+  }
+  return n;
+}
+const SVG = 'http://www.w3.org/2000/svg';
+function svgEl(tag, attrs, text) {
+  const n = document.createElementNS ? document.createElementNS(SVG, tag) : document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+const btn = (label, onClick, cls = 'btn', extra = {}) => el('button', { type: 'button', class: cls, on: { click: onClick }, ...extra }, label);
+const who = (w) => (w.app === undefined ? w.by : w.app === w.by ? t('{who} (AI)', { who: w.by }) : t('{who} (AI, {app})', { who: w.by, app: w.app }));
+function when(at) {
+  const d = at ? new Date(at) : null;
+  return d && !Number.isNaN(d.getTime()) ? d.toLocaleString(ko ? 'ko' : 'en', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+}
+
+// ---- 상태 ----
+
+/** 도는 토론이 없는데 끝나지 않은 계획이면 멈춘 것이다. 알림이 오기 전에는 모른다 */
+const halted = (p) => Boolean(p && p.current && p.state === 'asked' && turnsNow && (turnsNow.state === 'ended' || turnsNow.state === 'none') && p.started);
+const running = (p) => Boolean(p && p.current && p.state === 'asked' && turnsNow?.state === 'running');
+function stepState(p, x) {
+  if (x.status === 'working' && (halted(p) || p.state === 'stopped')) return 'stopped';
+  return x.status;
+}
+const STATE_WORD = () => ({ waiting: t('waiting'), working: t('working'), done: t('done'), problems: t('problems'), stuck: t('not done'), stopped: t('stopped') });
+/** 책상 하나의 상태. 일하는 중이 먼저, 그다음 문제나 못 함, 남은 단계, 모두 끝남 */
+function deskState(p, steps) {
+  const all = steps.map((x) => stepState(p, x));
+  if (all.includes('working')) return 'working';
+  if (all.includes('stopped')) return 'stopped';
+  if (all.includes('problems') || all.includes('stuck')) return 'warn';
+  if (all.length && all.every((s) => s === 'done')) return 'done';
+  return 'waiting';
+}
+const minutes = (since) => { const at = Date.parse(since); return Number.isNaN(at) ? null : Math.max(0, Math.floor((Date.now() - at) / 60000)); };
+/** 코어가 알린 자리의 글. 시간은 since 에서 화면이 계산한다 */
+function seatLine(seat) {
+  if (!seat) return null;
+  const n = seat.since ? minutes(seat.since) : null;
+  const time = n === null ? null : seat.state === 'working' ? t('working, {n} min', { n }) : seat.state === 'quiet' ? t('no news for {n} min', { n }) : seat.state === 'stopped' ? t('stopped, {n} min', { n }) : null;
+  return [seat.app, seat.background ? t('background') : null, time].filter(Boolean).join(', ');
+}
+const seatOf = (p, role) => (turnsNow && p.current ? turnsNow.seats.find((s) => (role.part === 'lead' ? s.lead : !s.lead && s.name === role.name)) ?? null : null);
+function phaseLine(p) {
+  if (p.state === 'draft') return t('Draft, not asked for yet');
+  if (p.state === 'finished') return t('Finished. The last evaluation passed');
+  if (p.state === 'stopped') return t('Stopped before the last evaluation passed');
+  if (!p.current) return t('Asked for, then replaced by a later plan');
+  if (halted(p)) return t('Stopped before the plan ended');
+  if (!p.started && turnsNow?.state !== 'running') return t('Waiting for you to pick the AIs and press [Start] in the AIC window');
+  const busy = (turnsNow?.seats ?? []).filter((s) => s.state === 'working' && s.since).map((s) => t('{who} working, {n} min', { who: s.lead ? p.roles.find((r) => r.part === 'lead')?.name ?? s.name : s.name, n: minutes(s.since) ?? 0 }));
+  return [t('Running'), ...busy].join('. ');
+}
+
+// ---- 고르기와 말하기 ----
+
+function toggle(id, more) {
+  if (!id) return;
+  if (more) picked = picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id];
+  else picked = picked.length === 1 && picked[0] === id ? [] : [id];
+  render();
+}
+stage.addEventListener('click', (ev) => {
+  const at = ev.target?.closest?.('[data-target]');
+  const id = at?.getAttribute('data-target') ?? null;
+  if (aiShow && id) { if (aiShow.id) parent.postMessage({ aic: 1, event: 'show-clear', id: aiShow.id }, '*'); aiShow = null; }
+  if (!id || ev.target.closest?.('button, textarea, select, a')) return;
+  toggle(id, ev.ctrlKey || ev.metaKey || ev.shiftKey);
+});
+stage.addEventListener('keydown', (ev) => {
+  const at = ev.target?.closest?.('[data-target]');
+  if (!at || (ev.key !== 'Enter' && ev.key !== ' ')) return;
+  ev.preventDefault();
+  toggle(at.getAttribute('data-target'), ev.ctrlKey || ev.metaKey || ev.shiftKey);
+});
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && !['INPUT', 'TEXTAREA'].includes(ev.target?.tagName) && picked.length) { picked = []; render(); }
+});
+function payloadOf(p, records) {
+  const labels = {};
+  for (const r of p.roles) if (records.includes(r.id)) labels[r.id] = r.name;
+  if (records.includes('me')) labels.me = t('Me');
+  return { format: SELECTION_FORMAT, rev: concept.base, records: records.filter((x) => x !== 'me'), labels };
+}
+let pickKey = '';
+function syncPick(p) {
+  if (!caps.conceptPick || !pickOn || !p) return;
+  const records = picked.filter((x) => x !== 'me');
+  const v = records.length ? payloadOf(p, records) : null;
+  const key = v ? JSON.stringify(v) : '';
+  if (key === pickKey) return;
+  pickKey = key;
+  call('setPick', v ? { base: v.rev, payload: v, records: v.records } : null).catch(() => {});
+}
+async function share(p, records, said) {
+  if (!pickOn || sending) return null;
+  sending = true;
+  try {
+    const v = payloadOf(p, records.length ? records : [p.id]);
+    const res = await call('shareSelection', { base: v.rev, role: 'change', said, payload: v, records: v.records });
+    if (res?.ok) return res.selection;
+    toast(res?.summary ?? res?.error ?? t('Could not send it to the AI'), true);
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    sending = false;
+  }
+  return null;
+}
+// 쓰는 중인 말은 커서가 넘어가 화면을 다시 올려도 남게 호스트의 보기 상태(이 브라우저)에도 둔다
+function keepDrafts() {
+  if (!caps.viewState) return;
+  const all = [...drafts].filter(([, text]) => text.trim()).slice(-20);
+  call('saveViewState', { value: all.length ? { drafts: all } : null }).catch(() => {});
+}
+async function loadDrafts() {
+  if (!caps.viewState) return;
+  const r = await call('readViewState').catch(() => null);
+  for (const d of Array.isArray(r?.value?.drafts) ? r.value.drafts : []) if (Array.isArray(d) && typeof d[0] === 'string' && typeof d[1] === 'string' && !drafts.has(d[0])) drafts.set(d[0], d[1]);
+  render();
+}
+function setDraft(id, text) {
+  drafts.delete(id);
+  if (text) drafts.set(id, text);
+  keepDrafts();
+}
+function grow(box) {
+  box.style.height = 'auto';
+  box.style.height = `${box.scrollHeight + 2}px`;
+}
+/** 말하는 칸은 하나다. 도는 동안에는 의견으로 남고, 그 밖에는 고른 것과 함께 AI 에게 보낸다 */
+async function talk(p) {
+  const raw = drafts.get(p.id) ?? '';
+  const text = raw.trim();
+  if (!text) { toast(t('Write something first'), true); return; }
+  if ([...text].length > OPINION_MAX) { toast(t('Too long. Up to {n} characters', { n: OPINION_MAX }), true); return; }
+  if (sending) return;
+  if (running(p)) {
+    sending = true;
+    const steps = [...new Set(picked.flatMap((id) => p.steps.filter((x) => x.role === id).map((x) => x.key)))];
+    let res;
+    try {
+      res = await call('applyOperation', { base: concept.base, steps: [{ op: 'opinion.add', input: { plan: p.id, ...(steps.length ? { steps } : {}), text } }] });
+    } catch (err) {
+      res = { ok: false, summary: err.message };
+    }
+    sending = false;
+    if (!res?.ok) {
+      toast(res?.reason === 'cursor_with_ai' ? t('An AI is writing now, so your opinion is not saved yet. It stays here. Press [Send] again in a moment') : res?.summary ?? res?.error, true);
+      return;
+    }
+    if (drafts.get(p.id) === raw) setDraft(p.id, '');
+    toast(t('Opinion saved. The AI that leads reads it at its next turn'));
+    await refresh();
+    return;
+  }
+  const id = await share(p, picked.filter((x) => x !== 'me'), text);
+  if (id === null) return;
+  if (drafts.get(p.id) === raw) setDraft(p.id, '');
+  toast(t('Sent to the AI (selection {id})', { id }));
+  render();
+}
+
+// ---- 그리기 ----
+
+function fold(key, label, content) {
+  const open = opened.has(key);
+  return el('div', {}, btn(label, () => { if (open) opened.delete(key); else opened.add(key); render(); }, 'fold', { 'aria-expanded': open ? 'true' : 'false' }), open ? content() : null);
+}
+const sayById = (p, id) => p.says.find((s) => s.id === id);
+function sayView(p, s) {
+  const did = (s.did ?? []).map((d) => { const x = p.steps.find((y) => y.key === d.step); return x ? `${x.number}. ${x.title}: ${STATE_WORD()[d.outcome === 'done' ? 'done' : d.outcome]}` : ''; });
+  const marks = [...(p.outside.includes(s.id) ? [t('outside the plan')] : []), ...(p.stray.includes(s.id) ? [t('changed files outside the plan')] : [])];
+  return el('div', { class: 'say' }, el('div', { class: 'meta' }, [who(s), when(s.at), ...did, ...marks].filter(Boolean).join(', ')), el('div', { class: 'text' }, s.text));
+}
+function stepView(p, x, lay) {
+  const st = stepState(p, x);
+  const latest = x.texts.length ? sayById(p, x.texts.at(-1)) : null;
+  const to = x.back ? p.steps.find((y) => y.key === x.back.to) : null;
+  return el('section', {},
+    el('h3', {}, `${x.number}. ${x.title} `, el('span', { class: `c-${st}` }, STATE_WORD()[st])),
+    el('dl', {},
+      el('dt', {}, t('Gets')), el('dd', { class: 'text' }, x.gets),
+      el('dt', {}, t('Gives')), el('dd', { class: 'text' }, x.gives),
+      el('dt', {}, t('Done when')), el('dd', { class: 'text' }, x.done),
+      to ? el('dd', { class: 'meta' }, t('If problems: back to {step}, up to {n} times ({u} used)', { step: `${to.number}. ${to.title}`, n: x.back.times, u: x.used })) : null),
+    latest ? fold(`res-${x.id}`, t('Result'), () => [sayView(p, latest), ...(x.texts.length > 1 ? [fold(`old-${x.id}`, t('Earlier texts ({n})', { n: x.texts.length - 1 }), () => x.texts.slice(0, -1).map((id) => sayById(p, id)).filter(Boolean).map((s) => sayView(p, s)))] : [])]) : null);
+}
+function detailView(p, id) {
+  const role = p.roles.find((r) => r.id === id);
+  if (!role) {
+    const end = p.says.find((s) => s.turn === 'finish');
+    const late = p.opinions.filter((o) => p.late.includes(o.id));
+    return el('div', { class: 'detail' },
+      el('h2', {}, t('Me')),
+      el('p', { class: 'meta' }, t('The result comes to you here.')),
+      end ? sayView(p, end) : null,
+      p.why ? [el('h3', {}, t('Why it ended')), el('div', { class: 'text' }, p.why)] : null,
+      p.left?.length ? [el('h3', {}, t('Not done')), el('div', {}, p.left.map((k) => p.steps.find((x) => x.key === k)).filter(Boolean).map((x) => `${x.number}. ${x.title}`).join(', '))] : null,
+      late.length ? [el('h3', {}, t('Opinions after the end, not in the conclusion')), late.map((o) => el('div', { class: 'say' }, el('div', { class: 'meta' }, [o.by, when(o.at)].filter(Boolean).join(', ')), el('div', { class: 'text' }, o.text)))] : null);
+  }
+  const seat = seatOf(p, role);
+  const steps = p.steps.filter((x) => x.role === role.id);
+  const keys = new Set(steps.map((x) => x.key));
+  const ops = p.opinions.filter((o) => o.steps.some((k) => keys.has(k)));
+  return el('div', { class: 'detail' },
+    el('h2', {}, role.name, role.part === 'evaluate' ? el('span', { class: 'badge' }, t('evaluates')) : null),
+    el('div', { class: 'meta' }, [role.part === 'lead' ? t('leads') : role.part === 'work' ? t('works') : t('evaluates'), seatLine(seat)].filter(Boolean).join(', ')),
+    el('p', { class: 'text' }, role.about),
+    role.part === 'lead' ? el('p', { class: 'meta' }, t('Between the steps, this desk gets the results and gives the turns as the plan says, and writes the conclusion at the end.')) : null,
+    role.part === 'evaluate' ? el('p', { class: 'meta' }, t('This desk checks the work against the goal and the done conditions. It makes nothing.')) : null,
+    seat && !seat.app ? el('p', { class: 'meta' }, t('No AI sits here yet. Press [Open] on the AIC band at the top to pick one.')) : null,
+    steps.map((x) => stepView(p, x)),
+    ops.length ? [el('h3', {}, t('Opinions of the person')), ops.map((o) => el('div', { class: 'say' }, el('div', { class: 'meta' }, [o.by, when(o.at)].filter(Boolean).join(', ')), el('div', { class: 'text' }, o.text)))] : null);
+}
+function deskView(p, id, box, narrow) {
+  const role = p.roles.find((r) => r.id === id);
+  const steps = role ? p.steps.filter((x) => x.role === id) : [];
+  const seat = role ? seatOf(p, role) : null;
+  const free = Boolean(seat && !seat.app);
+  const state = role ? deskState(p, steps) : p.state === 'finished' ? 'done' : p.state === 'stopped' ? 'warn' : 'waiting';
+  const shown = aiShow && aiShow.targets.some((x) => deskOf(p, x) === id);
+  const cls = `desk s-${state}${role?.part === 'evaluate' ? ' eval' : ''}${free ? ' free' : ''}${picked.includes(id) ? ' picked' : ''}${shown ? ' ai-show' : ''}`;
+  const word = STATE_WORD();
+  const evalNote = role?.part === 'evaluate' ? steps.at(-1) : null;
+  return el('div', { class: cls, 'data-target': id, tabindex: '0', role: 'button', 'aria-pressed': picked.includes(id) ? 'true' : 'false', style: { left: `${box.x}px`, top: `${box.y}px`, width: `${box.w}px`, height: `${box.h}px` } },
+    el('div', { class: 'name' }, role ? role.name : t('Me'), role?.part === 'evaluate' ? el('span', { class: 'badge' }, evalNote?.status === 'done' ? t('passed') : evalNote?.status === 'problems' ? t('problems') : t('evaluates')) : null),
+    el('div', { class: 'part' }, role ? (role.part === 'lead' ? t('leads') : role.part === 'work' ? t('works') : t('evaluates')) : t('conclusion')),
+    steps.map((x) => {
+      const st = stepState(p, x);
+      const back = narrow && x.back ? p.steps.find((y) => y.key === x.back.to) : null;
+      return [el('div', { class: `step c-${st}`, title: x.title }, `${x.number}. ${x.title}, ${word[st]}`), back ? el('div', { class: 'meta step' }, t('If problems: back to {step}, up to {n} times ({u} used)', { step: back.number, n: x.back.times, u: x.used })) : null];
+    }),
+    el('div', { class: 'seat' }, free ? t('Pick an AI') : seatLine(seat) ?? ''));
+}
+function mapView(p, narrow, room) {
+  const lay = agLayout(agGraph(p.roles.map((r) => ({ id: r.id, part: r.part })), p.steps), { narrow });
+  const k = narrow ? 1 : Math.min(1, Math.max(0.55, room / lay.width));
+  const working = p.steps.filter((x) => stepState(p, x) === 'working');
+  const svg = svgEl('svg', { width: lay.width, height: lay.height, viewBox: `0 0 ${lay.width} ${lay.height}`, 'aria-hidden': 'true' });
+  const defs = svgEl('defs', {});
+  const marker = svgEl('marker', { id: 'ah', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' });
+  marker.append(svgEl('path', { d: 'M0,0L10,5L0,10z', fill: 'currentColor' }));
+  defs.append(marker);
+  svg.append(defs);
+  for (const l of lay.lines) {
+    const now = l.kind === 'needs' && working.some((x) => x.role === l.to && l.steps.includes(x.number));
+    svg.append(svgEl('polyline', { points: l.points.map((q) => `${q.x},${q.y}`).join(' '), class: `${l.kind}${now ? ' now' : ''}`, 'marker-end': 'url(#ah)' }));
+    const label = l.kind === 'result' ? t('conclusion') : l.kind === 'back' ? p.steps.filter((x) => x.back && l.steps.includes(x.number)).map((x) => t('if problems, up to {n} ({u} used)', { n: x.back.times, u: x.used })).join(', ') : l.steps.join(', ');
+    if (label) svg.append(svgEl('text', { x: l.label.x, y: l.label.y, 'text-anchor': 'middle' }, label));
+  }
+  const map = el('div', { class: 'map', style: { width: `${lay.width}px`, height: `${lay.height}px`, transform: k < 1 ? `scale(${k})` : '' } }, svg, Object.entries(lay.desks).map(([id, box]) => deskView(p, id, box, narrow)));
+  return el('div', { class: 'mapwrap', style: { width: `${Math.ceil(lay.width * k)}px`, height: `${Math.ceil(lay.height * k)}px` } }, map);
+}
+function topView(p, all) {
+  return el('div', { class: 'top' },
+    el('div', {},
+      all.length > 1 ? el('select', { 'aria-label': t('Plan'), on: { change: (ev) => { planSel = ev.target.value; picked = []; render(); } } }, [...all].reverse().map((x) => el('option', { value: x.id, ...(x.id === p.id ? { selected: true } : {}) }, x.title))) : null,
+      el('h1', {}, p.title),
+      el('div', { class: 'status' }, phaseLine(p))),
+    el('div', { class: 'row' },
+      btn(t('Goal and rules'), () => { aboutOpen = !aboutOpen; render(); }, 'btn', { 'aria-expanded': aboutOpen ? 'true' : 'false' }),
+      p.after && all.some((x) => x.id === p.after) ? btn(t('Earlier plan'), () => { planSel = p.after; picked = []; render(); }) : null,
+      pickOn && saveOpen ? btn(t('Save as an HTML file'), async () => { saveOpen = false; render(); if ((await share(p, [], t('Save this AI Agents screen as an HTML file.'))) !== null) toast(t('Asked the AI to save it')); }) : null,
+      pickOn ? btn(saveOpen ? t('Cancel') : t('Save'), () => { saveOpen = !saveOpen; render(); }, 'btn', { 'aria-expanded': saveOpen ? 'true' : 'false', title: t('Sends a request to the AI. The content also stays in this work without saving') }) : null));
+}
+function talkView(p) {
+  const label = running(p) ? t('Write an opinion. The AI that leads reads it at its next turn') : t('Tell the AI about what you selected');
+  return el('div', { class: 'talk' },
+    el('textarea', {
+      rows: 1, 'aria-label': label, placeholder: label, 'data-field': `talk-${p.id}`, value: drafts.get(p.id) ?? '', title: t('Click a desk to see it. Ctrl+click (Cmd+click on Mac) selects more. Esc clears'),
+      on: {
+        input: (ev) => { setDraft(p.id, ev.target.value); grow(ev.target); },
+        compositionstart: () => { composing = true; },
+        compositionend: (ev) => { composing = false; setDraft(p.id, ev.target.value); if (renderWanted) render(); },
+        keydown: (ev) => { if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey) && !ev.isComposing) { ev.preventDefault(); talk(p); } },
+      },
+    }),
+    picked.length ? el('span', { class: 'meta' }, t('{n} selected', { n: picked.length })) : null,
+    btn(t('Send'), () => talk(p), 'btn primary'));
+}
+
+function render() {
+  if (!concept) return;
+  if (composing || pressing) { renderWanted = true; return; }
+  renderWanted = false;
+  const active = document.activeElement;
+  const fieldName = active?.dataset?.field;
+  const sel = fieldName && 'selectionStart' in active ? [active.selectionStart, active.selectionEnd] : null;
+  const c = concept;
+  readOnly = !canEdit || Boolean(c.editing && c.instance && c.editing.id !== c.instance);
+  pickOn = Boolean(caps.conceptSelection) && !readOnly;
+  const canWrite = (canEdit || Boolean(caps.relay)) && !(c.editing && c.instance && c.editing.id !== c.instance);
+  const all = plansOf();
+  const p = planNow();
+  if (!p) {
+    stage.replaceChildren(el('p', { class: 'empty' }, t('Nothing here yet. Ask the AI to write a plan for several AI chats.')));
+  } else {
+    picked = picked.filter((id) => id === 'me' || p.roles.some((r) => r.id === id));
+    const width = stage.clientWidth || 1000;
+    const narrow = width < NARROW;
+    const auto = p.roles.find((r) => p.steps.some((x) => x.role === r.id && x.status === 'working'))?.id ?? p.roles.find((r) => r.part === 'lead')?.id;
+    const shownDesk = picked[0] ?? auto;
+    const unchecked = p.state === 'finished' && p.joint && !p.says.some((s) => s.made?.check === 'ok' && (s.did ?? []).some((d) => d.step === p.steps.at(-1)?.key));
+    stage.replaceChildren(...[
+      readOnly && canEdit ? el('div', { class: 'meta' }, t('This is not the screen being edited, so you can only read it.')) : null,
+      topView(p, all),
+      unchecked ? el('div', { class: 'box meta' }, t('AIC could not confirm that every change was checked')) : null,
+      aboutOpen ? el('div', { class: 'box' }, el('h3', {}, t('Goal (written by the AI that leads)')), el('div', { class: 'text' }, p.goal), p.rules ? [el('h3', {}, t('Rules')), el('div', { class: 'text' }, p.rules)] : null) : null,
+      el('div', { class: `board${narrow ? ' narrow' : ''}` }, mapView(p, narrow, Math.max(300, width - DETAIL_MIN - 12)), detailView(p, shownDesk)),
+      canWrite ? talkView(p) : null,
+      ...(c.notices ?? []).map((x) => el('div', { class: 'meta' }, x.message ?? x.kind)),
+    ].filter(Boolean));
+    syncPick(p);
+  }
+  for (const box of stage.querySelectorAll('textarea')) grow(box);
+  const back = fieldName ? stage.querySelector(`[data-field="${CSS.escape(fieldName)}"]`) : null;
+  if (back) {
+    back.focus({ preventScroll: true });
+    if (sel && 'setSelectionRange' in back) back.setSelectionRange(sel[0], sel[1]);
+  }
+  if (drawPending) {
+    drawPending = false;
+    parent.postMessage({ aic: 1, event: 'rendered', token: c.renderToken }, '*');
+  }
+}
+// 시간은 화면이 스스로 바꾼다. 작업에는 저장하지 않는다
+function tick() { setTimeout(() => { if (turnsNow) render(); tick(); }, 30000); }
+tick();
+
+applyLanguage('en');
+parent.postMessage({ aic: 1, event: 'ready', rendered: true, supports: ['show'] }, '*');
+call('capabilities', {}).then((cap) => {
+  caps = cap ?? {};
+  applyLanguage(caps.language);
+  if (caps.edit === false) canEdit = false;
+  render();
+  return loadDrafts();
+}).catch(() => {});
+</script>
+</body>
+</html>
