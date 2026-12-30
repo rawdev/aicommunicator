@@ -153,6 +153,17 @@ export class Activity {
     } else if ((codex && e.codex?.get(codex) === 1) || (inbox && e.inbox?.get(inbox) === 1)) this.changed(documentId, participant);
   }
 
+  /** MCP 세션의 마지막 작업과 다른 작업에 대화 번호를 붙여 열린 알림 연결도 보호한다. */
+  watchingConversation(participant: ParticipantId, chat: string | null, thread: string | null): boolean {
+    if (chat) {
+      for (const chats of this.chats.values()) if (chats.get(chat)?.open) return true;
+    }
+    if (thread) {
+      for (const doc of this.docs.values()) if (doc.get(participant)?.codex?.get(thread)) return true;
+    }
+    return false;
+  }
+
   /** 그 대화의 aic watch 가 이 작업을 지켜보는가와 마지막으로 닫힌 때. 켠 적이 없으면 둘 다 없다. */
   chatWatch(documentId: string, chat: string): { watching: boolean; watchEndedAt: string | null } {
     const c = this.chats.get(documentId)?.get(chat);

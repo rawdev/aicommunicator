@@ -786,6 +786,16 @@ export class Cursors {
     return [...out];
   }
 
+  /** MCP 유휴 정리에서 보호할 편집자와 커서 요청자. 마지막으로 연 작업 외에 다른 작업도 본다. */
+  busySessions(): Set<string> {
+    const busy = new Set<string>();
+    for (const e of this.docs.values()) {
+      if (e.holder?.session) busy.add(e.holder.session);
+      for (const r of e.requests) if (r.holder.session) busy.add(r.holder.session);
+    }
+    return busy;
+  }
+
   /** 커서를 쥔 쪽. 빈 상태면 null 이다. */
   holderOf(documentId: string): HolderInfo | null {
     const e = this.docs.get(documentId);

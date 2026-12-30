@@ -531,7 +531,21 @@ export function startCoreServer(opts: {
   // local 은 이 컴퓨터에서 연결한 기본 참여자의 세션인가다. chat 의 codexThread 는 그 대화의 Codex 대화 번호(start_work 가 받았거나 코어가 이은 것)이고,
   // work 는 그 대화가 마지막으로 작업 도구를 부른 작업이다(rawdev 2026-12-09). lastAt 은 그 세션의 마지막 요청(ms)이다(rawdev 2026-12-11). 모두
   // 메모리에만 둔다. streams 는 그 세션의 열린 알림 흐름(GET /mcp)의 수이고 streamEndedAt 은 마지막으로 닫힌 때다
-  const sessions = new Map<string, { transport: StreamableHTTPServerTransport; server: McpServer; participant: ParticipantId; ai?: unknown; local?: boolean; chat?: Chat; lastAt: number; streams: number; streamEndedAt: number }>();
+  type McpSession = {
+    transport: StreamableHTTPServerTransport;
+    server: McpServer;
+    participant: ParticipantId;
+    ai?: unknown;
+    local?: boolean;
+    chat?: Chat;
+    lastAt: number;
+    streams: number;
+    streamEndedAt: number;
+    pending: number;
+    finishedAt: number;
+    closing: boolean;
+  };
+  const sessions = new Map<string, McpSession>();
   // 커서를 쥔 AI 대화(MCP 세션)의 연결이 아직 열려 있는가(032 33절 12번). 닫힌 대화가 쥔 커서는 다른 대화가 가져간다
   engine.cursors.connectionOpen = (session) => sessions.has(session);
   /**
@@ -1191,6 +1205,44 @@ export function startCoreServer(opts: {
     if (mine.some((s) => inboxState(s.chat!) === 'connecting') || watchBack(watch.watchEndedAt, Math.max(...mine.map((s) => s.lastAt)))) return 'connecting';
     return 'unreachable';
   };
+  // 참여자 표시(기본 5분)와 별도의 MCP 세션 수명이다. DELETE 없이 끊긴 연결과
+  // POST만 보내고 쉬는 연결은 구별할 수 없으므로 후자는 만료 뒤 404를 받으면 다시 초기화한다.
+  const configuredIdle = process.env.AIC_MCP_SESSION_IDLE_MS?.trim();
+  const idleMs = configuredIdle && Number.isSafeInteger(Number(configuredIdle)) && Number(configuredIdle) >= 0
+    ? Number(configuredIdle) : 30 * 60_000;
+
+  function hasLiveWatcher(s: McpSession): boolean {
+    const chat = s.chat;
+    if (!chat) return false;
+    if (chat.id && bridges.alive(chat.id)) return true;
+    const thread = chat.codexThread;
+    if (thread && (codexGlobals.has(thread) || codexReady(thread) || codexState(thread)?.status === 'connecting')) return true;
+    return activity.watchingConversation(s.participant, chat.id, thread);
+  }
+
+  function expireIdleSessions(): void {
+    if (shutting || !sessions.size) return;
+    const cutoff = Date.now() - idleMs;
+    const busy = engine.cursors.busySessions();
+    // 같은 Codex 대화의 옛 연결이 계속 요청을 보내면 그 상태를 이어받은 세션도 살린다.
+    for (const [id, s] of sessions) {
+      if (s.streams || s.pending || s.chat?.run || Math.max(s.lastAt, s.streamEndedAt, s.finishedAt) > cutoff) {
+        busy.add(id);
+        busy.add(engine.cursors.sessionNow(id));
+      }
+    }
+    // 판정과 close 사이에 다른 요청을 받지 않는다. 정리는 DELETE와 같은 onclose에서 한 번만 한다.
+    for (const [id, s] of sessions) {
+      if (s.closing || busy.has(id)) continue;
+      if (engine.cursors.sessionNow(id) === id && hasLiveWatcher(s)) continue;
+      s.closing = true;
+      void s.transport.close().catch(() => {
+        s.closing = false;
+        log('MCP: failed to close an idle session');
+      });
+    }
+  }
+
   receivers.reach = reachOf;
   // 강제로 꺼진 창은 세션을 닫지 못하므로 알림 흐름으로 본다. 끊긴 지 얼마 되지 않았으면 다시 잇는 중이다
   const gone = (s: { lastAt: number; streams: number; streamEndedAt: number }) => s.streams === 0 && Date.now() - Math.max(s.lastAt, s.streamEndedAt) > BRIDGE_GAP_MS;
@@ -1720,7 +1772,7 @@ export function startCoreServer(opts: {
   const handleMcp = async (req: http.IncomingMessage, res: http.ServerResponse, participant: ParticipantId, run: RunTicket | null = null) => {
     const sessionId = req.headers['mcp-session-id'];
     const existing = typeof sessionId === 'string' ? sessions.get(sessionId) : undefined;
-    if (typeof sessionId === 'string' && !existing) return json(res, 404, { jsonrpc: '2.0', error: { code: -32001, message: 'There is no session. Connect again' }, id: null });
+    if (typeof sessionId === 'string' && (!existing || existing.closing)) return json(res, 404, { jsonrpc: '2.0', error: { code: -32001, message: 'There is no session. Connect again' }, id: null });
     if (existing && existing.participant !== participant) return json(res, 403, { error: 'This is another participant\'s session' });
     // 표의 세션은 그 표로만, 다른 세션은 표가 아닌 것으로만 쓴다
     if (existing && existing.chat?.run?.id !== run?.id) return json(res, 403, { error: 'This is another session' });
@@ -1747,12 +1799,19 @@ export function startCoreServer(opts: {
         });
       }
       if (req.method !== 'POST') return existing.transport.handleRequest(req, res, undefined);
-      const { text, value } = await rawBody(req);
-      // 도구 호출의 인자가 도착한 날 글 크기(rawdev 2026-12-09, tool-usage.ts). 적는 코어만 잰다. 날 글은 두지 않고 요청 id 마다의 두 수만
-      // 이 요청을 넘기는 동안 둔다. 도구의 기록이 그 요청 안에서 읽는다
-      const wires = opts.toolUsage ? toolCallWires(text) : null;
-      if (!wires?.size) return existing.transport.handleRequest(req, res, value);
-      return toolWireStore.run(wires, () => existing.transport.handleRequest(req, res, value));
+      // 본문을 받는 동안부터 응답을 마칠 때까지 보호한다. 오래 실행된 도구는 끝난 뒤부터 시간을 잰다.
+      existing.pending += 1;
+      try {
+        const { text, value } = await rawBody(req);
+        // 도구 호출의 인자가 도착한 날 글 크기(rawdev 2026-12-09, tool-usage.ts). 적는 코어만 잰다. 날 글은 두지 않고 요청 id 마다의 두 수만
+        // 이 요청을 넘기는 동안 둔다. 도구의 기록이 그 요청 안에서 읽는다
+        const wires = opts.toolUsage ? toolCallWires(text) : null;
+        if (!wires?.size) return await existing.transport.handleRequest(req, res, value);
+        return await toolWireStore.run(wires, () => existing.transport.handleRequest(req, res, value));
+      } finally {
+        existing.pending -= 1;
+        existing.finishedAt = Date.now();
+      }
     }
     // 사람 키(이 컴퓨터의 사람과 설정에서 더한 원격 사람)로는 MCP 세션을 만들지 않는다(rawdev 2026-12-09). MCP 는 AI 대화창이 aic bridge 와 AI 키로
     // 붙는 곳이다. 사람 키로 고친 것은 사람의 것으로 남고, 커서가 사람에게 가며, 보낸 선택을 AI 대화가 맡지 않는다. 세션을 만들기 전에 거절하므로
@@ -1842,7 +1901,7 @@ export function startCoreServer(opts: {
       sessionIdGenerator: () => randomUUID(),
       enableJsonResponse: true,
       onsessioninitialized: (id) => {
-        sessions.set(id, { transport, server, participant, ai: clientName, local, chat, lastAt: Date.now(), streams: 0, streamEndedAt: 0 });
+        sessions.set(id, { transport, server, participant, ai: clientName, local, chat, lastAt: Date.now(), streams: 0, streamEndedAt: 0, pending: 0, finishedAt: 0, closing: false });
         if (run) {
           // 여는 사이에 실행이 끝났다
           if (!runs.uses(run.id)) setImmediate(() => void transport.close().catch(() => undefined));
@@ -1855,7 +1914,7 @@ export function startCoreServer(opts: {
         else if (local && /codex/i.test(appName(clientName))) log(`MCP: a new connection from app "${appName(clientName)}"; its Codex conversation is not known yet (the bridge did not send CODEX_THREAD_ID)`);
       },
     });
-    // 세션은 DELETE 를 받거나 서버를 닫을 때 닫힌다. 그 대화가 쥔 커서는 사람에게 돌아가고 cursor 알림이 간다(032 33절 12번). 다시 붙은 같은
+    // 세션은 DELETE, 유휴 만료, 서버 종료 때 닫힌다. 그 대화가 쥔 커서는 사람에게 돌아가고 cursor 알림이 간다(032 33절 12번). 다시 붙은 같은
     // 대화가 "다른 대화가 고치는 중" 으로 막히지 않게 하려는 것이다. 연결이 끊긴 것을 코어가 모르면 5분과 [가져오기] 가 남는다
     transport.onclose = () => {
       if (!transport.sessionId) return;
@@ -4001,6 +4060,8 @@ export function startCoreServer(opts: {
       links.setCallbackBase(`http://127.0.0.1:${port}`);
       if (opts.toolUsage) measureFixed(opts.toolUsage);
       lookLater(BRIDGE_RETURN_MS);
+      const idleTimer = idleMs > 0 ? setInterval(expireIdleSessions, Math.max(50, Math.min(idleMs, 60_000))) : null;
+      idleTimer?.unref();
       const opened: CoreServer = {
         port,
         url: `http://127.0.0.1:${port}`,
@@ -4018,6 +4079,7 @@ export function startCoreServer(opts: {
           bridges.close();
           shutting = true;
           clearInterval(receiverLook);
+          if (idleTimer) clearInterval(idleTimer);
           if (receiverTimer) clearTimeout(receiverTimer);
           for (const set of listeners.values()) for (const r of set) r.end();
           for (const r of globalListeners) r.end();

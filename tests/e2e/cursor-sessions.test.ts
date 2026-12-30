@@ -3,6 +3,7 @@
 // 것을 모르고, 깨운 Codex 는 새 세션으로 다시 붙는다. 사람이 [Allow] 한 커서는 옛 세션으로 가서, 새 세션의 쓰기가 "다른 AI 대화가 커서를 쥐고
 // 있다" 로 거절됐다. 같은 Codex 대화 번호의 새 세션은 옛 세션의 대화 상태를 이어받고, 오래 요청이 없는 대화는 표시에서 빠진다. 클라이언트를
 // 닫지 않고 두는 것이 세션을 닫지 않고 끝난 MCP 프로세스의 흉내다(Client.close 는 DELETE 를 보내지 않는다).
+import http from 'node:http';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
@@ -283,6 +284,164 @@ test('POST /api/codex-watch: 대화 번호를 모르는 Codex 연결 가운데 �
     const other = await stale.call('start_work', { client: 'codex' });
     assert.equal(other.wake.ready, false, JSON.stringify(other.wake));
     assert.ok(c.logs.some((l) => l.includes(`Codex conversation ${T}`) && l.includes('aic watch')), JSON.stringify(c.logs));
+  } finally {
+    await c.close();
+  }
+});
+
+// A plain HTTP client without the SDK's automatic GET stream. It may exit without DELETE.
+async function plainMcp(c: Awaited<ReturnType<typeof makeCore>>, extra: Record<string, string> = {}) {
+  const url = c.server.url + '/mcp';
+  const headers: Record<string, string> = {
+    ...extra, Authorization: 'Bearer ' + c.ai, 'Content-Type': 'application/json',
+    Accept: 'application/json, text/event-stream',
+  };
+  let id = 0;
+  const post = (method: string, params: unknown = {}) => fetch(url, {
+    method: 'POST', headers,
+    body: JSON.stringify({ jsonrpc: '2.0', ...(method.startsWith('notifications/') ? {} : { id: ++id }), method, params }),
+  });
+  const init = await post('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'plain', version: '1' } });
+  assert.equal(init.status, 200);
+  await init.text();
+  const session = init.headers.get('mcp-session-id');
+  assert.ok(session);
+  headers['Mcp-Session-Id'] = session;
+  const ready = await post('notifications/initialized');
+  assert.equal(ready.status, 202);
+  await ready.text();
+  return {
+    url, headers,
+    async ping() {
+      const r = await post('ping');
+      await r.text();
+      return r.status;
+    },
+    async call(name: string, args: Record<string, unknown>) {
+      const response = await post('tools/call', { name, arguments: args });
+      assert.equal(response.status, 200);
+      const text = (await response.json()).result.content[0].text;
+      return text.startsWith('{') ? JSON.parse(text) : { text };
+    },
+  };
+}
+
+async function idleCore(ms: number) {
+  const saved = process.env.AIC_MCP_SESSION_IDLE_MS;
+  process.env.AIC_MCP_SESSION_IDLE_MS = String(ms);
+  try {
+    return await makeCore();
+  } finally {
+    if (saved === undefined) delete process.env.AIC_MCP_SESSION_IDLE_MS;
+    else process.env.AIC_MCP_SESSION_IDLE_MS = saved;
+  }
+}
+
+test('MCP 유휴 만료는 방치된 연결만 닫고, 열린 GET과 주기적인 POST, 진행 중인 본문을 보호한다', async () => {
+  const ms = 500;
+  const c = await idleCore(ms);
+  const abort = new AbortController();
+  try {
+    const doc = await c.newWork('MCP idle test');
+    const lost = await plainMcp(c);
+    await lost.call('read_concept', { document: doc });
+    const stream = await plainMcp(c);
+    const events = await fetch(stream.url, { headers: { ...stream.headers, Accept: 'text/event-stream' }, signal: abort.signal });
+    assert.equal(events.status, 200);
+    const live = await plainMcp(c);
+    const slow = await plainMcp(c);
+    // POST의 본문을 정리 주기보다 오래 열어 둔다.
+    const request = http.request(slow.url, { method: 'POST', headers: slow.headers });
+    const response = new Promise<number | undefined>((resolve, reject) => {
+      request.on('error', reject);
+      request.on('response', (r) => { r.resume(); resolve(r.statusCode); });
+    });
+    request.write('{"jsonrpc":"2.0",');
+    try {
+      for (let i = 0; i < 8; i++) {
+        await sleep(150);
+        assert.equal(await live.ping(), 200);
+      }
+      assert.equal(await lost.ping(), 404);
+      assert.equal((await c.aiRows(doc)).length, 0);
+      assert.equal(await stream.ping(), 200);
+      request.end('"method":"ping","id":2}');
+      assert.equal(await response, 200);
+      assert.equal(await slow.ping(), 200);
+    } finally {
+      request.destroy();
+    }
+    abort.abort();
+    await sleep(ms * 2 + 150);
+    assert.equal(await stream.ping(), 404);
+    const fresh = await plainMcp(c);
+    assert.equal(await fresh.ping(), 200);
+    const closed = await fetch(fresh.url, { method: 'DELETE', headers: fresh.headers });
+    assert.equal(closed.status, 200);
+    await closed.text();
+    assert.equal(await fresh.ping(), 404);
+  } finally {
+    abort.abort();
+    await c.close();
+  }
+});
+
+test('MCP 유휴 정리는 다른 작업에 커서 요청이 있거나 커서를 쥔 세션도 남긴다', async () => {
+  const ms = 500;
+  const c = await idleCore(ms);
+  try {
+    const doc = await c.newWork('커서 대기');
+    const other = await c.newWork('마지막으로 읽은 작업');
+    const client = await plainMcp(c);
+    assert.equal((await c.api(`/api/documents/${doc}/cursor`, { action: 'edit' })).ok, true);
+    assert.equal((await c.write(client, doc, '민수')).reason, 'cursor_with_person');
+    const [request] = (await c.cursor(doc)).requests;
+    await client.call('read_concept', { document: other });
+    await sleep(ms * 2 + 150);
+    assert.equal(await client.ping(), 200);
+    const allowed = await c.api(`/api/documents/${doc}/cursor`, { action: 'allow', request: request.id });
+    assert.equal(allowed.cursor.holder, 'ai');
+    await sleep(ms * 2 + 150);
+    assert.equal((await c.write(client, doc, '민수', { done: true })).ok, true);
+    await sleep(ms * 2 + 150);
+    assert.equal(await client.ping(), 404);
+  } finally {
+    await c.close();
+  }
+});
+
+test('다른 작업에서 지켜보는 Codex 대화는 유지하고 이어받기 전의 낡은 연결만 정리한다', async () => {
+  const ms = 600;
+  const c = await idleCore(ms);
+  const abort = new AbortController();
+  try {
+    const doc = await c.newWork('알림을 연 작업');
+    const other = await c.newWork('마지막으로 읽은 작업');
+    const old = await plainMcp(c, { [HEADER]: T });
+    const current = await plainMcp(c, { [HEADER]: T });
+    const events = await fetch(c.server.url + '/api/documents/' + doc + '/events?watch=codex&thread=' + T, {
+      headers: { Authorization: 'Bearer ' + c.ai }, signal: abort.signal,
+    });
+    assert.equal(events.status, 200);
+    await current.call('read_concept', { document: other });
+    await sleep(ms * 2 + 200);
+    assert.equal(await old.ping(), 404);
+    assert.equal(await current.ping(), 200);
+    abort.abort();
+    await sleep(ms * 2 + 200);
+    assert.equal(await current.ping(), 404);
+  } finally {
+    abort.abort();
+    await c.close();
+  }
+});
+
+test('MCP 유휴 정리를 0으로 끄면 POST 전용 연결도 유지한다', async () => {
+  const c = await idleCore(0);
+  try {
+    const client = await plainMcp(c);
+    await sleep(1100);
+    assert.equal(await client.ping(), 200);
   } finally {
     await c.close();
   }
