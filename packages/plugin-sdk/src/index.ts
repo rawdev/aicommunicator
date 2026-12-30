@@ -209,8 +209,23 @@ export interface CallContext {
    * 요청의 turn 칸을 코어가 검사해 받아들인 것(turn-taking.md 4절). 없으면 토론의 글이 아니다. agree 는 answer 가 진행 대화의 글을 그대로
    * 받아들인다는 표시, agreed 는 이 finish 가 모두의 합의로 끝나는가다. opening 은 사람이 AIC 의 화면에서 시작한 토론에서 진행 대화가 여는 글을 쓰는 첫 give
    * 에만 있다. 그 요청은 토론의 주제를 새로 만들 수 있다.
+   * 아래는 코어가 검사를 마친 값이고 AI 가 줄 수 없다. 대화의 번호와 제목은 싣지 않는다. change 도 ask 로 오고, 그때는 고친 것을 얹은 뒤의 값이다.
+   * to 는 give 면 차례를 받을 참가자, ask 면 첫 차례를 받을 참가자다(공동 작업에서 진행 대화가 먼저 받으면 빈 목록). task 는 공동 작업의 give 의 일이다.
+   * members 는 ask 와 give 에서 빠지지 않은 참가자, rounds 와 jobs 는 ask 의 횟수와 맡은 일이다. hold 는 조용해도 빼지 않는 요청의 ask 에만 있다.
    */
-  turn?: { do: 'ask' | 'give' | 'answer' | 'finish'; agree?: boolean; agreed?: boolean; opening?: true; made?: TurnMade };
+  turn?: {
+    do: 'ask' | 'give' | 'answer' | 'finish';
+    agree?: boolean;
+    agreed?: boolean;
+    opening?: true;
+    made?: TurnMade;
+    to?: string[];
+    task?: 'make' | 'check';
+    members?: string[];
+    rounds?: number;
+    jobs?: Array<{ name: string; job: string }>;
+    hold?: true;
+  };
   /** 이 요청의 마지막 플러그인 조작이다. plan 에만 오고 옛 코어에는 없다. 뒤에 올 조작을 모르는 플러그인이 요청에 빠진 것이 있는지 여기서 본다. */
   lastStep?: true;
   /** 이 요청을 처리하는 때(ISO). 플러그인에는 시계가 없다. */

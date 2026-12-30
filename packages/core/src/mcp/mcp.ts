@@ -1614,6 +1614,7 @@ export function buildMcpServer(
             result: z.object({ answer: z.string(), aside: z.array(z.object({ what: z.string(), why: z.string() })).optional(), unchecked: z.string().optional() }).optional(),
             make: z.strictObject({ folder: z.string().optional(), commands: z.array(z.string()).optional() }).nullable().optional(),
             task: z.enum(['make', 'check']).optional(),
+            hold: z.literal(true).optional(),
             changed: z.array(z.string()).optional(),
             ran: z.array(z.object({ command: z.string(), exit: z.number().int() })).optional(),
             check: z.enum(['ok', 'problems', 'not_checked']).optional(),

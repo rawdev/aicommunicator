@@ -1,7 +1,7 @@
 // 여러 AI 대화가 번갈아 쓰기(turn-taking.md). 사람이 시작을 허락한 토론의 횟수, 차례, 멈추기, 깨우기만 안다. 글의 내용과 플러그인은 모른다. 엔진, HTTP,
 // MCP 를 부르지 않고, 저장과 커서와 알림은 부른 쪽이 준 것으로만 한다. AI 에게 가는 글은 text.ts 에 있다.
 import { createHash, randomInt, randomUUID } from 'node:crypto';
-import { revisionSeq, type BackgroundCause, type BackgroundEngine, type BackgroundPays, type BackgroundView, type LimitedTurnsView, type OperationFail, type OperationOk, type RevisionId, type TalkChoice, type TalkTeam, type TalkView, type TurnAnswer, type TurnEndReason, type TurnMemberView, type TurnPart, type TurnPartyView, type TurnPost, type TurnQuiet, type TurnReport, type TurnRequest, type TurnSettings, type TurnSetup, type TurnsView, type TurnTalkView, type WaitingTurn } from '@aic/protocol';
+import { revisionSeq, type BackgroundCause, type BackgroundEngine, type BackgroundPays, type BackgroundView, type LimitedTurnsView, type OperationFail, type OperationOk, type RevisionId, type TalkChoice, type TalkTeam, type TalkView, type TurnAnswer, type TurnEndReason, type TurnMemberView, type TurnPart, type TurnPartyView, type TurnPost, type TurnQuiet, type TurnReport, type TurnRequest, type TurnSeat, type TurnSettings, type TurnSetup, type TurnsView, type TurnTalkView, type WaitingTurn } from '@aic/protocol';
 import type { CallContext } from '@aic/plugin-sdk';
 import { doingLine } from '../activity/activity.ts';
 import { sameName, type StartedTalk } from '../activity/receivers.ts';
@@ -102,21 +102,23 @@ export interface TurnIo {
 }
 
 /** 도구가 받은 turn 칸. */
-type RawTurn = { do: TurnRequest['do']; topic?: string; members?: string[]; to?: string[]; rounds?: number; as?: string; agree?: boolean; after?: string; words?: string[]; leaves_out?: Array<{ what: string; why: string }>; result?: { answer: string; aside?: Array<{ what: string; why: string }>; unchecked?: string }; team?: string; jobs?: Array<{ name: string; job: string }>; rules?: string; chats?: TurnSettings['chats']; folder?: string; make?: TurnSettings['make']; task?: 'make' | 'check' } & TurnReport;
+type RawTurn = { do: TurnRequest['do']; topic?: string; hold?: true; members?: string[]; to?: string[]; rounds?: number; as?: string; agree?: boolean; after?: string; words?: string[]; leaves_out?: Array<{ what: string; why: string }>; result?: { answer: string; aside?: Array<{ what: string; why: string }>; unchecked?: string }; team?: string; jobs?: Array<{ name: string; job: string }>; rules?: string; chats?: TurnSettings['chats']; folder?: string; make?: TurnSettings['make']; task?: 'make' | 'check' } & TurnReport;
 
 /**
  * apply_operation 의 turn 칸을 읽는다. 도구의 칸은 do 마다 갈라지지 않은 객체 하나라서(갈래가 있는 모양을 읽지 못하는 대화창이 있다) do 에 맞는 칸인지는
  * 여기서 본다.
  */
 export function turnRequest(raw: RawTurn): TurnRequest {
-  const FIELDS: Record<TurnRequest['do'], string[]> = { wait: ['to'], skip: ['to'], drop: ['to'], back: ['to'], more: ['rounds'], ask: ['topic', ...SETTINGS], change: ['topic', ...SETTINGS], join: ['as'], give: ['to', 'task', ...REPORT], answer: ['agree', ...REPORT], finish: ['result', ...REPORT] };
+  const FIELDS: Record<TurnRequest['do'], string[]> = { wait: ['to'], skip: ['to'], drop: ['to'], back: ['to'], more: ['rounds'], ask: ['topic', 'hold', ...SETTINGS], change: ['topic', ...SETTINGS], join: ['as'], give: ['to', 'task', ...REPORT], answer: ['agree', ...REPORT], finish: ['result', ...REPORT] };
+  // 조용해도 빼지 않는 것은 요청할 때 정하고 끝까지 간다. 도는 계획이 그것을 믿고 시작하기 때문이다
+  if (raw.do === 'change' && raw.hold !== undefined) throw invalid('turn { do: "change" } cannot change hold. It stays as it was asked. This request changed nothing');
   const extra = Object.entries(raw).find(([k, v]) => k !== 'do' && v !== undefined && !FIELDS[raw.do].includes(k));
   if (extra) throw invalid(`turn { do: "${raw.do}" } does not take ${extra[0]}`);
   switch (raw.do) {
     case 'ask':
       if (raw.topic === undefined || (!raw.members && raw.team === undefined)) throw invalid('turn { do: "ask" } needs topic and members');
       // words 가 빠진 것과 팀만 준 것은 ask 가 온전한 모양을 적어 거절한다
-      return { do: 'ask', topic: raw.topic, ...settingsOf(raw) };
+      return { do: 'ask', topic: raw.topic, ...(raw.hold ? { hold: true as const } : {}), ...settingsOf(raw) };
     case 'change': {
       const settings = settingsOf(raw);
       if (raw.topic === undefined && !Object.keys(settings).length) throw invalid('turn { do: "change" } needs at least one setting that your user wants different: topic, members, to, rounds, after, words, leaves_out, team, jobs, rules, chats or folder. This request changed nothing');
@@ -369,6 +371,11 @@ const pickedRuns = (asked: AskedSettings['background'], now: readonly Background
 const firstOf = (e: Exchange) => present(e).map((m) => m.name).filter((n) => e.first.includes(n));
 /** 함께 작업에서 처음 것을 만들 참가자. 요청이 하나만 부르지 않았거나 그 참가자가 빠졌으면 없고, 진행 대화가 처음 차례를 받는다. */
 const firstMaker = (e: Exchange) => present(e).filter((m) => e.joint?.first === m.name).map((m) => m.name);
+/** ask 와 change 에서 플러그인에 건네는 값(CallContext 의 turn). 설정을 얹은 뒤의 토론에서 읽고, 대화의 번호와 제목은 싣지 않는다. */
+const askFacts = (e: Exchange): NonNullable<CallContext['turn']> => {
+  const jobs = present(e).flatMap((m) => (m.job ? [{ name: m.name, job: m.job.text }] : []));
+  return { do: 'ask', to: e.joint ? firstMaker(e) : firstOf(e), members: present(e).map((m) => m.name), rounds: e.rounds, ...(jobs.length ? { jobs } : {}), ...(e.hold ? { hold: true as const } : {}) };
+};
 /** 창에 보이는 설정. 도구의 칸 이름으로 적는다. 무엇이 바뀌었는지를 견준다. */
 const settingsShown = (e: Exchange): Record<string, unknown> => ({
   topic: e.topic, members: present(e).map((m) => m.name), to: e.joint ? firstMaker(e) : firstOf(e), rounds: startRounds(e), after: e.talk?.after, words: [e.talk?.first, e.talk?.words], leaves_out: e.talk?.leavesOut, team: e.team, rules: e.rules, ...(e.joint ? { make: jointShown(e.joint) } : {}), ...(e.folder !== undefined && readersIn(e).length ? { folder: e.folder } : {}),
@@ -413,6 +420,8 @@ export class Turns implements RunTurns {
   private readonly talkFailed = new Set<string>();
   private savedCallsAt = 0;
   private readonly startedAt: number;
+  /** 글이 있는 change 를 저장하는 중인 토론. 그동안 [시작] 을 받지 않는다. 메모리에만 둔다. */
+  private readonly changing = new Set<string>();
   /** 닫힌 것을 처음 본 Claude Code 대화와 그때. 다시 붙으면 지운다. 메모리에만 두므로 코어를 다시 켠 뒤에는 새로 잰다. */
   private readonly closedAt = new Map<string, number>();
   /** AIC 의 데이터 폴더. 함께 작업의 폴더가 되지 못한다. */
@@ -806,7 +815,7 @@ export class Turns implements RunTurns {
       if (p.turn) return this.answerOf(e, yourTurnNote(this.waitingTurn(e, p), given ? 'given' : 'read_concept'));
       if (!control && (p as TurnMember).dropped) return this.answerOf(e, e.joint ? TURN_REFUSALS.droppedOutJoint : TURN_REFUSALS.droppedOut);
       if (e.joint) return this.answerOf(e, control ? STATE_NOTES.jointControlWaits : JOINT_WAITS);
-      return this.answerOf(e, control ? STATE_NOTES.controlWaits : STATE_NOTES.memberWaits);
+      return this.answerOf(e, control ? (e.hold ? STATE_NOTES.controlWaitsHold : STATE_NOTES.controlWaits) : STATE_NOTES.memberWaits);
     }
     const last = this.endedOf(documentId);
     const mine = last && chat ? partyOf(last, chat) : null;
@@ -896,8 +905,33 @@ export class Turns implements RunTurns {
       ...(e.joint ? this.jointView(e, e.joint) : {}),
       ...(readersIn(e).length ? { folder: e.folder ?? null } : {}),
       ...(runs.length ? { background: this.runsView(e, runs) } : {}),
+      ...(e.hold ? { hold: true as const } : {}),
+      seats: this.seatsOf(e),
       seen: this.seenOf(e),
     };
+  }
+
+  /**
+   * 역할마다 지금 하는 것(protocol 의 TurnSeat). 띠와 같은 판단을 쓴다: 조용한 것은 띠가 알리는 시간만큼 소식이 없는 것이고, 멈춘 것은 창이 닫혔거나 실행이 실패한 것이 확실할 때만이다.
+   * 다시 켠 코어가 아직 보지 못한 대화는 닫힌 것으로 적지 않는다. 대화의 번호와 제목은 싣지 않는다.
+   */
+  private seatsOf(e: Exchange): TurnSeat[] {
+    const now = this.clock.now();
+    const note = e.joint ? JOINT_NOTE_MS : TURN_REMIND_MS;
+    const seat = (p: TurnParty): TurnSeat['state'] | [TurnSeat['state'], number] => {
+      if (e.state !== 'running' || !awaited(p)) return 'idle';
+      const t = p.turn!;
+      if ((p as TurnMember).run?.failed) return ['stopped', t.heldFrom ?? t.since];
+      const closed = this.closedSince(e, p.chat);
+      if (closed !== null) return ['stopped', closed];
+      if (!isRunChat(p.chat) && t.cursor !== 'person' && now - t.since >= note) return ['quiet', t.since];
+      return ['working', t.at];
+    };
+    return [e.control, ...present(e)].map((p) => {
+      const s = seat(p);
+      const [state, since] = typeof s === 'string' ? [s, null] : s;
+      return { name: p.name, ...(p === e.control ? { lead: true as const } : {}), app: p.app, ...(isRunChat(p.chat) ? { background: true as const } : {}), state, ...(since === null ? {} : { since: iso(since)! }) };
+    });
   }
 
   /** 백그라운드 참가자 모두의 것. 멈춘 참가자가 있으면 [다시 하기] 를 누르기 전에 볼, 시작한 뒤에 바뀐 값을 내는 방법(now)도 준다. */
@@ -934,7 +968,7 @@ export class Turns implements RunTurns {
     const outs = partiesOf(e).filter((p) => p.turn).map((p) => this.quietLimits(e, p).out);
     return {
       make: { ...jointShown(j), ...(j.folder ? { git: j.git === true } : {}), change: j.n, checked, task: live(e) ? j.task : null, ...(j.outcome ? { outcome: j.outcome } : {}) },
-      quiet: { note: JOINT_NOTE_MS, out: outs.length ? Math.min(...outs) : JOINT_SILENT_MS },
+      quiet: { note: JOINT_NOTE_MS, ...(e.hold ? {} : { out: outs.length ? Math.min(...outs) : JOINT_SILENT_MS }) },
     };
   }
 
@@ -947,7 +981,7 @@ export class Turns implements RunTurns {
 
   /** 창에 보인 설정 모두의 표(protocol 의 TurnsView). 하나라도 바뀌면 달라진다. AI 가 고쳤으면 값이 그대로여도 달라져, 창이 그것을 그리기 전의 [시작] 을 받지 않는다. */
   private seenOf(e: Exchange): string {
-    return createHash('sha256').update(JSON.stringify([settingsShown(e), e.changes ?? 0, e.talk?.unrecorded, e.members.map((m) => [m.name, m.chat, m.dropped, m.asked, m.job, m.run?.model, m.run?.effort])])).digest('hex').slice(0, 16);
+    return createHash('sha256').update(JSON.stringify([settingsShown(e), e.changes ?? 0, e.talk?.unrecorded, e.members.map((m) => [m.name, m.chat, m.dropped, m.asked, m.job, m.run?.model, m.run?.effort]), ...(e.hold ? ['hold'] : [])])).digest('hex').slice(0, 16);
   }
 
   /** 시작하지 못하는 까닭. 없으면 null 이다. */
@@ -1070,6 +1104,7 @@ export class Turns implements RunTurns {
   start(documentId: string, o: { id: string; rounds?: number; seen?: string; latest: RevisionId; choice?: TalkChoice; setup?: TurnSetup; talks?: readonly TalkView[]; make?: boolean; background?: readonly BackgroundStatus[]; pays?: Record<string, unknown> }): void {
     const e = this.shown(documentId, o.id);
     if (e.state !== 'waiting') throw refuse('turn_started', 'The discussion has already started');
+    if (this.changing.has(e.id)) throw refuse('turn_changing', 'The AI is saving a change to this request. Wait until the window shows it, then press Start again');
     if (o.seen !== this.seenOf(e)) throw refuse('turn_changed', SETTINGS_CHANGED);
     if (e.joint && !o.make) throw refuse('turn_make_unseen', JOINT_REFUSALS.unseen);
     const runs = runsIn(e);
@@ -1250,6 +1285,7 @@ export class Turns implements RunTurns {
     const e = this.shown(documentId, id);
     if (e.state !== 'running') throw refuse('turn_not_started', 'The discussion has not started yet');
     if (e.joint) throw refuse('turn_only_discussion', 'A turn can be skipped only in a discussion, not in a joint work');
+    if (e.hold) throw refuse('turn_hold', 'This discussion was asked for so that AIC waits for quiet members, so a turn cannot be skipped. Stop it or take the member out instead');
     const m = this.presentMember(e, member);
     if (!awaited(m)) throw refuse('turn_not_waiting', 'AIC is not waiting for an answer of that member now. Read the discussion again');
     this.press(e, (n) => this.skipTurns(n, [member]));
@@ -1401,7 +1437,7 @@ export class Turns implements RunTurns {
     const agreed = turn.do === 'finish' ? this.allAgreed(e) : undefined;
     const { out, replayed } = await io.save({
       writer: { kind: 'ai', name: p.name, ...(p.app ? { app: p.app } : {}) },
-      turn: { do: turn.do, ...(turn.do === 'answer' && turn.agree !== undefined && !old ? { agree: turn.agree } : {}), ...(agreed !== undefined ? { agreed } : {}), ...(turn.do === 'give' && this.opening(e) ? { opening: true as const } : {}), ...(handover?.made ? { made: handover.made } : {}) },
+      turn: { do: turn.do, ...(turn.do === 'answer' && turn.agree !== undefined && !old ? { agree: turn.agree } : {}), ...(agreed !== undefined ? { agreed } : {}), ...(turn.do === 'give' && this.opening(e) ? { opening: true as const } : {}), ...(handover?.made ? { made: handover.made } : {}), ...(turn.do === 'give' ? { to, members: present(e).map((m) => m.name), ...(turn.task ? { task: turn.task } : {}) } : {}) },
       ...(turn.do === 'answer' && base ? { turnBase: base } : {}),
     });
     if (!out.ok) return { out, changed: null };
@@ -1452,7 +1488,7 @@ export class Turns implements RunTurns {
             note = TURN_NOTES.gaveNobody(to);
           }
           // 차례를 넘긴 뒤에는 다음 글에 나오지 않으므로 이 답이 말한다
-          if (got.length && (back.length || added)) note = [TURN_NOTES.gave(this.watchFor(n, chat, caller), !!n.joint), ...(back.length ? [backText(back)] : []), ...(added ? [moreText(added, n.rounds)] : [])].join(' ');
+          if (got.length && (back.length || added)) note = [TURN_NOTES.gave(this.watchFor(n, chat, caller), !!n.joint, !!n.hold), ...(back.length ? [backText(back)] : []), ...(added ? [moreText(added, n.rounds)] : [])].join(' ');
           if (n.joint) n.joint = passed(n.joint, turn.task!);
         } else {
           n.post = post;
@@ -1466,7 +1502,7 @@ export class Turns implements RunTurns {
           // 위에서 알렸으므로, 여기서 모르는 것은 저장하는 사이에 늘린 것이다
           if (moreUnread(n)) note = `${note ?? TURN_NOTES.finished} ${TURN_NOTES.finishedMore}`;
         }
-        note ??= turn.do === 'answer' ? TURN_NOTES.answered : turn.do === 'give' ? TURN_NOTES.gave(this.watchFor(n, chat, caller), !!n.joint) : TURN_NOTES.finished;
+        note ??= turn.do === 'answer' ? TURN_NOTES.answered : turn.do === 'give' ? TURN_NOTES.gave(this.watchFor(n, chat, caller), !!n.joint, !!n.hold) : TURN_NOTES.finished;
         const a = this.answerOf(n, note);
         keepRequest(n, { chat, id: call.requestId, do: turn.do, saved: true, answer: a });
         return a;
@@ -1512,6 +1548,7 @@ export class Turns implements RunTurns {
     const { e, control } = this.runningPart(documentId, chat, caller.session, TURN_REFUSALS.notStartedChange);
     if (e.joint) throw refuse('turn_only_discussion', TURN_REFUSALS.quietJoint);
     if (!control) throw refuse('turn_not_yours', TURN_REFUSALS.quietMember);
+    if (e.hold && turn.do !== 'back') throw refuse('turn_hold', TURN_REFUSALS.hold);
     const members = turn.do === 'back' ? e.members.filter((m) => m.dropped !== 'person') : present(e);
     const names = [...new Set(turn.to.map((t) => this.named(members.map((m) => m.name), t)))];
     if (!names.length) throw invalid('to has at least one member name');
@@ -1615,11 +1652,7 @@ export class Turns implements RunTurns {
     // 여는 글이 이미 있으면 steps 가 비어도 된다. 그러면 엔진을 거치지 않는다
     const saving = call.steps > 0;
     const writer = { kind: 'ai' as const, name: app, app };
-    const { out, replayed } = saving ? await io.save({ writer, turn: { do: 'ask' } }) : { out: await this.nothingSaved(io, 'ask'), replayed: null };
-    if (!out.ok) return { out, changed: null };
-    const last = this.endedOf(documentId);
-    // 받은 차례가 없는 요청이라 마지막으로 끝난 토론과 견준다. 옛 요청만으로 확인 창이 뜨지 않게 한다
-    if (replayed !== null && last?.lastRevision && revisionSeq(replayed) <= revisionSeq(last.lastRevision)) throw refuse('turn_needs_write', TURN_REFUSALS.oldRequest);
+    // 플러그인은 설정을 얹은 뒤의 역할과 첫 차례를 받으므로, 글을 저장하기 전에 토론을 만들어 얹는다. 파일에는 저장한 뒤에 적는다
     const e: Exchange = {
       id: `turn-${randomUUID().slice(0, 8)}`,
       storage: work.storage,
@@ -1629,22 +1662,31 @@ export class Turns implements RunTurns {
       rounds: TURN_ROUNDS_DEFAULT,
       state: 'waiting',
       reason: null,
-      askedAt: this.clock.now(),
+      askedAt: 0,
       startedAt: null,
       endedAt: null,
       give: 0,
       first: [],
       givenTo: [],
       givenRevision: null,
-      lastRevision: out.revision,
-      post: saving ? postOf(out as OperationOk) : { instance: work.editing, records: [] },
+      lastRevision: null,
+      post: null,
       answers: [],
       talk,
+      ...(turn.hold ? { hold: true as const } : {}),
       control: { ...emptyParty(app), chat, app },
       members: [],
       requests: [],
     };
     const far = this.put(e, asked, open);
+    const { out, replayed } = saving ? await io.save({ writer, turn: askFacts(e) }) : { out: await this.nothingSaved(io, 'ask'), replayed: null };
+    if (!out.ok) return { out, changed: null };
+    const last = this.endedOf(documentId);
+    // 받은 차례가 없는 요청이라 마지막으로 끝난 토론과 견준다. 옛 요청만으로 확인 창이 뜨지 않게 한다
+    if (replayed !== null && last?.lastRevision && revisionSeq(replayed) <= revisionSeq(last.lastRevision)) throw refuse('turn_needs_write', TURN_REFUSALS.oldRequest);
+    e.askedAt = this.clock.now();
+    e.lastRevision = out.revision;
+    e.post = saving ? postOf(out as OperationOk) : { instance: work.editing, records: [] };
     const roles = (filled: boolean) => e.members.filter((m) => (m.chat !== null) === filled && !isRunChat(m.chat) && !m.opening).map((m) => m.name);
     const opening = e.members.filter((m) => m.opening).map((m) => m.name);
     const answer = this.answerOf(e, `${TURN_NOTES.asked(this.watchFor(e, chat, caller), roles(true), roles(false), talk.unrecorded, {
@@ -1658,6 +1700,7 @@ export class Turns implements RunTurns {
       opening,
       app,
       folder: e.joint?.folder,
+      ...(e.hold ? { hold: true } : {}),
     }, !!e.joint)}${e.joint ? jointAsked(e.joint.folder !== undefined) : ''}${newChatLines(documentId, opening, !!e.joint)}`);
     e.requests.push({ chat, id: call.requestId, do: 'ask', saved: saving, answer });
     try {
@@ -1686,7 +1729,19 @@ export class Turns implements RunTurns {
     asked.background = pickedRuns(asked.background, background, e);
     const saving = call.steps > 0;
     if (asked.make && !saving && !e.post?.instance) throw refuse('turn_needs_write', TURN_REFUSALS.needsWrite);
-    const { out, replayed } = saving ? await io.save({ writer: { kind: 'ai', name: app, app }, turn: { do: 'ask' } }) : { out: { ok: true as const, revision: work.latest, summary: NOTHING_WRITTEN.change }, replayed: null };
+    // 플러그인은 고친 것을 얹은 뒤의 값을 받는다. 다시 읽은 토론에 얹는 것은 아래에서 하고, 여기서는 사본에 얹어 본다
+    const after = structuredClone(e);
+    this.put(after, asked, open);
+    // 글을 저장하는 사이에 사람이 [시작] 을 누르면 설정은 그대로이고 글만 남는다. 그 글이 계획일 수 있으므로 저장이 끝날 때까지 [시작] 을 받지 않는다.
+    // 저장이 끝난 뒤 설정을 얹기까지는 기다리는 일이 없어 그사이에 [시작] 이 끼지 못한다
+    if (saving) this.changing.add(e.id);
+    let saved: { out: OperationOk | OperationFail | { ok: true; revision: RevisionId; summary: string }; replayed: RevisionId | null };
+    try {
+      saved = saving ? await io.save({ writer: { kind: 'ai', name: app, app }, turn: askFacts(after) }) : { out: { ok: true as const, revision: work.latest, summary: NOTHING_WRITTEN.change }, replayed: null };
+    } finally {
+      this.changing.delete(e.id);
+    }
+    const { out, replayed } = saved;
     if (!out.ok) return { out, changed: null };
     if (replayed !== null && e.lastRevision && revisionSeq(replayed) <= revisionSeq(e.lastRevision)) throw refuse('turn_needs_write', TURN_REFUSALS.oldRequest);
     const now = this.all.find((x) => x.id === e.id);
@@ -2418,6 +2473,12 @@ export class Turns implements RunTurns {
 
   /** 차례를 쥔 대화가 조용하면 다시 깨우기까지(remind)와, 빼거나 끝내기까지(out). 모두 조용해진 때(since)부터다. why 는 토론에서 빼는 까닭이다. */
   private quietLimits(e: Exchange, p: TurnParty): { remind: number; out: number; why: 'closed' | 'failed' | 'silent' } {
+    const limits = this.quietLimitsOf(e, p);
+    // 조용해도 빼지 않는 요청이면 시간으로는 빼거나 끝내지 않는다. 한 번 더 깨우기는 그대로다
+    return e.hold ? { ...limits, out: Infinity } : limits;
+  }
+
+  private quietLimitsOf(e: Exchange, p: TurnParty): { remind: number; out: number; why: 'closed' | 'failed' | 'silent' } {
     // 백그라운드 참가자는 AIC 가 끝난 것을 알고 다시 켜므로 조용하다고 다시 깨우지 않는다. 실패해 멈춘 것은 저절로 이어 가지 않는다
     if (isRunChat(p.chat)) {
       const failed = (p as TurnMember).run?.failed !== undefined;
@@ -2434,7 +2495,7 @@ export class Turns implements RunTurns {
   /** 조용한 참가자를 어떻게 할지 진행 대화에게 물을 때. 묻지 않는 차례거나 이미 묻고 있으면 null 이다. 함께 작업에서는 묻지 않는다. */
   private askAt(e: Exchange, p: TurnParty): number | null {
     const lead = e.control.turn;
-    if (e.joint || !isMember(e, p) || !p.turn || p.turn.skipped || p.run?.failed || (lead && !lead.ask) || lead?.ask?.includes(p.name)) return null;
+    if (e.joint || e.hold || !isMember(e, p) || !p.turn || p.turn.skipped || p.run?.failed || (lead && !lead.ask) || lead?.ask?.includes(p.name)) return null;
     return quietFrom(p.turn) + TURN_SILENT_MS;
   }
 

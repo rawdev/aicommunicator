@@ -227,6 +227,8 @@ export interface Exchange {
   joint?: JointState;
   /** 백그라운드 참가자가 읽을 폴더. 시작할 때 확인하고 그 뒤로 바뀌지 않는다. */
   folder?: string;
+  /** 조용해도 빼지 않는 요청이다(protocol 의 TurnsView.hold). ask 에서 정하고 바뀌지 않는다. 나중에 생겨 옛 파일에는 없고, 옛 코어는 모르고 지나가 시간대로 뺀다. 틀렸으면 그것만 버린다. */
+  hold?: true;
   /** AI 가 고쳐 부른 말(asked)이 모두 없어진 토론. 끝날 때까지, 부른 대화를 찾았는지를 계속 감춘다. */
   hush?: true;
   /** 백그라운드 참가자가 있는 토론을 시작할 때의, engine 마다의 로그인과 값을 내는 방법. 로그인이 바뀌면 실행이 멈춘다. 옛 파일은 claude 의 것만 background 칸에 적었다. */
@@ -275,7 +277,7 @@ export class FileTurnStore implements TurnStore {
       const all = raw.exchanges.filter(isExchange);
       for (const e of all) {
         readLogins(e);
-        keepGood(e, { rules: (v) => savedText(v, TEAM_RULES_MAX), team: savedName, changes: positive, touched: (v) => (isRow(v) && Object.values(v).every(Number.isSafeInteger) ? v : undefined), joint: (v) => (isJoint(v) ? v : undefined), replaced: (v) => (isReplaced(v) ? (v as ReplacedChat[]) : undefined), folder: (v) => (isFolder(v) ? (v as string) : undefined), woken: positive, hush: onlyTrue, added: (v) => (positive(v) && (v as number) < e.rounds ? v : undefined), addedLast: (v) => (isAdded(v) ? v : undefined), moreNews: (v) => (isMoreNews(v) ? v : undefined) });
+        keepGood(e, { rules: (v) => savedText(v, TEAM_RULES_MAX), team: savedName, changes: positive, touched: (v) => (isRow(v) && Object.values(v).every(Number.isSafeInteger) ? v : undefined), joint: (v) => (isJoint(v) ? v : undefined), replaced: (v) => (isReplaced(v) ? (v as ReplacedChat[]) : undefined), folder: (v) => (isFolder(v) ? (v as string) : undefined), woken: positive, hush: onlyTrue, hold: onlyTrue, added: (v) => (positive(v) && (v as number) < e.rounds ? v : undefined), addedLast: (v) => (isAdded(v) ? v : undefined), moreNews: (v) => (isMoreNews(v) ? v : undefined) });
         for (const p of [e.control, ...e.members]) {
           keepGood(p, { halt: (v) => (v === true || isNumber(v) ? v : undefined) });
           if (p.turn) keepGood(p.turn, { first: positive, skipped: onlyTrue, give: positive, heldFrom: (v) => (isNumber(v) ? v : undefined), doing: (v) => savedLine(v, DOING_MAX), over: (v) => (isRevisionId(v) ? v : undefined), ask: savedNames, fresh: savedNames });
