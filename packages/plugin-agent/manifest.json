@@ -9,6 +9,14 @@
   "ui": "ui/index.html",
   "icon": "ui/icon.svg",
   "manual": "docs/manual.md",
+  "samples": [
+    {
+      "id": "library-email",
+      "title": "Three AI chats write a welcome email by a plan",
+      "about": "The AI you talk to writes a plan: Writer writes the email, Reader reads it as a new member and Judge checks the facts and makes the final evaluation. Reader finds an unclear sentence, the work goes back once with an opinion of the person, and the final evaluation passes.",
+      "file": "samples/library-email.json"
+    }
+  ],
   "about": "Several AI chats work by a plan that an AI writes and you allow. The AI you talk to writes the plan: the roles (desks), the steps, who checks, and how often a step may be done again. You check it in the window of AIC and press Start. Each AI chat sits at one desk, and the screen shows the desks, the order between them, who is working now and for how long. An AI that evaluates checks the work at the end. The plan does not change after the start, and an AI that is quiet for long is never taken out by time. You can add an opinion while it runs, and have it saved as one HTML file.",
   "requires": {
     "os": "any",
