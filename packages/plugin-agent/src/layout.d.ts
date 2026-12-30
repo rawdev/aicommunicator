@@ -4,7 +4,7 @@ export interface AgLink { from: string; to: string; kind: 'needs' | 'back' | 're
 export interface AgGraph { desks: AgDesk[]; links: AgLink[] }
 export interface AgPoint { x: number; y: number }
 export interface AgBox { x: number; y: number; w: number; h: number }
-export interface AgLine extends AgLink { points: AgPoint[]; label: AgPoint }
+export interface AgLine extends AgLink { points: AgPoint[]; label: AgPoint & { anchor?: 'start' } }
 export interface AgLayout { narrow: boolean; width: number; height: number; desks: Record<string, AgBox>; lines: AgLine[] }
 export const AG_DESK: { w: number; head: number; line: number; foot: number; gapX: number; lane: number; slot: number };
 export function agDeskHeight(steps: number): number;

@@ -960,7 +960,7 @@ function diagram(pr: Progress, w: Words): string {
     const back = l.kind === 'back';
     const label = l.kind === 'result' ? w.conclusion : back ? v.steps.filter((x) => x.content.back && l.steps.includes(v.number.get(x.content.key)!)).map((x) => fill(w.back, { n: x.content.back!.times, u: pr.used.get(x.content.key) ?? 0 })).join(', ') : l.steps.join(', ');
     out.push(`<polyline points="${l.points.map((p) => `${p.x},${p.y}`).join(' ')}" fill="none" stroke="${back ? '#9a6700' : '#555'}" stroke-width="1.6"${back ? ' stroke-dasharray="6 4"' : ''} marker-end="url(#ah)"/>`);
-    if (label) out.push(`<text x="${l.label.x}" y="${l.label.y}" font-size="11" fill="#444" text-anchor="middle">${h(label)}</text>`);
+    if (label) out.push(`<text x="${l.label.x}" y="${l.label.y}" font-size="11" fill="#444" text-anchor="${l.label.anchor ?? 'middle'}">${h(label)}</text>`);
   }
   for (const [id, b] of Object.entries(lay.desks)) {
     const role = v.role.get(id);

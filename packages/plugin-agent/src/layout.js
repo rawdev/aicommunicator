@@ -5,7 +5,7 @@
 
 // layout:begin
 /** 책상의 폭과 높이를 정하는 수. 높이는 맡은 단계의 수로 정한다(화면과 HTML 이 같은 높이를 쓴다). */
-const AG_DESK = { w: 230, head: 70, line: 20, foot: 28, gapX: 100, lane: 10, slot: 16 };
+const AG_DESK = { w: 230, head: 70, line: 20, foot: 28, gapX: 140, lane: 12, slot: 16 };
 function agDeskHeight(steps) {
   return AG_DESK.head + AG_DESK.line * Math.max(1, steps) + AG_DESK.foot;
 }
@@ -68,13 +68,15 @@ function agScore(desks, links, cells) {
 }
 const agBetter = (a, b) => { for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return a[i] < b[i]; return false; };
 
-/** 넓은 화면: 모든 놓는 방법(책상 여섯이면 720가지)을 견주어 가장 좋은 것을 고른다. 같으면 앞의 것이다. */
+/** 넓은 화면: 모든 놓는 방법(책상 여섯이면 720가지)을 견주어 가장 좋은 것을 고른다. 같으면 앞의 것이다. "나" 의 책상은 늘 마지막 칸이다(결과가 사람에게 온다). */
 function agCells(desks, links) {
+  const me = desks.findIndex((d) => d.id === 'me');
   let best = null;
   let bestScore = null;
   const used = [];
   const walk = (i) => {
     if (i === desks.length) {
+      if (me >= 0 && used.some((c, k) => k !== me && c > used[me])) return;
       const sc = agScore(desks, links, used);
       if (!best || agBetter(sc, bestScore)) { best = used.slice(); bestScore = sc; }
       return;
@@ -151,26 +153,29 @@ function agGrid(graph) {
       const y = rowTop[row(l.from)] + Math.min(a.h, b.h) / 2 + slotOf(`h:${[l.from, l.to].sort().join('|')}`, i);
       const right = a.x < b.x;
       points = [{ x: right ? a.x + W : a.x, y }, { x: right ? b.x : b.x + W, y }];
-      label = { x: (points[0].x + points[1].x) / 2, y: y - 4 };
+      // 마주 가는 두 선의 글이 겹치지 않게 위쪽 선은 위에, 아래쪽 선은 아래에 적는다
+      label = { x: (points[0].x + points[1].x) / 2, y: slotOf(`h:${[l.from, l.to].sort().join('|')}`, i) > 0 ? y + 13 : y - 4 };
     } else if (r === 'v') {
       const x = cx(l.from) + slotOf(`c:${col(l.from)}:mid`, `v${i}`);
       const down = a.y < b.y;
       points = [{ x, y: down ? a.y + a.h : a.y }, { x, y: down ? b.y : b.y + b.h }];
-      label = { x: x + 4, y: (points[0].y + points[1].y) / 2 };
+      label = { x: x + 5, y: (points[0].y + points[1].y) / 2 + 4, anchor: 'start' };
     } else if (r === 'mid') {
       const xa = cx(l.from) + slotOf(`c:${col(l.from)}:mid`, `a${i}`);
       const xb = cx(l.to) + slotOf(`c:${col(l.to)}:mid`, `b${i}`);
       const y = rowTop[0] + rowH[0] + 18 + laneOf[i] * AG_DESK.lane;
       const down = a.y < b.y;
       points = [{ x: xa, y: down ? a.y + a.h : a.y }, { x: xa, y }, { x: xb, y }, { x: xb, y: down ? b.y : b.y + b.h }];
-      label = { x: (xa + xb) / 2, y: y - 3 };
+      // 되돌아가는 선의 글은 떠나는 곳에 적는다. 같은 책상으로 돌아오는 선이 여럿이어도 글이 겹치지 않는다
+      label = l.kind === 'back' ? { x: xa + 5, y: (points[0].y + y) / 2 + 4, anchor: 'start' } : { x: xb + 5, y: (y + points[3].y) / 2 + 4, anchor: 'start' };
     } else {
       const xa = cx(l.from) + slotOf(`c:${col(l.from)}:${r}:${l.from}`, `a${i}`);
       const xb = cx(l.to) + slotOf(`c:${col(l.to)}:${r}:${l.to}`, `b${i}`);
       const top = r === 'top';
       const y = top ? M - 14 - laneOf[i] * AG_DESK.lane : rowTop[1] + rowH[1] + 14 + laneOf[i] * AG_DESK.lane;
       points = [{ x: xa, y: top ? a.y : a.y + a.h }, { x: xa, y }, { x: xb, y }, { x: xb, y: top ? b.y : b.y + b.h }];
-      label = { x: (xa + xb) / 2, y: y - 3 };
+      // 되돌아가는 선의 글은 떠나는 곳에 적는다. 같은 책상으로 돌아오는 선이 여럿이어도 글이 겹치지 않는다
+      label = l.kind === 'back' ? { x: xa + 5, y: (points[0].y + y) / 2 + 4, anchor: 'start' } : { x: xb + 5, y: (y + points[3].y) / 2 + 4, anchor: 'start' };
     }
     return { from: l.from, to: l.to, kind: l.kind, steps: l.steps, points, label };
   });
@@ -205,12 +210,12 @@ function agColumn(graph) {
     const b = boxes[l.to];
     if (straight(l)) {
       const x = a.x + W / 2 + slot(`v:${l.from}`, `v${i}`);
-      return { from: l.from, to: l.to, kind: l.kind, steps: l.steps, points: [{ x, y: a.y + a.h }, { x, y: b.y }], label: { x: x + 4, y: a.y + a.h + gap / 2 } };
+      return { from: l.from, to: l.to, kind: l.kind, steps: l.steps, points: [{ x, y: a.y + a.h }, { x, y: b.y }], label: { x: x + 5, y: a.y + a.h + gap / 2 + 4, anchor: 'start' } };
     }
     const ya = a.y + a.h / 2 + slot(`l:${l.from}`, `a${i}`);
     const yb = b.y + b.h / 2 + slot(`l:${l.to}`, `b${i}`);
     const x = left - 12 - laneOf[i] * AG_DESK.lane;
-    return { from: l.from, to: l.to, kind: l.kind, steps: l.steps, points: [{ x: a.x, y: ya }, { x, y: ya }, { x, y: yb }, { x: b.x, y: yb }], label: { x: x + 2, y: (ya + yb) / 2 } };
+    return { from: l.from, to: l.to, kind: l.kind, steps: l.steps, points: [{ x: a.x, y: ya }, { x, y: ya }, { x, y: yb }, { x: b.x, y: yb }], label: { x: x + 3, y: (ya + yb) / 2, anchor: 'start' } };
   });
   return { narrow: true, width: left + W + 16, height: y - gap + 16, desks: boxes, lines };
 }

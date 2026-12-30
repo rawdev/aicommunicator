@@ -70,7 +70,7 @@ const say = (text: string, more: Any = {}): OperationStep => ({ op: 'run.say', i
 async function setup(t: TestContext, opts: { caps?: Record<string, unknown>; view?: { value: unknown }; empty?: boolean } = {}) {
   const w = await world('sqlite::memory:', [agent]);
   t.after(() => w.storage.close());
-  const act = async (writer: Any, turn: Any, steps: OperationStep[]) => ok(await w.apply({ ...w.ai, writer, ...(turn ? { turn } : {}) } as unknown as typeof w.ai, await w.latest(), steps));
+  const act = async (writer: Any, turn: Any | null, steps: OperationStep[]) => ok(await w.apply({ ...w.ai, writer, ...(turn ? { turn } : {}) } as unknown as typeof w.ai, await w.latest(), steps));
   if (!opts.empty) {
     await act(LEAD, null, [{ op: 'plan.write', as: '$p', input: textPlan() }]);
     const snap = await w.tx(async (x) => pluginSnapshot(await w.engine.history.view(x, w.ai.participant)));
