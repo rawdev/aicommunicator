@@ -1812,6 +1812,15 @@ globalThis.AIC_LANG_EN = {
   '권한을 묻고 멈췄다면 그 대화창에서 답하면 이어집니다.': 'If it stopped to ask for a permission, answer in that chat and it goes on.',
   '{name} 의 대화가 {minutes}분째 조용합니다. AIC 는 12시간까지 기다립니다. 권한을 묻고 멈췄을 수 있으니 그 대화창을 한번 보세요. 먼저 끝내려면 [멈추기] 를 누르세요.':
     'The chat of {name} has been quiet for {minutes} minutes. AIC waits up to 12 hours. It may have stopped to ask for a permission, so take a look at that chat. To end the discussion sooner, press [Stop].',
+  'AIC 는 빼지 않고 기다립니다. 기다리거나 [멈추기] 를 누르세요.': 'AIC waits and takes nobody out. Wait, or press [Stop].',
+  '조용해도 빼지 않고 기다립니다.': 'AIC waits for a quiet AI and does not take it out.',
+  '{name} {minutes}분째 소식 없음': '{name}, no news for {minutes} minutes',
+  '{name} 중지됨, {minutes}분째': '{name}, stopped for {minutes} minutes',
+  '조용하거나 멈춘 AI: {list}': 'Quiet or stopped AIs: {list}',
+  '차례가 와도 실행하지 못하면 AIC 는 빼지 않고 기다립니다.': 'If it cannot run when its turn comes, AIC still waits and does not take it out.',
+  '{name} 의 대화가 {minutes}분째 조용합니다. AIC 는 빼지 않고 기다립니다. 권한을 묻고 멈췄을 수 있으니 그 대화창을 한번 보세요. 먼저 끝내려면 [멈추기] 를 누르세요.':
+    'The chat of {name} has been quiet for {minutes} minutes. AIC waits and does not end the discussion. It may have stopped to ask for a permission, so take a look at that chat. To end it sooner, press [Stop].',
+  'AI 가 오래 답하지 않아도 AIC 가 빼거나 끝내지 않습니다. 끝내려면 띠의 [멈추기] 를 누르세요.': 'Even when an AI does not answer for a long time, AIC does not take it out or end the discussion. To end it, press [Stop] on the strip.',
   '이번 차례 건너뛰기': 'Skip this turn',
   '이번 차례 건너뛰기: {name}': 'Skip this turn: {name}',
   '토론에서 빼기': 'Take out',
@@ -1965,6 +1974,7 @@ globalThis.AIC_LANG_EN = {
   '그대로 두면 AIC 가 그 AI 를 빼거나 작업을 끝냅니다.': 'If you leave it, AIC takes that AI out or ends the work.',
   '{name} 의 대화창이 닫힌 것 같습니다. 그 대화창을 다시 열면 이어서 합니다. 다시 열 수 없으면 아래 글을 다른 대화창에 붙여 넣으세요.':
     'The window of {name} seems to be closed. Open that chat again to go on. If you cannot, paste the text below into another chat.',
+  '{name} 의 대화창이 닫힌 것 같습니다. 그 대화창을 다시 열면 이어서 합니다.': 'The window of {name} seems to be closed. Open that chat again to go on.',
   '{name} 의 대화창이 닫힌 것 같습니다. 그 대화창을 다시 열면 이어서 합니다. 30분 넘게 답이 없으면 토론이 끝날 수 있습니다.':
     'The window of {name} seems to be closed. Open that chat again to go on. The discussion may end after 30 minutes without an answer.',
   '{name} 의 대화창이 닫힌 것 같습니다. 그 대화창을 다시 열면 이어서 합니다. 닫힌 채로 차례를 받으면 30분 뒤에 토론이 끝날 수 있습니다.':
@@ -2045,6 +2055,8 @@ globalThis.AIC_LANG_EN = {
   'AIC 가 토론을 파일에 적지 못해 아무것도 바꾸지 않았습니다. 디스크의 남은 공간을 확인하세요': 'AIC could not record the discussion in its file, so nothing changed. Check the free space on the disk',
   '아직 준비되지 않은 AI 가 있어 시작하지 않았습니다': 'Not started, because some AIs are not ready yet',
   '그사이 토론이 바뀌어 하지 않았습니다. 바뀐 것을 보고 다시 누르세요': 'Not done, because the discussion changed in the meantime. Look at it and press again',
+  'AI 가 요청을 고쳐 저장하는 중이라 시작하지 않았습니다. 바뀐 것이 창에 나오면 보고 다시 누르세요': 'Not started, because the AI is saving a change to the request. When the window shows it, look at it and press again',
+  '조용한 AI 를 빼지 않고 기다리는 토론이라 차례를 건너뛸 수 없습니다': 'This discussion waits for quiet AIs without taking them out, so a turn cannot be skipped',
   '이미 시작한 토론입니다': 'This discussion has already started',
   '아직 시작하지 않은 토론입니다': 'This discussion has not started yet',
   '이미 끝난 토론입니다': 'This discussion has already ended',

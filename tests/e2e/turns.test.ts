@@ -1520,3 +1520,35 @@ test('Codex 알림 칸은 어느 대화창인지 알린다: 토론이 아니어�
   assert.equal(asAi.status, 403);
   assert.ok(!JSON.stringify(asAi).includes('가격 다듬기'));
 });
+
+test('hold: 실제 도구로 요청하면 화면이 hold 와 seats 를 받고, 플러그인이 요청의 값을 받으며, wait, skip, drop 과 사람의 [건너뛰기] 는 turn_hold 다. change 로는 바꾸지 못한다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  const seen: CallContext[] = [];
+  const real = PluginRunner.prototype.call;
+  PluginRunner.prototype.call = function (this: PluginRunner, ...args: Parameters<typeof real>) {
+    if (args[1] === 'plan') seen.push((args[2] as unknown[]).at(-1) as CallContext);
+    return real.apply(this, args);
+  } as typeof real;
+  t.after(() => { PluginRunner.prototype.call = real; });
+  const control = await s.claude(1);
+  const doc = await s.work(control);
+  await s.watch(doc, '?chat=' + CONTROL);
+  const asked = await send(s, control, doc, { do: 'ask', topic: TOPIC, after: 'new', words: ['처음 말씀'], members: ['검토', '설계'], rounds: 2, hold: true });
+  assert.equal(asked.turn?.state, 'waiting', JSON.stringify(asked));
+  assert.deepEqual(seen.at(-1)!.turn, { do: 'ask', to: ['검토', '설계'], members: ['검토', '설계'], rounds: 2, hold: true });
+  assert.equal((await send(s, control, doc, { do: 'change', hold: true }, { steps: [] })).error, 'INVALID_INPUT');
+  let v = await s.turns(doc);
+  assert.deepEqual([v.hold, v.seats.map((x: any) => [x.name, x.state])], [true, [['Claude Code', 'idle'], ['검토', 'idle'], ['설계', 'idle']]]);
+  for (const [i, m] of (v.members as any[]).entries()) {
+    const who = await s.claude(i + 2);
+    assert.equal((await send(s, who, doc, { do: 'join', as: asOf(m.pasteLine) }, { steps: [] })).ok, true);
+    await s.watch(doc, '?chat=' + uuid(i + 2));
+  }
+  await eventually('시작할 수 있다', async () => (await s.turns(doc)).startable);
+  v = (await s.act(doc, 'start')).turns;
+  assert.deepEqual([v.state, v.hold, v.seats.slice(1).map((x: any) => x.state)], ['running', true, ['working', 'working']]);
+  assert.ok(!JSON.stringify(v.seats).includes(uuid(2)), '자리에 대화의 번호가 없다');
+  assert.equal((await s.act(doc, 'skip', { member: '검토' })).reason, 'turn_hold');
+  for (const what of ['wait', 'skip', 'drop']) assert.equal((await send(s, control, doc, { do: what, to: ['검토'] }, { steps: [] })).reason, 'turn_hold', what);
+  assert.equal((await s.act(doc, 'stop')).turns.reason, 'stopped');
+});
