@@ -244,8 +244,9 @@ function agGrid(graph) {
       const y = rowTop[row(l.from)] + Math.min(a.h, b.h) / 2 + slotOf(`h:${[l.from, l.to].sort().join('|')}`, i);
       const right = a.x < b.x;
       points = [{ x: right ? a.x + W : a.x, y }, { x: right ? b.x : b.x + W, y }];
-      // 마주 가는 두 선의 글이 겹치지 않게 위쪽 선은 위에, 아래쪽 선은 아래에 적는다
-      label = { x: (points[0].x + points[1].x) / 2, y: slotOf(`h:${[l.from, l.to].sort().join('|')}`, i) > 0 ? y + 13 : y - 4 };
+      // 마주 가는 두 선의 글이 겹치지 않게 위쪽 선은 위에, 아래쪽 선은 아래에 적는다. 되돌아가는 선의 글은 두 줄이라 그만큼 더 비켜야 선을 덮지 않는다
+      const two = l.kind === 'back' ? 8 : 0;
+      label = { x: (points[0].x + points[1].x) / 2, y: slotOf(`h:${[l.from, l.to].sort().join('|')}`, i) > 0 ? y + 15 + two : y - 5 - two };
     } else if (r === 'v') {
       const x = cx(l.from) + slotOf(`c:${col(l.from)}:mid`, `v${i}`);
       const down = a.y < b.y;
@@ -837,7 +838,8 @@ function deskView(p, id, box, narrow) {
   const steps = role ? p.steps.filter((x) => x.role === id) : [];
   const seat = role ? seatOf(p, role) : null;
   const free = Boolean(seat && !seat.app);
-  const state = role ? deskState(p, steps) : p.state === 'finished' ? 'done' : p.state === 'stopped' ? 'warn' : 'waiting';
+  // 진행하는 AI 는 단계 사이에도 일한다. 그때 맡은 단계는 기다림이나 끝남이므로 자리의 상태로 색을 정한다
+  const state = role?.part === 'lead' && running(p) && seat?.state === 'working' ? 'working' : role ? deskState(p, steps) : p.state === 'finished' ? 'done' : p.state === 'stopped' ? 'warn' : 'waiting';
   const shown = aiShow && aiShow.targets.some((x) => deskOf(p, x) === id);
   const cls = `desk s-${state}${role?.part === 'evaluate' ? ' eval' : ''}${free ? ' free' : ''}${picked.includes(id) ? ' picked' : ''}${shown ? ' ai-show' : ''}`;
   const word = STATE_WORD();
@@ -922,7 +924,8 @@ function render() {
     picked = picked.filter((id) => id === 'me' || p.roles.some((r) => r.id === id));
     const width = stage.clientWidth || 1000;
     const narrow = width < NARROW;
-    const auto = p.roles.find((r) => p.steps.some((x) => x.role === r.id && x.status === 'working'))?.id ?? p.roles.find((r) => r.part === 'lead')?.id;
+    // 끝나면 결론이 있는 "나" 의 책상을 보인다
+    const auto = p.state === 'finished' || p.state === 'stopped' ? 'me' : p.roles.find((r) => p.steps.some((x) => x.role === r.id && x.status === 'working'))?.id ?? p.roles.find((r) => r.part === 'lead')?.id;
     const shownDesk = picked[0] ?? auto;
     const lay = layoutOf(p, narrow);
     const beside = width - DETAIL_MIN - 12;

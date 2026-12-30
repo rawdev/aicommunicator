@@ -153,8 +153,9 @@ function agGrid(graph) {
       const y = rowTop[row(l.from)] + Math.min(a.h, b.h) / 2 + slotOf(`h:${[l.from, l.to].sort().join('|')}`, i);
       const right = a.x < b.x;
       points = [{ x: right ? a.x + W : a.x, y }, { x: right ? b.x : b.x + W, y }];
-      // 마주 가는 두 선의 글이 겹치지 않게 위쪽 선은 위에, 아래쪽 선은 아래에 적는다
-      label = { x: (points[0].x + points[1].x) / 2, y: slotOf(`h:${[l.from, l.to].sort().join('|')}`, i) > 0 ? y + 13 : y - 4 };
+      // 마주 가는 두 선의 글이 겹치지 않게 위쪽 선은 위에, 아래쪽 선은 아래에 적는다. 되돌아가는 선의 글은 두 줄이라 그만큼 더 비켜야 선을 덮지 않는다
+      const two = l.kind === 'back' ? 8 : 0;
+      label = { x: (points[0].x + points[1].x) / 2, y: slotOf(`h:${[l.from, l.to].sort().join('|')}`, i) > 0 ? y + 15 + two : y - 5 - two };
     } else if (r === 'v') {
       const x = cx(l.from) + slotOf(`c:${col(l.from)}:mid`, `v${i}`);
       const down = a.y < b.y;

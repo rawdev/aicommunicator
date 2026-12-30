@@ -187,6 +187,7 @@ test('못 한 단계(stuck)는 같은 단계를 다시 맡기고, 사람이 뺀 
   ok(await w.act(LEAD, { do: 'finish' }, [w.say('End', { why: 'Critic was taken out' })]));
   const p = await w.plan();
   assert.deepEqual([p.state, p.left, p.steps[1].status], ['stopped', ['review', 'final'], 'waiting']);
+  assert.deepEqual(p.outside, [], '차례를 주는 글과 끝맺는 글은 단계가 없어도 계획 밖의 글이 아니다');
 });
 
 test('시작 창에서 첫 차례를 바꿔도 답을 거절하지 않고 계획 밖의 글로 적는다. 답에는 결과가 꼭 있다', async (t) => {
