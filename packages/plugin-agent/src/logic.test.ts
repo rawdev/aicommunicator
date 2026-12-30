@@ -25,7 +25,7 @@ async function setup(t: TestContext) {
   let last: string = w.ai.participant;
   const act = async (writer: Any, turn: Turn | null, steps: OperationStep[]) => {
     const who = writer.kind === 'human' ? w.human : w.ai;
-    const r = await w.apply({ ...who, writer, ...(turn ? { turn } : {}) } as typeof w.ai, await w.latest(), steps);
+    const r = await w.apply({ ...who, writer, ...(turn ? { turn } : {}) } as unknown as typeof w.ai, await w.latest(), steps);
     if (r.ok) last = who.participant;
     return r;
   };
@@ -253,7 +253,7 @@ test('저장한 HTML: 계획, 배치 그림, 단계, 글이 들고 스크립트�
   assert.equal(out.ok, true);
   for (const part of ['Launch note for the Tidewater app', '<svg', 'Write the note', 'Here is &lt;b&gt;the&lt;/b&gt; note', 'marker-end']) assert.ok(out.content.includes(part), part);
   assert.doesNotMatch(out.content, /<script/i);
-  assert.equal((runner.call(agent, 'renderOutput', [await w.snap(), { format: 'svg' }]) as Any).error, 'UNSUPPORTED_CAPABILITY');
+  assert.equal((runner.call(agent, 'renderOutput', [await w.snap(), { format: 'svg', revision: 'h9' }]) as Any).error, 'UNSUPPORTED_CAPABILITY');
 });
 
 test('배치와 상태 계산은 같은 입력에 언제나 같고, 선이 책상을 지나지 않는다', async (t) => {
@@ -264,13 +264,13 @@ test('배치와 상태 계산은 같은 입력에 언제나 같고, 선이 책�
   assert.equal(a, b);
   // 여러 모양의 계획: 역할 둘부터 다섯, 이어진 단계, 되돌아가기
   const inside = (p: Any, r: Any) => p.x > r.x + 1 && p.x < r.x + r.w - 1 && p.y > r.y + 1 && p.y < r.y + r.h - 1;
-  const graphs: Any[] = [];
+  const graphs: ReturnType<typeof agGraph>[] = [];
   for (let n = 1; n <= 4; n += 1) {
     const roles = [{ id: 'L', part: 'lead' }, ...Array.from({ length: n }, (_, i) => ({ id: `R${i}`, part: i === n - 1 ? 'evaluate' : 'work' }))];
     for (const shape of [0, 1, 2]) {
-      const steps = roles.slice(1).map((r, i) => ({ key: `s${i}`, role: r.id, number: shape === 1 ? Math.min(i, 1) + 1 : i + 1, needs: i === 0 ? [] : shape === 2 ? Array.from({ length: i }, (_, k) => `s${k}`) : [`s${i - 1}`], ...(i === n - 1 && i > 0 ? { back: { to: 's0', times: 2 } } : {}) }));
-      if (shape === 2 && n > 1) steps.unshift({ key: 'p', role: 'L', number: 0, needs: [] } as Any);
-      graphs.push(agGraph(roles, steps));
+      const steps: Array<{ key: string; role: string; number: number; needs: string[]; back?: { to: string; times: number } }> = roles.slice(1).map((r, i) => ({ key: `s${i}`, role: r.id, number: shape === 1 ? Math.min(i, 1) + 1 : i + 1, needs: i === 0 ? [] : shape === 2 ? Array.from({ length: i }, (_, k) => `s${k}`) : [`s${i - 1}`], ...(i === n - 1 && i > 0 ? { back: { to: 's0', times: 2 } } : {}) }));
+      if (shape === 2 && n > 1) steps.unshift({ key: 'p', role: 'L', number: 0, needs: [] });
+      graphs.push(agGraph(roles, steps as Parameters<typeof agGraph>[1]));
     }
   }
   for (const g of graphs) {
