@@ -169,13 +169,13 @@ test('시간은 turns 알림의 since 에서 계산하고, 알림이 오기 전�
     { name: 'Critic', app: 'Claude Code', state: 'working', since: minutesAgo(12) },
     { name: 'Judge', app: null, background: true, state: 'quiet', since: minutesAgo(40) },
   ] });
-  assert.match(text(s.desk('rl3')), /Claude Code, working, 12 min$/);
+  assert.match(text(s.desk('rl3')), /working, 12 minClaude Code$/);
   assert.match(text(s.desk('rl4')), /Pick an AI$/);
   assert.match(s.desk('rl4').className, /free/);
-  assert.match(text(s.stage), /Running\. Critic working, 12 min/);
+  assert.match(text(s.stage), /Running\. Judge: no news for 40 min\. Critic working, 12 min/);
   await s.send({ event: 'turns', state: 'running', waiting: [], seats: [{ name: 'Judge', app: 'Codex', background: true, state: 'quiet', since: minutesAgo(40) }, { name: 'Critic', app: 'Codex', state: 'stopped', since: minutesAgo(3) }] });
-  assert.match(text(s.desk('rl4')), /Codex, background, no news for 40 min$/);
-  assert.match(text(s.desk('rl3')), /Codex, stopped, 3 min$/);
+  assert.match(text(s.desk('rl4')), /no news for 40 minCodex, background$/);
+  assert.match(text(s.desk('rl3')), /stopped, 3 minCodex$/);
   // 토론이 멈췄는데 끝나지 않은 단계는 멈춤이다
   await s.send({ event: 'turns', state: 'ended', waiting: [], seats: [] });
   assert.match(text(s.desk('rl3')), /Read as a new user, stopped/);

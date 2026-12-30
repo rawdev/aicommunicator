@@ -316,32 +316,45 @@ export function progress(s: S, planId: string, o: { present?: string[] | null; e
       if (id) x.texts.push(id);
     }
   };
-  /** 문제를 찾은 단계의 되돌아가기. 되돌아갈 곳과 그것을 기다리는 단계가 모두 다시 기다림이 된다. */
-  const backSet = () => {
-    const finders = v.steps.filter((x) => st.get(x.content.key)!.status === 'problems');
-    const reset = new Set<string>();
-    for (const f of finders) { const b = f.content.back!; reset.add(b.to); for (const k of descendants(v.steps, b.to)) reset.add(k); }
-    return { finders, reset };
+  /** 문제를 찾은 단계의 되돌아가기. 되돌아갈 곳과 그것을 기다리는 단계가 모두 다시 기다림이 되고, 찾은 단계마다 횟수를 하나 쓴다. */
+  const goBack = (): string[] => {
+    const { finders, reset } = backSet(v, st);
+    for (const f of finders) used.set(f.content.key, (used.get(f.content.key) ?? 0) + 1);
+    for (const k of reset) st.get(k)!.status = 'waiting';
+    return [...reset];
   };
+  /** 되돌아간 첫 단계가 진행하는 AI 의 것이면 그 결과(did)는 되돌아간 뒤의 것이다. 먼저 되돌리지 않으면 방금 한 단계가 다시 기다림이 된다. */
+  const redone = (did: Done[], back: string[]) => did.some((d) => back.includes(d.step)) && v.steps.some((x) => st.get(x.content.key)!.status === 'problems');
   for (const r of list(s, 'say', v.plan.id)) {
     const c = r.content;
     if (c.turn !== 'ask') started = true;
     // 다시 요청하면 처음부터다. 토론은 첫 차례를 요청에서 주므로 그 단계는 요청에서 일하는 중이 된다(gave)
     else for (const x of st.values()) Object.assign(x, { status: 'waiting', given: 0, texts: [], outcome: undefined });
+    const back = c.turn === 'give' ? c.returned ?? [] : [];
+    if (redone(c.did ?? [], back)) goBack();
     apply(c.did ?? [], r.id);
-    if (c.turn === 'give' && c.returned?.length) {
-      const { finders } = backSet();
-      for (const f of finders) used.set(f.content.key, (used.get(f.content.key) ?? 0) + 1);
-      for (const k of c.returned) st.get(k)!.status = 'waiting';
-    }
+    if (back.length) goBack();
     for (const k of c.gave ?? []) { const x = st.get(k); if (x) { x.status = 'working'; x.given += 1; } }
     if (c.turn !== 'ask' && !c.steps.length && !isPerson(c)) outside.push(r.id);
     if (c.made?.change !== undefined && c.turn !== 'answer' && !(c.did ?? []).some((d) => v.byKey.get(d.step)?.content.kind === 'make')) stray.push(r.id);
   }
-  if (o.extra) apply(o.extra);
   const current = currentPlan(s) === v.plan.id;
-  const next = nextOf(v, st, used, { ...o, started, current });
+  let next = nextOf(v, st, used, { ...o, started, current });
+  if (o.extra?.length) {
+    const early = next.do === 'give' && redone(o.extra, next.returned ?? []) ? goBack() : [];
+    apply(o.extra);
+    next = nextOf(v, st, used, { ...o, started, current });
+    if (early.length && next.do === 'give') next = { ...next, returned: v.steps.map((x) => x.content.key).filter((k) => early.includes(k) || (next as { returned?: string[] }).returned?.includes(k)) };
+  }
   return { view: v, st, used, outside, stray, started, current, next };
+}
+
+/** 문제를 찾은 단계들과, 그 때문에 다시 기다림이 되는 단계들. back 이 없는 단계는 되돌아갈 곳이 없다. */
+function backSet(v: PlanView, st: Map<string, StepState>) {
+  const finders = v.steps.filter((x) => x.content.back && st.get(x.content.key)!.status === 'problems');
+  const reset = new Set<string>();
+  for (const f of finders) { const { to } = f.content.back!; reset.add(to); for (const k of descendants(v.steps, to)) reset.add(k); }
+  return { finders, reset };
 }
 
 function nextOf(v: PlanView, st: Map<string, StepState>, used: Map<string, number>, o: { present?: string[] | null; decide?: boolean; started: boolean; current: boolean }): Next {
@@ -359,12 +372,13 @@ function nextOf(v: PlanView, st: Map<string, StepState>, used: Map<string, numbe
     return { do: 'wait', roles: [...new Set(working.map((x) => roleName(v, x)))], steps: working.map((x) => x.content.key) };
   }
   const problems = v.steps.filter((x) => status(x) === 'problems');
-  const give = (steps: Rec<StepContent>[], more: { returned?: string[]; again?: boolean } = {}): Next => {
+  // now 는 되돌아간 뒤의 상태다. 되돌리기 전의 것으로 이어서 계산하면 같은 문제로 끝없이 돌아온다
+  const give = (steps: Rec<StepContent>[], more: { returned?: string[]; again?: boolean } = {}, now = st): Next => {
     const [first] = steps;
     if (first && isLeadStep(v, first)) {
       // 진행하는 AI 는 자기 단계를 이 차례에 하고, 그것이 끝났다고 보고 다음에 맡길 곳을 정한다
-      const after = new Map(st);
-      after.set(first.content.key, { ...st.get(first.content.key)!, status: 'done' });
+      const after = new Map(now);
+      after.set(first.content.key, { ...now.get(first.content.key)!, status: 'done' });
       const then = nextOf(v, after, used, o);
       if (then.do === 'give' && !then.lead) return { ...then, lead: first.content.key, ...(more.returned ? { returned: more.returned } : {}) };
       return { do: 'finish', passed: false, why: `after step ${v.number.get(first.content.key)} there is nothing to give` };
@@ -376,11 +390,10 @@ function nextOf(v: PlanView, st: Map<string, StepState>, used: Map<string, numbe
   if (problems.length) {
     const spent = problems.find((x) => !x.content.back || (used.get(x.content.key) ?? 0) >= x.content.back.times);
     if (spent) return { do: 'finish', passed: false, why: `step ${v.number.get(spent.content.key)} "${spent.content.title}" found problems and ${spent.content.back ? 'has no tries left to go back' : 'has nowhere to go back'}` };
-    const reset = new Set<string>();
-    for (const f of problems) { reset.add(f.content.back!.to); for (const k of descendants(v.steps, f.content.back!.to)) reset.add(k); }
+    const { reset } = backSet(v, st);
     const after = new Map([...st].map(([k, x]) => [k, reset.has(k) ? { ...x, status: 'waiting' as Status } : x]));
     const ready = v.steps.filter((x) => reset.has(x.content.key) && x.content.needs.every((n) => after.get(n)!.status === 'done') && here(x));
-    return give(pick(v, ready), { returned: v.steps.filter((x) => reset.has(x.content.key)).map((x) => x.content.key) });
+    return give(pick(v, ready), { returned: v.steps.filter((x) => reset.has(x.content.key)).map((x) => x.content.key) }, after);
   }
   // 못 한 단계와, 답이 없이 차례가 돌아온 단계는 같은 단계를 다시 맡긴다
   const leadStuck = v.steps.find((x) => isLeadStep(v, x) && status(x) === 'stuck');
@@ -526,7 +539,9 @@ const OPERATIONS: Record<string, Handler> = {
     let after: string | undefined;
     if (input.after !== undefined) {
       const a = need(s, 'plan', input.after);
-      if (a.content.state !== 'finished' && a.content.state !== 'stopped') throw invalid(`after names plan ${a.id}, which has not ended. after is the earlier plan that this one goes on from`);
+      // 사람이 [멈추기] 를 누르면 끝맺는 글이 없어 asked 로 남는다. 플러그인은 멈춘 것을 모르므로, 시작한 계획이면 이어 가게 한다
+      const begun = a.content.state === 'asked' && list(s, 'say', a.id).some((r) => r.content.turn !== 'ask');
+      if (a.content.state !== 'finished' && a.content.state !== 'stopped' && !begun) throw invalid(`after names plan ${a.id}, which has not started. after is the earlier plan that this one goes on from`);
       after = a.id;
     }
     const { roles, steps } = readPlanInput(input);
@@ -846,7 +861,9 @@ function mainPlan(s: S): string | null {
 }
 function nextLine(pr: Progress): string {
   const shape = turnShape(pr);
-  return `Next: ${pr.next.do === 'give' && !pr.started ? `after your user presses [Start], AIC gives you the first turn. Then ${shape}` : shape}`;
+  const id = pr.view.plan.id;
+  const halted = pr.started && pr.next.do !== 'none' && pr.next.do !== 'ask' ? `\nIf AIC says that this discussion has ended (your user pressed [Stop]), send nothing more to this plan. To go on, write a new plan with after: "${id}" and the steps that are left.` : '';
+  return `Next: ${pr.next.do === 'give' && !pr.started ? `after your user presses [Start], AIC gives you the first turn. Then ${shape}` : shape}${halted}`;
 }
 function wholeText(s: S): string {
   const main = mainPlan(s);
@@ -929,14 +946,14 @@ const WORDS = {
   en: {
     page: 'AI Agents', goal: 'Goal (written by the AI that leads)', rules: 'Rules', steps: 'Steps', results: 'Texts', opinions: 'Opinions of the person', me: 'Me', conclusion: 'conclusion',
     draft: 'Draft, not asked for yet', asked: 'Asked for, not started', running: 'Running', finished: 'Finished. The last evaluation passed', stopped: 'Stopped before the last evaluation passed', replaced: 'Asked for, then replaced by a later plan',
-    waiting: 'waiting', working: 'working', done: 'done', problems: 'problems', stuck: 'not done', why: 'Why it ended', left: 'Not done', back: 'if problems, up to {n} ({u} used)', late: 'after the end, not in the conclusion',
+    waiting: 'waiting', working: 'working', done: 'done', problems: 'problems', stuck: 'not done', why: 'Why it ended', left: 'Not done', back: 'if problems', tries: 'up to {n}, {u} used', late: 'after the end, not in the conclusion',
     gets: 'Gets', gives: 'Gives', when: 'Done when', lead: 'leads', work: 'works', evaluate: 'evaluates', outside: 'outside the plan', stray: 'changed files outside the plan',
     ask: 'opening text', give: 'gives the turn', answer: 'answer', finish: 'closing text', unchecked: 'AIC could not confirm every change was checked',
   },
   ko: {
     page: 'AI Agents', goal: '목적(진행하는 AI 가 씀)', rules: '공통 규칙', steps: '단계', results: '글', opinions: '사람의 의견', me: '나', conclusion: '결론',
     draft: '초안, 아직 요청하지 않음', asked: '요청함, 아직 시작하지 않음', running: '진행 중', finished: '끝남. 마지막 평가를 통과함', stopped: '마지막 평가를 통과하기 전에 멈춤', replaced: '요청했지만 뒤의 계획으로 바뀜',
-    waiting: '기다림', working: '일하는 중', done: '끝남', problems: '문제 있음', stuck: '못 함', why: '끝난 까닭', left: '끝나지 않은 단계', back: '문제가 있으면, 최대 {n}번({u}번 씀)', late: '끝난 뒤에 옴, 결론에 없음',
+    waiting: '기다림', working: '일하는 중', done: '끝남', problems: '문제 있음', stuck: '못 함', why: '끝난 까닭', left: '끝나지 않은 단계', back: '문제가 있으면', tries: '최대 {n}번, {u}번 씀', late: '끝난 뒤에 옴, 결론에 없음',
     gets: '받는 것', gives: '넘기는 것', when: '끝나는 조건', lead: '진행', work: '작업', evaluate: '평가', outside: '계획 밖의 글', stray: '계획 밖의 변경',
     ask: '여는 글', give: '차례를 줌', answer: '답', finish: '끝맺는 글', unchecked: 'AIC 가 모든 변경의 확인을 확인하지 못함',
   },
@@ -956,12 +973,15 @@ function diagram(pr: Progress, w: Words): string {
   const lay = agLayout(agGraph(v.roles.map((r) => ({ id: r.id, part: r.content.part })), steps));
   const out: string[] = [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${lay.width} ${lay.height}" width="${lay.width}" style="max-width:100%;height:auto" role="img" aria-label="${h(v.plan.content.title)}">`,
     '<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#555"/></marker></defs>'];
+  const texts: string[] = [];
   for (const l of lay.lines) {
     const back = l.kind === 'back';
-    const label = l.kind === 'result' ? w.conclusion : back ? v.steps.filter((x) => x.content.back && l.steps.includes(v.number.get(x.content.key)!)).map((x) => fill(w.back, { n: x.content.back!.times, u: pr.used.get(x.content.key) ?? 0 })).join(', ') : l.steps.join(', ');
+    const label = l.kind === 'result' ? [w.conclusion] : back ? [w.back, ...v.steps.filter((x) => x.content.back && x.content.role === l.from && l.steps.includes(v.number.get(x.content.key)!)).map((x) => fill(w.tries, { n: x.content.back!.times, u: pr.used.get(x.content.key) ?? 0 }))] : [l.steps.join(', ')];
     out.push(`<polyline points="${l.points.map((p) => `${p.x},${p.y}`).join(' ')}" fill="none" stroke="${back ? '#9a6700' : '#555'}" stroke-width="1.6"${back ? ' stroke-dasharray="6 4"' : ''} marker-end="url(#ah)"/>`);
-    if (label) out.push(`<text x="${l.label.x}" y="${l.label.y}" font-size="11" fill="#444" text-anchor="${l.label.anchor ?? 'middle'}">${h(label)}</text>`);
+    label.forEach((line, i) => texts.push(`<text x="${l.label.x}" y="${l.label.y + i * 14 - (label.length - 1) * 7}" font-size="12" fill="#444" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" text-anchor="${l.label.anchor ?? 'middle'}">${h(line)}</text>`));
   }
+  // 글을 선보다 나중에 그려 선이 글을 가로지르지 않게 한다
+  out.push(...texts);
   for (const [id, b] of Object.entries(lay.desks)) {
     const role = v.role.get(id);
     const mine = role ? v.steps.filter((x) => x.content.role === id) : [];
@@ -970,7 +990,7 @@ function diagram(pr: Progress, w: Words): string {
     if (role) out.push(`<text x="${b.x + 12}" y="${b.y + 44}" font-size="12" fill="#5f6771">${h(w[role.content.part])}</text>`);
     mine.forEach((x, i) => {
       const st = pr.st.get(x.content.key)!.status;
-      out.push(`<text x="${b.x + 12}" y="${b.y + 70 + i * 20}" font-size="12.5" fill="${COLORS[st]}">${h(cut(`${v.number.get(x.content.key)}. ${x.content.title}`, 26))} · ${h(w[st])}</text>`.replace(' · ', ', '));
+      out.push(`<text x="${b.x + 12}" y="${b.y + 70 + i * 20}" font-size="12.5" fill="${COLORS[st]}">${h(cut(`${v.number.get(x.content.key)}. ${x.content.title}`, 22))} · ${h(w[st])}</text>`.replace(' · ', ', '));
     });
   }
   out.push('</svg>');
@@ -1048,7 +1068,7 @@ const DESCRIPTION: Description = {
       op: 'plan.write',
       input: {
         plan: 'Plan id to rewrite. Leave it out for a new plan',
-        title: `One line, up to ${LIMITS.title} characters`, goal: `What the work is for and when it is done, up to ${LIMITS.goal} characters`, rules: 'Optional rules for every AI', after: 'Optional id of an ended plan that this one goes on from',
+        title: `One line, up to ${LIMITS.title} characters`, goal: `What the work is for and when it is done, up to ${LIMITS.goal} characters`, rules: 'Optional rules for every AI', after: 'Optional id of an earlier plan, ended or stopped, that this one goes on from',
         roles: `List of 2 to ${LIMITS.roles} { name (up to ${LIMITS.name} characters), about, part: "lead" | "work" | "evaluate" }`,
         steps: `List of up to ${LIMITS.steps} { key, role (a role name), kind: "write" | "make" | "check", title (up to ${LIMITS.stepTitle} characters), gets, gives, done, needs: [keys before it], back: { to: key, times: 1 to ${LIMITS.times} } }`,
       },

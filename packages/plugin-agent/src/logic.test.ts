@@ -299,3 +299,35 @@ test('화면 파일의 배치 계산은 src/layout.js 와 같은 글이다', () 
   assert.ok(src);
   assert.equal(cut(fs.readFileSync(new URL('../ui/index.html', import.meta.url), 'utf8')), src);
 });
+
+test('AI 가 둘인 계획: 진행하는 AI 가 만든 단계로 되돌아가도 다음 단계를 계산하고, 다시 한 결과가 남고, 횟수를 쓴다', async (t) => {
+  const w = await setup(t);
+  const x = { gets: 'x', gives: 'x', done: 'x' };
+  await w.asked({
+    title: 'Two', goal: 'g', roles: [{ name: 'Lead', about: 'x', part: 'lead' }, { name: 'Review', about: 'x', part: 'evaluate' }],
+    steps: [{ key: 'fix', role: 'Lead', kind: 'make', title: 'Fix', ...x }, { key: 'final', role: 'Review', kind: 'check', title: 'Final', ...x, needs: ['fix'], back: { to: 'fix', times: 1 } }],
+  });
+  const turn = w.give(['Review'], { task: 'check', made: { change: 1 } }, ['Review']);
+  const check = (c: string): Turn => ({ do: 'answer', made: { check: c, of: 1 } }) as Turn;
+  ok(await w.act(LEAD, turn, [w.say('Made', { step: 'fix', outcome: 'done' })]));
+  ok(await w.act(member('Review'), check('problems'), [w.say('Wrong')]));
+  assert.match(await w.read(), /^Next: do step 1 "Fix" yourself.*"to": \["Review"\], "task": "check" \}.*This goes back/m);
+  await w.refused(LEAD, turn, [w.say('Again without the step')], 'INVALID_STATE', /First do step 1 "Fix" yourself/);
+  ok(await w.act(LEAD, turn, [w.say('Made again', { step: 'fix', outcome: 'done' })]));
+  assert.deepEqual(await w.status(), { fix: 'done', final: 'working' });
+  assert.equal((await w.plan()).steps[1].used, 1);
+  ok(await w.act(member('Review'), check('problems'), [w.say('Still wrong')]));
+  assert.match(await w.read(), /^Next: finish .*no tries left/m);
+  ok(await w.act(LEAD, { do: 'finish', members: ['Review'] } as Turn, [w.say('End', { why: 'No tries left' })]));
+  assert.deepEqual([(await w.plan()).state, (await w.plan()).left], ['stopped', ['final']]);
+});
+
+test('사람이 멈춘 계획: 끝맺는 글이 없어도 새 계획이 이어 가고, 시작하지 않은 계획은 이어 가지 못한다', async (t) => {
+  const w = await setup(t);
+  await w.asked();
+  await w.refused(LEAD, null, [{ op: 'plan.write', input: textPlan({ after: 'pl1' }) }], 'INVALID_INPUT', /has not started/);
+  ok(await w.act(member('Writer'), { do: 'answer' } as Turn, [w.say('Note', { outcome: 'done' })]));
+  assert.match(await w.read(), /your user pressed \[Stop\].*write a new plan with after: "pl1"/);
+  ok(await w.act(LEAD, null, [{ op: 'plan.write', input: textPlan({ after: 'pl1' }) }]));
+  assert.equal((await w.plan('pl2')).after, 'pl1');
+});

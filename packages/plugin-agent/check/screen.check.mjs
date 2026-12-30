@@ -144,7 +144,7 @@ const inScreen = (expression, what) => waitFor(async () => {
   }
   return false;
 }, what);
-const text = () => inScreen(`document.getElementById('stage').innerText`, '화면의 글');
+const text = () => inScreen(`document.getElementById('stage').textContent`, '화면의 글');
 const fits = async () => assert.ok(await inScreen(`document.documentElement.scrollWidth <= window.innerWidth + 1 ? 'yes' : 'no'`, 'width') === 'yes', '가로로 넘친다');
 /** 코어가 보내는 turns 알림의 모양. 이 검사의 토론은 코어에 없으므로 화면의 변수에 바로 넣는다. */
 const seats = (minutes) => `turnsNow = { state: 'running', waiting: ['Judge'], seats: [{ name: 'Claude Code', lead: true, app: 'Claude Code', state: 'idle' }, { name: 'Writer', app: 'Codex', state: 'idle' }, { name: 'Critic', app: null, state: 'idle' }, { name: 'Judge', app: 'Claude Code', background: true, state: 'working', since: new Date(Date.now() - ${minutes} * 60000).toISOString() }] }, render(), true`;
@@ -178,7 +178,7 @@ try {
   });
   await step('좁은 창: 한 열로 놓고 되돌아가기는 책상 안에 글로 적는다', async () => {
     await size(420, 900);
-    await waitFor(async () => /If problems: back to 1, up to 1 times/.test(await text()), '좁은 배치');
+    await waitFor(async () => /If problems: to 1, 1 of 1 used/.test(await text()), '좁은 배치');
     await fits();
     await shot('03-narrow');
   });

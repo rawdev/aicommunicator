@@ -1,5 +1,5 @@
 // layout.js 의 타입. 계산은 layout.js 에 있다.
-export interface AgDesk { id: string; rank: number; h: number }
+export interface AgDesk { id: string; rank: number; h: number; backs: number }
 export interface AgLink { from: string; to: string; kind: 'needs' | 'back' | 'result'; steps: number[] }
 export interface AgGraph { desks: AgDesk[]; links: AgLink[] }
 export interface AgPoint { x: number; y: number }

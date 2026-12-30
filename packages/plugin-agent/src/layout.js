@@ -5,7 +5,7 @@
 
 // layout:begin
 /** 책상의 폭과 높이를 정하는 수. 높이는 맡은 단계의 수로 정한다(화면과 HTML 이 같은 높이를 쓴다). */
-const AG_DESK = { w: 230, head: 70, line: 20, foot: 28, gapX: 140, lane: 12, slot: 16 };
+const AG_DESK = { w: 220, head: 60, line: 20, foot: 44, gapX: 96, lane: 14, slot: 18 };
 function agDeskHeight(steps) {
   return AG_DESK.head + AG_DESK.line * Math.max(1, steps) + AG_DESK.foot;
 }
@@ -20,9 +20,9 @@ function agGraph(roles, steps) {
   const desks = roles.map((r) => {
     const mine = steps.filter((s) => s.role === r.id);
     const rank = mine.length ? Math.min(...mine.map((s) => s.number)) : 0;
-    return { id: r.id, rank, h: agDeskHeight(mine.length) };
+    return { id: r.id, rank, h: agDeskHeight(mine.length), backs: mine.filter((s) => s.back).length };
   });
-  desks.push({ id: 'me', rank: 1000, h: agDeskHeight(1) });
+  desks.push({ id: 'me', rank: 1000, h: agDeskHeight(1), backs: 0 });
   const links = [];
   const add = (from, to, kind, n) => {
     if (!from || !to || from === to) return;
@@ -125,7 +125,7 @@ function agGrid(graph) {
   const lanes = { mid: 0, top: 0, bottom: 0 };
   const laneOf = routes.map((r) => (r === 'mid' || r === 'top' || r === 'bottom' ? lanes[r]++ : 0));
   const M = 24 + AG_DESK.lane * Math.max(lanes.top, lanes.bottom, 1);
-  const gapY = rowsUsed.length > 1 ? 36 + AG_DESK.lane * lanes.mid : 0;
+  const gapY = rowsUsed.length > 1 ? 48 + AG_DESK.lane * lanes.mid : 0;
   const colsUsed = Math.max(...desks.map((d) => col(d.id))) + 1;
   const rowTop = [M, M + rowH[0] + gapY];
   if (!rowsUsed.includes(0)) rowTop[1] = M;
@@ -197,7 +197,8 @@ function agColumn(graph) {
   const gap = 40;
   const boxes = {};
   let y = 16;
-  for (const d of order) { boxes[d.id] = { x: left, y, w: W, h: d.h }; y += d.h + gap; }
+  // 되돌아가기를 책상 안에 글로 적으므로 그 줄만큼 높다
+  for (const d of order) { const h = d.h + AG_DESK.line * d.backs; boxes[d.id] = { x: left, y, w: W, h }; y += h + gap; }
   const sides = {};
   const claim = (key, li) => { (sides[key] = sides[key] || []).push(li); };
   links.forEach((l, i) => {
@@ -215,7 +216,7 @@ function agColumn(graph) {
     const ya = a.y + a.h / 2 + slot(`l:${l.from}`, `a${i}`);
     const yb = b.y + b.h / 2 + slot(`l:${l.to}`, `b${i}`);
     const x = left - 12 - laneOf[i] * AG_DESK.lane;
-    return { from: l.from, to: l.to, kind: l.kind, steps: l.steps, points: [{ x: a.x, y: ya }, { x, y: ya }, { x, y: yb }, { x: b.x, y: yb }], label: { x: x + 3, y: (ya + yb) / 2, anchor: 'start' } };
+    return { from: l.from, to: l.to, kind: l.kind, steps: l.steps, points: [{ x: a.x, y: ya }, { x, y: ya }, { x, y: yb }, { x: b.x, y: yb }], label: { x: x + 5, y: yb - 5, anchor: 'start' } };
   });
   return { narrow: true, width: left + W + 16, height: y - gap + 16, desks: boxes, lines };
 }

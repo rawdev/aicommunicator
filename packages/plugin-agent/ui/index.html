@@ -44,14 +44,15 @@
   .status { font-size: 14px; }
   .box { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; }
   .board { display: flex; gap: 12px; align-items: flex-start; }
-  .board.narrow { flex-direction: column; }
+  .board.narrow, .board.stacked { flex-direction: column; }
+  .board.narrow .detail, .board.stacked .detail { width: 100%; }
   .mapwrap { flex: none; overflow: hidden; }
   .map { position: relative; transform-origin: 0 0; }
   .map svg { color: var(--wait); position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
   .map polyline { fill: none; stroke: var(--wait); stroke-width: 1.6; }
   .map polyline.back { stroke: var(--warn); stroke-dasharray: 6 4; }
-  .map polyline.now { stroke: var(--work); stroke-width: 3.2; }
-  .map text { font-size: 11px; fill: var(--muted); paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+  .map polyline.now { stroke: var(--work); stroke-width: 3; }
+  .map text { font-size: 12px; fill: var(--text); paint-order: stroke; stroke: var(--bg); stroke-width: 5px; stroke-linejoin: round; }
   .desk { position: absolute; background: var(--panel); border: 1.5px solid var(--line); border-left-width: 6px; border-radius: 10px; padding: 6px 10px; overflow: hidden; cursor: pointer; font-size: 13px; line-height: 1.45; }
   .desk.free { border-style: dashed; }
   .desk.s-waiting { border-left-color: var(--wait); }
@@ -62,11 +63,14 @@
   .desk .name { font-weight: 700; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .desk .part { color: var(--muted); font-size: 12px; }
   .desk .step { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .desk .seat { position: absolute; left: 10px; right: 10px; bottom: 5px; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .desk .step:has(.what) { display: flex; } .desk .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; } .desk .now { flex: none; white-space: pre; }
+  .desk .seat { position: absolute; left: 10px; right: 10px; bottom: 5px; color: var(--muted); font-size: 12px; }
+  .desk .seat div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .desk .time { font-weight: 700; color: var(--work); } .desk .time.still { color: var(--warn); }
   .c-waiting { color: var(--wait); } .c-working { color: var(--work); } .c-done { color: var(--done); } .c-problems, .c-stuck, .c-stopped { color: var(--warn); }
   .badge { display: inline-block; font-size: 11px; border: 1px solid var(--eval); color: var(--eval); border-radius: 4px; padding: 0 4px; margin-left: 4px; vertical-align: 1px; }
   .detail { flex: 1; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
-  .board:not(.narrow) .detail { max-height: calc(100vh - 150px); overflow: auto; }
+  .board:not(.narrow, .stacked) .detail { max-height: calc(100vh - 150px); overflow: auto; }
   .detail h2 { font-size: 17px; }
   .detail h3 { font-size: 14px; margin-top: 10px; }
   .detail dl { margin: 4px 0; } .detail dt { font-size: 12px; color: var(--muted); margin-top: 4px; } .detail dd { margin: 0; }
@@ -92,7 +96,7 @@
 // 배치 계산. build.mjs 가 src/layout.js 의 표시 사이 글을 넣는다
 // layout:begin
 /** 책상의 폭과 높이를 정하는 수. 높이는 맡은 단계의 수로 정한다(화면과 HTML 이 같은 높이를 쓴다). */
-const AG_DESK = { w: 230, head: 70, line: 20, foot: 28, gapX: 140, lane: 12, slot: 16 };
+const AG_DESK = { w: 220, head: 60, line: 20, foot: 44, gapX: 96, lane: 14, slot: 18 };
 function agDeskHeight(steps) {
   return AG_DESK.head + AG_DESK.line * Math.max(1, steps) + AG_DESK.foot;
 }
@@ -107,9 +111,9 @@ function agGraph(roles, steps) {
   const desks = roles.map((r) => {
     const mine = steps.filter((s) => s.role === r.id);
     const rank = mine.length ? Math.min(...mine.map((s) => s.number)) : 0;
-    return { id: r.id, rank, h: agDeskHeight(mine.length) };
+    return { id: r.id, rank, h: agDeskHeight(mine.length), backs: mine.filter((s) => s.back).length };
   });
-  desks.push({ id: 'me', rank: 1000, h: agDeskHeight(1) });
+  desks.push({ id: 'me', rank: 1000, h: agDeskHeight(1), backs: 0 });
   const links = [];
   const add = (from, to, kind, n) => {
     if (!from || !to || from === to) return;
@@ -212,7 +216,7 @@ function agGrid(graph) {
   const lanes = { mid: 0, top: 0, bottom: 0 };
   const laneOf = routes.map((r) => (r === 'mid' || r === 'top' || r === 'bottom' ? lanes[r]++ : 0));
   const M = 24 + AG_DESK.lane * Math.max(lanes.top, lanes.bottom, 1);
-  const gapY = rowsUsed.length > 1 ? 36 + AG_DESK.lane * lanes.mid : 0;
+  const gapY = rowsUsed.length > 1 ? 48 + AG_DESK.lane * lanes.mid : 0;
   const colsUsed = Math.max(...desks.map((d) => col(d.id))) + 1;
   const rowTop = [M, M + rowH[0] + gapY];
   if (!rowsUsed.includes(0)) rowTop[1] = M;
@@ -284,7 +288,8 @@ function agColumn(graph) {
   const gap = 40;
   const boxes = {};
   let y = 16;
-  for (const d of order) { boxes[d.id] = { x: left, y, w: W, h: d.h }; y += d.h + gap; }
+  // 되돌아가기를 책상 안에 글로 적으므로 그 줄만큼 높다
+  for (const d of order) { const h = d.h + AG_DESK.line * d.backs; boxes[d.id] = { x: left, y, w: W, h }; y += h + gap; }
   const sides = {};
   const claim = (key, li) => { (sides[key] = sides[key] || []).push(li); };
   links.forEach((l, i) => {
@@ -302,7 +307,7 @@ function agColumn(graph) {
     const ya = a.y + a.h / 2 + slot(`l:${l.from}`, `a${i}`);
     const yb = b.y + b.h / 2 + slot(`l:${l.to}`, `b${i}`);
     const x = left - 12 - laneOf[i] * AG_DESK.lane;
-    return { from: l.from, to: l.to, kind: l.kind, steps: l.steps, points: [{ x: a.x, y: ya }, { x, y: ya }, { x, y: yb }, { x: b.x, y: yb }], label: { x: x + 3, y: (ya + yb) / 2, anchor: 'start' } };
+    return { from: l.from, to: l.to, kind: l.kind, steps: l.steps, points: [{ x: a.x, y: ya }, { x, y: ya }, { x, y: yb }, { x: b.x, y: yb }], label: { x: x + 5, y: yb - 5, anchor: 'start' } };
   });
   return { narrow: true, width: left + W + 16, height: y - gap + 16, desks: boxes, lines };
 }
@@ -397,6 +402,8 @@ const OPINION_MAX = 2000;
 // 좁은 화면의 기준(픽셀)과 넓은 화면에서 설명 칸에 남기는 폭
 const NARROW = 720;
 const DETAIL_MIN = 320;
+// 설명을 옆에 두어 배치가 이보다 작아지면 설명을 아래로 내린다. 책상의 글이 읽히지 않으면 배치를 보이는 뜻이 없다
+const SCALE_MIN = 0.85;
 
 // ---- 화면 글의 언어 ----
 // 영어 글이 원문이다. t() 에는 글자 그대로의 영어 원문만 준다(src/lang.test.ts 가 사전과 맞춰 본다).
@@ -429,7 +436,9 @@ const KO = {
   'not done': '못 함',
   'stopped': '멈춤',
   'passed': '통과',
-  'if problems, up to {n} ({u} used)': '문제가 있으면, 최대 {n}번({u}번 씀)',
+  'If problems: to {step}, {u} of {n} used': '문제가 있으면 {step} 로, {n}번 중 {u}번 씀',
+  'if problems': '문제가 있으면',
+  'up to {n}, {u} used': '최대 {n}번, {u}번 씀',
   'If problems: back to {step}, up to {n} times ({u} used)': '문제가 있으면: {step} 로 되돌아감, 최대 {n}번({u}번 씀)',
   'Gets': '받는 것',
   'Gives': '넘기는 것',
@@ -625,6 +634,8 @@ const halted = (p) => Boolean(p && p.current && p.state === 'asked' && turnsNow 
 const running = (p) => Boolean(p && p.current && p.state === 'asked' && turnsNow?.state === 'running');
 function stepState(p, x) {
   if (x.status === 'working' && (halted(p) || p.state === 'stopped')) return 'stopped';
+  // 요청이 첫 차례를 정해 두므로 논리에는 일하는 중이지만, 사람이 [시작] 을 누르기 전에는 아무도 일하지 않는다
+  if (x.status === 'working' && p.current && p.state === 'asked' && !p.started && !running(p)) return 'waiting';
   return x.status;
 }
 const STATE_WORD = () => ({ waiting: t('waiting'), working: t('working'), done: t('done'), problems: t('problems'), stuck: t('not done'), stopped: t('stopped') });
@@ -639,12 +650,13 @@ function deskState(p, steps) {
 }
 const minutes = (since) => { const at = Date.parse(since); return Number.isNaN(at) ? null : Math.max(0, Math.floor((Date.now() - at) / 60000)); };
 /** 코어가 알린 자리의 글. 시간은 since 에서 화면이 계산한다 */
-function seatLine(seat) {
+function seatTime(seat) {
   if (!seat) return null;
   const n = seat.since ? minutes(seat.since) : null;
-  const time = n === null ? null : seat.state === 'working' ? t('working, {n} min', { n }) : seat.state === 'quiet' ? t('no news for {n} min', { n }) : seat.state === 'stopped' ? t('stopped, {n} min', { n }) : null;
-  return [seat.app, seat.background ? t('background') : null, time].filter(Boolean).join(', ');
+  return n === null ? null : seat.state === 'working' ? t('working, {n} min', { n }) : seat.state === 'quiet' ? t('no news for {n} min', { n }) : seat.state === 'stopped' ? t('stopped, {n} min', { n }) : null;
 }
+const seatApp = (seat) => (seat ? [seat.app, seat.background ? t('background') : null].filter(Boolean).join(', ') : '');
+const seatLine = (seat) => [seatApp(seat), seatTime(seat)].filter(Boolean).join(', ');
 const seatOf = (p, role) => (turnsNow && p.current ? turnsNow.seats.find((s) => (role.part === 'lead' ? s.lead : !s.lead && s.name === role.name)) ?? null : null);
 function phaseLine(p) {
   if (p.state === 'draft') return t('Draft, not asked for yet');
@@ -654,7 +666,9 @@ function phaseLine(p) {
   if (halted(p)) return t('Stopped before the plan ended');
   if (!p.started && turnsNow?.state !== 'running') return t('Waiting for you to pick the AIs and press [Start] in the AIC window');
   const busy = (turnsNow?.seats ?? []).filter((s) => s.state === 'working' && s.since).map((s) => t('{who} working, {n} min', { who: s.lead ? p.roles.find((r) => r.part === 'lead')?.name ?? s.name : s.name, n: minutes(s.since) ?? 0 }));
-  return [t('Running'), ...busy].join('. ');
+  // 멈춘 AI 는 책상을 고르지 않아도 맨 위에서 보여야 한다. 기다릴지 멈출지를 사람이 정하기 때문이다
+  const still = (turnsNow?.seats ?? []).filter((s) => (s.state === 'quiet' || s.state === 'stopped') && s.since).map((s) => `${s.lead ? p.roles.find((r) => r.part === 'lead')?.name ?? s.name : s.name}: ${s.state === 'quiet' ? t('no news for {n} min', { n: minutes(s.since) ?? 0 }) : t('stopped, {n} min', { n: minutes(s.since) ?? 0 })}`);
+  return [t('Running'), ...still, ...busy].join('. ');
 }
 
 // ---- 고르기와 말하기 ----
@@ -830,30 +844,34 @@ function deskView(p, id, box, narrow) {
   const evalNote = role?.part === 'evaluate' ? steps.at(-1) : null;
   return el('div', { class: cls, 'data-target': id, tabindex: '0', role: 'button', 'aria-pressed': picked.includes(id) ? 'true' : 'false', style: { left: `${box.x}px`, top: `${box.y}px`, width: `${box.w}px`, height: `${box.h}px` } },
     el('div', { class: 'name' }, role ? role.name : t('Me'), role?.part === 'evaluate' ? el('span', { class: 'badge' }, evalNote?.status === 'done' ? t('passed') : evalNote?.status === 'problems' ? t('problems') : t('evaluates')) : null),
-    el('div', { class: 'part' }, role ? (role.part === 'lead' ? t('leads') : role.part === 'work' ? t('works') : t('evaluates')) : t('conclusion')),
+    el('div', { class: 'part' }, role ? (role.part === 'lead' ? t('leads') : role.part === 'work' ? t('works') : '') : t('conclusion')),
     steps.map((x) => {
       const st = stepState(p, x);
       const back = narrow && x.back ? p.steps.find((y) => y.key === x.back.to) : null;
-      return [el('div', { class: `step c-${st}`, title: x.title }, `${x.number}. ${x.title}, ${word[st]}`), back ? el('div', { class: 'meta step' }, t('If problems: back to {step}, up to {n} times ({u} used)', { step: back.number, n: x.back.times, u: x.used })) : null];
+      return [el('div', { class: `step c-${st}`, title: x.title }, el('span', { class: 'what' }, `${x.number}. ${x.title}`), el('span', { class: 'now' }, `, ${word[st]}`)), back ? el('div', { class: 'meta step' }, t('If problems: to {step}, {u} of {n} used', { step: back.number, n: x.back.times, u: x.used })) : null];
     }),
-    el('div', { class: 'seat' }, free ? t('Pick an AI') : seatLine(seat) ?? ''));
+    // 멈춘 시간이 앱의 이름에 밀려 잘리지 않게 따로 한 줄이다
+    el('div', { class: 'seat' }, seatTime(seat) ? el('div', { class: `time${seat.state === 'working' ? '' : ' still'}` }, seatTime(seat)) : null, el('div', {}, free ? t('Pick an AI') : seatApp(seat))));
 }
-function mapView(p, narrow, room) {
-  const lay = agLayout(agGraph(p.roles.map((r) => ({ id: r.id, part: r.part })), p.steps), { narrow });
-  const k = narrow ? 1 : Math.min(1, Math.max(0.55, room / lay.width));
+const layoutOf = (p, narrow) => agLayout(agGraph(p.roles.map((r) => ({ id: r.id, part: r.part })), p.steps), { narrow });
+function mapView(p, narrow, room, lay) {
+  const k = narrow ? 1 : Math.min(1, room / lay.width);
   const working = p.steps.filter((x) => stepState(p, x) === 'working');
   const svg = svgEl('svg', { width: lay.width, height: lay.height, viewBox: `0 0 ${lay.width} ${lay.height}`, 'aria-hidden': 'true' });
   const defs = svgEl('defs', {});
-  const marker = svgEl('marker', { id: 'ah', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' });
+  const marker = svgEl('marker', { id: 'ah', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 10, markerHeight: 10, markerUnits: 'userSpaceOnUse', orient: 'auto-start-reverse' });
   marker.append(svgEl('path', { d: 'M0,0L10,5L0,10z', fill: 'currentColor' }));
   defs.append(marker);
   svg.append(defs);
+  const texts = [];
   for (const l of lay.lines) {
     const now = l.kind === 'needs' && working.some((x) => x.role === l.to && l.steps.includes(x.number));
     svg.append(svgEl('polyline', { points: l.points.map((q) => `${q.x},${q.y}`).join(' '), class: `${l.kind}${now ? ' now' : ''}`, 'marker-end': 'url(#ah)' }));
-    const label = l.kind === 'result' ? t('conclusion') : l.kind === 'back' ? p.steps.filter((x) => x.back && l.steps.includes(x.number)).map((x) => t('if problems, up to {n} ({u} used)', { n: x.back.times, u: x.used })).join(', ') : l.steps.join(', ');
-    if (label) svg.append(svgEl('text', { x: l.label.x, y: l.label.y, 'text-anchor': l.label.anchor ?? 'middle' }, label));
+    const label = l.kind === 'result' ? [t('conclusion')] : l.kind === 'back' ? [t('if problems'), ...p.steps.filter((x) => x.back && x.role === l.from && l.steps.includes(x.number)).map((x) => t('up to {n}, {u} used', { n: x.back.times, u: x.used }))] : [l.steps.join(', ')];
+    label.forEach((line, i) => texts.push(svgEl('text', { x: l.label.x, y: l.label.y + i * 14 - (label.length - 1) * 7, 'text-anchor': l.label.anchor ?? 'middle' }, line)));
   }
+  // 글을 선보다 나중에 그려 선이 글을 가로지르지 않게 한다
+  svg.append(...texts);
   const map = el('div', { class: 'map', style: { width: `${lay.width}px`, height: `${lay.height}px`, transform: k < 1 ? `scale(${k})` : '' } }, svg, Object.entries(lay.desks).map(([id, box]) => deskView(p, id, box, narrow)));
   return el('div', { class: 'mapwrap', style: { width: `${Math.ceil(lay.width * k)}px`, height: `${Math.ceil(lay.height * k)}px` } }, map);
 }
@@ -906,13 +924,16 @@ function render() {
     const narrow = width < NARROW;
     const auto = p.roles.find((r) => p.steps.some((x) => x.role === r.id && x.status === 'working'))?.id ?? p.roles.find((r) => r.part === 'lead')?.id;
     const shownDesk = picked[0] ?? auto;
+    const lay = layoutOf(p, narrow);
+    const beside = width - DETAIL_MIN - 12;
+    const stacked = !narrow && beside / lay.width < SCALE_MIN;
     const unchecked = p.state === 'finished' && p.joint && !p.says.some((s) => s.made?.check === 'ok' && (s.did ?? []).some((d) => d.step === p.steps.at(-1)?.key));
     stage.replaceChildren(...[
       readOnly && canEdit ? el('div', { class: 'meta' }, t('This is not the screen being edited, so you can only read it.')) : null,
       topView(p, all),
       unchecked ? el('div', { class: 'box meta' }, t('AIC could not confirm that every change was checked')) : null,
       aboutOpen ? el('div', { class: 'box' }, el('h3', {}, t('Goal (written by the AI that leads)')), el('div', { class: 'text' }, p.goal), p.rules ? [el('h3', {}, t('Rules')), el('div', { class: 'text' }, p.rules)] : null) : null,
-      el('div', { class: `board${narrow ? ' narrow' : ''}` }, mapView(p, narrow, Math.max(300, width - DETAIL_MIN - 12)), detailView(p, shownDesk)),
+      el('div', { class: `board${narrow ? ' narrow' : stacked ? ' stacked' : ''}` }, mapView(p, narrow, stacked ? width : beside, lay), detailView(p, shownDesk)),
       canWrite ? talkView(p) : null,
       ...(c.notices ?? []).map((x) => el('div', { class: 'meta' }, x.message ?? x.kind)),
     ].filter(Boolean));
