@@ -885,7 +885,7 @@ test('원격 사람의 답(limited): 확인 창은 열지 않고, 띠에 상태�
   ]) assert.equal(await joint({ state: 'ended', reason }, outcome), `AI 공동 작업 1/3회 ${says} 닫기`);
 });
 
-test('[5회 더 하기]: 도는 동안 누르면 지금 횟수와 함께 보내고, 100회를 넘게 되면 없으며, 진행 AI 가 늘린 것은 작은 글로 보인다', async () => {
+test('[5회 더 하기]: 도는 동안 누르면 지금 횟수와 함께 보내고, 100회를 넘어도 있으며, 진행 AI 가 늘린 것은 작은 글로 보인다', async () => {
   const a = host();
   const more = () => a.bandButton('more');
   await a.show(running());
@@ -898,8 +898,8 @@ test('[5회 더 하기]: 도는 동안 누르면 지금 횟수와 함께 보내�
   await a.press(more());
   assert.equal(a.posts.length, 1);
   assert.equal(a.band.find('data-turn', 'added'), undefined, '사람이 늘린 것은 누른 사람이 안다');
-  // 다음에 누르면 새 횟수를 보낸다. 두 거절에 화면의 말이 있다
-  for (const [reason, says] of [['turn_rounds_changed', '그사이 횟수가 바뀌어 더하지 않았습니다. 지금 횟수를 보고 다시 누르세요'], ['turn_rounds_full', 'AI 마다 100회까지만 답할 수 있어 더하지 않았습니다']]) {
+  // 다음에 누르면 새 횟수를 보낸다. 거절에 화면의 말이 있다
+  for (const [reason, says] of [['turn_rounds_changed', '그사이 횟수가 바뀌어 더하지 않았습니다. 지금 횟수를 보고 다시 누르세요']]) {
     a.s.reply = { ok: false, error: 'INVALID_STATE', reason, summary: 'no' };
     await a.run('turnMoreAt = -Infinity');
     await a.press(more());
@@ -910,10 +910,8 @@ test('[5회 더 하기]: 도는 동안 누르면 지금 횟수와 함께 보내�
   await a.show(running({ rounds: 8, added: { by: 'ai', rounds: 3 } }));
   assert.equal(a.band.find('data-turn', 'added')!.text, '진행 AI 가 횟수를 3회 늘렸습니다');
   assert.equal(a.band.classes.has('attention'), false);
-  await a.show(running({ rounds: 95 }));
+  await a.show(running({ rounds: 200 }));
   assert.ok(more());
-  await a.show(running({ rounds: 96 }));
-  assert.equal(more(), undefined);
   await a.show(running({ make: { ...MAKE, task: 'make' } }));
   assert.ok(more(), '함께 작업에도 있다');
   for (const o of [{ state: 'ended', reason: 'stopped' }, { state: 'waiting' }] satisfies Array<Partial<TurnsView>>) {

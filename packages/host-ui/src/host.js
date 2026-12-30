@@ -4210,7 +4210,6 @@ function refusalText(res) {
     turn_not_out: () => t('그 AI 는 이미 토론에 들어 있습니다'),
     turn_no_rounds: () => t('그 AI 는 답할 횟수를 모두 써서 다시 넣지 않았습니다'),
     turn_rounds_changed: () => t('그사이 횟수가 바뀌어 더하지 않았습니다. 지금 횟수를 보고 다시 누르세요'),
-    turn_rounds_full: () => t('AI 마다 100회까지만 답할 수 있어 더하지 않았습니다'),
     // 함께 작업(joint-work.md)
     turn_make_unseen: () => t('이 화면이 옛 버전이라 어떤 작업을 하는지 보여 주지 못합니다. 화면을 새로 고친 뒤 다시 시작하세요'),
     turn_folder: () => (turnsNow?.background ? t('읽는 폴더를 쓸 수 없습니다. 이 컴퓨터에 있는 프로젝트 폴더의 전체 경로를 적거나 비워 두세요. 드라이브 전체, 내 사용자 폴더, AIC 의 데이터 폴더는 쓸 수 없습니다') : t('작업할 폴더를 쓸 수 없습니다. 요청한 AI 에게 폴더를 다시 정해 달라고 하세요')),
@@ -10163,7 +10162,7 @@ function renderTurnBand() {
         // 횟수는 사용량의 한도이므로, 시키지 않았는데 늘었으면 사람이 알아차리게 한다
         if (v.added?.by === 'ai') small = [t('진행 AI 가 횟수를 {count}회 늘렸습니다', { count: v.added.rounds })];
         if (!v.control.closed) say = turnSay(v);
-        if (v.rounds + TURN_ROUNDS_MORE <= TURN_ROUNDS_LONG) buttons.push(button(t('5회 더 하기'), () => turnMore(v.rounds), 'btn', { title: t('AI 마다 답하는 횟수를 5회 늘립니다'), 'aria-label': `${t('5회 더 하기')}. ${t('AI 마다 답하는 횟수를 5회 늘립니다')}`, 'data-turn': 'more', 'data-home-field': 'turn-more' }));
+        buttons.push(button(t('5회 더 하기'), () => turnMore(v.rounds), 'btn', { title: t('AI 마다 답하는 횟수를 5회 늘립니다'), 'aria-label': `${t('5회 더 하기')}. ${t('AI 마다 답하는 횟수를 5회 늘립니다')}`, 'data-turn': 'more', 'data-home-field': 'turn-more' }));
       }
       buttons.push(v.state === 'running' ? button(t('멈추기'), () => turnAction('stop'), 'btn', { 'data-turn': 'stop', 'data-home-field': 'turn-stop' }) : button(t('닫기'), () => { closeTurn(v); renderTurns(); }, 'btn', { 'data-turn': 'close', 'data-home-field': 'turn-close' }));
     }

@@ -1823,7 +1823,6 @@ globalThis.AIC_LANG_EN = {
   'AI 마다 답하는 횟수를 5회 늘립니다': 'Each AI can answer 5 more times',
   '진행 AI 가 횟수를 {count}회 늘렸습니다': 'The leading AI added {count} rounds',
   '그사이 횟수가 바뀌어 더하지 않았습니다. 지금 횟수를 보고 다시 누르세요': 'Nothing was added, because the number of rounds has changed. Check it and press again',
-  'AI 마다 100회까지만 답할 수 있어 더하지 않았습니다': 'Nothing was added, because each AI can answer at most 100 times',
   '바라는 것이 있으면 언제든 진행을 맡은 "{chat}" 대화창에 말하세요. 예: "3회 더 해", "비용도 따져 봐", "이제 정리해"': 'If you want anything, just tell the leading chat ("{chat}") at any time. For example: "3 more rounds", "Look at the cost too", "Wrap it up now"',
   '바라는 것이 있으면 언제든 진행을 맡은 "{chat}" 대화창에 말하세요. 예: "3회 더 해", "이 부분은 빼 줘", "먼저 시험부터 해"': 'If you want anything, just tell the leading chat ("{chat}") at any time. For example: "3 more rounds", "Leave this part out", "Test first"',
   '고칠 것은 여기서 바꾸거나 진행을 맡은 "{chat}" 대화창에 말하세요. 예: "보안 역할도 넣어 줘"': 'Change things here, or tell the leading chat ("{chat}"). For example: "Add a security role"',

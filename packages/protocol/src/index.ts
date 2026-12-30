@@ -546,8 +546,8 @@ export interface TalksRead {
  *   프로그램의 기본값이다. 이미 백그라운드인 역할에 다시 보내면 통째로 바꾼다. 쓸 수 없는 것이면 turn_background_model 로 거절한다. start 도 그때의 목록으로 다시 본다.
  * { action: 'back', id, member }: 도는 토론에서 빠진(dropped 가 quiet) 참가자를 다시 넣는다. 차례는 진행 대화의 다음 give 부터 받는다. 거절의 까닭은 turn_not_started, turn_only_discussion(함께 작업),
  *   turn_not_out(빠지지 않았다), turn_no_rounds(남은 횟수가 없다), turn_chat_busy(다른 작업의 토론에 들었다)와, skip 과 drop 에도 있는 것이다.
- * { action: 'more', id, rounds, from }: 도는 토론이나 함께 작업에서 AI 마다 답하는 횟수를 rounds(1부터 10)만큼 늘린다. from 은 화면이 보인 지금의 횟수(turns.rounds)다. 지금과 다르면 turn_rounds_changed 로,
- *   모두 합해 100 을 넘으면 turn_rounds_full 로 거절한다. 시작 전이면 turn_not_started 다.
+ * { action: 'more', id, rounds, from }: 도는 토론이나 함께 작업에서 AI 마다 답하는 횟수를 rounds(1부터 100)만큼 늘린다. from 은 화면이 보인 지금의 횟수(turns.rounds)다. 지금과 다르면 turn_rounds_changed 로
+ *   거절한다. 합계의 한도는 없다. 시작 전이면 turn_not_started 다.
  * { action: 'retry', id, member, pays }: 실행이 실패해 멈춘 백그라운드 참가자를 다시 켠다. 이 컴퓨터의 사람만 한다.
  * - pays: 화면이 보인 값을 내는 방법({ ...turns.background.pays, ...turns.background.now }). 백그라운드 참가자가 있는 start 와 retry 에 꼭 있어야 한다. 토론에 든 engine 이 하나라도 빠졌으면
  *   turn_make_unseen 으로, 지금의 로그인과 다르면 turn_changed 로 거절한다. start 는 토론에 든 engine 모두를, retry 는 그 참가자의 engine 만 견준다.

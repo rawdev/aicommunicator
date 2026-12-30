@@ -46,7 +46,7 @@ const RETRY_SAVE_MS = 2 * 1000;
 export const TALK_RETRY_MS = 10 * 1000;
 export const TURN_MEMBERS_MAX = 4;
 export const TURN_ROUNDS_MAX = 10;
-/** 긴 토론의 횟수(rawdev 2026-12-24). 11 부터 99 까지는 없다. AI 는 사용자가 100 이라고 말했을 때만 요청한다. */
+/** 긴 토론의 횟수(rawdev 2026-12-24). 시작할 때는 11 부터 99 까지가 없다. AI 는 사용자가 100 이라고 말했을 때만 요청한다. 도는 동안 한 번에 더할 수 있는 가장 큰 수이기도 하다. */
 export const TURN_ROUNDS_LONG = 100;
 export const TURN_ROUNDS_DEFAULT = 5;
 export const TURN_NAME_MAX = 20;
@@ -160,10 +160,10 @@ export function personRounds(raw: unknown): number | undefined {
   throw invalid(`rounds is a whole number from 1 to ${TURN_ROUNDS_MAX}, or ${TURN_ROUNDS_LONG}`);
 }
 
-/** 도는 동안 한 번에 더할 횟수의 검사. 사람의 버튼과 AI 의 요청에 함께 쓴다. */
+/** 도는 동안 한 번에 더할 횟수의 검사. 사람의 버튼과 AI 의 요청에 함께 쓴다. 늘릴 때마다 사람이 정하므로 합계의 한도는 없다(rawdev 2026-12-30). */
 function moreRounds(raw: unknown): number {
-  if (Number.isInteger(raw) && (raw as number) >= 1 && (raw as number) <= TURN_ROUNDS_MAX) return raw as number;
-  throw invalid(`To add rounds, rounds is how many more each member gets: a whole number from 1 to ${TURN_ROUNDS_MAX}. This request changed nothing`);
+  if (Number.isInteger(raw) && (raw as number) >= 1 && (raw as number) <= TURN_ROUNDS_LONG) return raw as number;
+  throw invalid(`To add rounds, rounds is how many more each member gets: a whole number from 1 to ${TURN_ROUNDS_LONG}. This request changed nothing`);
 }
 
 /** 사람이 화면에서 고른 대화 하나. app 은 대화창의 이름이다(Claude Code, Codex). */
@@ -1271,14 +1271,7 @@ export class Turns implements RunTurns {
     const e = this.shown(documentId, o.id);
     if (e.state !== 'running') throw refuse('turn_not_started', 'The discussion has not started yet');
     if (o.from !== e.rounds) throw refuse('turn_rounds_changed', `The number of rounds is ${e.rounds} now, not what the screen showed. Nothing was added. Read the discussion again`);
-    this.checkMore(e, rounds);
     this.press(e, (n) => addRounds(n, rounds, 'person'));
-  }
-
-  /** 모두 합해 긴 토론의 횟수를 넘으면 거절한다. */
-  private checkMore(e: Exchange, rounds: number): void {
-    const can = Math.max(0, TURN_ROUNDS_LONG - e.rounds);
-    if (rounds > can) throw refuse('turn_rounds_full', TURN_REFUSALS.roundsFull(TURN_ROUNDS_LONG, can));
   }
 
   /** 다시 넣을 수 없는 참가자가 하나라도 있으면 거절한다. 빠진 사이에 다른 작업의 토론에 든 대화는 두 토론의 차례를 함께 받지 않게 넣지 않는다. */
@@ -1558,7 +1551,6 @@ export class Turns implements RunTurns {
     this.called(documentId, chat, this.clock.now(), true);
     const { e, control } = this.runningPart(documentId, chat, caller.session, TURN_REFUSALS.notStartedChange);
     if (!control) throw refuse('turn_not_yours', TURN_REFUSALS.moreMember);
-    this.checkMore(e, rounds);
     try {
       const answer = this.change(e, (n) => {
         addRounds(n, rounds, 'ai');

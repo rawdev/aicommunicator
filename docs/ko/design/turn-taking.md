@@ -38,7 +38,7 @@ turn?:
   | { do: 'answer'; agree?: boolean }           // 참가자가 답하고 차례를 돌려준다
   | { do: 'finish'; result: { answer: string; aside?: { what, why }[] } } // 진행 대화가 끝맺는 글을 쓴다
   | { do: 'wait' | 'skip' | 'drop' | 'back'; to: string[] } // 진행 대화가 조용한 참가자를 어떻게 할지 정하거나 빠진 참가자를 다시 넣는다. steps 는 비운다
-  | { do: 'more'; rounds: number /* 1~10 */ } // 사용자가 말했을 때 진행 대화가 참가자마다의 횟수를 늘린다. steps 는 비운다
+  | { do: 'more'; rounds: number /* 1~100 */ } // 사용자가 말했을 때 진행 대화가 참가자마다의 횟수를 늘린다. steps 는 비운다
 ```
 
 1. **`ask`**: 여는 글을 저장하면서 토론을 요청한다. 코어가 확인 창(6절)을 보인다. 사람이 [시작] 을 누르면 `to` 의 참가자(없으면 모두)에게 첫 차례가 가고 함께 깨어난다. 한 AI 가 초안을 쓰고 나머지가 검토하는 토론은 `to` 로 시작한다. 참가자 이름은 따옴표, 줄바꿈, 제어 문자 없이 서로 다르고, 이 작업에 든 사람의 이름과 같으면 거절한다. 여는 글이 이미 있으면(전에 거절된 뒤 다시 요청할 때) `steps` 를 비워도 된다. `steps` 를 비울 때는 `instance` 로 그 글이 있는 화면을 준다. 주지 않으면 편집 화면을 적는다. 없는 화면이나 쓸 수 없는 화면이면 거절하고 토론을 만들지 않는다.
@@ -68,7 +68,7 @@ turn?:
     - 거절: `turn_quiet_ask`(묻는 차례에 `give`. `finish` 는 된다), `turn_late_answer`(읽지 않은 늦은 답이 있음), `turn_not_waiting`(기다리지 않는 참가자의 `skip`, 묻지 않은 참가자나 실행이 멈춘 백그라운드 참가자의 `wait`), `turn_last_member`(남는 참가자가 없음), `turn_only_discussion`(공동 작업), `turn_not_yours`(참가자가 보냄). `steps` 가 있으면 `INVALID_INPUT` 이다.
 14. **`more`(rawdev 2026-12-29)**: 도는 토론과 공동 작업에서 참가자마다 답하는 횟수를 `rounds` 만큼 늘린다. rawdev 가 도는 동안 횟수를 늘리고 싶어 했다. 전에는 끝난 뒤 이어지는 토론을 새로 시작하는 방법밖에 없었다.
     - **늘리는 것은 사람만 정한다.** 횟수는 AI 사용량의 한도이기 때문이다. 사람은 띠의 [5회 더 하기] 를 누르거나(6절) 진행 대화에 말한다. 진행 대화는 사용자가 말했을 때만 이 요청을 보내고, 횟수가 모자라거나 의견이 갈려도 스스로 늘리거나 늘리자고 권하지 않는다. AIC 는 사용자가 정말 말했는지 확인할 수 없으므로, AI 가 늘렸으면 띠에 적어 사람이 알아차리게 한다.
-    - 한 번에 1부터 10까지, 모두 합해 100까지다. 넘으면 `turn_rounds_full` 로 거절하고 몇 회를 더할 수 있는지 적는다. 차례가 없어도 되고 글은 저장하지 않는다. 같은 요청 번호로 다시 오면 다시 늘리지 않는다. 참가자가 보내면 `turn_not_yours` 다.
+    - 한 번에 1부터 100까지이고, 모두 합한 한도는 없다(rawdev 2026-12-30). 처음에는 한 번에 10까지, 모두 합해 100까지였다. 그러자 100회로 시작한 토론은 한 번도 늘릴 수 없어 후속 토론을 새로 시작해야 했다. 늘릴 때마다 사람이 정하므로, 사람 없이 사용량이 끝없이 늘지는 않는다. 차례가 없어도 되고 글은 저장하지 않는다. 같은 요청 번호로 다시 오면 다시 늘리지 않는다. 참가자가 보내면 `turn_not_yours` 다.
     - 횟수를 모두 쓴 참가자도 다시 차례를 받을 수 있고, 남은 횟수가 없어 넣지 못하던 참가자도 다시 넣을 수 있다. 늘렸다고 아무도 깨우지 않는다.
     - 사람이 화면에서 늘렸으면 진행 대화의 글에 다음 `give` 까지 몇 회가 늘었는지 나온다. 진행 대화가 그것을 모른 채 보낸 `finish` 는 한 번 `turn_more_rounds` 로 거절하고, 다시 보내면 받는다. 결론을 저장하는 사이에 늘렸으면 거절하기에 늦었으므로 그대로 끝내고 답이 그것을 말한다.
     - 늘린 횟수는 그 토론만의 것이다. "앞 토론과 같게" 와 [팀으로 저장] 은 시작할 때의 횟수를 쓴다. 그러지 않으면 한 번 늘린 것이 다음 토론에도 이어지고, 13회처럼 고를 수 없는 값이 된다.
@@ -182,7 +182,7 @@ API(`/api/documents/:id` 아래):
 | `POST turns { action: 'start' \| 'decline' \| 'stop' \| 'drop', id, rounds?, member?, seen?, talk?, setup? }` | AI 가 요청한 토론의 시작과 거절, 참가자 빼기, 멈추기 |
 | `POST turns { action: 'skip' \| 'drop', id, member }` | 도는 토론에서 기다리는 참가자의 이번 차례를 건너뛰거나, 참가자를 뺀다. 조용한 시간과 상관없이 된다(7절). 그사이 이미 빠진 참가자면 `turn_member_out` 으로 거절한다. 도는 공동 작업에서는 `skip` 을 `turn_only_discussion` 으로, `drop` 을 `turn_started` 로 거절한다 |
 | `POST turns { action: 'back', id, member }` | 도는 토론에서 빠진 참가자를 다시 넣는다(3절 13번). 남은 횟수가 없으면 `turn_no_rounds`, 이미 들어 있으면 `turn_not_out`, 그 대화가 다른 작업의 토론에 들어 있으면 `turn_chat_busy`, 공동 작업이면 `turn_only_discussion`, 시작 전이면 `turn_not_started` 로 거절한다 |
-| `POST turns { action: 'more', id, rounds, from }` | 도는 토론이나 공동 작업의 횟수를 늘린다(3절 14번). `from` 은 화면이 보인 횟수다. 지금 횟수와 다르면 `turn_rounds_changed` 로 거절해, 옛 화면이나 다른 탭에서 눌러도 한 번만 늘어난다. 두 번 누르기는 첫 답이 금방 와서 이것으로 막지 못하므로, 화면이 0.8초 안에 잇달아 누른 것을 한 번으로 본다. 100회를 넘으면 `turn_rounds_full`, 시작 전이면 `turn_not_started`, 끝났으면 `turn_ended` 다 |
+| `POST turns { action: 'more', id, rounds, from }` | 도는 토론이나 공동 작업의 횟수를 늘린다(3절 14번). `from` 은 화면이 보인 횟수다. 지금 횟수와 다르면 `turn_rounds_changed` 로 거절해, 옛 화면이나 다른 탭에서 눌러도 한 번만 늘어난다. 두 번 누르기는 첫 답이 금방 와서 이것으로 막지 못하므로, 화면이 0.8초 안에 잇달아 누른 것을 한 번으로 본다. 한 번에 100회까지이고 합계의 한도는 없다. 시작 전이면 `turn_not_started`, 끝났으면 `turn_ended` 다 |
 | `POST turns { action: 'open', instance, topic, lead, members: [{ ref, name }], rounds, talk?, setup? }` | 사람이 고른 대화로 토론을 시작한다. `instance` 는 이 작업의 화면, `lead` 는 진행 대화의 `ref` 다 |
 | `POST turns { action: 'assign', id, member, chat, seen }` | 시작을 기다리는 토론의 역할을 `chat`(ref)의 대화에 맡긴다 |
 | `GET turn-chats` | `{ ok, chats: [{ ref, app, name, number, title, last, work, here, lastAt, state: 'ready' \| 'busy' \| 'stuck', note, discussion }], closed: [{ leads, role, job?, rules? }] }`. 최근에 쓴 대화가 먼저이고, 대화마다 한 줄이다. `last` 는 이 작업에서 마지막으로 시작한 토론에서의 몫(`{ leads, role, job?, rules? }`, 들지 않았으면 null)이고, `closed` 는 그 토론의 대화 가운데 지금 열려 있지 않은 것의 몫이다. `title` 은 대화창의 제목이고 모르면 null 이다. `discussion` 은 이 작업의 토론에서 맡은 것이다. 코어를 다시 켠 뒤에는, 스스로 다시 붙은 대화가 도구를 부르기 전에도 나온다. Claude Code 는 `aic bridge` 나 `aic watch` 의 지켜보기 연결, Codex 는 watcher 의 연결로 안다. 이 작업에서 한 일은 `receivers.json` 에서 읽는다. `?team=` 과 `setup` 은 [맡은 일과 저장한 팀](discussion-teams.md) 6절에 있다 |

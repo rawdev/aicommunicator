@@ -59,7 +59,7 @@ ${TURN_GUIDE_BULLET}
   - { do: "give", to: [names] }: The leading chat writes the next text and gives them the turn. It comes back when all have answered
   - { do: "answer", agree? }: A member answers and hands the turn back. base_revision may be any since you got the turn
   - { do: "wait" | "skip" | "drop" | "back", to: [names] }, steps []: The leading chat decides about a quiet member, when AIC asks or your user wants. wait: wait longer. skip: go on without it (uses one round; a late answer is still taken). drop: take it out. back: bring one back for your next give, if your user says so or it can work again, not over and over. Only the person can put back one they took out
-  - ${MORE_FORM}, steps []: The leading chat gives each member 1 to 10 more rounds while it runs, only when your user says so in this chat. Never on your own, not even if the rounds run out or members disagree
+  - ${MORE_FORM}, steps []: The leading chat gives each member 1 to 100 more rounds while it runs, only when your user says so in this chat. Never on your own, not even if the rounds run out or members disagree
   - ${FINISH_FORM}: The leading chat ends the discussion. answer (up to 3000 characters) says what your user first asked, what is decided and why, and what is open; aside: up to 10 things put aside. AIC keeps it for the next discussion
   - give, answer and finish need a plugin operation in the same request, and instance, the id of the discussion screen: the editing screen can be another
   Rules of a discussion
@@ -519,7 +519,6 @@ export const TURN_REFUSALS = {
   /** 횟수를 늘리는 요청(more)의 거절과, 사람이 늘린 것을 모른 채 끝내려는 진행 대화의 거절. */
   moreSteps: 'more writes nothing. Send the request with steps []',
   moreMember: 'Only the leading conversation adds rounds, when its user says so. This request changed nothing',
-  roundsFull: (max: number, can: number) => `Each member can answer at most ${max} times in all, so ${can ? `only ${can} more can` : 'no more can'} be added. This request changed nothing. Tell your user`,
   moreRounds: (added: number, total: number) => `${moreText(added, total)} You had not read that yet, so this request changed nothing. If the discussion is done all the same, or your user wants it ended now, send finish again with a new request_id`,
   notWaiting: (list: readonly string[]) => `AIC is not waiting for an answer of ${names(list)} now: it has answered, was skipped already or has no turn. This request changed nothing. Read read_changes for what to do next`,
   /** 묻던 참가자의 실행이 그사이 멈췄다. 기다려도 이어지지 않는다. */

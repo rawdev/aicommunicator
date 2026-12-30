@@ -1548,20 +1548,15 @@ test('사람이 횟수를 늘린다: 모두 쓴 참가자가 다시 차례를 �
   assert.deepEqual([viewOf(s).waiting, wakeOf(s, CONTROL)], [['가', '나'], null]);
 });
 
-test('사람의 횟수 늘리기의 거절: 틀린 횟수, 100회를 넘음, 시작 전, 끝난 뒤, 없는 토론. 아무것도 바뀌지 않는다', async () => {
+test('사람의 횟수 늘리기의 거절: 틀린 횟수, 시작 전, 끝난 뒤, 없는 토론. 아무것도 바뀌지 않는다. 합계의 한도는 없다', async () => {
   const s = await calm();
-  for (const bad of [0, -1, 11, 1.5, '5', null]) await refused((async () => press(s, bad))(), 'INVALID_INPUT', 'INVALID_INPUT');
+  for (const bad of [0, -1, 101, 1.5, '5', null]) await refused((async () => press(s, bad))(), 'INVALID_INPUT', 'INVALID_INPUT');
   await thrown(() => s.turns.more(DOC, { id: 'none', rounds: 5, from: 5 }), 'turn_changed');
   await thrown(() => press(s, 5, null), 'turn_rounds_changed');
   assert.deepEqual([viewOf(s).rounds, viewOf(s).added, viewOf(s).startRounds], [5, undefined, undefined]);
-  for (let i = 0; i < 9; i += 1) press(s, 10);
-  assert.equal(viewOf(s).rounds, 95);
-  let full: unknown;
-  try { press(s, 6); } catch (e) { full = e; }
-  assert.deepEqual([(full as AicError).reason, /only 5 more can be added/.test((full as AicError).message)], ['turn_rounds_full', true]);
+  press(s, 100);
   press(s, 5);
-  assert.equal(viewOf(s).rounds, 100);
-  await thrown(() => press(s, 1), 'turn_rounds_full');
+  assert.deepEqual([viewOf(s).rounds, viewOf(s).startRounds, memberOf(s, '가').left], [110, 5, 110]);
   s.turns.stop(DOC, viewOf(s).id);
   await thrown(() => press(s, 1), 'turn_ended');
 
@@ -1600,20 +1595,20 @@ test('진행 AI 가 횟수를 늘린다: 차례가 있어도 없어도 되고, �
   assert.deepEqual(viewOf(q).asking, ['나']);
 });
 
-test('AI 의 횟수 늘리기의 거절: 모양, 글을 함께 보냄, 참가자, 토론에 없는 대화, 100회를 넘음, 끝난 뒤', async () => {
-  for (const rounds of [0, 11, 1.5, '3', undefined]) assert.throws(() => turnRequest({ do: 'more', rounds } as TurnRequest), /whole number from 1 to 10/);
+test('AI 의 횟수 늘리기의 거절: 모양, 글을 함께 보냄, 참가자, 토론에 없는 대화, 끝난 뒤. 100회로 시작한 토론도 늘린다', async () => {
+  for (const rounds of [0, 101, 1.5, '3', undefined]) assert.throws(() => turnRequest({ do: 'more', rounds } as TurnRequest), /whole number from 1 to 100\./);
   assert.throws(() => turnRequest({ do: 'more', rounds: 1, to: ['가'] }));
   const s = await calm();
   await refused(more(s, 3, { steps: 1 }), 'INVALID_INPUT', 'INVALID_INPUT');
   assert.match((await refused(more(s, 3, {}, 'codex:가'), 'turn_not_yours')).message, /Only the leading conversation adds rounds, when its user says so/);
   await refused(more(s, 3, {}, 'codex:다른'), 'turn_not_member');
   assert.equal(viewOf(s).rounds, 5);
-  for (let i = 0; i < 9; i += 1) turnOf(await more(s, 10));
-  assert.match((await refused(more(s, 10), 'turn_rounds_full')).message, /at most 100 times in all, so only 5 more can be added.*Tell your user/);
-  turnOf(await more(s, 5));
-  assert.match((await refused(more(s, 1), 'turn_rounds_full')).message, /no more can be added/);
   s.turns.stop(DOC, viewOf(s).id);
   await refused(more(s, 1), 'turn_ended');
+
+  const long = await calm(['가', '나'], { rounds: 100 });
+  assert.match(turnOf(await more(long, 100)).note, /up to 200 times in all \(100 more\)/);
+  assert.deepEqual([viewOf(long).rounds, viewOf(long).startRounds, memberOf(long, '가').left], [200, 100, 200]);
 });
 
 test('사람이 늘린 것을 진행 대화가 안다: 차례의 글이 말하고, 모른 채 보낸 finish 는 한 번만 거절하며, 알고 있으면 거절하지 않는다', async () => {

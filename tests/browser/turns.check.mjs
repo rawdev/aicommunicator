@@ -1526,11 +1526,11 @@ try {
     await waitFor(async () => /5 more rounds/.test(await text('#turnBand')), '영어');
     assert.doesNotMatch((await text('#turnBand')).replaceAll('검토', ''), /[가-힣]/);
     await both('73-영어');
-    // 더하면 100회를 넘을 때는 버튼이 없다
-    for (let i = 0; i < 8; i += 1) await say(control, work, { do: 'more', rounds: 10 }, []);
-    await say(control, work, { do: 'more', rounds: 1 }, []);
-    await waitFor(async () => /1\/96/.test(await text('#turnBand')), '96회');
-    assert.deepEqual([await has('more'), await has('band-say')], [false, true]);
+    // 100회를 넘어도 더할 수 있다
+    await say(control, work, { do: 'more', rounds: 100 }, []);
+    await waitFor(async () => /1\/115/.test(await text('#turnBand')), '115회');
+    assert.deepEqual([await has('more'), await has('band-say')], [true, true]);
+    await both('74-115회');
     await home();
     await click('[data-turn="stop"]');
     await waitFor(async () => /멈췄습니다/.test(await text('#turnBand')), '멈춤');
