@@ -2694,6 +2694,8 @@ window.addEventListener('message', async (e) => {
     frameRenders = pluginRenders;
     newScreenGeneration();
     if (documentId) post({ event: 'change', rev: latestRev });
+    // 화면이 하는 토론의 상태를 처음부터 안다(postTurnsNotice)
+    if (documentId) postTurnsNotice(true);
     // 다시 올린 화면은 칠한 것을 잃었다. 띠가 남아 있으면 다시 넘긴다
     resendShow('main');
     return;
@@ -4200,6 +4202,8 @@ function refusalText(res) {
     turn_not_saved: () => t('AIC 가 토론을 파일에 적지 못해 아무것도 바꾸지 않았습니다. 디스크의 남은 공간을 확인하세요'),
     turn_not_ready: () => t('아직 준비되지 않은 AI 가 있어 시작하지 않았습니다'),
     turn_changed: () => t('그사이 토론이 바뀌어 하지 않았습니다. 바뀐 것을 보고 다시 누르세요'),
+    turn_changing: () => t('AI 가 요청을 고쳐 저장하는 중이라 시작하지 않았습니다. 바뀐 것이 창에 나오면 보고 다시 누르세요'),
+    turn_hold: () => t('조용한 AI 를 빼지 않고 기다리는 토론이라 차례를 건너뛸 수 없습니다'),
     turn_started: () => t('이미 시작한 토론입니다'),
     turn_not_started: () => t('아직 시작하지 않은 토론입니다'),
     turn_ended: () => t('이미 끝난 토론입니다'),
@@ -9893,8 +9897,25 @@ function turnWakeHelp(note, app) {
   return t('Codex 에 알림을 보내는 연결이 없거나 끊겼습니다. 그 대화창에 "AIC 연결을 다시 확인해 줘" 라고 말하세요.');
 }
 
+/**
+ * 플러그인 화면에 보내는, 그 화면에서 하는 토론의 상태 { event: 'turns', state, waiting, seats }. 화면을 열 때(again)와 바뀔 때만 보낸다. 토론을 열 수 있는
+ * 이 컴퓨터의 사람의 화면에만 보내고, 다른 화면의 토론이면 none 이다. 판단은 코어의 seats 이고, 대화의 번호와 제목은 코어가 싣지 않는다.
+ */
+let turnNoticeKey = null;
+function postTurnsNotice(again = false) {
+  if (!localScreen()) return;
+  const v = turnsNow;
+  const here = v && !v.limited && v.screen && v.screen === shownInstance;
+  const notice = here ? { event: 'turns', state: v.state, waiting: v.waiting, seats: v.seats ?? [] } : { event: 'turns', state: 'none', waiting: [], seats: [] };
+  const key = JSON.stringify(notice);
+  if (!again && key === turnNoticeKey) return;
+  turnNoticeKey = key;
+  post(notice);
+}
+
 /** 새 요청이면 확인 창을 한 번 스스로 연다. 닫은 요청은 띠의 [열기] 로 연다. 시작했거나 없어졌으면 창을 닫는다. */
 function renderTurns() {
+  postTurnsNotice();
   if (turnPress.on) {
     turnPress.wanted = true;
     return;
@@ -9995,6 +10016,20 @@ function turnJustStarted(v) {
   return v.openedBy === 'person' && v.round === 0 ? t('토론을 시작했습니다. 여는 글이 나오면 참가자들이 답합니다. 몇 분 걸릴 수 있으니 그대로 두어도 됩니다.') : null;
 }
 
+/** 조용해도 빼지 않는 토론(hold)에서 그대로 두면 어떻게 되는가. */
+const TURN_HOLD_WAITS = () => t('AIC 는 빼지 않고 기다립니다. 기다리거나 [멈추기] 를 누르세요.');
+/** 조용해도 빼지 않는 토론의 시작 창과 요청의 띠에 보이는 줄. */
+const TURN_HOLD = () => t('조용해도 빼지 않고 기다립니다.');
+/** 조용해도 빼지 않는 토론에서 조용하거나 멈춘 AI 와 그 시간. 판단은 코어의 seats 이고, 분은 화면이 센다. */
+function turnHoldLines(v) {
+  const seats = (v.seats ?? []).filter((x) => x.since && (x.state === 'quiet' || x.state === 'stopped'));
+  const one = (x) => {
+    const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(x.since)) / 60_000));
+    return x.state === 'quiet' ? t('{name} {minutes}분째 소식 없음', { name: x.name, minutes }) : t('{name} 중지됨, {minutes}분째', { name: x.name, minutes });
+  };
+  return seats.length ? [t('조용하거나 멈춘 AI: {list}', { list: seats.map(one).join(', ') })] : [];
+}
+
 /**
  * 도는 동안 사람에게 알릴 것. 하나에 한 줄이고 없으면 빈 목록이다. 토론은 사람 없이 이어지므로 AIC 가 스스로 하는 일을 먼저 적고, 사람이 하면 더 빠른 일은
  * 그 뒤에 적는다. 닫힌 참가자는 차례가 없어도 미리 알려, 차례가 오기 전에 옮길 수 있게 한다. ends 는 그대로 두면 토론이 끝나거나 멈춰 있다는 뜻이고, take 는 다른 대화창이 이어받을 수 있는 참가자다(turn-taking.md 6절, 7절).
@@ -10009,12 +10044,13 @@ function turnAlerts(v) {
   const failed = (m) => m.background?.state === 'failed';
   const lost = (m) => failed(m) || quietOf(m) >= note || (!m.wakeable && !m.holds);
   // 토론에서 진행 대화에게 묻지 않고 AIC 가 뺄 참가자. 답을 기다리는 차례를 쥔 것만 뺀다(turns.ts 의 tick). 건너뛴 차례와 차례가 없는 참가자는 남는다
-  const leaves = (m) => m.holds && (failed(m) || m.closed);
+  const leaves = (m) => !v.hold && m.holds && (failed(m) || m.closed);
   // 지금은 남지만 차례가 와도 답할 수 없는 참가자까지
   const cannot = (m) => !m.skipped && (failed(m) || m.closed || (m.background && !m.wakeable && !m.holds));
-  const asks = (p) => (v.asking?.includes(p.name) ? t('더 기다릴지, 건너뛸지, 뺄지 진행하는 대화가 정하는 중입니다.') : t('30분마다 진행하는 대화가 더 기다릴지 정하니 그대로 두어도 됩니다.'));
+  // 조용해도 빼지 않는 토론(hold)이면 진행하는 대화에게 묻지도 빼지도 않는다. 기다릴지 멈출지는 사람이 정한다
+  const asks = (p) => (v.hold ? TURN_HOLD_WAITS() : v.asking?.includes(p.name) ? t('더 기다릴지, 건너뛸지, 뺄지 진행하는 대화가 정하는 중입니다.') : t('30분마다 진행하는 대화가 더 기다릴지 정하니 그대로 두어도 됩니다.'));
   // 마지막 하나는 코어가 빼지 않는다. 진행하는 대화가 차례를 쥔 것은 건너뛸 수 없다
-  const moves = (p) => (v.make || p === v.control ? {} : { member: p.name, skip: p.holds, drop: present.length > 1 });
+  const moves = (p) => (v.make || p === v.control ? {} : { member: p.name, skip: p.holds && !v.hold, drop: present.length > 1 });
   return [v.control, ...present].flatMap((p) => {
     const quiet = quietOf(p);
     const name = turnName(p);
@@ -10024,33 +10060,35 @@ function turnAlerts(v) {
     const ends = p === v.control || present.every((m) => m === p || (v.make ? quietOf(m) >= note : leaves(m)));
     if (p.background) {
       // 다른 참가자가 남아 있으면 그 참가자가 빠지는 때는 다르고, 닫힌 것이 확실하지 않으면 빠지지 않는다
-      const then = !ends ? t('그대로 두면 멈춘 지 30분 뒤에 AIC 가 빼고 이어 갑니다.') : present.length > 1 ? t('그대로 두면 토론이 끝날 수 있습니다.') : t('그대로 두면 멈춘 지 30분 뒤에 토론이 끝납니다.');
+      const then = v.hold ? TURN_HOLD_WAITS() : !ends ? t('그대로 두면 멈춘 지 30분 뒤에 AIC 가 빼고 이어 갑니다.') : present.length > 1 ? t('그대로 두면 토론이 끝날 수 있습니다.') : t('그대로 두면 멈춘 지 30분 뒤에 토론이 끝납니다.');
       if (failed(p)) return [{ text: [t('{name} 역할의 백그라운드 AI({detail})가 멈췄습니다.', { name: p.name, detail: [p.background.app, ...turnRunPicks(p.background)].join(', ') }), ...turnRunCause(p.background), turnPaysNow(v, p.background), p.skipped ? t('이번 차례는 건너뛰었습니다.') : then].filter(Boolean).join(' '), ends: true, retry: p, pays: turnRunPays(v), ...moves(p) }];
       if (!p.wakeable && !p.holds) {
         const alone = present.every((m) => m === p || cannot(m));
-        return [{ text: [t('지금 실행할 수 없는 백그라운드 AI: {name}.', { name: p.name }), alone ? t('차례가 와도 30분 동안 실행하지 못하면 토론이 끝날 수 있습니다.') : t('차례가 와도 30분 동안 실행하지 못하면 AIC 가 빼고 이어 갑니다.'), turnWakeHelp(p.note, p.background.app)].join(' '), ends: alone, ...moves(p) }];
+        return [{ text: [t('지금 실행할 수 없는 백그라운드 AI: {name}.', { name: p.name }), v.hold ? t('차례가 와도 실행하지 못하면 AIC 는 빼지 않고 기다립니다.') : alone ? t('차례가 와도 30분 동안 실행하지 못하면 토론이 끝날 수 있습니다.') : t('차례가 와도 30분 동안 실행하지 못하면 AIC 가 빼고 이어 갑니다.'), turnWakeHelp(p.note, p.background.app)].join(' '), ends: alone, ...moves(p) }];
       }
       // 사람의 커서면 위에서 알렸다. 여기는 다른 AI 의 커서다
       const waits = p.background.state === 'waiting' ? t('{name} 역할의 백그라운드 AI 가 커서를 기다립니다.', { name: p.name }) : null;
       // 도구를 불러도 답하는 중인 것은 그대로이므로, 조용한 시간이 아니라 실행을 켠 때부터 잰다
       const ran = waits ? quiet : p.holds && p.background.since ? Date.now() - p.background.since : 0;
       if (ran < TURN_RUN_LATE_MS) return waits ? [{ text: waits, ends: false }] : [];
-      return [{ text: [waits ?? t('{name} 역할의 백그라운드 AI 가 {minutes}분째 답하는 중입니다. 오래 걸리는 일을 하고 있을 수 있습니다.', { name: p.name, minutes: Math.floor(ran / 60_000) }), v.asking?.includes(p.name) ? asks(p) : t('30분 동안 조용하면 진행하는 대화가 더 기다릴지 정하니 그대로 두어도 됩니다.')].join(' '), ends: false, ...moves(p) }];
+      return [{ text: [waits ?? t('{name} 역할의 백그라운드 AI 가 {minutes}분째 답하는 중입니다. 오래 걸리는 일을 하고 있을 수 있습니다.', { name: p.name, minutes: Math.floor(ran / 60_000) }), v.hold || v.asking?.includes(p.name) ? asks(p) : t('30분 동안 조용하면 진행하는 대화가 더 기다릴지 정하니 그대로 두어도 됩니다.')].join(' '), ends: false, ...moves(p) }];
     }
     // 닫힌 창에는 답할 것이 없다. 다시 열거나, 참가자면 다른 대화창이 이어받아야 이어진다. 사람만 할 수 있는 일이라 조용한 시간을 기다리지 않고 알린다
     if (p.closed && p.pasteLine) {
       const said = t('{name} 의 대화창이 닫힌 것 같습니다. 그 대화창을 다시 열면 이어서 합니다. 다시 열 수 없으면 아래 글을 다른 대화창에 붙여 넣으세요.', { name });
       // 닫힌 것이 확실하지 않으면(다시 켠 코어에 아직 붙지 않은 대화) 빼지 않고 진행하는 대화에게 묻는다. 화면은 둘을 가리지 못한다
-      const then = v.make ? t('그대로 두면 AIC 가 그 AI 를 빼거나 작업을 끝냅니다.')
+      const then = v.hold ? TURN_HOLD_WAITS() : v.make ? t('그대로 두면 AIC 가 그 AI 를 빼거나 작업을 끝냅니다.')
         : v.asking?.includes(p.name) ? asks(p)
           : ends ? t('30분 넘게 답이 없으면 토론이 끝날 수 있습니다.') : t('30분 넘게 답이 없으면 AIC 가 빼거나, 어떻게 할지 진행하는 대화가 정합니다.');
       return [{ text: p.holds ? `${said} ${then}` : said, ends: p.holds && (Boolean(v.make) || ends), take: p, ...moves(p) }];
     }
     if (p.closed && p.holds) {
+      if (v.hold) return [{ text: [t('{name} 의 대화창이 닫힌 것 같습니다. 그 대화창을 다시 열면 이어서 합니다.', { name }), TURN_HOLD_WAITS()].join(' '), ends: true }];
       return [{ text: v.make ? t('{name} 의 대화창이 닫힌 것 같습니다. 그 대화를 다시 열면 이어서 합니다. 열지 않으면 AIC 가 그 AI 를 빼거나 작업을 끝냅니다.', { name }) : t('{name} 의 대화창이 닫힌 것 같습니다. 그 대화창을 다시 열면 이어서 합니다. 30분 넘게 답이 없으면 토론이 끝날 수 있습니다.', { name }), ends: true }];
     }
     // 진행하는 대화의 창이 차례가 오기 전에 닫혔다. 코어는 닫힌 것이 확실하면 차례를 준 때부터 30분, 아니면 12시간 뒤에 끝낸다. 화면은 둘을 가리지 못한다
     if (p.closed && p === v.control && !v.make) {
+      if (v.hold) return [{ text: [t('{name} 의 대화창이 닫힌 것 같습니다. 그 대화창을 다시 열면 이어서 합니다.', { name }), TURN_HOLD_WAITS()].join(' '), ends: true }];
       return [{ text: t('{name} 의 대화창이 닫힌 것 같습니다. 그 대화창을 다시 열면 이어서 합니다. 닫힌 채로 차례를 받으면 30분 뒤에 토론이 끝날 수 있습니다.', { name }), ends: true }];
     }
     // 함께 작업은 오래 기다리고, 권한을 묻고 멈춘 대화는 사람이 답해야 이어진다. 일하는 동안에는 aic watch 가 꺼져 있으므로 깨울 수 없다는 글보다 먼저 본다
@@ -10061,12 +10099,13 @@ function turnAlerts(v) {
     // 건너뛴 참가자도 하던 일을 하는 중일 수 있다
     if (!p.wakeable && !p.skipped && (!p.holds || quiet >= note)) {
       const last = p === v.control || (Boolean(v.make) && (ends || present.every((m) => m === p || lost(m))));
-      const then = p === v.control ? t('차례를 받고 12시간 동안 답이 없으면 토론이 끝납니다. 먼저 끝내려면 [멈추기] 를 누르세요.')
-        : v.asking?.includes(p.name) ? asks(p) : t('차례가 와도 답이 없으면 30분마다 진행하는 대화가 어떻게 할지 정합니다.');
+      const then = p === v.control ? (v.hold ? TURN_HOLD_WAITS() : t('차례를 받고 12시간 동안 답이 없으면 토론이 끝납니다. 먼저 끝내려면 [멈추기] 를 누르세요.'))
+        : v.hold || v.asking?.includes(p.name) ? asks(p) : t('차례가 와도 답이 없으면 30분마다 진행하는 대화가 어떻게 할지 정합니다.');
       return [{ text: [t('지금 깨울 수 없는 AI: {name}.', { name }), v.make ? null : then, turnWakeHelp(p.note)].filter(Boolean).join(' '), ends: last, ...moves(p) }];
     }
     if (quiet < note) return [];
     const said = { name, minutes: Math.floor(quiet / 60_000) };
+    if (p === v.control && v.hold) return [{ text: t('{name} 의 대화가 {minutes}분째 조용합니다. AIC 는 빼지 않고 기다립니다. 권한을 묻고 멈췄을 수 있으니 그 대화창을 한번 보세요. 먼저 끝내려면 [멈추기] 를 누르세요.', said), ends: true }];
     if (p === v.control) return [{ text: t('{name} 의 대화가 {minutes}분째 조용합니다. AIC 는 12시간까지 기다립니다. 권한을 묻고 멈췄을 수 있으니 그 대화창을 한번 보세요. 먼저 끝내려면 [멈추기] 를 누르세요.', said), ends: true }];
     return [{ text: [t('{name} 의 대화가 {minutes}분째 조용합니다. 오래 걸리는 일을 하고 있을 수 있습니다.', said), asks(p), t('권한을 묻고 멈췄다면 그 대화창에서 답하면 이어집니다.')].join(' '), ends: false, ...moves(p) }];
   });
@@ -10120,7 +10159,7 @@ function renderTurnBand() {
     else if (v.state === 'waiting') {
       const all = turnPresent(v);
       const n = { ready: all.filter((m) => m.joined && m.wakeable).length, count: all.length };
-      lines = [v.make ? t('AI 가 공동 작업을 요청했습니다. 준비된 AI {ready}/{count}', n) : t('AI 가 토론을 요청했습니다. 준비된 AI {ready}/{count}', n)];
+      lines = [v.make ? t('AI 가 공동 작업을 요청했습니다. 준비된 AI {ready}/{count}', n) : t('AI 가 토론을 요청했습니다. 준비된 AI {ready}/{count}', n), ...(v.hold ? [TURN_HOLD()] : [])];
       attention = true;
       buttons.push(button(t('열기'), openTurnDialog, 'btn primary', { 'data-turn': 'open', 'data-home-field': 'turn-open' }));
     } else {
@@ -10148,7 +10187,7 @@ function renderTurnBand() {
       const place = away ? screenPlace(v.screen) : null;
       lines = [...(place ? [turnJoint(v)
         ? place.active ? t('AI 가 작업하는 화면: {screen}', { screen: place.name }) : t('AI 가 작업하는 화면(지운 화면): {screen}', { screen: place.name })
-        : place.active ? t('토론하는 화면: {screen}', { screen: place.name }) : t('토론하는 화면(지운 화면): {screen}', { screen: place.name })] : []), ...(v.state === 'running' ? now : [turnEndText(v)]), ...(started ? [started] : []),
+        : place.active ? t('토론하는 화면: {screen}', { screen: place.name }) : t('토론하는 화면(지운 화면): {screen}', { screen: place.name })] : []), ...(v.state === 'running' ? now : [turnEndText(v)]), ...(v.hold && v.state === 'running' ? turnHoldLines(v) : []), ...(started ? [started] : []),
         ...(skipped.length ? [t('이번 차례를 건너뛴 AI: {names}. 하던 일을 마치면 답이 다음 회에 들어갑니다.', { names: turnNames(skipped) })] : []),
         ...(returned.length ? [t('토론에 다시 들어온 AI: {names}. 다음 차례부터 답합니다.', { names: turnNames(returned) })] : []), ...gone.filter((g) => !outs.includes(g)).map((g) => g.text),
         // 원격 사람은 다시 할 수 없다. 까닭도 오지 않는다
@@ -10713,7 +10752,8 @@ function renderTurnDialog() {
       h('p', { id: 'turnCopied', class: 'turn-copied', role: 'status' }, turnUi.copied?.text)),
     turnRunPart(v, now),
     v.rules ? rulesPart(turnUi, team?.rules) : team?.rules ? turnPart('rules', t('규칙'), null, unusedText('rules')) : null,
-    turnPart('rounds', t('횟수'), null, rounds, team && team.rounds !== v.rounds ? h('p', { class: 'meta', 'data-turn': 'team-rounds' }, t('저장한 팀은 {count}회입니다.', { count: team.rounds })) : null),
+    turnPart('rounds', t('횟수'), null, rounds, team && team.rounds !== v.rounds ? h('p', { class: 'meta', 'data-turn': 'team-rounds' }, t('저장한 팀은 {count}회입니다.', { count: team.rounds })) : null,
+      v.hold ? h('p', { class: 'meta', 'data-turn': 'hold' }, TURN_HOLD(), ' ', t('AI 가 오래 답하지 않아도 AIC 가 빼거나 끝내지 않습니다. 끝내려면 띠의 [멈추기] 를 누르세요.')) : null),
     turnFoot(
       v.make
         ? t('시작하면 AI 들이 사람 없이 이 작업을 이어서 합니다. AIC 는 대화창이 다른 파일을 고치거나 다른 명령을 실행하는 것을 막지 못합니다.')

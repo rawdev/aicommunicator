@@ -40,7 +40,7 @@ function screens() {
     renderTokens: new Map(), renderedRevs: new Set(),
     window: { addEventListener: (_k: string, f: typeof onMessage) => void (onMessage = f) },
     METHODS: { slow: () => new Promise((r) => (finish = r)) },
-    newScreenGeneration: quiet, readySupportsShow: () => false, resendShow: quiet, closeAiShow: quiet, setStatus: quiet, t: (s: string) => s,
+    newScreenGeneration: quiet, readySupportsShow: () => false, resendShow: quiet, postTurnsNotice: quiet, closeAiShow: quiet, setStatus: quiet, t: (s: string) => s,
   });
   vm.runInContext([slice('function post(msg) {', '\n/**\n * 플러그인 화면을 올린다'), slice('function loadFrame(src, shownFor) {', '\nfunction isSteps'), slice('function validMessage(d) {', '\n// EventSource')].join('\n'), env);
   const run = (js: string) => vm.runInContext(js, env) as unknown;

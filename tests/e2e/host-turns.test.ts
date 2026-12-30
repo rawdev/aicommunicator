@@ -1343,13 +1343,15 @@ test('화면에서 시작하기: 플러그인은 창을 열었다는 것만 받�
   assert.equal(role('c2'), '검토 ', '거절되어도 고른 것이 남는다');
   type('data-turn-role', 'c2', '검토');
   assert.equal(a.at('error')!.text, '', '고치면 앞의 거절을 내린다');
-  assert.deepEqual(a.messages, []);
+  // 토론의 상태 알림(turns)은 따로 본다. 여기서는 창을 연 것에 대한 알림만 본다
+  const opened = () => a.messages.filter((m) => (m as { event: string }).event !== 'turns');
+  assert.deepEqual(opened(), []);
   a.s.reply = null;
   a.s.turns = running({ openedBy: 'person', round: 0, rounds: 2 });
   await a.press(a.at('open-start'));
   assert.deepEqual(a.posts.at(-1), { action: 'open', instance: 'p1', topic: '앱을 먼저 만들까', lead: 'c1', members: [{ ref: 'c2', name: '검토' }], rounds: 2, talk: { after: 'new', removed: [], more: '앱을 먼저 만들까', cover: [], coverAside: [] } }, '말씀의 칸을 고치지 않았으면 주제가 처음 말씀이다');
   assert.equal(a.dialog.hidden, true);
-  assert.deepEqual(a.messages, [{ event: 'discussion-started' }], '창을 연 화면은 시작했다는 것만 안다');
+  assert.deepEqual(opened(), [{ event: 'discussion-started' }], '창을 연 화면은 시작했다는 것만 안다');
   assert.equal(a.band.text, `AI 토론 진행하는 대화가 여는 글을 쓰는 중입니다. 토론을 시작했습니다. 여는 글이 나오면 참가자들이 답합니다. 몇 분 걸릴 수 있으니 그대로 두어도 됩니다. ${SAY} 5회 더 하기 멈추기`);
 });
 
@@ -2653,4 +2655,93 @@ test('백그라운드의 영어 화면: 창과 띠에 한국어가 없고 사전
   }
   for (const reason of ['turn_background_make', 'turn_background_missing', 'turn_background_model', 'turn_not_failed', 'turn_folder']) assert.doesNotMatch(a.run(`refusalText({ reason: '${reason}' })`), HANGUL);
   assert.deepEqual(a.warnings, []);
+});
+
+// ---- 조용해도 빼지 않는 토론(hold)과 플러그인 화면의 turns 알림 ----
+
+const minutesAgo = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
+
+test('hold: 요청의 띠와 확인 창에 기다린다는 줄이 있다. hold 가 없으면 없다', async () => {
+  const a = host();
+  await a.show(view({ hold: true }));
+  assert.match(a.at('hold')!.text, /^조용해도 빼지 않고 기다립니다\.\s+AI 가 오래 답하지 않아도 AIC 가 빼거나 끝내지 않습니다\. 끝내려면 띠의 \[멈추기\] 를 누르세요\.$/);
+  assert.match(a.band.text, /AI 가 토론을 요청했습니다\. 준비된 AI 0\/2 조용해도 빼지 않고 기다립니다\./);
+  const b = host();
+  await b.show(view());
+  assert.equal(b.at('hold'), undefined);
+  assert.doesNotMatch(b.band.text + b.body.text, /빼지 않고/);
+});
+
+test('hold: 도는 띠는 조용하거나 멈춘 AI 와 그 분을 적고, 건너뛰기 버튼과 AIC 가 빼거나 끝낸다는 말이 없다', async () => {
+  const a = host();
+  const quiet = (minutes: number) => ({ holds: true, quietSince: minutesAgo(minutes) });
+  const seats = [
+    { name: 'Claude Code', lead: true as const, app: 'Claude Code', state: 'idle' as const },
+    { name: '검토', app: 'Codex', state: 'quiet' as const, since: minutesAgo(40) },
+    { name: '설계', app: 'Codex', state: 'stopped' as const, since: minutesAgo(20) },
+  ];
+  await a.show(running({ hold: true, waiting: ['검토', '설계'], seats, members: [ready('검토', 'Codex', quiet(40)), ready('설계', 'Codex', { ...quiet(50), closed: true, wakeable: false })] }));
+  const text = a.band.text;
+  assert.match(text, /조용하거나 멈춘 AI: 검토 40분째 소식 없음, 설계 중지됨, 20분째/);
+  assert.match(text, /검토\(Codex\) 의 대화가 40분째 조용합니다\. 오래 걸리는 일을 하고 있을 수 있습니다\. AIC 는 빼지 않고 기다립니다\. 기다리거나 \[멈추기\] 를 누르세요\./);
+  assert.match(text, /설계\(Codex\) 의 대화창이 닫힌 것 같습니다\. .*AIC 는 빼지 않고 기다립니다\./);
+  assert.doesNotMatch(text, /30분|12시간|빼고 이어|AIC 가 빼거나|끝날 수 있습니다|진행하는 대화가 (더 기다릴지|정합니다|어떻게)/);
+  assert.deepEqual(a.band.all((n) => n.props['data-turn-skip'] !== undefined), [], '건너뛰기 버튼이 없다');
+  assert.deepEqual(a.band.all((n) => n.props['data-turn-out'] !== undefined).map((n) => n.props['data-turn-out']), ['검토', '설계'], '사람의 [빼기] 는 그대로다');
+  // 진행하는 대화가 조용해도 12시간이라고 하지 않는다
+  await a.show(running({ hold: true, control: party('Claude Code', { app: 'Claude Code', wakeable: true, ...quiet(20) }), seats: [{ ...seats[0], state: 'quiet', since: minutesAgo(20) }, { ...seats[1], state: 'idle' }, { ...seats[2], state: 'idle' }] }));
+  assert.match(a.band.text, /Claude Code 의 대화가 20분째 조용합니다\. AIC 는 빼지 않고 기다립니다\./);
+  assert.match(a.band.text, /조용하거나 멈춘 AI: Claude Code 20분째 소식 없음/);
+  assert.doesNotMatch(a.band.text, /12시간/);
+  // hold 가 없으면 전의 글이다
+  await a.show(running({ waiting: ['검토'], seats, members: [ready('검토', 'Codex', quiet(40)), ready('설계')] }));
+  assert.match(a.band.text, /30분마다 진행하는 대화가 더 기다릴지 정하니/);
+  assert.doesNotMatch(a.band.text, /조용하거나 멈춘 AI|빼지 않고/);
+  // 영어 화면
+  const en = host({ language: 'en' });
+  await en.show(running({ hold: true, waiting: ['검토', '설계'], seats, members: [ready('검토', 'Codex', quiet(40)), ready('설계', 'Codex', { ...quiet(50), closed: true, wakeable: false })] }));
+  assert.match(en.band.text, /Quiet or stopped AIs: 검토, no news for 40 minutes, 설계, stopped for 20 minutes/);
+  assert.match(en.band.text, /AIC waits and takes nobody out\. Wait, or press \[Stop\]\./);
+  assert.deepEqual(en.warnings, []);
+});
+
+test('hold 와 저장 중의 [시작]: turn_changing 과 turn_hold 의 거절은 까닭을 적는다', async () => {
+  const a = host();
+  await a.show(view({ members: [ready('검토'), ready('설계')], startable: true }));
+  a.s.reply = { ok: false, reason: 'turn_changing', summary: 'saving' };
+  await a.press(a.at('start'));
+  assert.equal(a.at('error')!.text, 'AI 가 요청을 고쳐 저장하는 중이라 시작하지 않았습니다. 바뀐 것이 창에 나오면 보고 다시 누르세요');
+  assert.equal(a.at('start')!.props.disabled, false, '다시 누를 수 있다');
+  assert.equal(a.run("refusalText({ ok: false, reason: 'turn_hold', summary: 'x' })"), '조용한 AI 를 빼지 않고 기다리는 토론이라 차례를 건너뛸 수 없습니다');
+});
+
+test('플러그인 화면의 turns 알림: 열 때와 바뀔 때만 가고, 그 화면의 토론이 아니면 none 이며, 대화의 번호, 줄, 주제가 없다. 이 컴퓨터의 사람 화면에만 간다', async () => {
+  const a = host();
+  const none = { event: 'turns', state: 'none', waiting: [], seats: [] };
+  const notices = () => a.messages.filter((m) => (m as { event: string }).event === 'turns') as Array<Record<string, unknown>>;
+  await a.show(null);
+  assert.deepEqual(notices(), [none]);
+  const seats = [{ name: 'Claude Code', lead: true as const, app: 'Claude Code', state: 'idle' as const }, { name: '검토', app: 'Codex', state: 'working' as const, since: minutesAgo(1) }];
+  await a.show(running({ waiting: ['검토'], seats }));
+  assert.deepEqual(notices().at(-1), { event: 'turns', state: 'running', waiting: ['검토'], seats });
+  const n = notices().length;
+  await a.show(running({ waiting: ['검토'], seats }));
+  a.run('renderTurns()');
+  assert.equal(notices().length, n, '바뀐 것이 없으면 보내지 않는다');
+  // 다시 올린 화면은 지금 것을 한 번 더 받는다
+  a.run('postTurnsNotice(true)');
+  assert.equal(notices().length, n + 1);
+  await a.show(running({ waiting: [], seats: [seats[0], { ...seats[1], state: 'idle' as const, since: undefined }] }));
+  assert.equal(notices().at(-1)!.state, 'running');
+  // 다른 화면에서 하는 토론이면 이 화면에는 없는 것이다
+  await a.show(running({ screen: 'p2', waiting: ['검토'], seats }));
+  assert.deepEqual(notices().at(-1), none);
+  await a.show(view({ seats: seats.map((x) => ({ ...x, state: 'idle' as const })) }));
+  assert.equal(notices().at(-1)!.state, 'waiting');
+  assert.doesNotMatch(JSON.stringify(notices()), /모바일 앱|line for|codex:|claude:|seen-/);
+
+  const b = host();
+  b.s.local = false;
+  await b.show(running({ waiting: ['검토'], seats }));
+  assert.deepEqual(b.messages.filter((m) => (m as { event: string }).event === 'turns'), [], '원격 화면에는 보내지 않는다');
 });
