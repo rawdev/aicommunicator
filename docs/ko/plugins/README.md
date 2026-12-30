@@ -29,6 +29,7 @@ rawdev 가 만드는 공식 플러그인은 id 가 `aic.` 으로 시작하고 `p
 
 | id | 패키지 폴더 | 설계 문서 |
 | --- | --- | --- |
+| `aic.agent` | 아직 만들지 않음 | [AI Agents 플러그인 설계 초안](../history/draft_plugin_agent.md) |
 | `aic.animation` | `packages/plugin-animation` | [애니메이션](animation.md) |
 | `aic.code-viewer` | `packages/plugin-code-viewer` | [코드 보기](code-viewer.md) |
 | `aic.flowchart` | `packages/plugin-flowchart` | [순서도](flowchart.md) |
