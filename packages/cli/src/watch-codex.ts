@@ -180,10 +180,15 @@ export async function runCodexWatch(o: CodexWatchOptions) {
       );
       // 앞 작업에 보낸 알림의 처리는 더 기다리지 않는다. 처리하지 않은 선택은 그 작업으로 돌아오면 다시 보낸다. 차례 때문에 잠깐 옮기는 것이면 AI 가
       // 그 작업을 떠난 것이 아니므로 다시 보내지 않는다
-      if (from === 'turn' || from === 'question' || from === 'sent') hold(binding.pending);
+      // 시작 알림이 가리킨 작업으로 옮기는 것만으로는 list_documents 가 그 결과를 읽었는지 알 수 없다.
+      // 새 작업에서도 같은 열쇠로 확인해야 두 번 보내지 않고, 이미 읽었으면 ready 로 돌아간다.
+      const followingStart = binding.pending?.kind === 'start' && binding.pending.document === document;
+      if (!followingStart) {
+        if (from === 'turn' || from === 'question' || from === 'sent') hold(binding.pending);
+        delete binding.pending;
+        clearTimeout(pickup);
+      }
       binding.document = document;
-      delete binding.pending;
-      clearTimeout(pickup);
       save.run(JSON.stringify(binding), o.thread);
       round.abort();
     };
@@ -395,6 +400,8 @@ export async function runCodexWatch(o: CodexWatchOptions) {
           if (waitingForTurn && !signal.aborted) o.status?.('ready', `The ${what} is no longer pending in AIC. No notification was sent.`);
           continue;
         }
+        // 전송이 끝나기 전에 다른 작업으로 옮겼으면 지난 응답으로 현재 상태를 바꾸지 않는다.
+        if (binding.pending !== kept) continue;
         clearTimeout(pickup);
         if (warning) {
           const late = warning;
