@@ -498,7 +498,7 @@ interface FakeWork { turn?: WaitingTurn | null; selection?: unknown; cursor?: un
 /** watcher 가 읽는 것만 있는 가짜 코어. 진짜 코어처럼, 받지 않은 차례가 있는 작업이 watch-focus 에 먼저 나오고 그동안 질문함과 커서와 시작은 싣지 않는다. */
 async function turnCore(focus: string, works: Record<string, FakeWork>) {
   const streams = new Map<string, Set<http.ServerResponse>>();
-  const core = { focus, works, url: '', phone: null as WaitingPhone | null, busy: 0 };
+  const core = { focus, works, url: '', phone: null as WaitingPhone | null, busy: 0, reads: [] as string[] };
   const srv = http.createServer((req, res) => {
     const p = new URL(req.url!, 'http://local').pathname;
     const send = (body: unknown) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
@@ -523,6 +523,7 @@ async function turnCore(focus: string, works: Record<string, FakeWork>) {
     }
     const work = core.works[/^\/api\/documents\/([^/]+)\/watch-waiting$/.exec(p)?.[1] ?? ''];
     if (!work) return send({ ok: false, summary: 'unknown' });
+    core.reads.push(p);
     const one = work.turn ?? work.questions;
     send({ ok: true, latest: 'h1', pending: [], more: 0, proposal: null, selection: work.selection ?? null, turn: work.turn ?? null, cursor: one ? null : (work.cursor ?? null), start: one ? null : (work.start ?? null), ...(work.old ? {} : { questions: work.turn ? null : (work.questions ?? null) }) });
   });
@@ -557,6 +558,77 @@ function watcher(core: Core, data: string, o: Partial<Parameters<typeof runCodex
 }
 const brief = (w: { sent: BridgeNotice[] }) => w.sent.map((x) => (x.kind === 'turn' ? `turn ${x.turn.give}/${x.turn.wake} ${x.document}` : `${x.kind} ${x.id} ${x.document}`));
 const settle = () => new Promise((r) => setTimeout(r, 2800)); // 처리됐는지 다시 읽는 주기(2.5초)보다 길다
+
+for (const consumed of [false, true]) {
+  test(`작업 시작 알림이 지연된 뒤 새 작업을 따라간다. ${consumed ? '옮기기 전에' : '옮긴 뒤에'} 읽어도 한 번만 보내고 다음 선택을 받는다`, { timeout: 30_000 }, async (t) => {
+    const pickup = process.env.AIC_CODEX_PICKUP_MS;
+    process.env.AIC_CODEX_PICKUP_MS = '25';
+    t.after(() => { if (pickup === undefined) delete process.env.AIC_CODEX_PICKUP_MS; else process.env.AIC_CODEX_PICKUP_MS = pickup; });
+    const start = { id: 'start-1', title: '새 작업', status: 'created', document: 'B', closedAt: '2026-12-31T10:48:34Z' };
+    const core = await turnCore('A', { A: { start }, B: { start } });
+    const states: string[] = [];
+    const w = watcher(core, tmp(), {
+      status: (state) => { states.push(state); },
+      send: async (wake, delivery) => {
+        delivery.markPending();
+        w.sent.push(wake);
+        if (wake.kind === 'start') return 'not confirmed';
+      },
+    });
+    try {
+      await until('시작 알림이 늦어짐', () => states.at(-1) === 'uncertain');
+      if (consumed) core.works.B.start = null;
+      core.focus = 'B';
+      core.refocus();
+      await until('새 작업의 알림을 읽음', () => core.reads.includes('/api/documents/B/watch-waiting'));
+      if (!consumed) {
+        await settle();
+        assert.deepEqual(brief(w), ['start start-1 B']);
+        assert.equal(states.at(-1), 'uncertain', '읽기 전에는 준비 완료로 바꾸지 않는다');
+        core.works.B.start = null;
+      }
+      await until('시작 결과를 읽은 뒤 준비 완료', () => states.at(-1) === 'ready');
+      assert.deepEqual(states, ['ready', 'waiting', 'uncertain', 'ready']);
+      core.works.B.selection = selectionOf('s1');
+      core.notify('B', 'selection');
+      await until('다음 선택', () => w.sent.some((wake) => wake.kind === 'selection'));
+      assert.deepEqual(brief(w), ['start start-1 B', 'selection s1 B']);
+    } finally {
+      w.stop.abort();
+      await w.done;
+      await core.close();
+    }
+  });
+}
+
+test('시작 알림을 넣는 사이 다른 작업으로 옮기면 늦게 온 전송 경고가 새 작업의 상태를 바꾸지 않는다', { timeout: 30_000 }, async () => {
+  const core = await turnCore('A', {
+    A: { start: { id: 'start-1', title: '새 작업', status: 'created', document: 'B' } },
+    C: { selection: selectionOf('s1') },
+  });
+  const states: string[] = [];
+  const w = watcher(core, tmp(), {
+    status: (state) => { states.push(state); },
+    send: async (wake, delivery) => {
+      delivery.markPending();
+      w.sent.push(wake);
+      if (wake.kind !== 'start') return;
+      core.focus = 'C';
+      core.refocus();
+      await until('다른 작업으로 옮김', () => delivery.signal.aborted);
+      return 'not confirmed';
+    },
+  });
+  try {
+    await until('다른 작업의 선택', () => w.sent.length === 2);
+    assert.deepEqual(brief(w), ['start start-1 B', 'selection s1 C']);
+    assert.deepEqual(states, ['ready']);
+  } finally {
+    w.stop.abort();
+    await w.done;
+    await core.close();
+  }
+});
 
 test('차례는 대화가 쉴 때까지 기다렸다가 아직 유효할 때만 한 번 넣는다. 다시 켜도 같은 차례는 넣지 않고, 다시 깨우기와 다음 맡기기는 넣는다', { timeout: 60_000 }, async () => {
   const data = tmp();
