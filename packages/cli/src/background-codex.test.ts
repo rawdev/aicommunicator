@@ -121,6 +121,31 @@ const job = (more: Partial<BackgroundStart> = {}): BackgroundStart => ({ id: ran
 const once = (runner: ReturnType<typeof backgroundRunner>, start: BackgroundStart) => new Promise<BackgroundEnd>((r) => runner.start(start, r));
 const DONE = { cause: null, note: '' };
 
+test('Codex의 웹 설정이나 역할 목록이 달라지면 도구를 다시 확인한다. 웹 전체나 다른 AIC 도구는 허락하지 않는다', { timeout: 90_000 }, async (t) => {
+  const f = fake(t);
+  const policy = { kind: 'discussion' as const, webSearch: true, webFetch: true, files: false };
+  assert.deepEqual(await once(f.runner, job()), DONE);
+  const noWeb = await once(f.runner, job({ policy }));
+  assert.equal(noWeb.cause, 'permission');
+  assert.match(noWeb.note, /web search/);
+  f.behave({ inner: ['web__run'] });
+  assert.deepEqual(await once(f.runner, job({ policy })), DONE);
+  assert.deepEqual(await once(f.runner, job({ policy: { ...policy, files: true }, folder: f.dir })), DONE);
+  assert.equal(f.calls('check').length, 4);
+  const [none, web, files] = f.calls('run');
+  assert.ok(none.argv.includes('web_search="disabled"'));
+  assert.ok(web.argv.includes('web_search="live"'));
+  assert.ok(!web.argv.some((a: string) => a.includes('read_file')));
+  assert.ok(files.argv.some((a: string) => a.includes('read_file')));
+  assert.notEqual(files.cwd, f.dir);
+  const tools = [{ name: 'web__run' }, { type: 'web_search' }, { name: 'web__post' }, { name: 'mcp__aic__save_file' }, { name: 'mcp__aic__read_file' }];
+  for (const on of [true, false]) {
+    const probe = new ToolCheck(on ? policy : undefined);
+    probe.answer(JSON.stringify({ tools, input: [] }));
+    assert.deepEqual(probe.left, [...(on ? [] : ['web__run', 'web_search']), 'web__post', 'mcp__aic__save_file', 'mcp__aic__read_file']);
+  }
+});
+
 test('검사와 실행에 정한 인자를 주고, 표는 실행의 환경에만 있고, 좋은 검사는 모델과 강도마다 한 번만 한다', { timeout: 90_000 }, async (t) => {
   const f = fake(t);
   const [first, again, other] = [job({ model: 'gpt-b', effort: 'ultra', folder: f.dir }), job({ model: 'gpt-b', effort: 'ultra' }), job()];
@@ -212,7 +237,7 @@ test('도구의 검사: 끄지 못한 도구가 있거나 확인하지 못하면
     cases.map(async ([behave, note]) => {
       const f = fake(t, behave);
       const end = await once(f.runner, job());
-      assert.equal(end.cause, 'other', JSON.stringify(behave));
+      assert.equal(end.cause, /could not turn off|could not check which tools/.test(end.note) ? 'permission' : 'other', JSON.stringify(behave));
       assert.match(end.note, note);
       assert.equal(f.calls('run').length, 0, JSON.stringify(behave));
     }),
@@ -238,7 +263,7 @@ test('로그인과 모델 보기: 쪽을 이어 읽고 숨긴 것을 빼고, 한
   const [claude, codex] = [await f.runner.status('claude'), await f.runner.status('codex')];
   assert.equal(claude.why, 'missing');
   assert.deepEqual(codex, {
-    engine: 'codex', app: 'Codex', readsFiles: false, ready: true, why: null, pays: 'plan', account: accountOf(ACCOUNT),
+    engine: 'codex', app: 'Codex', readsFiles: true, ready: true, why: null, pays: 'plan', account: accountOf(ACCOUNT),
     models: [{ id: 'gpt-a', name: 'GPT-A', efforts: ['low', 'high'], isDefault: true }, { id: 'gpt-b', name: 'GPT-B', efforts: ['ultra'] }],
   });
   assert.ok(!JSON.stringify(codex).includes('person'));
@@ -287,6 +312,12 @@ test('실패의 글에서 까닭과 안쪽의 글을 꺼내고 표를 지우며,
   assert.equal(failed('unexpected status 401 Unauthorized: x').cause, 'login');
   assert.deepEqual(failed(JSON.stringify({ type: 'error', status: 400, error: { type: 'invalid_request_error', message: "The 'x' model is not supported" } })), { cause: 'other', note: "The 'x' model is not supported" });
   assert.deepEqual(end([{ type: 'error', message: 'Reconnecting... 1/5' }, { type: 'turn.completed' }], 0), DONE);
+  const completed = (item: unknown) => end([{ type: 'item.completed', item }, { type: 'turn.completed' }], 0);
+  const error = { message: 'Permission denied: private path' };
+  assert.deepEqual(completed({ type: 'web_search', error }), { cause: 'permission', note: 'WebSearch, WebFetch' });
+  assert.deepEqual(completed({ type: 'mcp_tool_call', server: 'aic', tool: 'read_file', error }), { cause: 'permission', note: 'mcp__aic__read_file' });
+  assert.deepEqual(completed({ type: 'agent_message', text: 'permission denied', error }), DONE);
+  assert.deepEqual(completed({ type: 'mcp_tool_call', server: 'aic', tool: 'read_file', result: error }), DONE);
   assert.equal(end([{ type: 'turn.completed' }, { type: 'turn.failed', error: { message: 'late' } }]).note, 'late');
   assert.equal(end([], 1, 'one\nError: aic failed to start\n').note, 'Error: aic failed to start');
   assert.equal(end([{ type: 'item.completed', item: { type: 'agent_message', text: 'usage limit' } }]).note, 'Codex ended with exit code 1', 'AI 의 글로 까닭을 정하지 않는다');

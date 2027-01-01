@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { secretGlobs } from '../../core/src/files/secret-names.ts';
 import { BACKGROUND_AIS, RUN_CLOSE_MS, runNote, type BackgroundCause, type BackgroundEnd, type BackgroundEngine, type BackgroundPays, type BackgroundRunner, type BackgroundStart, type BackgroundStatus } from '../../core/src/turns/background.ts';
-import { RUN_TOOLS } from '../../core/src/turns/background-text.ts';
+import { backgroundTools, BackgroundPermissionError, programPolicy, type BackgroundPolicy } from '../../core/src/background/permissions.ts';
 import { codexEnv, CodexOutput, findCodex, lookCodex, prepareCodex } from './background-codex.ts';
 import { killTree, programEnv, Programs, RunResult, type ProgramCommand } from './background-program.ts';
 import type { Layout } from './paths.ts';
@@ -111,7 +111,7 @@ export function readAuth(stdout: string): Pick<BackgroundStatus, 'ready' | 'why'
   return { ready: true, why: null, pays, account: createHash('sha256').update(JSON.stringify(['aic-claude-account/1', text('email'), text('orgId'), method, pays])).digest('hex') };
 }
 
-/** 읽을 폴더가 없을 때 프로그램을 켜는 빈 폴더. 늘 같은 것을 쓰고, 비어 있지 않거나 내 것이 아니면 새로 만들어 쓰고 지운다. */
+/** 프로그램은 항상 빈 폴더에서 켠다. 비어 있지 않거나 내 것이 아니면 새로 만들어 쓰고 지운다. */
 export function emptyFolder(root = os.tmpdir()): { dir: string; remove: () => void } {
   const dir = path.join(root, `aic-background-empty-${createHash('sha256').update(os.homedir()).digest('hex').slice(0, 12)}`);
   try {
@@ -145,7 +145,9 @@ export function runFiles(l: Layout): { mcp: unknown; settings: unknown } {
   };
 }
 
-export function claudeArgs(o: { folder: string | null; mcp: string; settings: string; model: string | null; effort: string | null }): string[] {
+export function claudeArgs(o: { policy?: BackgroundPolicy; mcp: string; settings: string; model: string | null; effort: string | null }): string[] {
+  const policy = programPolicy('claude', o.policy);
+  const web = [...(policy.webSearch ? ['WebSearch'] : []), ...(policy.webFetch ? ['WebFetch'] : [])];
   return [
     '-p',
     '--output-format', 'stream-json',
@@ -156,8 +158,8 @@ export function claudeArgs(o: { folder: string | null; mcp: string; settings: st
     '--strict-mcp-config',
     '--setting-sources', '',
     '--settings', o.settings,
-    '--tools', o.folder ? 'Read,Grep,Glob' : '',
-    '--allowedTools', RUN_TOOLS.map((t) => `mcp__aic__${t}`).join(','),
+    '--tools', web.join(','),
+    '--allowedTools', [...backgroundTools(policy).map((t) => `mcp__aic__${t}`), ...web].join(','),
     '--permission-mode', 'dontAsk',
     ...(o.model === null ? [] : ['--model', o.model]),
     ...(o.effort === null ? [] : ['--effort', o.effort]),
@@ -191,6 +193,13 @@ export class RunOutput extends RunResult {
 
   end(code: number | null): BackgroundEnd {
     this.flush();
+    // 정상 종료에도 이 칸이 올 수 있다. 요청 내용, 주소와 경로는 화면이나 기록에 남기지 않는다.
+    const denied = this.result?.permission_denials;
+    if (Array.isArray(denied) && denied.length) {
+      const names = new Set(denied.map((d) => d?.tool_name));
+      const tools = ['WebSearch', 'WebFetch', 'mcp__aic__list_files', 'mcp__aic__read_file', 'mcp__aic__search_files', 'mcp__aic__save_file', 'mcp__aic__submit_result', 'mcp__aic__apply_operation'].filter((name) => names.has(name));
+      return { cause: 'permission', note: tools.join(', ') || 'Claude Code denied a tool request.' };
+    }
     if (this.result ? this.result.is_error === true : code !== 0) {
       const list = Array.isArray(this.result?.errors) ? this.result.errors : [];
       const said = this.result ? [this.result.result, list.at(-1), this.result.subtype] : [this.lastError()];
@@ -234,26 +243,25 @@ function prepareClaude(l: Layout, start: BackgroundStart, files: string): Prepar
   const content = runFiles(l);
   fs.writeFileSync(mcp, JSON.stringify(content.mcp), { mode: 0o600 });
   fs.writeFileSync(settings, JSON.stringify(content.settings), { mode: 0o600 });
-  const { folder, model, effort } = start;
-  return { args: claudeArgs({ folder, mcp, settings, model, effort }), env: claudeEnv(process.env, { AIC_URL: start.url, AIC_KEY: start.ticket }), output: new RunOutput() };
+  const { policy, model, effort } = start;
+  return { args: claudeArgs({ policy, mcp, settings, model, effort }), env: claudeEnv(process.env, { AIC_URL: start.url, AIC_KEY: start.ticket }), output: new RunOutput() };
 }
 
 /** 프로그램을 한 번 실행하고 끝난 까닭을 답한다. checked 는 도구의 검사를 새로 통과했을 때 부른다. */
 async function runProgram(l: Layout, { start, program, pays, store, known }: Job, programs: Programs, checked: (key: string) => void): Promise<BackgroundEnd> {
-  const { app, readsFiles } = BACKGROUND_AIS[start.engine];
-  // 파일을 읽지 않는 프로그램은 언제나 빈 폴더에서 돈다
-  const folder = readsFiles ? start.folder : null;
-  if (folder !== null && !sameFolder(folder)) return { cause: 'other', note: 'The folder for the background members no longer exists, or it leads to another place now' };
+  const { app } = BACKGROUND_AIS[start.engine];
+  // 허락한 폴더는 AIC 도구에서만 읽는다. AI 프로그램은 항상 빈 폴더에서 켠다.
+  if (start.policy?.files && (!start.folder || !sameFolder(start.folder))) return { cause: 'permission', note: 'The approved folder no longer exists or leads to another place.' };
   const files = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-background-run-'));
-  const empty = folder === null ? emptyFolder() : null;
-  const cwd = folder ?? empty!.dir;
+  const empty = emptyFolder();
+  const cwd = empty.dir;
   let end: BackgroundEnd;
   try {
     const ready: Prepared =
       start.engine === 'codex'
         ? {
             // 준비하는 동안에는 주소와 표를 주지 않는다
-            args: await prepareCodex(programs, { program, model: start.model, effort: start.effort, pays, store, bridge: bridge(l), folder: cwd, files, env: codexEnv(process.env), known, checked }),
+            args: await prepareCodex(programs, { program, policy: start.policy, model: start.model, effort: start.effort, pays, store, bridge: bridge(l), folder: cwd, files, env: codexEnv(process.env), known, checked }),
             env: codexEnv(process.env, { AIC_URL: start.url, AIC_KEY: start.ticket }),
             output: new CodexOutput(),
           }
@@ -261,12 +269,12 @@ async function runProgram(l: Layout, { start, program, pays, store, known }: Job
     const { code, error } = await programs.run(program, { args: ready.args, cwd, env: ready.env, input: start.prompt, output: ready.output });
     end = error === null ? ready.output.end(code) : { cause: error === 'ENOENT' ? 'missing' : 'other', note: runNote(`${app} could not be started (${error})`) };
   } catch (e) {
-    end = { cause: 'other', note: runNote((e as Error).message) };
+    end = { cause: e instanceof BackgroundPermissionError ? 'permission' : 'other', note: runNote((e as Error).message) };
   }
   // 멈추라고 해서 끝난 것은 실패가 아니다
   if (programs.stopped) end = programs.stuck ? { cause: 'other', note: `${app} did not stop in time` } : DONE;
   removeFolder(files);
-  empty?.remove();
+  empty.remove();
   return { ...end, note: end.note.replaceAll(start.ticket, '') };
 }
 
@@ -379,7 +387,10 @@ export function backgroundRunner(o: { layout: Layout; env?: NodeJS.ProcessEnv; n
     if (!program || status.why === 'missing') return finish(run, { cause: 'missing', note: `The ${engine} program was not found` });
     if (status.why === 'signed_out') return finish(run, { cause: 'login', note: `${app} is not signed in` });
     if (!status.ready) return finish(run, { cause: 'other', note: `Could not check whether ${app} is signed in` });
-    if (status.account !== run.start.account) return finish(run, { cause: 'account', note: `The account of ${app} changed after the discussion started` });
+    if (status.account !== run.start.account || (run.start.pays !== undefined && status.pays !== run.start.pays)) return finish(run, { cause: 'account', note: `The account of ${app} changed after the discussion started` });
+    if (run.start.model && !status.models.some((m) => m.id === run.start.model && (!run.start.effort || m.efforts.includes(run.start.effort)))) {
+      return finish(run, { cause: 'permission', note: 'The approved model or effort is no longer available.' });
+    }
     // detached 로 켠다. Windows 는 코어가 죽으면 그냥 켠 자식을 함께 끄고, 그러면 감독이 AI 를 끄고 임시 폴더를 지우지 못한다
     const child = spawn(process.execPath, [...o.layout.nodeArgs, 'background-run'], { env, stdio: ['ignore', 'ignore', 'pipe', 'ipc'], windowsHide: true, detached: true });
     run.child = child;

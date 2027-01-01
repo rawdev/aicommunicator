@@ -150,6 +150,7 @@ The AI connects to the core over MCP from its own chat window. MCP is an HTTP co
 | [discussion-teams.md](discussion-teams.md) | The job of each role in a discussion, and saved teams |
 | [joint-work.md](joint-work.md) | AI joint work: several AI conversations make files or AIC screens in turns and check them |
 | [background-members.md](background-members.md) | Background members: a Claude Code or Codex without a window has a role in a discussion |
+| [background-permissions.md](background-permissions.md) | Background AI permissions for discussion roles |
 | [waking-other-apps.md](waking-other-apps.md) | Research and to-do list for waking Grok Build and Antigravity (not built yet) |
 | [chat-receiver.md](chat-receiver.md) | Which AI chat gets what the person sends from the screen, and `join_work` |
 | [questions.md](questions.md) | The question box, where the AI and the person leave questions and answers |

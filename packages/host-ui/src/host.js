@@ -4212,7 +4212,9 @@ function refusalText(res) {
     turn_rounds_changed: () => t('그사이 횟수가 바뀌어 더하지 않았습니다. 지금 횟수를 보고 다시 누르세요'),
     // 함께 작업(joint-work.md)
     turn_make_unseen: () => t('이 화면이 옛 버전이라 어떤 작업을 하는지 보여 주지 못합니다. 화면을 새로 고친 뒤 다시 시작하세요'),
-    turn_folder: () => (turnsNow?.background ? t('읽는 폴더를 쓸 수 없습니다. 이 컴퓨터에 있는 프로젝트 폴더의 전체 경로를 적거나 비워 두세요. 드라이브 전체, 내 사용자 폴더, AIC 의 데이터 폴더는 쓸 수 없습니다') : t('작업할 폴더를 쓸 수 없습니다. 요청한 AI 에게 폴더를 다시 정해 달라고 하세요')),
+    turn_folder: () => (turnsNow?.background ? t('선택한 폴더를 사용할 수 없습니다. 이 컴퓨터의 프로젝트 폴더를 확인하거나 읽기 허락을 끄세요.') : t('작업할 폴더를 쓸 수 없습니다. 요청한 AI 에게 폴더를 다시 정해 달라고 하세요')),
+    background_folder_changed: () => t('폴더가 달라졌습니다. 실제 경로를 다시 확인하세요.'),
+    background_permissions: () => t('역할에 허락할 수 없는 항목이 있습니다. 프로그램과 권한을 다시 확인하세요.'),
     // 백그라운드 참가자(turns/background.ts)
     turn_background_make: () => t('백그라운드 AI 는 의견만 낼 수 있어 공동 작업을 맡지 못합니다. 열려 있는 대화를 고르세요'),
     turn_background_missing: () => t('지금 그 AI 를 백그라운드에서 실행할 수 없습니다. 이 컴퓨터에 설치하고 로그인했는지 확인하세요'),
@@ -9762,10 +9764,10 @@ let turnSelectAt = 0; // 선택 칸을 펼친 때. 고르거나 벗어나면 0 �
 
 function turnUiFor(id) {
   // stopped 는 이 탭에서 [멈추기] 를 눌렀는가다. typed 는 고치는 중인 맡은 일과 규칙이고 열쇠는 turnParts 의 key 다.
-  // drafts 는 팀으로 저장하는 칸에 적고 저장하지 않은 것이다. folder 는 백그라운드 AI 가 읽을 폴더에 사람이 적은 것이고, 고치기 전이면 null 이다
+  // drafts 는 팀으로 저장하는 칸에 적고 저장하지 않은 것이다. permissions 는 이 토론에서 사람이 고르는 중인 역할별 권한이다.
   // edit 는 [고치기] 로 편 칸이다. last 는 마지막으로 그린 요청이고, 무엇이 바뀌었는지는(news) 이 탭에서 처음 그렸거나 창을 닫을 때의 요청(base)과 견준다.
   // lost 는 AI 가 같은 칸을 고쳐서 버린, 사람이 고른 것의 이름이다
-  return { id, typed: new Map(), drafts: new Map(), edit: new Set(), last: null, base: null, news: [], lost: new Set(), rounds: null, folder: null, open: new Map(), copied: null, error: '', busy: false, stopped: false, composing: false, topic: '', talk: turnTalkUi('') };
+  return { id, typed: new Map(), drafts: new Map(), edit: new Set(), last: null, base: null, news: [], lost: new Set(), rounds: null, permissions: new Map(), showPermissions: false, open: new Map(), copied: null, error: '', busy: false, stopped: false, composing: false, topic: '', talk: turnTalkUi('') };
 }
 
 function turnTalksFor(doc) {
@@ -9866,8 +9868,22 @@ const turnEngine = (app) => (app === 'Codex' ? 'codex' : 'claude');
 const effortName = (effort) => new Map([['low', t('낮음')], ['medium', t('보통')], ['high', t('높음')], ['xhigh', t('아주 높음')], ['max', t('최대')], ['ultra', t('울트라')]]).get(effort) ?? effort;
 /** 고른 모델과 강도. 모델의 이름을 코어도 확인 창도 아직 읽지 못했으면 id 를 보인다. */
 const turnRunPicks = (run) => [run.model && (run.modelName ?? turnChats.runs.find((r) => r.app === run.app)?.models.find((m) => m.id === run.model)?.name ?? run.model), run.effort && effortName(run.effort)].filter(Boolean);
+function turnPermissionHelp(app, allowed, note = '') {
+  const again = t('역할의 권한과 폴더를 확인하고 다시 시도하세요.');
+  if (allowed === null) return [t('이 역할의 허락이 취소되었습니다.'), again];
+  if (note.includes('model or effort')) return [t('{app}에서 선택한 모델이나 강도를 사용할 수 없습니다.', { app }), t('해당 모델을 사용할 수 있는지 확인하세요.')];
+  if (note.includes('could not turn off') || note.includes('could not check which tools')) {
+    return [t('{app}의 도구를 허락한 범위로 제한할 수 있는지 확인하지 못했습니다.', { app }), t('앱 버전을 확인하거나 대화창을 선택해 새 토론을 시작하세요.')];
+  }
+  if (note.includes('could not be verified')) return [t('{app}에서 웹 검색과 웹페이지 읽기를 사용할 수 있는지 확인하지 못했습니다.', { app }), t('웹 권한을 끄고 다시 시도하거나 대화창을 선택해 새 토론을 시작하세요.')];
+  const features = [note.includes('WebSearch') && t('웹 검색'), note.includes('WebFetch') && t('웹페이지 읽기'),
+    /mcp__aic__(list_files|read_file|search_files)/.test(note) && t('지정한 폴더 읽기')].filter(Boolean);
+  if (features.length) return [t('{app}에서 {features} 요청을 거절했습니다.', { app, features: features.join(', ') }), t('해당 권한을 확인하고 다시 시도하세요.')];
+  return [t('{app}에서 허락한 범위로 작업을 계속할 수 없습니다.', { app }), again];
+}
 /** 백그라운드 AI 가 차례를 마치지 못한 까닭과, 다시 하기 전에 할 일. */
-const turnRunCause = ({ cause, app }) => ({
+const turnRunCause = ({ cause, app, allowed, note }) => ({
+  permission: turnPermissionHelp(app, allowed, note),
   limit: [t('{app} 사용 한도를 모두 썼습니다.', { app: app === 'Codex' ? app : 'Claude' }), t('한도가 풀린 뒤에 [다시 하기] 를 누르세요.')],
   login: [t('{app} 에 로그인되어 있지 않습니다.', { app }), t('{app} 에 로그인한 뒤에 [다시 하기] 를 누르세요.', { app })],
   account: [t('시작한 뒤에 {app} 의 계정이나 요금을 내는 방법이 바뀌었습니다.', { app: app === 'Codex' ? app : 'Claude' }), t('[다시 하기] 를 누르면 지금 계정으로 이어 갑니다.')],
@@ -10162,6 +10178,10 @@ function renderTurnBand() {
         // 횟수는 사용량의 한도이므로, 시키지 않았는데 늘었으면 사람이 알아차리게 한다
         if (v.added?.by === 'ai') small = [t('진행 AI 가 횟수를 {count}회 늘렸습니다', { count: v.added.rounds })];
         if (!v.control.closed) say = turnSay(v);
+        if (v.background && turnPresent(v).some((m) => m.background)) buttons.push(button(t('역할별 권한'), () => {
+          turnUi.showPermissions = !turnUi.showPermissions;
+          renderTurns();
+        }, 'btn', { 'data-turn': 'permissions', 'aria-expanded': String(turnUi.showPermissions), 'data-home-field': 'turn-permissions' }));
         buttons.push(button(t('5회 더 하기'), () => turnMore(v.rounds), 'btn', { title: t('AI 마다 답하는 횟수를 5회 늘립니다'), 'aria-label': `${t('5회 더 하기')}. ${t('AI 마다 답하는 횟수를 5회 늘립니다')}`, 'data-turn': 'more', 'data-home-field': 'turn-more' }));
       }
       buttons.push(v.state === 'running' ? button(t('멈추기'), () => turnAction('stop'), 'btn', { 'data-turn': 'stop', 'data-home-field': 'turn-stop' }) : button(t('닫기'), () => { closeTurn(v); renderTurns(); }, 'btn', { 'data-turn': 'close', 'data-home-field': 'turn-close' }));
@@ -10169,7 +10189,7 @@ function renderTurnBand() {
   }
   // 토론하는 화면을 보지 않아도 무엇을 위해 시작했는지 본다. 원격 사람에게는 말을 주지 않는다
   if (lines.length && v.talk) buttons.splice(buttons.length - 1, 0, button(t('처음 말씀 보기'), openTalkDialog, 'btn', { 'data-turn': 'talk', 'data-home-field': 'turn-talk' }));
-  const key = lines.length || runs.length || rows.length ? JSON.stringify([v.id, v.state, mark, lines, attention, asked, buttons.length, takes.map((m) => m.pasteLine), runs.map((r) => [r.name, r.since, ...turnRunPicks(r)]), rows.map((a) => [a.text, a.pays, a.retry?.background.note, a.member, a.skip, a.drop]), outs, v.rounds, small, say]) : null;
+  const key = lines.length || runs.length || rows.length ? JSON.stringify([v.id, v.state, v.seen, turnUi.showPermissions, v.background?.now, mark, lines, attention, asked, buttons.length, takes.map((m) => m.pasteLine), runs.map((r) => [r.name, r.since, ...turnRunPicks(r)]), rows.map((a) => [a.text, a.pays, a.retry?.background.note, a.retry?.background.folderChanged, a.member, a.skip, a.drop]), outs, v.rounds, small, say]) : null;
   if (key === turnBandKey) return;
   turnBandKey = key;
   // 흐른 시간은 다시 그리지 않고 글만 고친다. 1초마다 소리 내어 읽지 않게 상태 칸(role=status) 밖에 둔다
@@ -10183,7 +10203,7 @@ function renderTurnBand() {
   turnBandEl.hidden = key === null;
   turnBandEl.classList.toggle('attention', attention);
   keepFocus(turnBandEl, () => turnBandEl.replaceChildren(
-    ...(key === null ? [] : [h('span', { class: 'mark' }, mark), h('div', { class: 'text' }, h('div', { role: 'status' }, lines.map((l) => h('div', null, l)), small.map((l) => h('div', { class: 'note', 'data-turn': 'added' }, l))), turnRunClocks.map((c) => c.el), rows.map(turnAlertRow), outs.map(turnOutRow), say ? h('div', { class: 'note', 'data-turn': 'band-say' }, say) : null), ...buttons, ...takes.map(turnTakeRow)]),
+    ...(key === null ? [] : [h('span', { class: 'mark' }, mark), h('div', { class: 'text' }, h('div', { role: 'status' }, lines.map((l) => h('div', null, l)), small.map((l) => h('div', { class: 'note', 'data-turn': 'added' }, l))), turnRunClocks.map((c) => c.el), rows.map(turnAlertRow), turnActivePermissions(v), outs.map(turnOutRow), say ? h('div', { class: 'note', 'data-turn': 'band-say' }, say) : null), ...buttons, ...takes.map(turnTakeRow)]),
   ));
 }
 
@@ -10201,12 +10221,51 @@ const turnMore = (from) => {
 };
 const turnLeadName = (v) => turnName(v.control) || 'AI';
 
+function turnRetry(v, m, pays) {
+  const member = m.name;
+  const send = () => {
+    const approved = turnApproval(v, m);
+    if (approved) turnAction('retry', { member, pays, seen: v.seen, permissions: [approved] });
+  };
+  const again = m.background.state === 'failed';
+  return button(again ? tIn('run', '다시 하기') : t('다시 허락하기'), send, 'btn primary', {
+    disabled: turnUi.busy || !turnApproval(v, m), 'aria-label': again ? t('다시 하기: {name}', { name: member }) : t('{name} 역할 다시 허락하기', { name: member }),
+    'data-turn-retry': member, 'data-home-field': `turn-retry-${member}`,
+  });
+}
+
+function turnRevoke(v, m) {
+  return button(t('허락 취소'), () => turnAction('revoke', { member: m.name, seen: v.seen }), 'btn', {
+    disabled: turnUi.busy, 'aria-label': t('{name} 역할 허락 취소', { name: m.name }), 'data-turn-revoke': m.name, 'data-home-field': `turn-revoke-${m.name}`,
+  });
+}
+
+/** 실패한 역할의 선택 칸은 다시 하기 버튼 옆에 항상 보인다. 다른 역할은 사용자가 펼친 동안 보인다. */
+function turnActivePermissions(v) {
+  if (!v || v.limited || !v.background || v.state !== 'running' || !turnUi.showPermissions) return null;
+  return h('div', { class: 'permission-list', 'data-turn': 'active-permissions' },
+    h('div', { class: 'note' }, t('허락을 취소하면 그 역할의 실행이 멈춥니다. 이미 외부로 보낸 내용은 되돌릴 수 없습니다.')),
+    turnPresent(v).filter((m) => m.background && m.background.state !== 'failed').map((m) => {
+      const b = m.background;
+      const a = b.allowed;
+      const list = a ? [a.webSearch && t('웹 검색'), a.webFetch && t('웹페이지 읽기'), a.readFolder].filter(Boolean) : [];
+      return h('div', { class: 'turn-alert' },
+        h('div', null, h('strong', null, [m.name, b.app, ...turnRunPicks(b)].join(', ')), ' ',
+          a ? list.join(', ') || t('추가 권한 없음') : t('이 역할의 허락이 취소되었습니다.'),
+          !a ? [turnFee(v, b.app), turnPermissionFields(v, m)] : null),
+        a ? turnRevoke(v, m) : turnRetry(v, m, turnRunPays(v)));
+    }));
+}
+
 /** 참가자 하나의 알림과 그 버튼. 실패해 멈춘 백그라운드 AI 면 [다시 하기] 가 먼저다. 프로그램이 낸 오류는 글자로만 넣는다. */
 function turnAlertRow({ text, retry: m, pays, member, skip, drop }) {
   return h('div', { class: 'turn-alert', ...(m ? { 'data-turn-failed': m.name } : {}), 'data-turn-alert': member },
-    h('div', { role: 'status' }, text, m?.background.note ? h('div', { class: 'note' }, t('프로그램이 낸 오류: {note}', { note: m.background.note })) : null),
+    h('div', null,
+      h('div', { role: 'status' }, text, m?.background.note && m.background.cause !== 'permission' ? h('div', { class: 'note' }, t('프로그램이 낸 오류: {note}', { note: m.background.note })) : null),
+      m ? [turnFee(turnsNow, m.background.app), turnPermissionFields(turnsNow, m)] : null),
     h('span', { class: 'turn-acts' },
-      m ? button(tIn('run', '다시 하기'), () => turnAction('retry', { member, pays }), 'btn primary', { 'aria-label': t('다시 하기: {name}', { name: member }), 'data-turn-retry': member, 'data-home-field': `turn-retry-${member}` }) : null,
+      m ? turnRetry(turnsNow, m, pays) : null,
+      m?.background.allowed ? turnRevoke(turnsNow, m) : null,
       skip ? button(t('이번 차례 건너뛰기'), () => turnAction('skip', { member }), 'btn', { 'aria-label': t('이번 차례 건너뛰기: {name}', { name: member }), 'data-turn-skip': member, 'data-home-field': `turn-skip-${member}` }) : null,
       drop ? button(t('토론에서 빼기'), () => turnAction('drop', { member }), 'btn', { 'aria-label': t('토론에서 빼기: {name}', { name: member }), 'data-turn-out': member, 'data-home-field': `turn-out-${member}` }) : null));
 }
@@ -10243,7 +10302,7 @@ function openTurnDialog() {
 
 /** 대화의 목록이 지금 그린 요청의 것인가. 요청이 바뀐 뒤 목록을 다시 읽기 전에는 역할에 앞의 대화가 든 것으로 보인다. 읽지 못하면 앱의 이름만 보인다. */
 const turnChatsFresh = () => turnChats.failed || (turnChats.list !== null && turnChats.seen === turnsNow?.seen);
-const turnStartable = () => Boolean(turnsNow?.startable) && !turnUi.busy && !turnFresh && turnChatsFresh() && !turnTalkWhy();
+const turnStartable = () => Boolean(turnsNow?.startable) && !turnUi.busy && !turnFresh && turnChatsFresh() && !turnTalkWhy() && (!turnsNow.background || turnApprovals(turnsNow).every(Boolean));
 /** 확인 창이 나타났다. 잠시 뒤 다시 그리지 않고 버튼만 켠다. 다시 그리면 펼친 선택 칸이 닫힌다. */
 function holdTurnStart() {
   clearTimeout(turnFresh);
@@ -10404,11 +10463,132 @@ function turnAssign(m) {
   );
 }
 
+/** 토론과 루틴의 공통 선택 칸. 요청은 이유와 제안 경로만 채운다. 허락은 이 화면에서 선택한 것만 보낸다. */
+function backgroundChoice(kind, requested, allowed, suggestion) {
+  const folder = allowed?.readFolder ?? allowed?.save?.folder ?? requested?.readFolder?.folder ?? requested?.save?.folder ?? suggestion ?? '';
+  return {
+    webSearch: !!allowed?.webSearch, webFetch: !!allowed?.webFetch, read: !!allowed?.readFolder, save: kind === 'record' && !!allowed?.save,
+    how: allowed?.save?.how ?? requested?.save?.how ?? 'new', folder, actual: allowed?.readFolder ?? allowed?.save?.folder ?? '',
+    checking: false, error: '',
+  };
+}
+function backgroundSelection(kind, d) {
+  const writing = kind === 'record';
+  if (writing && !d.save) return null;
+  if ((writing || d.read) && (!d.actual || d.checking || d.actual !== d.folder)) return null;
+  return writing ? { webSearch: false, webFetch: false, save: { how: d.how, folder: d.actual } }
+    : { webSearch: d.webSearch, webFetch: d.webFetch, ...(d.read ? { readFolder: d.actual } : {}) };
+}
+function backgroundPermissionFields({ kind, name, app, requested: req, draft: d, busy, redraw, invalidate, checkFolder, warning = true }) {
+  const record = kind === 'record';
+  const pair = app === 'Codex';
+  const field = (k) => `permission-${k}-${name}`;
+  const mark = (k) => ({ [`data-permission-${k}`]: name, 'data-home-field': field(k) });
+  const reason = (what) => what ? h('div', { class: 'note' }, h('strong', null, t('AI가 요청한 이유')), ' ', what.reason) : null;
+  const toggle = (k, label, checked, change) => h('label', null,
+    h('input', { type: 'checkbox', ...mark(k), checked, disabled: busy, on: { change: (ev) => { change(ev.target.checked); redraw(); } } }), label);
+  const check = async () => {
+    if (busy || d.checking) return;
+    d.checking = true;
+    d.error = '';
+    const raw = d.folder;
+    redraw();
+    const out = await checkFolder(raw).catch(() => null);
+    d.checking = false;
+    if (raw === d.folder) {
+      if (out?.ok && out.folder) d.folder = d.actual = out.folder;
+      else d.error = t('폴더를 확인할 수 없습니다. 이 컴퓨터의 프로젝트 폴더 경로를 다시 입력하세요.');
+    }
+    redraw();
+  };
+  const useFolder = record ? d.save : d.read;
+  const askFolder = record ? req?.save : req?.readFolder;
+  return h('fieldset', { class: 'background-permissions', 'data-permissions': name },
+    h('legend', null, t('{name} 역할의 권한', { name })),
+    warning && h('div', { class: 'permission-warning', 'data-permission-warning': name },
+      h('strong', null, t('권한 문제로 이 역할의 작업이 멈출 수 있습니다.')), ' ',
+      t('AIC에서 허락해도 AI 앱이 추가 확인을 요구하거나 접근을 거절할 수 있습니다. 백그라운드에서는 추가 확인에 답할 수 없습니다. 작업 중에 직접 허락하려면 대화창을 선택하세요.')),
+    h('div', null, kind === 'discussion' ? t('이 작업의 화면과 메모, 토론의 글을 읽고 자기 차례에 답합니다.') : t('이 단계에서 받은 입력으로 결과를 제출합니다.')),
+    record ? null : [
+      pair ? [
+        toggle('web', t('웹 검색과 웹페이지 읽기'), d.webSearch && d.webFetch, (on) => { d.webSearch = d.webFetch = on; }),
+        h('div', { class: 'note' }, t('이 버전의 Codex에서는 두 기능을 함께 허락합니다. 검색만 허락하려면 다른 실행 방식을 선택하세요.')),
+        reason(req?.webSearch), reason(req?.webFetch),
+      ] : [
+        toggle('search', t('웹 검색'), d.webSearch, (on) => { d.webSearch = on; }), reason(req?.webSearch),
+        toggle('fetch', t('웹페이지 읽기'), d.webFetch, (on) => { d.webFetch = on; }), reason(req?.webFetch),
+        d.webSearch && !d.webFetch ? h('div', { class: 'note' }, t('검색 결과는 볼 수 있지만 링크를 직접 열려면 웹페이지 읽기도 허락해야 합니다.')) : null,
+      ],
+      d.webSearch || d.webFetch ? h('div', { class: 'permission-warning' }, t('검색어나 주소에 작업 내용과 다른 역할이 인용한 파일 내용이 담겨 외부로 나갈 수 있습니다.')) : null,
+    ],
+    record ? toggle('save', t('마크다운 파일 저장 허락 (필수)'), d.save, (on) => { d.save = on; })
+      : toggle('read', t('지정한 폴더 읽기'), d.read, (on) => { d.read = on; }),
+    reason(askFolder),
+    !useFolder && d.folder ? h('div', { class: 'note' }, t('제안한 폴더는 {folder}입니다.', { folder: d.folder })) : null,
+    useFolder ? [
+      record ? h('label', null, t('저장 방식'), h('select', { ...mark('how'), disabled: busy, on: { change: (ev) => { d.how = ev.target.value; redraw(); } } },
+        h('option', { value: 'new', selected: d.how === 'new' }, t('새 파일')), h('option', { value: 'append', selected: d.how === 'append' }, t('이 루틴이 만든 파일에 이어 쓰기'))))
+        : h('div', { class: 'note' }, t('하위 폴더를 포함합니다. 읽은 내용이 다른 역할에게 전달될 수 있습니다.')),
+      h('div', { class: 'permission-folder' },
+        h('input', { ...mark('folder'), type: 'text', value: d.folder, disabled: busy || d.checking, placeholder: t('폴더의 전체 경로'), 'aria-label': t('{name} 역할의 폴더', { name }), spellcheck: 'false',
+          on: { input: (ev) => { d.folder = ev.target.value; d.actual = d.error = ''; invalidate(); }, keydown: (ev) => { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); check(); } } } }),
+        button(t('폴더 확인'), check, 'btn', { ...mark('check'), disabled: busy || d.checking })),
+      h('div', { 'data-permission-result': name, role: 'status', class: 'note' }, d.error || (d.actual ? t('확인한 폴더는 {folder}입니다.', { folder: d.actual }) : t('폴더 확인 버튼을 눌러 실제 경로를 확인하세요.'))),
+    ] : null);
+}
+
+function turnPermissionDraft(v, m) {
+  const b = m.background;
+  const suggestion = b.app === 'Claude Code' ? v.folder : undefined;
+  const key = JSON.stringify([v.state, v.changes, b.app, b.model, b.effort, b.requested, b.allowed, b.folderChanged, suggestion, m.job, turnRunPays(v)[turnEngine(b.app)]]);
+  const old = turnUi.permissions.get(b.role);
+  if (old?.key === key) return old;
+  const draft = { ...backgroundChoice('discussion', b.requested, b.allowed, suggestion), key };
+  if (b.folderChanged) {
+    draft.actual = '';
+    draft.error = t('폴더가 달라졌습니다. 실제 경로를 다시 확인하세요.');
+  }
+  turnUi.permissions.set(b.role, draft);
+  return draft;
+}
+function turnApproval(v, m) {
+  const allow = backgroundSelection('discussion', turnPermissionDraft(v, m));
+  return allow && m.background.role ? { role: m.background.role, allow } : null;
+}
+const turnApprovals = (v) => turnPresent(v).filter((m) => m.background).map((m) => turnApproval(v, m));
+function turnPermissionFields(v, m) {
+  const ui = turnUi;
+  const { name, background: b } = m;
+  const redraw = () => {
+    if (turnUi !== ui) return;
+    turnBandKey = null;
+    renderTurns();
+  };
+  const invalidate = () => {
+    const parent = v.state === 'waiting' ? turnBody : turnBandEl;
+    const result = parent.querySelector(`[data-permission-result="${CSS.escape(name)}"]`);
+    if (result) result.textContent = t('폴더 확인 버튼을 눌러 실제 경로를 확인하세요.');
+    const next = parent.querySelector(v.state === 'waiting' ? '[data-turn="start"]' : `[data-turn-retry="${CSS.escape(name)}"]`);
+    if (next) next.disabled = true;
+  };
+  const checkFolder = (folder) => api(`/api/documents/${encodeURIComponent(documentId)}/turns`, { method: 'POST', body: JSON.stringify({ action: 'check-folder', id: v.id, folder }) });
+  if (!b.role) return h('div', { class: 'permission-warning' }, t('이 역할의 권한을 확인할 수 없습니다. 코어를 업데이트하고 화면을 새로 고치세요.'));
+  return backgroundPermissionFields({ kind: 'discussion', name, app: b.app, requested: b.requested, draft: turnPermissionDraft(v, m), busy: ui.busy, redraw, invalidate, checkFolder });
+}
+
+function turnFee(v, app) {
+  const engine = turnEngine(app);
+  const pay = turnRunPays(v)[engine];
+  const text = pay === 'plan' ? t('{plan} 구독 사용량', { plan: TURN_ENGINES[engine].plan }) : pay === 'key' ? t('API 사용료 청구') : t('API 사용료가 청구될 수 있음');
+  return h('span', { class: 'turn-fee', 'data-fee': pay }, text);
+}
+
 /** 백그라운드 AI 의 모델과 강도를 고르는 칸. 맨 앞은 그 프로그램의 기본값이다. 바꾸면 남길 것까지 모두 다시 보낸다. 고른 뒤에 목록에서 없어진 모델은 그렇다고 적어, 다시 고르게 한다. */
 function turnRunPick(m) {
   const { app, model = '', effort = '' } = m.background;
   const { seen } = turnsNow;
   const run = turnChats.runs.find((r) => r.app === app);
+  const send = (to) => turnAction('assign', { member: m.name, background: turnEngine(app), ...(to.model ? { model: to.model } : {}), ...(to.effort ? { effort: to.effort } : {}), seen });
   const models = run?.models ?? [];
   const base = models.find((x) => x.isDefault);
   // 기본 모델이 무엇인지 모르면 코어는 어느 모델에든 있는 강도를 받는다
@@ -10416,7 +10596,6 @@ function turnRunPick(m) {
     const at = id ? models.find((x) => x.id === id) : base;
     return at ? at.efforts : id ? [] : [...new Set(models.flatMap((x) => x.efforts))];
   };
-  const send = (to) => turnAction('assign', { member: m.name, background: turnEngine(app), ...(to.model ? { model: to.model } : {}), ...(to.effort ? { effort: to.effort } : {}), seen });
   // lost 는 고른 것이 목록에 없을 때의 글이다. 모델이 없어졌으면 강도는 쓸 수 있는지 모른다
   const gone = (name, known) => (known ? t('{name}, 지금 쓸 수 없음', { name }) : name);
   // 고르고 답을 기다리는 동안에도 초점이 있는 칸은 끄지 않는다. 끄면 키보드로 이어 고르지 못한다. 그동안 바꾼 것은 되돌린다
@@ -10430,7 +10609,8 @@ function turnRunPick(m) {
   ));
   return h('div', { class: 'turn-run' },
     pick('model', t('모델'), t('{name} 역할의 모델', { name: m.name }), model, base ? t('기본값 ({name})', { name: base.name }) : t('기본값'), models, gone(model, run?.ready), (to) => send({ model: to, effort: effortsOf(to).includes(effort) ? effort : '' })),
-    pick('effort', t('강도'), t('{name} 역할의 강도', { name: m.name }), effort, t('기본값'), effortsOf(model).map((id) => ({ id, name: effortName(id) })), gone(effortName(effort), run?.ready && (!model || models.some((x) => x.id === model))), (to) => send({ model, effort: to })));
+    pick('effort', t('강도'), t('{name} 역할의 강도', { name: m.name }), effort, t('기본값'), effortsOf(model).map((id) => ({ id, name: effortName(id) })), gone(effortName(effort), run?.ready && (!model || models.some((x) => x.id === model))), (to) => send({ model, effort: to })),
+    turnFee(turnsNow, app));
 }
 
 /** 팀에 적어 둔 권장. 대화가 없는 줄은 고르는 칸이 저절로 나오므로 짧게라도 닫힌 줄에 보인다. */
@@ -10496,7 +10676,7 @@ function turnRow(p, removable) {
     stuck: () => turnWakeHelp(p.note, p.background?.app),
     missing: () => (p.opening ? t('AI 가 새 대화창을 여는 중입니다. 들어오면 여기에 나옵니다. 오지 않으면 목록에서 고르거나 다른 창에 붙여 넣으세요.') : p.asked ? t('"{words}" 대화를 넣지 못했습니다. 골라 주세요.', { words: p.asked }) : p.pick === 'leads' ? (turnsNow.make ? t('이 역할을 맡았던 대화가 공동 작업을 요청해서 진행을 맡습니다. 이 역할은 다른 대화에 맡기세요.') : t('이 역할을 맡았던 대화가 토론을 요청해서 진행을 맡습니다. 이 역할은 다른 대화에 맡기세요.')) : null),
   }[state]?.();
-  return partyRow(turnUi, { 'data-turn-row': p.name }, {
+  return partyRow(turnUi, { 'data-turn-row': p.name, 'data-turn-app': p.background?.app ?? chat?.app ?? p.app ?? '' }, {
     key: member ? `role:${p.name}` : 'lead',
     name: member ? p.name : '',
     chat: p.background ? [t('백그라운드 {app}', { app: p.background.app }), ...turnRunPicks(p.background)].join(', ') : chat ? chatCall(chat, member ? p.name : null) : p.app,
@@ -10520,6 +10700,7 @@ function turnRow(p, removable) {
     more: () => roleNote(askedRole(p.name)?.note),
     helps: [
       p.background ? turnRunPick(p) : null,
+      p.background ? turnPermissionFields(turnsNow, p) : null,
       help ? h('p', { class: 'help' }, help) : null,
       state === 'missing' && !turnUi.edit.has(`role:${p.name}`) ? roleNoteShort(askedRole(p.name)?.note) : null,
       member && shown ? paste() : null,
@@ -10587,10 +10768,7 @@ function takeTurnChange(v) {
     if (ui.rounds !== null && ui.rounds !== v.rounds) ui.lost.add(t('횟수'));
     ui.rounds = null;
   }
-  if (since('folder')) {
-    if (ui.folder !== null && ui.folder !== (v.folder ?? '')) ui.lost.add(t('읽는 폴더'));
-    ui.folder = null;
-  }
+  if (since('folder') && [...ui.permissions.values()].some((d) => d.read)) ui.lost.add(t('읽는 폴더'));
   const jobs = new Map(v.members.map((m) => [`role:${m.name}`, m.name]));
   for (const key of [...ui.typed.keys()]) {
     const name = jobs.get(key);
@@ -10636,7 +10814,7 @@ function turnWorkPart(make) {
     ]);
 }
 
-/** 백그라운드 참가자가 있을 때 한 번 보이는 칸. 앱마다 무엇으로 값을 내는지, 많으면 몇 번 실행하는지, 어느 폴더를 읽는지다. 폴더는 파일을 읽는 참가자가 있을 때만 코어가 준다. rounds 는 지금 고른 횟수다. 이 칸을 그린 창만 [시작] 에 pays 를 보낸다. */
+/** 앱별 요금 방식과 실행 횟수를 한 번에 보인다. 폴더와 웹 권한은 각 역할 아래에서 고른다. */
 function turnRunPart(v, rounds) {
   if (!v.background) return null;
   const paysText = ([engine, pays]) => {
@@ -10646,22 +10824,10 @@ function turnRunPart(v, rounds) {
   const pays = turnRunPays(v);
   return turnPart('background', t('백그라운드'), null,
     h('p', null, t('백그라운드 AI 는 대화창 없이 답합니다.'), ' ', h('span', { 'data-turn': 'background-runs' }, turnRunsText(v, rounds)), ' ', t('강도를 높이면 답이 늦어지고 사용량이 늘 수 있습니다.')),
-    Object.entries(pays).map((x) => h('p', { 'data-turn-pays': x[0] }, paysText(x))),
-    pays.codex ? h('p', { 'data-turn': 'background-codex' }, t('Codex 는 이 컴퓨터의 파일을 읽지 않고 토론과 작업의 내용만 읽습니다.')) : null,
-    v.folder === undefined ? null : [
-      // 맥락을 전하기 전의 코어가 받은 요청에는 창에서 정한 것도 전하지 못한다
-      h('label', { for: 'turnFolder' }, t('읽는 폴더')),
-      h('textarea', { id: 'turnFolder', rows: 1, value: turnUi.folder ?? v.folder ?? '', disabled: turnUi.busy || !v.talk, placeholder: t('폴더의 전체 경로'), spellcheck: 'false', 'aria-describedby': 'turnFolderHelp', 'data-turn': 'folder', 'data-home-field': 'turn-folder', on: { ...typedOn((text) => { turnUi.folder = text; }, false), keydown: (ev) => { if (ev.key === 'Enter' && !ev.isComposing) ev.preventDefault(); } } }),
-      h('p', { id: 'turnFolderHelp', class: 'meta' }, t('비워 두면 파일을 읽지 않습니다. 적으면 그 폴더의 글이 토론에 인용될 수 있습니다.')),
-    ]);
+    Object.entries(pays).map((x) => h('p', { 'data-turn-pays': x[0] }, paysText(x))));
 }
 /** 실패하면 한 번 더 실행하므로 그것은 따로 알린다. */
 const turnRunsText = (v, rounds) => t('최대 {count}번 실행하고, 실패하면 더 실행할 수 있습니다.', { count: rounds * turnPresent(v).filter((m) => m.background).length });
-/** [시작] 에 보낼 읽는 폴더. 사람이 고쳤을 때만 보낸다. 빼면 코어가 화면에 보인 것 그대로 쓴다. */
-function turnFolderChoice(v) {
-  const folder = turnUi.folder?.replace(/[\r\n]+/g, '').trim();
-  return v.background && v.folder !== undefined && folder !== undefined && folder !== (v.folder ?? '') ? { folder } : {};
-}
 
 /** 확인 창의 내용. 알림이 올 때마다 다시 그리고, 고른 횟수와 펼친 글과 초점은 그대로 둔다. */
 function renderTurnDialog() {
@@ -10723,7 +10889,7 @@ function renderTurnDialog() {
       why ? h('p', { id: 'turnWhy', class: 'turn-why', 'data-turn': 'why' }, why) : null,
       button(t('안 하기'), () => turnAction('decline'), 'btn', { disabled: turnUi.busy, 'data-turn': 'decline', 'data-home-field': 'turn-decline' }),
       button(t('닫기'), closeTurnDialog, 'btn', { 'data-turn': 'later', 'data-home-field': 'turn-later' }),
-      button(startText(now), () => turnAction('start', { seen: v.seen, rounds: turnUi.rounds ?? v.rounds, ...(v.make ? { make: true } : {}), ...(v.background ? { pays: turnRunPays(v) } : {}), ...turnTalkChoice(), ...turnSetupChoice() }), 'btn primary', { disabled: !turnStartable(), 'aria-describedby': why ? 'turnWhy' : null, 'data-turn': 'start', 'data-home-field': 'turn-start' }),
+      button(startText(now), () => turnAction('start', { seen: v.seen, rounds: turnUi.rounds ?? v.rounds, ...(v.make ? { make: true } : {}), ...(v.background ? { pays: turnRunPays(v), permissions: turnApprovals(v) } : {}), ...turnTalkChoice(), ...turnSetupChoice() }), 'btn primary', { disabled: !turnStartable(), 'aria-describedby': why ? 'turnWhy' : null, 'data-turn': 'start', 'data-home-field': 'turn-start' }),
     ),
   );
 }
@@ -10780,6 +10946,9 @@ async function turnAction(action, extra = {}) {
     if (action === 'stop') ui.stopped = true;
     // 보낸 것은 토론에 적혀 돌아온다
     if (action === 'start') ui.typed.clear();
+    if (action === 'start' || action === 'stop') ui.permissions.clear();
+    if (action === 'retry' || action === 'revoke') ui.permissions.delete(v.members.find((m) => m.name === extra.member)?.background?.role);
+    if (action === 'revoke') ui.showPermissions = true;
   }
   const opened = !turnDialog.hidden;
   const inBand = turnBandEl.contains(document.activeElement);
@@ -11186,9 +11355,8 @@ const ofAi = ({ base, text }) => base?.by === 'ai' && text === turnWordText(base
 /** [시작] 에 함께 보내는 일과 규칙과 읽는 폴더(protocol 의 TurnSetup). 창에 하나도 없었으면 보내지 않는다. 고치지 않은 AI 의 글에는 그렇다고 적는다. */
 function turnSetupChoice() {
   const { team, rules, roles } = turnParts();
-  const folder = turnOpen ? {} : turnFolderChoice(turnsNow);
-  if (!team && folder.folder === undefined && ![rules, ...roles].some((x) => x.base || x.text)) return {};
-  return { setup: { jobs: roles.map(({ name, text, base }) => ({ name, job: text, ...(ofAi({ base, text }) ? { by: 'ai' } : {}) })), rules: rules.text, ...(rules.text && ofAi(rules) ? { rulesBy: 'ai' } : {}), ...(team ? { team } : {}), ...folder } };
+  if (!team && ![rules, ...roles].some((x) => x.base || x.text)) return {};
+  return { setup: { jobs: roles.map(({ name, text, base }) => ({ name, job: text, ...(ofAi({ base, text }) ? { by: 'ai' } : {}) })), rules: rules.text, ...(rules.text && ofAi(rules) ? { rulesBy: 'ai' } : {}), ...(team ? { team } : {}) } };
 }
 
 /** 닫힌 줄의 맡은 일이나 규칙. 팀으로 요청했는데 AI 가 다르게 쓴 것이면 그렇다고 적는다. 팀이 없으면 창의 첫 줄이 AI 가 채웠다고 알린다. 저장한 팀에는 있는데(saved) 이번에 없는 것도 말없이 빼지 않는다. */
@@ -11356,7 +11524,7 @@ function turnSetRow(o, role, part) {
   };
   const list = turnChats.list ?? [];
   const why = { busy: t('다른 토론에 참가하고 있어 고를 수 없습니다.'), stuck: turnWakeHelp(chat?.note) }[chat?.state];
-  return partyRow(o, { 'data-set-row': role ? role.key : '' }, {
+  return partyRow(o, { 'data-set-row': role ? role.key : '', 'data-turn-app': chat?.app ?? '' }, {
     key: role ? `role:${role.key}` : 'lead',
     name: role ? name : '',
     chat: chat ? chatCall(chat, role ? name : null) : null,
@@ -11678,7 +11846,7 @@ function turnChatRow(c, roles) {
   const part = pick && o.lead !== c.ref ? turnParts().roles.find((r) => r.key === key) : null;
   return h(
     'li',
-    { class: 'turn-row turn-chat', 'data-turn-chat': name, 'data-turn-at': key, 'data-state': state },
+    { class: 'turn-row turn-chat', 'data-turn-chat': name, 'data-turn-at': key, 'data-state': state, 'data-turn-app': c.app },
     h(
       'label',
       { class: 'who' },

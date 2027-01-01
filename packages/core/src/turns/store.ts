@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isRevisionId, type BackgroundCause, type BackgroundEngine, type BackgroundPays, type RevisionId, type RoleText, type TurnAnswer, type TurnEndReason, type TurnMemberView, type TurnOutcome, type TurnPost, type TurnQuiet, type TurnRequest, type TurnTalkView, type TurnTask } from '@aic/protocol';
 import { DOING_MAX } from '../activity/activity.ts';
+import { readRequest, storedGrant, type BackgroundGrant } from '../background/permissions.ts';
+import type { PermissionRequest } from '@aic/protocol';
 import { BACKGROUND_CAUSES, BACKGROUND_ENGINES, isRunChat, isRunWord, runNote } from './background.ts';
 import { CHAT_ASKED_MAX, JOB_MAX, keepGood, readError, savedLine, savedName, savedText, TEAM_RULES_MAX } from './roles.ts';
 
@@ -96,6 +98,9 @@ export interface TurnMember extends TurnParty {
 /** 백그라운드 참가자의 실행. model 과 effort 는 고른 것만 있다. starts 는 지금까지 켠 횟수, at 은 마지막으로 켠 차례의 때, failed 는 지금 쥔 차례에서 멈춘 까닭이다. */
 export interface RunState {
   engine: BackgroundEngine;
+  permissions?: PermissionRequest;
+  /** undefined는 시작 전 또는 옛 토론, null은 취소되어 다시 허락받아야 하는 역할이다. */
+  grant?: BackgroundGrant | null;
   model?: string;
   effort?: string;
   starts: number;
@@ -225,12 +230,14 @@ export interface Exchange {
   touched?: Record<string, number>;
   /** 함께 작업이면 있다. */
   joint?: JointState;
-  /** 백그라운드 참가자가 읽을 폴더. 시작할 때 확인하고 그 뒤로 바뀌지 않는다. */
+  /** 옛 버전의 Claude Code 공통 폴더. 시작 전에는 제안으로만 보인다. */
   folder?: string;
   /** AI 가 고쳐 부른 말(asked)이 모두 없어진 토론. 끝날 때까지, 부른 대화를 찾았는지를 계속 감춘다. */
   hush?: true;
   /** 백그라운드 참가자가 있는 토론을 시작할 때의, engine 마다의 로그인과 값을 내는 방법. 로그인이 바뀌면 실행이 멈춘다. 옛 파일은 claude 의 것만 background 칸에 적었다. */
   logins?: Partial<Record<BackgroundEngine, RunLogin>>;
+  /** 옛 토론의 folder에서 한 번만 옮긴다. 손상된 허락을 자동 복구하지 않는다. */
+  rolePermissions?: true;
   control: TurnParty;
   members: TurnMember[];
   /** 도는 중에 역할을 넘긴 대화들. 없으면 이 칸이 없고, 옛 파일에도 없다. 옛 코어는 모르고 지나간다. */
@@ -281,7 +288,10 @@ export class FileTurnStore implements TurnStore {
           if (p.turn) keepGood(p.turn, { first: positive, skipped: onlyTrue, give: positive, heldFrom: (v) => (isNumber(v) ? v : undefined), doing: (v) => savedLine(v, DOING_MAX), over: (v) => (isRevisionId(v) ? v : undefined), ask: savedNames, fresh: savedNames });
         }
         for (const r of e.requests) keepGood(r, { quiet: (v) => (v === 'wait' || v === 'skip' || v === 'drop' ? v : undefined), back: onlyTrue, more: positive });
-        for (const m of e.members) if (isRow(m.run)) keepGood(m.run, { model: runWord, effort: runWord });
+        for (const m of e.members) if (isRow(m.run)) {
+          keepGood(m.run, { model: runWord, effort: runWord, permissions: (v) => readRequest.safeParse(v).data });
+          if (m.run.grant !== undefined) m.run.grant = storedGrant(m.run.grant);
+        }
         for (const m of e.members) keepGood(m, { job: (v) => savedText(v, JOB_MAX), pick: (v) => (v === 'elsewhere' || v === 'leads' ? v : undefined), asked: (v) => savedLine(v, CHAT_ASKED_MAX), opening: (v) => (v === true && m.chat === null ? v : undefined), took: onlyTrue, back: onlyTrue, over: (v) => (isRevisionId(v) ? v : undefined), backNews: (v) => (v === 'new' || v === 'told' ? v : undefined), skips: positive, out: (v) => (OUTS.includes(v) ? v : undefined), run: (v) => (isRunChat(m.chat) && isRun(v) ? (v as RunState) : undefined) });
         settleRead(e);
       }

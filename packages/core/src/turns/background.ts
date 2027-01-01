@@ -1,10 +1,11 @@
 // 토론의 백그라운드 참가자(대화 번호 run:). 대화창 대신, 차례마다 이 컴퓨터의 AI 프로그램을 창 없이 한 번 실행한다. 여기는 실행하는 쪽(packages/cli)과 주고받는
 // 모양과, 언제 켜고 끄고 다시 켜는가만 안다. 차례는 turns.ts 가, 접속과 막기는 server.ts 와 mcp.ts 가, 프로그램을 켜는 일은 runner 가 한다.
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import type { BackgroundApp, BackgroundCause, BackgroundChoice, BackgroundEngine, BackgroundModel, BackgroundPays, WaitingTurn } from '@aic/protocol';
+import type { BackgroundApp, BackgroundCause, BackgroundChoice, BackgroundEngine, BackgroundModel, BackgroundPays, PermissionRequest, WaitingTurn } from '@aic/protocol';
 import { AicError } from '../engine/engine.ts';
 import { realClock, type ShowClock } from '../show/show.ts';
 import { BACKGROUND_REFUSALS, backgroundPrompt } from './background-text.ts';
+import { backgroundPolicy, noPermissions, type BackgroundPolicy } from '../background/permissions.ts';
 
 export type { BackgroundCause, BackgroundEngine, BackgroundPays } from '@aic/protocol';
 
@@ -24,6 +25,8 @@ export interface BackgroundStatus {
 
 export interface BackgroundStart {
   id: string;
+  policy?: BackgroundPolicy;
+  pays?: BackgroundPays;
   engine: BackgroundEngine;
   /** http://127.0.0.1:<port>/mcp */
   url: string;
@@ -32,7 +35,7 @@ export interface BackgroundStart {
   /** 고른 것. null 이면 프로그램의 기본값이다. */
   model: string | null;
   effort: string | null;
-  /** 파일을 읽지 않는 프로그램이면 늘 null 이다. */
+  /** 사용자가 허락한 실제 폴더. 프로그램의 작업 경로로 쓰지 않는다. */
   folder: string | null;
   /** 토론을 시작할 때의 것. 지금의 로그인이 이것과 다르면 켜지 않고 cause 'account' 로 끝낸다. */
   account: string | null;
@@ -62,10 +65,10 @@ export const newRunChat = () => `${RUN_PREFIX}${randomUUID()}`;
 /** 실행할 수 있는 프로그램과, 이 컴퓨터의 파일을 읽게 하는가. */
 export const BACKGROUND_AIS = {
   claude: { app: 'Claude Code', readsFiles: true },
-  codex: { app: 'Codex', readsFiles: false },
+  codex: { app: 'Codex', readsFiles: true },
 } as const satisfies Record<BackgroundEngine, { app: BackgroundApp; readsFiles: boolean }>;
 export const BACKGROUND_ENGINES = Object.keys(BACKGROUND_AIS) as BackgroundEngine[];
-export const BACKGROUND_CAUSES: readonly BackgroundCause[] = ['limit', 'login', 'account', 'missing', 'other'];
+export const BACKGROUND_CAUSES: readonly BackgroundCause[] = ['limit', 'login', 'account', 'missing', 'permission', 'other'];
 export const BACKGROUND_NOTE_MAX = 300;
 
 /** 같은 차례에 실행하는 횟수. 둘 다 저장하지 못하고 끝나면 멈춘다. */
@@ -84,6 +87,7 @@ export const isRunWord = (v: unknown): v is string => typeof v === 'string' && v
 /** 역할에 넣을 백그라운드 AI. model 과 effort 는 고른 것만 있다. */
 export interface RunPick {
   engine: BackgroundEngine;
+  permissions?: PermissionRequest;
   model?: string;
   effort?: string;
 }
@@ -118,6 +122,10 @@ export function pickedRun(want: RunPick, now: readonly BackgroundStatus[]): RunP
 /** 도는 토론에 남아 있는 백그라운드 참가자 하나. at 은 쥔 차례의 때이고 쥐지 않았으면 null 이다. */
 export interface RunMember {
   document: string;
+  policy?: BackgroundPolicy;
+  grantId?: string;
+  pays?: BackgroundPays;
+  blocked?: boolean;
   exchange: string;
   chat: string;
   engine: BackgroundEngine;
@@ -137,6 +145,7 @@ export interface RunMember {
 /** 이 파일이 토론에 하는 일(turns.ts 의 Turns). */
 export interface RunTurns {
   runMembers(): RunMember[];
+  runAllowed(document: string, exchange: string, chat: string, at: number, grantId: string): boolean;
   runStarted(exchange: string, chat: string, at: number): void;
   /** 그 작업의 요청을 모두 처리한 뒤에 부른다. 저장 중인 답보다 먼저 실패로 보지 않는다. */
   settled(documentId: string, then: () => void): void;
@@ -148,6 +157,9 @@ export interface RunTicket {
   id: string;
   chat: string;
   document: string;
+  folder: string | null;
+  policy: BackgroundPolicy;
+  grantId?: string;
 }
 
 interface Run extends RunTicket {
@@ -176,6 +188,7 @@ export class BackgroundRuns {
   private readonly last: Partial<Record<BackgroundEngine, BackgroundStatus>> = {};
   /** engine 마다 마지막으로 켤 수 있던 때의, 값을 내는 방법. 로그인이 잠시 없는 동안에도 남는다. */
   private readonly paid: Partial<Record<BackgroundEngine, BackgroundPays>> = {};
+  private readonly accounts: Partial<Record<BackgroundEngine, string | null>> = {};
   private open = false;
   private closed = false;
 
@@ -216,10 +229,13 @@ export class BackgroundRuns {
       this.o.log?.(`Background AI: could not check the program: ${runNote((e as Error).message)}`);
       now = { engine, ...BACKGROUND_AIS[engine], ready: false, why: 'unchecked', pays: 'unknown', account: null, models: [] };
     }
-    const seen = () => JSON.stringify([this.unreachable(engine), this.paid[engine]]);
+    const seen = () => JSON.stringify([this.unreachable(engine), this.paid[engine], this.account(engine), this.defaultModel(engine)]);
     const before = seen();
     this.last[engine] = now;
-    if (now.ready) this.paid[engine] = now.pays;
+    if (now.ready) {
+      this.paid[engine] = now.pays;
+      this.accounts[engine] = now.account;
+    }
     if (!this.closed && seen() !== before) this.o.reached();
     return now;
   }
@@ -257,6 +273,14 @@ export class BackgroundRuns {
     return this.paid[engine] ?? null;
   }
 
+  account(engine: BackgroundEngine): string | null {
+    return this.accounts[engine] ?? null;
+  }
+
+  defaultModel(engine: BackgroundEngine): string | null {
+    return this.last[engine]?.models.find((m) => m.isDefault)?.id ?? null;
+  }
+
   /** 그 실행이 아직 표를 쓰는가. */
   uses(id: string): boolean {
     return [...this.runs.values()].some((r) => r.id === id);
@@ -264,7 +288,15 @@ export class BackgroundRuns {
 
   /** 그 표의 실행. 없거나 끝났으면 null 이다. */
   byTicket(ticket: string): RunTicket | null {
-    return this.tickets.get(hashOf(ticket)) ?? null;
+    const run = this.tickets.get(hashOf(ticket));
+    return run && !run.leave ? run : null;
+  }
+
+  /** MCP 요청마다 확인한다. 이미 답한 차례와 취소하거나 바꾼 배정은 실행 종료를 기다리지 않는다. */
+  active(ticket: RunTicket): boolean {
+    const run = this.runs.get(ticket.chat);
+    if (!run || run.id !== ticket.id || run.leave || this.closed || !run.grantId) return false;
+    return this.o.turns.runAllowed(run.document, run.exchange, run.chat, run.at, run.grantId);
   }
 
   /** 코어를 켜고 토론을 다시 읽은 뒤부터 켠다. */
@@ -279,7 +311,8 @@ export class BackgroundRuns {
     const members = this.o.turns.runMembers();
     for (const run of [...this.runs.values()]) {
       const m = members.find((x) => x.chat === run.chat && x.exchange === run.exchange);
-      if (m?.at === run.at && !m.failed) run.refused ||= m.waits;
+      if (m && (m.failed || m.blocked || m.grantId !== run.grantId)) this.stop(run);
+      else if (m?.at === run.at) run.refused ||= m.waits;
       // 답을 저장했다. 다음 차례가 오기 전이면 스스로 끝나게 둔다
       else if (m && m.at === null) run.leave ??= this.clock.later(() => this.stop(run), RUN_LEAVE_MS);
       else this.stop(run);
@@ -290,18 +323,24 @@ export class BackgroundRuns {
 
   private start(m: RunMember, at: number): void {
     const { runner, turns } = this.o;
+    if (m.blocked) {
+      turns.runFailed(m.exchange, m.chat, at, 'permission', 'Check the permissions and approved folder before retrying.');
+      this.o.changed(m.document, m.exchange);
+      return;
+    }
     if (!runner) {
       turns.runFailed(m.exchange, m.chat, at, 'missing', '');
       this.o.changed(m.document, m.exchange);
       return;
     }
-    const run: Run = { id: randomUUID(), chat: m.chat, document: m.document, exchange: m.exchange, at, since: this.clock.now(), ticket: randomBytes(32).toString('hex'), refused: false, leave: null };
+    const policy = m.policy ?? backgroundPolicy('discussion', noPermissions());
+    const run: Run = { id: randomUUID(), chat: m.chat, document: m.document, exchange: m.exchange, at, since: this.clock.now(), ticket: randomBytes(32).toString('hex'), refused: false, leave: null, grantId: m.grantId, folder: m.folder, policy };
     this.runs.set(m.chat, run);
     this.tickets.set(hashOf(run.ticket), run);
     turns.runStarted(m.exchange, m.chat, at);
     try {
       runner.start(
-        { id: run.id, engine: m.engine, url: this.o.url(), ticket: run.ticket, prompt: backgroundPrompt(m.document, m.turn!, { folder: m.folder, again: m.again }), model: m.model, effort: m.effort, folder: m.folder, account: m.account },
+        { id: run.id, engine: m.engine, url: this.o.url(), ticket: run.ticket, prompt: backgroundPrompt(m.document, m.turn!, { folder: m.folder, again: m.again, policy }), model: m.model, effort: m.effort, folder: m.folder, account: m.account, pays: m.pays, policy },
         // 켜는 도중에 바로 끝났다고 하면 지금의 sync 가 끝난 뒤에 본다
         (e) => queueMicrotask(() => this.over(run, e)),
       );
@@ -341,7 +380,7 @@ export class BackgroundRuns {
       this.settling.delete(run.chat);
       if (this.closed) return;
       const m = this.o.turns.runMembers().find((x) => x.chat === run.chat && x.exchange === run.exchange);
-      if (m?.at === run.at && !m.failed) this.unsaved(run, end, run.refused || m.waits);
+      if (m?.at === run.at && m.grantId === run.grantId && !m.failed) this.unsaved(run, end, run.refused || m.waits);
       this.sync();
       this.o.changed(run.document, run.exchange);
     });

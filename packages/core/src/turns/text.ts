@@ -49,10 +49,10 @@ export const TURN_GUIDE = `- turn: Only for a discussion where several AI conver
     - leaves_out is what you want to leave out, and why (up to 10, each text up to 300 characters). Your user sees it first and can undo it
     - jobs are what each member looks at, up to 200 characters each. Give every member one: what it checks in any discussion, not what to do on this topic (for the opening text) and never what to leave out (use leaves_out)
     - rules hold for all members, up to 300 characters, only if your user wants some
-    - chats are the open chats your user named for roles. name is one of members. chat is "Codex" or "Claude Code" when they named only the app, else the name, number or title they said ("Claude 2", "promotion"), without words like "the chat". If they named none, leave it out; if unclear, ask, never guess. Only your user sees which chat AIC finds
-    - For a new chat you open yourself, only if your user asks for it: { name, open: true } in chats. The answer says how
-    - For a background AI, only if your user said so: { name, background: "Claude Code" | "Codex", model?, effort? } in chats, model and effort only in their words. It runs nothing and cannot be in make. Only Claude Code reads folder, the full path of your work folder
-    - team is the name of a team your user saved in AIC (roles with jobs, common rules, rounds). Use it when they name one. Ask first with team, without members: the refusal gives what to send, and its jobs, rules and rounds to read. Then write the opening text and ask again with team and all or some roles as members. Send jobs or rules only where your user wants them different
+    - In chats, pair a member name with the chat your user named. Use "Codex" or "Claude Code" for an app alone, otherwise their name, number or title ("Claude 2", "promotion") without "the chat". Omit if unnamed. Ask if unclear. Only the person sees the match
+    - Open a new chat only on request: { name, open: true }. Follow the reply
+    - Only on request: { name, background: "Claude Code" | "Codex", model?, effort?, permissions? }. Use their model and effort if given. Propose webSearch, webFetch or readFolder in permissions, each { reason }. Add folder to readFolder only if the user gave it. The user approves per role. Codex pairs both web tools. No commands, file edits or make
+    - For a saved team the user named, set team to its name. Ask first with team, without members: the refusal lists roles, jobs, rules and rounds. Write the opening text and ask again with team and all or some roles as members. Override jobs or rules only on request
   - ${CHANGE_FORM}: Changes your request while it waits for Start. Send only what changes. members, to and leaves_out are the whole new list; jobs and chats only the roles you name ("" removes a job, the rules, model or effort); words are added, about the matter, not settings. If the opening text no longer fits, add a new one; else steps []
   - { do: "join", as }: Joins as a member, with steps []. as is the name and code in the line the person pasted here, or, before the start, the name of a role that nobody has yet: take one by yourself if it fits what your user does with you here. Never make up a code
 ${TURN_GUIDE_BULLET}
@@ -65,19 +65,17 @@ ${TURN_GUIDE_BULLET}
   Rules of a discussion
 ${[...TURN_RULES.all, ...TURN_RULES.member, ...TURN_RULES.control].map((l) => `  - ${l}`).join('\n')}`;
 const names = (list: readonly string[]) => list.map((n) => `"${n}"`).join(', ');
-/** 백그라운드 AI 가 맡은 역할과 그들이 읽을 폴더, 폴더가 있어도 파일을 읽지 못하는 역할. */
+/** 진행 AI에게는 각 역할이 쓸 수 있는 기능만 알린다. 경로와 계정은 보내지 않는다. */
 interface BackgroundMembers {
   members: readonly string[];
-  folder?: string;
-  noFiles?: readonly string[];
+  access?: readonly { name: string; webSearch: boolean; webFetch: boolean; files: boolean; revoked: boolean }[];
 }
-/** 진행 대화가 알아야 하는, 백그라운드 참가자가 할 수 있는 것(background.ts). */
 const backgroundNote = (b: BackgroundMembers) => {
-  const { members, folder, noFiles = [] } = b;
-  const read = members.filter((n) => !noFiles.includes(n));
-  const they = members.length > 1 ? 'They' : 'It';
-  const can = folder && read.length && noFiles.length ? `can read only this work, ${names(read)} also the files in ${folder}, and ${names(noFiles)} no files. ${they} cannot` : `can read only this work and ${folder && read.length ? `the files in ${folder}` : 'no files'}, and cannot`;
-  return `Background member${members.length > 1 ? 's' : ''} without a chat window: ${names(members)}. ${they} ${can} run commands, use the internet or ask anyone, so write what is needed into your text.`;
+  const scope = b.access?.map((a) => {
+    const allowed = [a.webSearch && 'web search', a.webFetch && 'reading pages', a.files && 'reading an approved folder'].filter(Boolean);
+    return `"${a.name}" ${a.revoked ? 'has no permission to run' : 'can read this work' + (allowed.length ? ' and use ' + allowed.join(', ') : ' only')}`;
+  }).join('. ') ?? 'The person chooses web and folder access separately for each role before starting';
+  return `Background member${b.members.length > 1 ? 's' : ''} without a chat window: ${names(b.members)}. ${scope}. No commands or live approvals. Write what is needed into your text.`;
 };
 /** 끝낼지 정하는 진행 대화에게만 가는 줄. 사용자가 그만하라고 했으면 그것이 먼저다. */
 const notAgreedText = (list: readonly string[]) => `Not agreed yet, with rounds left: ${names(list)}. Go on with their open points instead of finishing, unless your user asked to wrap up or nothing new comes any more.`;

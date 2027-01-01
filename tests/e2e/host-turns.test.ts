@@ -2318,8 +2318,8 @@ test('[처음 말씀 보기] 를 읽는 동안 AI 가 고치면 시작하는 창
 
 // ---- 백그라운드 참가자 ----
 const claude = (o: Partial<BackgroundChoice> = {}): BackgroundChoice => ({ engine: 'claude', app: 'Claude Code', ready: true, why: null, pays: 'plan', readsFiles: true, models: [{ id: 'opus', name: 'Opus', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] }, { id: 'haiku', name: 'Haiku', efforts: ['low', 'medium'] }], ...o });
-const codex = (o: Partial<BackgroundChoice> = {}): BackgroundChoice => ({ engine: 'codex', app: 'Codex', ready: true, why: null, pays: 'plan', readsFiles: false, models: [{ id: 'gpt-6-sol', name: 'GPT-6-Sol', efforts: ['low', 'medium', 'high', 'ultra', 'odd'], isDefault: true }, { id: 'gpt-5-luna', name: 'GPT-5-Luna', efforts: ['low', 'medium'] }], ...o });
-const inBackground = (name: string, run: Partial<BackgroundView> = {}, o: Partial<TurnMemberView> = {}) => ready(name, 'Claude Code', { pasteLine: null, background: { app: 'Claude Code', state: 'idle', since: null, runs: 0, ...run }, ...o });
+const codex = (o: Partial<BackgroundChoice> = {}): BackgroundChoice => ({ engine: 'codex', app: 'Codex', ready: true, why: null, pays: 'plan', readsFiles: true, models: [{ id: 'gpt-6-sol', name: 'GPT-6-Sol', efforts: ['low', 'medium', 'high', 'ultra', 'odd'], isDefault: true }, { id: 'gpt-5-luna', name: 'GPT-5-Luna', efforts: ['low', 'medium'] }], ...o });
+const inBackground = (name: string, run: Partial<BackgroundView> = {}, o: Partial<TurnMemberView> = {}) => ready(name, 'Claude Code', { pasteLine: null, background: { role: 'role-' + name, app: 'Claude Code', state: 'idle', since: null, runs: 0, ...run }, ...o });
 const runsOf = (o: Partial<NonNullable<TurnsView['background']>> = {}, folder: string | null = null) => ({ folder, background: { runs: 0, most: 5, pays: { claude: 'plan' as const }, ...o } });
 /** 전하는 말이 있는, AI 가 요청한 토론의 talk. 이것이 있어야 창에서 정한 것을 함께 보낸다. */
 const told: TurnTalkView = { after: null, first: { text: '처음 말씀', by: 'ai' }, words: [], leavesOut: [] } as unknown as TurnTalkView;
@@ -2397,7 +2397,7 @@ test('백그라운드 AI 의 모델과 강도: 기본값에서 시작하고, 바
   assert.deepEqual(await change('model', 'gpt-5-luna'), { member: '검토', background: 'codex', model: 'gpt-5-luna' }, '그 모델에 없는 강도는 버린다');
   // 앱마다 값을 내는 방법이 한 줄이고, 둘 다 [시작] 에 보낸다. 앱을 바꾸면 모델과 강도는 보내지 않는다
   assert.deepEqual(['claude', 'codex'].map((e) => a.body.find('data-turn-pays', e)!.text), ['Claude Code 는 내 Claude 구독의 사용량을 씁니다.', 'Codex 는 답할 때마다 API 요금이 청구됩니다.']);
-  assert.match(a.at('background-codex')!.text, /파일을 읽지 않고/);
+  assert.match(a.body.find('data-permissions', '검토')!.text, /이 버전의 Codex에서는 두 기능을 함께/);
   assert.equal(a.body.find('data-turn-part', 'background')!.text.match(/강도를 높이면/g)!.length, 1);
   await a.press(a.at('start'));
   assert.deepEqual(a.posts.pop()!.pays, { claude: 'plan', codex: 'key' });
@@ -2427,18 +2427,26 @@ test('백그라운드 AI 의 모델과 강도: 기본값에서 시작하고, 바
   }
 });
 
-test('백그라운드가 Codex 뿐이면 읽는 폴더의 칸이 없고 보내지도 않는다', async () => {
+test('Codex는 웹 두 권한을 함께 고른다. 다른 참가자를 빼면 그 권한은 보내지 않는다', async () => {
   const a = host();
   const both = { members: [inBackground('검토'), inBackground('보안', { app: 'Codex' })], startable: true, talk: told };
   await a.show(view({ ...both, ...runsOf({ pays: { claude: 'plan', codex: 'plan' } }) }));
   await turnsAround();
-  a.at('folder')!.props.on.input({ target: { value: 'F:/work/shop' } });
+  assert.ok(a.body.find('data-permission-warning', '검토'));
+  assert.ok(a.body.find('data-permission-warning', '보안'));
+  a.body.find('data-permission-search', '검토')!.props.on.change({ target: { checked: true } });
+  assert.match(a.body.find('data-permissions', '검토')!.text, /링크를 직접 열려면/);
+  assert.equal(a.body.find('data-permission-search', '보안'), undefined);
+  assert.ok(!a.body.find('data-permission-web', '보안')!.props.checked);
+  a.body.find('data-permission-web', '보안')!.props.on.change({ target: { checked: true } });
+  assert.match(a.body.find('data-permissions', '보안')!.text, /외부로 나갈/);
   await a.show(view({ ...both, members: [inBackground('보안', { app: 'Codex' })], background: { runs: 0, most: 5, pays: { codex: 'plan' } } }));
-  assert.equal(a.at('folder'), undefined);
+  assert.ok(!a.body.find('data-permission-read', '보안')!.props.checked);
   assert.match(a.body.find('data-turn-part', 'background')!.text, /Codex 는 내 ChatGPT 구독의 사용량을 씁니다/);
   await a.press(a.at('start'));
   const sent = a.posts.pop()!;
   assert.deepEqual([sent.pays, 'setup' in sent], [{ codex: 'plan' }, false]);
+  assert.deepEqual(sent.permissions, [{ role: 'role-보안', allow: { webSearch: true, webFetch: true } }]);
 });
 
 test('도는 띠의 Codex: 모델과 강도를 이름 옆에 짧게 적고, 멈춘 까닭과 바뀐 요금은 그 앱의 것만 말한다', async () => {
@@ -2475,12 +2483,32 @@ test('붙여 넣을 글을 펴 둔 역할을 백그라운드로 바꾸면 그 �
     await a.show(view({ members: [inBackground('검토', {}, { wakeable: false, note }), ready('설계')], ...runsOf() }));
     assert.match(a.row('검토')!.text, /실행할 수 없음/);
     assert.match(a.row('검토')!.text, says);
-    assert.doesNotMatch(a.row('검토')!.text, /대화창/);
+    assert.match(a.row('검토')!.text, /작업 중에 직접 허락하려면 대화창을 선택하세요/);
     assert.ok(a.body.find('data-turn-assign', '검토'));
   }
 });
 
-test('백그라운드 칸: 무엇을 쓰는지, 고른 횟수만큼의 실행, 읽는 폴더. 폴더는 고쳤을 때만 [시작] 과 함께 간다', async () => {
+test('루틴의 공통 선택 칸은 기록 역할에만 필수 저장 권한을 보인다. 제안만으로 허락하지 않는다', () => {
+  const a = host();
+  const initial = { save: { reason: '소식을 남깁니다.', folder: 'F:/news', how: 'append' } };
+  a.run(`const req = ${JSON.stringify(initial)}; const draft = backgroundChoice('record', req);
+    const fields = (kind) => backgroundPermissionFields({ kind, name: '기록', app: 'Codex', requested: req, draft, redraw: () => {} });`);
+  assert.equal(a.run("backgroundSelection('record', draft)"), null);
+  const record = () => a.run("fields('record')") as FakeNode;
+  assert.match(record().text, /저장 허락.*필수.*소식을 남깁니다\./);
+  assert.doesNotMatch(record().text, /웹 검색|지정한 폴더 읽기/);
+  record().find('data-permission-save', '기록')!.props.on.change({ target: { checked: true } });
+  assert.equal(a.run("backgroundSelection('record', draft)"), null);
+  assert.ok(record().find('data-permission-how', '기록'));
+  assert.deepEqual(JSON.parse(a.run("draft.actual = draft.folder; JSON.stringify(backgroundSelection('record', draft))")), {
+    webSearch: false, webFetch: false, save: { how: 'append', folder: 'F:/news' },
+  });
+  assert.doesNotMatch(a.run("fields('task').text"), /저장 허락/);
+  assert.match(a.run("fields('task').text"), /웹 검색과 웹페이지 읽기.*지정한 폴더 읽기/);
+  assert.deepEqual(JSON.parse(a.run("JSON.stringify(backgroundSelection('task', draft))")), { webSearch: false, webFetch: false });
+});
+
+test('백그라운드 권한은 역할마다 고르며 제안과 확인한 실제 폴더는 구분한다', async () => {
   const a = host();
   const v = (o: Partial<TurnsView> = {}) => view({ members: [inBackground('검토'), inBackground('보안'), ready('설계')], startable: true, talk: told, ...runsOf({ most: 10 }, 'F:/work/shop'), ...o });
   await a.show(v());
@@ -2492,29 +2520,33 @@ test('백그라운드 칸: 무엇을 쓰는지, 고른 횟수만큼의 실행, �
   assert.match(a.at('background-runs')!.text, /^최대 10번 실행하고/);
   a.at('rounds')!.props.on.change({ target: { value: '3' } });
   assert.match(a.at('background-runs')!.text, /^최대 6번 실행하고/, '다시 그리지 않아도 고른 횟수로 바뀐다');
-  assert.equal(a.at('folder')!.value, 'F:/work/shop');
-  assert.match(a.body.find('data-turn-part', 'background')!.text, /비워 두면 파일을 읽지 않습니다\. 적으면 그 폴더의 글이 토론에 인용될 수 있습니다\./);
+  const entry = (key: string, who = '검토') => a.body.find('data-permission-' + key, who);
+  assert.ok(a.row('검토')!.text.includes('제안한 폴더는 F:/work/shop'));
+  assert.ok(!entry('read')!.props.checked && !entry('read', '보안')!.props.checked);
   await a.press(a.at('start'));
   const sent = a.posts.pop()!;
-  assert.deepEqual([sent.action, sent.rounds, sent.pays, 'setup' in sent], ['start', 3, { claude: 'plan' }, false], '고치지 않은 폴더는 보내지 않는다');
-  a.at('folder')!.props.on.input({ target: { value: 'F:/work/shop' } });
-  await a.press(a.at('start'));
-  assert.equal('setup' in a.posts.pop()!, false, '고쳤다가 되돌린 폴더도 보내지 않는다');
-  // 비우면 빈 글이 가고, 다시 그려도 적은 것이 남는다
-  a.at('folder')!.props.on.input({ target: { value: '' } });
-  await a.show(v({ members: [inBackground('검토'), inBackground('보안'), ready('설계', 'Claude Code')] }));
-  assert.equal(a.at('folder')!.value, '');
-  await a.press(a.at('start'));
-  assert.equal((a.posts.pop() as any).setup.folder, '');
-  a.at('folder')!.props.on.input({ target: { value: ' D:/other\n' } });
+  assert.deepEqual([sent.action, sent.rounds, sent.pays, 'setup' in sent], ['start', 3, { claude: 'plan' }, false]);
+  assert.deepEqual(sent.permissions, ['검토', '보안'].map((m) => ({ role: 'role-' + m, allow: { webSearch: false, webFetch: false } })));
+  entry('read')!.props.on.change({ target: { checked: true } });
+  assert.equal(entry('folder')!.value, 'F:/work/shop');
+  assert.equal(a.at('start')!.disabled, true);
+  a.s.reply = { ok: true, folder: 'F:/work/actual' };
+  await a.press(entry('check'));
+  assert.equal(entry('folder')!.value, 'F:/work/actual');
+  assert.equal(a.posts.pop()!.action, 'check-folder');
   a.s.reply = { ok: false, reason: 'turn_folder', summary: 'no' };
   await a.press(a.at('start'));
-  assert.equal((a.posts.pop() as any).setup.folder, 'D:/other');
-  assert.match(a.at('error')!.text, /읽는 폴더를 쓸 수 없습니다.*비워 두세요/);
-  // AI 가 폴더를 고치면 사람이 적은 것을 버리고 알린다
+  assert.deepEqual(a.posts.pop()!.permissions, [
+    { role: 'role-검토', allow: { webSearch: false, webFetch: false, readFolder: 'F:/work/actual' } },
+    { role: 'role-보안', allow: { webSearch: false, webFetch: false } },
+  ]);
+  assert.match(a.at('error')!.text, /선택한 폴더를 사용할 수 없습니다/);
+  entry('folder')!.props.on.input({ target: { value: 'D:/other' } });
+  assert.equal(a.at('start')!.disabled, true);
   a.s.reply = null;
   await a.show(v({ changes: 1, touched: { folder: 1 }, seen: 'seen-2', folder: 'F:/work/new' }));
-  assert.equal(a.at('folder')!.value, 'F:/work/new');
+  assert.equal(entry('folder'), undefined);
+  assert.ok(a.row('검토')!.text.includes('제안한 폴더는 F:/work/new'));
   assert.equal(a.at('news')!.text, '방금 AI 가 바꾼 것: 읽는 폴더');
   for (const [how, says] of [['key', /API 요금이 청구됩니다/], ['unknown', /사용량이나 API 요금/]] as const) {
     await a.show(v({ ...runsOf({ pays: { claude: how } }) }));
@@ -2530,7 +2562,7 @@ test('도는 띠: 백그라운드에서 답하는 시간은 다시 그리지 않
   const holds = { holds: true, quietSince: new Date(NOW - 80_000).toISOString() };
   const v = running({ waiting: ['검토', '설계'], members: [inBackground('검토', { state: 'running', since: NOW - 80_000, runs: 2 }, holds), ready('설계', 'Codex', holds)], ...runsOf({ runs: 2 }) });
   await a.show(v);
-  assert.equal(a.band.text, `AI 토론 2/5회 답을 기다리는 AI: 설계(Codex) 지금까지 백그라운드 AI 를 2번 실행했습니다. 검토 역할이 백그라운드에서 답하는 중 (Claude Code, 1분 20초) ${SAY} 5회 더 하기 멈추기`);
+  assert.equal(a.band.text, `AI 토론 2/5회 답을 기다리는 AI: 설계(Codex) 지금까지 백그라운드 AI 를 2번 실행했습니다. 검토 역할이 백그라운드에서 답하는 중 (Claude Code, 1분 20초) ${SAY} 역할별 권한 5회 더 하기 멈추기`);
   assert.equal(a.band.classes.has('attention'), false);
   const stop = a.bandButton('stop');
   a.s.now += 5000;
@@ -2565,6 +2597,32 @@ test('도는 띠: 백그라운드에서 답하는 시간은 다시 그리지 않
   assert.doesNotMatch(a.band.text, /빼고 이어/);
 });
 
+test('허락한 폴더가 바뀌면 다시 확인하거나 폴더를 빼야 다시 할 수 있다', async () => {
+  const a = host();
+  const allowed = { webSearch: false, webFetch: false, readFolder: 'F:/work/reports' };
+  const member = inBackground('검토', { state: 'failed', cause: 'permission', allowed, folderChanged: true }, { holds: true });
+  await a.show(running({ waiting: ['검토'], members: [member], ...runsOf() }));
+  assert.match(a.band.text, /폴더가 달라졌습니다/);
+  assert.equal(a.band.find('data-turn-retry', '검토')!.disabled, true);
+  a.band.find('data-permission-read', '검토')!.props.on.change({ target: { checked: false } });
+  assert.equal(a.band.find('data-turn-retry', '검토')!.disabled, false);
+});
+
+test('권한 거절은 앱과 해당 기능 이름으로 알리고 다른 역할의 선택 초안은 유지한다', async () => {
+  const a = host();
+  const failed = (name: string, note: string) => inBackground(name, { state: 'failed', cause: 'permission', note, allowed: { webSearch: false, webFetch: false } }, { holds: true });
+  const state = running({ waiting: ['검토', '조사'], members: [failed('검토', 'mcp__aic__read_file'), failed('조사', 'WebFetch')], ...runsOf() });
+  await a.show(state);
+  assert.match(a.band.text, /Claude Code에서 웹페이지 읽기 요청을 거절했습니다/);
+  assert.match(a.band.text, /지정한 폴더 읽기 요청을 거절했습니다/);
+  assert.doesNotMatch(a.band.text, /mcp__aic__|WebFetch/);
+  a.band.find('data-permission-fetch', '조사')!.props.on.change({ target: { checked: true } });
+  a.s.turns = { ...state, seen: 'seen-2', members: [inBackground('검토', { state: 'running' }), state.members[1]] };
+  await a.press(a.band.find('data-turn-retry', '검토'));
+  assert.equal(a.band.find('data-permission-fetch', '조사')!.props.checked, true);
+  assert.match(a.run("turnPermissionHelp('Codex', {}, 'Codex web search and page reading could not be verified.').join(' ')"), /웹 검색과 웹페이지 읽기.*확인하지 못했습니다/);
+});
+
 test('실패해 멈춘 백그라운드 AI: 까닭과 오류와 [다시 하기]. 빠졌거나 끝난 뒤에도 대화창이라고 하지 않는다', async () => {
   const a = host();
   const holds = { holds: true, quietSince: new Date(NOW - 80_000).toISOString() };
@@ -2572,8 +2630,8 @@ test('실패해 멈춘 백그라운드 AI: 까닭과 오류와 [다시 하기]. 
   for (const [cause, says] of [['limit', /사용 한도를 모두 썼습니다/], ['login', /로그인되어 있지 않습니다/], ['account', /계정이나 요금을 내는 방법이 바뀌었습니다/], ['missing', /실행할 수 없습니다/], ['other', /저장하지 못하고 끝났습니다/]] as const) {
     await a.show(failed(cause));
     assert.match(a.band.text, says, cause);
-    assert.match(a.band.text, /그대로 두면 멈춘 지 30분 뒤에 AIC 가 빼고 이어 갑니다\. 프로그램이 낸 오류: <b>오류<\/b> 다시 하기 이번 차례 건너뛰기 토론에서 빼기/);
-    assert.doesNotMatch(a.band.text.replace(SAY, ''), /대화창|답을 기다리는/);
+    assert.match(a.band.text, /그대로 두면 멈춘 지 30분 뒤에 AIC 가 빼고 이어 갑니다\. 프로그램이 낸 오류: <b>오류<\/b>.*다시 하기 이번 차례 건너뛰기 토론에서 빼기/);
+    assert.doesNotMatch(a.band.text.replace(SAY, ''), /대화창을 깨우|답을 기다리는/);
     assert.equal(a.band.classes.has('attention'), true);
   }
   // 커서를 기다리던 답이 있어도 멈춘 까닭과 [다시 하기] 를 보인다. 커서가 비어도 저절로 이어 가지 않는다
@@ -2587,13 +2645,13 @@ test('실패해 멈춘 백그라운드 AI: 까닭과 오류와 [다시 하기]. 
   assert.match(a.band.text, /지금 계정으로 이어 갑니다\. 지금 로그인은 답할 때마다 API 요금이 청구됩니다\./);
   a.s.reply = { ok: false, reason: 'turn_changed', summary: 'no' };
   await a.press(a.band.find('data-turn-retry', '검토'));
-  assert.deepEqual(a.posts.splice(0), [{ action: 'retry', id: 'turn-1', member: '검토', pays: { claude: 'key' } }]);
+  assert.deepEqual(a.posts.splice(0), [{ action: 'retry', id: 'turn-1', member: '검토', seen: 'seen-1', permissions: [{ role: 'role-검토', allow: { webSearch: false, webFetch: false } }], pays: { claude: 'key' } }]);
   a.s.reply = null;
   await a.show(failed('limit', []));
-  assert.match(a.band.text, /멈춘 지 30분 뒤에 토론이 끝납니다\..*다시 하기 이번 차례 건너뛰기 바라는 것이 .* 5회 더 하기 멈추기$/, '남는 참가자가 없으면 끝나고, 마지막 하나는 뺄 수 없다');
+  assert.match(a.band.text, /멈춘 지 30분 뒤에 토론이 끝납니다\..*다시 하기 이번 차례 건너뛰기 바라는 것이 .* 역할별 권한 5회 더 하기 멈추기$/, '남는 참가자가 없으면 끝나고, 마지막 하나는 뺄 수 없다');
   a.s.turns = running({ waiting: ['검토'], members: [inBackground('검토', { state: 'running', since: NOW, runs: 3 }, holds)], ...runsOf({ runs: 3 }) });
   await a.press(a.band.find('data-turn-retry', '검토'));
-  assert.deepEqual(a.posts, [{ action: 'retry', id: 'turn-1', member: '검토', pays: { claude: 'plan' } }]);
+  assert.deepEqual(a.posts, [{ action: 'retry', id: 'turn-1', member: '검토', seen: 'seen-1', permissions: [{ role: 'role-검토', allow: { webSearch: false, webFetch: false } }], pays: { claude: 'plan' } }]);
   assert.match(a.band.text, /답하는 중 \(Claude Code, 0초\)/);
   const out = inBackground('검토', { cause: 'limit', runs: 2 }, { dropped: 'quiet' });
   await a.show(running({ members: [out, ready('설계')], ...runsOf({ runs: 2 }) }));

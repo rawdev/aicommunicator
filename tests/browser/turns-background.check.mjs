@@ -39,7 +39,7 @@ fs.mkdirSync(project, { recursive: true });
 /** 코어가 켠 실행. 끝은 단계가 정한다. */
 const runs = [];
 const claude = { engine: 'claude', app: 'Claude Code', ready: true, why: null, pays: 'plan', account: 'hash-1', readsFiles: true, models: [['fable', 'Fable'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']].map(([id, name]) => ({ id, name, efforts: ['low', 'medium', 'high', 'xhigh', 'max'] })) };
-const codex = { engine: 'codex', app: 'Codex', ready: true, why: null, pays: 'plan', account: 'hash-2', readsFiles: false, models: [{ id: 'gpt-6-sol', name: 'GPT-6-Sol', efforts: ['low', 'medium', 'high', 'xhigh', 'ultra'], isDefault: true }, { id: 'gpt-5.6-luna-long-model-name', name: 'GPT-5.6-Luna with a rather long model name', efforts: ['low', 'medium'] }] };
+const codex = { engine: 'codex', app: 'Codex', ready: true, why: null, pays: 'plan', account: 'hash-2', readsFiles: true, models: [{ id: 'gpt-6-sol', name: 'GPT-6-Sol', efforts: ['low', 'medium', 'high', 'xhigh', 'ultra'], isDefault: true }, { id: 'gpt-5.6-luna-long-model-name', name: 'GPT-5.6-Luna with a rather long model name', efforts: ['low', 'medium'] }] };
 let slow = 0; // 로그인을 보는 데 걸리는 시간
 const runner = {
   status: async (engine) => {
@@ -252,27 +252,34 @@ try {
   });
 
   await step('폴더를 치는 동안 목록을 다시 읽어도 글과 초점이 남는다. 쓸 수 없는 폴더는 까닭을 보이고, 맞는 폴더로 시작한다', async () => {
-    await click('[data-turn="folder"]');
+    assert.match(await text('[data-permission-warning="검토"]'), /권한 문제로 이 역할의 작업이 멈출 수 있습니다/);
+    await click('[data-permission-search="검토"]');
+    assert.match(await text('[data-permissions="검토"]'), /링크를 직접 열려면/);
+    assert.equal(await hostEval(`document.querySelector('[data-permission-search="보안"]').checked`), false);
+    await click('[data-permission-read="검토"]');
+    await click('[data-permission-folder="검토"]');
     await send('Input.insertText', { text: 'C:/없는-폴더' });
     await sleep(2500);
-    assert.deepEqual(await hostEval('[document.activeElement.dataset.turn, document.activeElement.value]'), ['folder', 'C:/없는-폴더']);
-    await enabled('start');
-    await click('[data-turn="start"]');
-    await waitFor(async () => /읽는 폴더를 쓸 수 없습니다/.test(await text('[data-turn="error"]')), '거절');
+    assert.deepEqual(await hostEval('[document.activeElement.dataset.permissionFolder, document.activeElement.value]'), ['검토', 'C:/없는-폴더']);
+    assert.equal(await hostEval(`document.querySelector('[data-turn="start"]').disabled`), true);
+    await click('[data-permission-check="검토"]');
+    await waitFor(async () => /폴더를 확인할 수 없습니다/.test(await text('[data-permission-result="검토"]')), '거절');
     await looks('03-쓸-수-없는-폴더');
-    await hostEval(`(() => { const e = document.querySelector('[data-turn="folder"]'); e.focus(); e.select(); })()`);
+    await hostEval(`(() => { const e = document.querySelector('[data-permission-folder="검토"]'); e.focus(); e.select(); })()`);
     await send('Input.insertText', { text: project });
-    await looks('04-긴-폴더', '[data-turn="folder"]');
+    await click('[data-permission-check="검토"]');
+    await waitFor(async () => (await text('[data-permission-result="검토"]')).includes(project), '실제 경로');
+    await looks('04-긴-폴더', '[data-permission-result="검토"]');
     for (const s of [NARROW, WIDE]) {
       await size(s);
       await sleep(200);
-      assert.equal(await hostEval(`(() => { const e = document.querySelector('[data-turn="folder"]'); return e.scrollHeight <= e.clientHeight + 1; })()`), true, '긴 폴더가 모두 보인다');
+      assert.equal(await hostEval(`(() => { const e = document.querySelector('[data-permission-result="검토"]'); return e.scrollWidth <= e.clientWidth + 1; })()`), true, '긴 폴더가 모두 보인다');
     }
     await enabled('start');
     await click('[data-turn="start"]');
     await waitFor(async () => (await text('#turnDialog')) === '', '시작');
     await waitFor(() => running().length === 2, '둘을 켬');
-    assert.deepEqual(runs.map((r) => r.folder), [project, project]);
+    assert.deepEqual(runs.map((r) => [r.folder, r.policy.webSearch, r.policy.webFetch]), [[project, true, false], [null, false, false]]);
   });
 
   await step('답하는 시간이 흐르고, 흐르는 동안 버튼의 초점이 남는다', async () => {
@@ -430,7 +437,8 @@ try {
     await pickOf('model', 'gpt-6-sol', ['gpt-6-sol', 'medium']);
     await pickOf('effort', 'high', ['gpt-6-sol', 'high']);
     await waitFor(async () => /^검토 백그라운드 Codex, GPT-6-Sol, 높음 준비됨/.test(await text('[data-turn-row="검토"]')), '고른 것');
-    assert.match(await text('[data-turn-part="background"]'), /Claude Code 는 내 Claude 구독.*Codex 는 내 ChatGPT 구독.*Codex 는 이 컴퓨터의 파일을 읽지 않고.*읽는 폴더/);
+    assert.match(await text('[data-turn-part="background"]'), /Claude Code 는 내 Claude 구독.*Codex 는 내 ChatGPT 구독/);
+    assert.match(await text('[data-permissions="검토"]'), /이 버전의 Codex에서는/);
     await looks('10e-모델과-강도', '[data-turn-row="검토"]');
     await looks('10f-백그라운드-칸', '[data-turn-part="background"]');
     // 창을 연 사이에 고른 모델이 없어졌다. 시작을 거절하고, 다시 고르면 시작한다
@@ -443,14 +451,17 @@ try {
     await looks('10g-없어진-모델', '[data-turn-row="검토"]');
     codex.models = all;
     await waitFor(() => hostEval(`document.querySelector('${at('model', '검토')}').selectedOptions[0].textContent === 'GPT-6-Sol'`), '돌아온 모델');
-    // 창에 폴더의 칸이 있는 것은 Claude Code 때문이다
-    await click('[data-turn="folder"]');
+    await click('[data-permission-web="검토"]');
+    await click('[data-permission-read="검토"]');
+    await click('[data-permission-folder="검토"]');
     await send('Input.insertText', { text: project });
+    await click('[data-permission-check="검토"]');
     await enabled('start');
     await click('[data-turn="start"]');
     await waitFor(() => running().length === 2, '둘을 켬');
     const sent = runs.slice(from).map((r) => [r.engine, r.model, r.effort, r.folder, r.account]).sort();
-    assert.deepEqual(sent, [['claude', 'opus', 'max', project, 'hash-1'], ['codex', 'gpt-6-sol', 'high', null, 'hash-2']]);
+    assert.deepEqual(sent, [['claude', 'opus', 'max', null, 'hash-1'], ['codex', 'gpt-6-sol', 'high', project, 'hash-2']]);
+    assert.equal(runs.slice(from).find((r) => r.engine === 'codex').policy.webFetch, true);
     await band(/검토 역할이 백그라운드에서 답하는 중 \(Codex, GPT-6-Sol, 높음, \d+초\) 보안 역할이 백그라운드에서 답하는 중 \(Claude Code, Opus, 최대, \d+초\)/, '답하는 중');
     await looks('10h-둘이-답하는-중');
     // 새로 연 화면은 모델의 목록을 읽지 않았다. 그래도 이름이 나온다
@@ -478,10 +489,10 @@ try {
     await band(/멈췄습니다/, '멈춤');
   });
 
-  await step('Codex 만 있으면 폴더의 칸이 없다. 로그인하지 않았으면 Codex 의 말로 알린다', async () => {
+  await step('Codex도 폴더 읽기를 따로 허락한다. 로그인하지 않았으면 Codex의 말로 알린다', async () => {
     await ask({ topic: '코덱스만으로 검토한다', members: ['검토'], chats: [{ name: '검토', background: 'Codex', effort: 'low' }] });
     await waitFor(() => text('[data-turn-part="background"]'), '백그라운드 칸');
-    assert.equal(await hostEval(`document.querySelector('[data-turn="folder"]')`), null);
+    assert.equal(await hostEval(`document.querySelector('[data-permission-read="검토"]').checked`), false);
     assert.doesNotMatch(await text('[data-turn-part="background"]'), /Claude/);
     await looks('10j-Codex-만');
     Object.assign(codex, { ready: false, why: 'signed_out' });
@@ -494,13 +505,65 @@ try {
     await waitFor(async () => (await text('#turnDialog')) === '', '닫힘');
   });
 
+  await step('두 앱의 요청 이유와 권한을 구분하고, 거절된 웹 기능을 알려 준다', async () => {
+    await ask({
+      topic: '모바일 앱 출시 전에 확인할 내용을 정한다',
+      members: ['자료 조사', '문구 검토'],
+      chats: [
+        { name: '자료 조사', background: 'Claude Code', model: 'Sonnet', permissions: { webSearch: { reason: '최신 시장 자료를 찾습니다.' } } },
+        { name: '문구 검토', background: 'Codex' },
+      ],
+    });
+    await enabled('start');
+    const check = '[data-permission-search="자료 조사"]';
+    const first = '[data-permissions="자료 조사"]';
+    const other = '[data-permissions="문구 검토"]';
+    assert.match(await text(first), /최신 시장 자료를 찾습니다\./);
+    assert.doesNotMatch(await text(other), /최신 시장/);
+    assert.equal(await hostEval(`document.querySelectorAll('.background-permissions input:checked').length`), 0);
+    await click(check);
+    await waitFor(async () => /검색 결과는 볼 수 있지만.*외부로 나갈 수 있습니다/.test(await text(first)), '선택한 권한 안내');
+    assert.doesNotMatch(await text(other), /외부로 나갈 수 있습니다/);
+    await size({ ...WIDE, height: 1560 });
+    for (const theme of ['light', 'dark']) {
+      await scheme(theme);
+      await sleep(200);
+      const box = await hostEval(`(() => {
+        const modal = document.querySelector('#turnDialog .box');
+        const rect = modal.getBoundingClientRect();
+        const colors = [...modal.querySelectorAll('[data-permissions] legend')].map((e) => getComputedStyle(e).color);
+        return { distinct: new Set(colors).size, fits: modal.scrollHeight <= modal.clientHeight + 1,
+          clip: { x: rect.x, y: rect.y, width: rect.width, height: rect.height, scale: 1 } };
+      })()`);
+      assert.equal(box.distinct, 2, 'Claude Code와 Codex에 서로 다른 색을 쓴다');
+      assert.ok(box.fits, '큰 화면에서 두 역할과 횟수를 모두 볼 수 있다');
+      const frame = await send('Page.captureScreenshot', { format: 'png', clip: box.clip });
+      fs.writeFileSync(path.join(shots, `turns-background-13-권한-전체-${theme}.png`), Buffer.from(frame.data, 'base64'));
+    }
+    await size(WIDE);
+    await scheme('light');
+    await sleep(150);
+    await click('[data-turn="start"]');
+    await waitFor(() => running().length === 2, '백그라운드 AI 둘');
+    const one = running().find((r) => r.engine === 'claude');
+    assert.deepEqual(one.policy, { kind: 'discussion', webSearch: true, webFetch: false, files: false });
+    assert.equal(running().find((r) => r.engine === 'codex').policy.webSearch, false);
+    one.end({ cause: 'permission', note: 'WebSearch' });
+    await band(/자료 조사 역할.*Claude Code에서 웹 검색 요청을 거절했습니다/, '거절된 기능');
+    assert.doesNotMatch(await text('#turnBand'), /WebSearch/);
+    await click('[data-turn="stop"]');
+    await band(/멈췄습니다/, '멈춤');
+  });
+
   await step('영어 화면: AI 가 말대로 채운 백그라운드와 폴더, API 요금, 답하는 중', async () => {
     claude.pays = 'key';
     await http('/api/settings/cursor', { toAi: true });
     await open(core.keys.human, 'en');
     await ask({ topic: 'Build a mobile app first?', words: ['What should we build first?'], members: ['Review', 'Design'], chats: [{ name: 'Review', background: 'Claude Code', model: 'Sonnet', effort: 'xhigh' }], folder: project });
     await waitFor(() => text('[data-turn-part="background"]'), '백그라운드 칸');
-    assert.equal(await hostEval(`document.querySelector('[data-turn="folder"]').value`), project);
+    assert.equal(await hostEval(`document.querySelector('[data-permission-read="Review"]').checked`), false);
+    assert.ok((await text('[data-permissions="Review"]')).includes(project));
+    assert.match(await text('[data-permission-warning="Review"]'), /permission issue could stop/);
     assert.match(await text('[data-turn-row="Review"]'), /^Review Claude Code in the background, Sonnet, Extra high Ready/);
     assert.match(await text('[data-turn-part="background"]'), /charged to your API account/);
     await looks('11-영어');
@@ -508,6 +571,12 @@ try {
     await enabled('start');
     await click('[data-turn="start"]');
     await band(/Review is answering in the background \(Claude Code, Sonnet, Extra high, \d+ s\)/, '답하는 중');
+    await click('[data-turn="permissions"]');
+    await click('[data-turn-revoke="Review"]');
+    await band(/Permission for this role has been revoked/, '허락 취소');
+    await waitFor(() => running().length === 0, '실행 종료');
+    await click('[data-turn-retry="Review"]');
+    await waitFor(() => running().length === 1, '다시 허락');
     running()[0].end({ cause: 'login', note: '' });
     await band(/Claude Code is not signed in\..*Try again/, '멈춤');
     assert.match(await text('#turnBand'), /the discussion ends 30 minutes after it stopped.*Skip this turn/);

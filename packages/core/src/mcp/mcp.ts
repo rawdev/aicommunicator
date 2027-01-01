@@ -32,7 +32,9 @@ import { isQuestionOp } from '../questions/operations.ts';
 import { mixedQuestions } from '../questions/questions.ts';
 import { QUESTION_NOTE_MAX, QUESTION_NOTES } from '../questions/text.ts';
 import { questionText } from '../questions/view.ts';
-import { RUN_APPLY_GUIDE, RUN_GUIDE, RUN_REFUSALS, RUN_TOOLS } from '../turns/background-text.ts';
+import { RUN_APPLY_GUIDE, RUN_GUIDE, RUN_REFUSALS } from '../turns/background-text.ts';
+import { backgroundTools, readRequest, type BackgroundPolicy } from '../background/permissions.ts';
+import { FILE_GUIDES, registerFileTools, type BackgroundFiles } from '../background/tools.ts';
 import { screenChanges } from '../turns/joint.ts';
 import { JOINT_GUIDE } from '../turns/joint-text.ts';
 import { LIST_IN_DISCUSSION, START_IN_DISCUSSION, START_NO_SCREEN, TURN_READ } from '../turns/text.ts';
@@ -489,10 +491,10 @@ export function buildMcpServer(
     /** 질문함의 답과 질문을 전할 대화(questions.md 4절). turns 와 같다. */
     questions?: QuestionDeliveries;
     /**
-     * 토론의 백그라운드 참가자가 한 차례 동안 쓰는 연결이다(turns/background.ts). RUN_TOOLS 만 올리고, 그 작업만 읽고, 토론의 화면에 답 하나만 쓴다. 대화창과
+     * 토론의 백그라운드 참가자가 한 차례 동안 쓰는 연결이다(turns/background.ts). 허락한 도구만 올리고, 그 작업만 읽고, 토론의 화면에 답 하나만 쓴다. 대화창과
      * 사용자에게 하는 안내는 붙이지 않고, 다른 대화가 받을 질문을 가져가지 않는다.
      */
-    run?: { document: string };
+    run?: { document: string; policy: BackgroundPolicy; files?: BackgroundFiles; active: () => boolean };
     /** 휴대폰 앱의 연결(phone-link.md). 코어에 하나이고 서버가 준다. 빼면(시험) phone_request 는 모두 거절한다. */
     phone?: Phone;
     pluginManager?: PluginManager;
@@ -573,6 +575,7 @@ export function buildMcpServer(
   const watch = !local ? [] : opts?.session?.inboxAtStart ? [INBOX_GUIDE] : opts?.watchCommand ? [watchGuideText(opts.watchCommand)] : [];
   // 플러그인의 요약본과 화면 사용법은 싣지 않는다(037 3절, 4절). 그 작업에 있는 화면의 사용법은 describe_document 가 준다.
   const run = opts?.run;
+  const enabled = run && new Set(backgroundTools(run.policy));
   const guide = run ? RUN_GUIDE : [GUIDE, ...watch, PLUGINS_LINE].join('\n\n');
   const server = new McpServer({ name: 'aic-core', version: '0.0.1' }, { instructions: guide });
   const manuals = new Manuals(engine);
@@ -728,9 +731,10 @@ export function buildMcpServer(
    * _meta 에 실었거나 서버가 HTTP 본문에서 잰 것)가 있으면 함께 적는다(toolCallWireOf).
    */
   const registerTool = <A extends z.ZodRawShape>(name: string, config: { description: string; inputSchema: A }, cb: ToolCallback<A>) => {
-    if (run && !(RUN_TOOLS as readonly string[]).includes(name)) return;
+    if (enabled && !enabled.has(name)) return;
     registered.push(name);
     server.registerTool(name, { ...config, inputSchema: { ...config.inputSchema, ...(run ? {} : { tip: tipParam }) } }, (async (args: { tip?: string }, extra: unknown) => {
+      if (run && !run.active()) return reply({ ok: false, error: 'PERMISSION_DENIED', reason: 'run_not_allowed', summary: RUN_REFUSALS.noTurn });
       noteMetaThread(extra);
       if (args.tip !== undefined) await noteTip(args.tip).catch(() => undefined);
       const usage = opts?.toolUsage;
@@ -1058,6 +1062,8 @@ export function buildMcpServer(
     // 원격 AI 의 요청이면 local 을 false 로 둔다. 답에 이 컴퓨터의 경로를 싣지 않는다(save_output 의 full_path, read_changes 의 작업 폴더 알림)
     return { documentId, participant, tool: client ? { name: client.name, version: client.version } : undefined, ...(conn ? { connection: conn } : {}), ...(local ? {} : { local: false }), onCursorPassed: (name, quiet) => noteForCall(cursorPassedNote(name, quiet)), questionScreen: { discussion: ai && turnChat() ? turns.screenFor(documentId, turnChat()!) : null, last: lastScreen.get(documentId)?.screen ?? null }, onQuestions: (effects, createdAt) => questions.saved(documentId, { storage: starts.places.route(documentId).slot.name, createdAt, chat: turnChat() }, effects) };
   };
+
+  if (run?.policy.kind === 'discussion' && run.files) registerFileTools(registerTool, run.files, run.active);
 
   registerTool(
     'list_documents',
@@ -1609,7 +1615,7 @@ export function buildMcpServer(
             team: z.string().optional(),
             jobs: z.array(z.object({ name: z.string(), job: z.string() })).optional(),
             rules: z.string().optional(),
-            chats: z.array(z.strictObject({ name: z.string(), chat: z.string().optional(), background: z.enum(['Claude Code', 'Codex']).optional(), model: z.string().optional(), effort: z.string().optional(), open: z.literal(true).optional() })).optional(),
+            chats: z.array(z.strictObject({ name: z.string(), chat: z.string().optional(), background: z.enum(['Claude Code', 'Codex']).optional(), model: z.string().optional(), effort: z.string().optional(), open: z.literal(true).optional(), permissions: readRequest.optional() })).optional(),
             folder: z.string().optional(),
             result: z.object({ answer: z.string(), aside: z.array(z.object({ what: z.string(), why: z.string() })).optional(), unchecked: z.string().optional() }).optional(),
             make: z.strictObject({ folder: z.string().optional(), commands: z.array(z.string()).optional() }).nullable().optional(),
@@ -1631,6 +1637,8 @@ export function buildMcpServer(
         if (run) instance = runTarget(c.documentId, { instance, steps, turn, others: { human_words, resolves, take, chosen_by_human, selection, reports, artifact } });
         const save = async (facts: TurnFacts, onReplay?: RequestContext['onReplay']) => {
           await claimForWrite(c.documentId, selection);
+          // 다른 참가자의 글을 기다리는 사이에 허락을 취소하거나 다시 줬을 수 있다.
+          if (run && !run.active()) throw notForRun(RUN_REFUSALS.noTurn);
           const saved = await engine.apply({ ...c, ...facts, ...(onReplay ? { onReplay } : {}) }, request);
           if (saved.ok) await doneByWrite(c.documentId, selection);
           if (saved.ok && request.steps.some((s) => !s.op.startsWith('core.'))) wroteTo(c.documentId, instance, saved);
@@ -2533,8 +2541,8 @@ export function buildMcpServer(
     async ({ tools }) =>
       answered(async () => {
         const known = [...registered, INSTRUCTIONS_SECTION, ...(run ? [] : [JOINT_SECTION])];
-        const sectionOf = (n: string) => (run && n === 'apply_operation' ? RUN_APPLY_GUIDE : TOOL_GUIDE[n]);
-        const lineOf = (name: string) => (name === INSTRUCTIONS_SECTION ? INSTRUCTIONS_LINE : name === JOINT_SECTION ? JOINT_LINE : toolGuideLine(name));
+        const sectionOf = (n: string) => (run && n === 'apply_operation' ? RUN_APPLY_GUIDE : FILE_GUIDES[n] ?? TOOL_GUIDE[n]);
+        const lineOf = (name: string) => (name === INSTRUCTIONS_SECTION ? INSTRUCTIONS_LINE : name === JOINT_SECTION ? JOINT_LINE : FILE_GUIDES[name] ?? toolGuideLine(name));
         if (!tools?.length) return `Sections of read_tool_guide\n${known.map((n) => `- ${n}: ${lineOf(n)}`).join('\n')}`;
         const unknown = tools.filter((n) => !known.includes(n));
         if (unknown.length === tools.length) throw new AicError('INVALID_INPUT', `No section for ${unknown.join(', ')}. The sections are ${known.join(', ')}`);

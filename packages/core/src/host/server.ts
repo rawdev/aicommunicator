@@ -1025,6 +1025,8 @@ export function startCoreServer(opts: {
   });
   turns.background = (engines) => runs.status(engines);
   turns.backgroundPays = (engine) => runs.pays(engine);
+  turns.backgroundAccount = (engine) => runs.account(engine);
+  turns.backgroundDefault = (engine) => runs.defaultModel(engine);
   turns.modelName = (engine, id) => runs.modelName(engine, id);
   turns.runSince = (chat, at) => runs.since(chat, at);
   turns.onChange = (documentId, exchange) => {
@@ -1848,7 +1850,10 @@ export function startCoreServer(opts: {
     if (chat.own && chat.id) reconnectWatches(chat.own, chat.id);
     const server = buildMcpServer(engine, reads, generations, switches, links, participant, {
       // 대화의 번호를 알면 그 대화만 깨우는 명령을 준다(turn-taking.md 4절). 안내문, start_work, watch 꺼짐 알림이 모두 이 명령을 쓴다
-      ...(run ? { run: { document: run.document } } : {}),
+      ...(run ? { run: {
+        document: run.document, policy: run.policy, active: () => runs.active(run),
+        ...(run.folder && run.policy.files ? { files: turns.filesForRun(run.folder) } : {}),
+      } } : {}),
       watchCommand: run ? undefined : opts.watchCommand && sent ? `${opts.watchCommand} --chat ${sent}${window ? ` --window ${window.own}.${window.at}` : ''}` : opts.watchCommand,
       turns,
       questions,
@@ -3524,7 +3529,8 @@ export function startCoreServer(opts: {
         // drop 은 시작 전과 도는 토론에서 참가자를 빼고, skip 은 도는 토론에서 기다리던 참가자의 이번 차례를 건너뛰고, back 은 도는 토론에서 빠진 참가자를 다시 넣는다. 셋 다 { id, member } 다.
         // more 는 도는 동안 AI 마다 답하는 횟수를 rounds 만큼 늘린다. { id, rounds, from } 이고 from 은 화면이 보인 지금의 횟수다.
         // assign 은 chat 대신 background: 'claude' | 'codex' 로 백그라운드 AI 를 넣는다. model 과 effort 는 고른 것만 준다. retry 는 실행이 실패해 멈춘 백그라운드 참가자를 다시 켠다.
-        // 백그라운드 참가자가 있는 start 와 retry 의 pays 는 화면이 보인, engine 마다의 값을 내는 방법이다. 지금과 다르면 거절한다.
+        // start와 retry는 화면에 보인 요금 방식(pays), 배정별 허락(permissions), 설정 확인 값(seen)을 받는다.
+        // check-folder는 실제 경로를 확인하고 revoke는 한 역할의 허락을 취소한다. 모두 이 컴퓨터의 사람만 할 수 있다.
         // GET ?talks=1 은 끝난 토론의 기록까지 준다(TalksRead). 이 컴퓨터의 사람만이다
         // 사람만 읽고 누른다. AI 의 요청은 apply_operation 의 turn 이고, AI 가 스스로 시작하지 못하게 한다. 원격 사람은 줄인 모양(limited: true)을
         // 읽고 멈추기만 한다
@@ -3537,8 +3543,12 @@ export function startCoreServer(opts: {
         }
         if (req.method === 'GET') return view();
         if (req.method !== 'POST') return json(res, 405, { error: 'GET or POST' });
-        const b = (await body(req)) as { action?: unknown; talk?: unknown; setup?: unknown; id?: unknown; rounds?: unknown; member?: unknown; seen?: unknown; chat?: unknown; instance?: unknown; topic?: unknown; lead?: unknown; members?: unknown; make?: unknown; background?: unknown; model?: unknown; effort?: unknown; pays?: unknown; from?: unknown };
+        const b = (await body(req)) as { action?: unknown; talk?: unknown; setup?: unknown; id?: unknown; rounds?: unknown; member?: unknown; seen?: unknown; chat?: unknown; instance?: unknown; topic?: unknown; lead?: unknown; members?: unknown; make?: unknown; background?: unknown; model?: unknown; effort?: unknown; pays?: unknown; from?: unknown; permissions?: unknown; folder?: unknown };
         if (ctx.local === false && b.action !== 'stop') return localOnly(res);
+        if (b.action === 'check-folder') {
+          if (typeof b.folder !== 'string') throw new AicError('INVALID_INPUT', 'Enter a folder to check.');
+          return json(res, 200, { ok: true, folder: turns.checkBackgroundFolder(b.folder) });
+        }
         const pays = typeof b.pays === 'object' && b.pays !== null ? { pays: b.pays as Record<string, unknown> } : {};
         const goodRounds = () => {
           const rounds = personRounds(b.rounds);
@@ -3599,7 +3609,7 @@ export function startCoreServer(opts: {
           const setup = turnSetup(b.setup);
           const now = await engine.storage.transaction(ctx.documentId, async (tx) => ({ latest: (await tx.latestRevision())!, talks: choice ? await talkViews(tx) : [] }), { readOnly: true });
           const background = await runs.status(turns.runEngines(ctx.documentId), true);
-          turns.start(ctx.documentId, { id: b.id, seen: b.seen, background, ...pays, ...now, ...rounds, ...(choice ? { choice } : {}), ...(setup ? { setup } : {}), make: b.make === true });
+          turns.start(ctx.documentId, { id: b.id, seen: b.seen, background, permissions: b.permissions, ...pays, ...now, ...rounds, ...(choice ? { choice } : {}), ...(setup ? { setup } : {}), make: b.make === true });
           usedTeam();
         } else if (b.action === 'decline') turns.decline(ctx.documentId, b.id);
         else if (b.action === 'stop') turns.stop(ctx.documentId, b.id);
@@ -3625,10 +3635,13 @@ export function startCoreServer(opts: {
             const to = { engine, ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }) };
             turns.assign(ctx.documentId, { id: b.id, member: b.member, seen: b.seen, to, background: await runs.status([engine], true) });
           }
+        } else if (b.action === 'revoke') {
+          if (typeof b.member !== 'string') throw new AicError('INVALID_INPUT', 'Choose a role to revoke.');
+          turns.revokeRun(ctx.documentId, b.id, b.member, b.seen);
         } else if (b.action === 'retry') {
           if (typeof b.member !== 'string') throw new AicError('INVALID_INPUT', 'member is the name of the background member to run again');
-          turns.retryRun(ctx.documentId, { id: b.id, member: b.member, background: await runs.status(turns.runEngines(ctx.documentId, b.member), true), ...pays });
-        } else throw new AicError('INVALID_INPUT', 'action is open, start, decline, stop, drop, skip, back, more, assign or retry');
+          turns.retryRun(ctx.documentId, { id: b.id, member: b.member, background: await runs.status(turns.runEngines(ctx.documentId, b.member), true), ...pays, permissions: b.permissions, seen: b.seen });
+        } else throw new AicError('INVALID_INPUT', 'action is open, start, decline, stop, drop, skip, back, more, assign, check-folder, revoke or retry');
         return view();
       }
       case 'turn-chats': {
