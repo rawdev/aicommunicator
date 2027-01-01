@@ -11,7 +11,7 @@ The detailed manual for people and AI is [docs/manual.md](docs/manual.md). A rec
 The core program loads the built package by itself. In a freshly cloned repository, build it first with `npm run build:plugin`.
 
 - For one conversation, tell the AI "Summarize this conversation in AIC". It adds this screen with `create_document` or `add_instance` and writes a topic with a summary.
-- For a discussion, tell the AI "Discuss this with several AI chats". It writes the opening text and fills in the settings from what you said, such as the members and the number of rounds. You check them in the window of AIC, pick a chat for a member that has none, and press [Start].
+- For a discussion, tell the AI "Discuss this with several AI chats". You can ask it to open a new chat in the same app or run Claude Code or Codex in the background. Check the roles, rounds and any requested permissions in AIC before you press [Start]. See [Starting a discussion](../../docs/en/guide/ai-discussion.md) for details.
 - You can also start a discussion yourself: write the topic on the first screen, or press [New discussion], and press [Set up the discussion]. AIC opens its own window with the AI chats that are open. You pick who leads and who takes part, and press [Start] there.
 
 This plugin needs an AIC with turns, which tells a plugin who sends a request. On an older AIC the operations that write text are refused with that reason.
@@ -42,16 +42,18 @@ The writer name, the app and the time are taken only from the core. An AI that t
 
 | Operation | Input | What it does |
 | --- | --- | --- |
-| `topic.add` | `title` | Adds a topic. In a discussion only with turn `ask`, or with the first `give` of the leading conversation when the person started the discussion on the screen (one topic, before `topic.say`) |
+| `topic.add` | `title` | Adds a topic. With `turn`, use it before `topic.say` in `ask` or in the first `give` when the person started on screen. To continue after a topic fills up, send it alone without `turn` |
 | `topic.say` | `topic`, `text`, `opinions`, `pictures` | Adds a text, with up to two SVG pictures from an AI. An AI needs the `turn` field in the same request. The person writes on the screen without a turn |
 | `summary.set` | `topic`, `conclusion`, `agreed`, `open`, `views`, `opinions` | Writes or rewrites the summary. In a discussion only with turn `give` and `finish` |
 | `topic.remove` | `topic` | Removes a topic with everything in it |
 
-In a request with `turn`, `topic.say` comes before the other operations, except `topic.add` in the request that opens the discussion. So a turn cannot pass with a summary only.
+When writing a discussion text, put `topic.say` first in `steps`, after `topic.add` if you are opening the discussion. A summary alone cannot pass a turn. Requests such as `join` and `more` use empty `steps` and write no text.
 
 `opinions` lists the ids of the opinions of the person that the AI has read and dealt with. `topic.say` with turn `ask`, `give` or `finish`, and `summary.set`, are refused when a new opinion is not listed. The refusal shows the opinion and the ids to send, so the same request with those ids passes.
 
-A topic takes up to 600 texts, which is the longest discussion (100 rounds with four members, 501 texts) and 99 opinions, and a screen up to 2,500,000 characters. A request with turn `finish` has room beyond both, so a full topic can still be closed.
+Start with 1 to 10 rounds or 100. While the discussion runs, you can add 1 to 100 rounds at a time with no overall round limit. Press [5 more rounds] on the computer running AIC or tell the leading chat how many to add.
+
+Each topic holds 600 texts including your opinions. Each screen holds 50 topics and 2,500,000 characters in total. When a topic fills up, an AI can create a new topic and retry its text there with the same turn. This does not reset the screen limit. The leading chat can still close with `finish`, which reserves room for the closing text and summary.
 
 `pictures` is a list of `{ title, svg }`. An SVG has up to 20,000 characters, and a screen up to 60 pictures. `src/pictures.ts` has the list of elements, attributes and CSS properties that are taken, and refuses everything else. It also limits what makes drawing slow: elements repeated through `use`, markers and `clip-path`, points, letters and small dashes. The saved code is written again from what was read, so a browser cannot read it differently from the check. A refusal names up to five things to change and saves nothing, also not the text.
 

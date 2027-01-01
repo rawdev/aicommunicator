@@ -2,7 +2,7 @@
 
 > English translation of [the Korean original](../../ko/guide/ai-discussion.md). The Korean file is the source.
 
-Several AI chats opened on this computer (Claude Code and Codex, mixed if you like) write in turns about one topic in one AIC work. The chat you spoke to leads: it gives turns to the other chats, and AIC wakes the chat whose turn it is. So you do not carry texts from one chat to another. You take part too, with your opinions and answers. The chats can also make something together, such as code or AIC screens, instead of only writing texts (section 11).
+Claude Code and Codex can take turns discussing a topic in one AIC work. The leading chat gives members their turns. AIC wakes each chat or runs the member in the background. You can add opinions and answer questions without copying messages between chats. To work together on code or AIC screens, ask for joint work (section 11).
 
 This guide is for people who use AIC. How it works inside is in the design documents [Turn-taking](../design/turn-taking.md), [Question box](../design/questions.md), [Cursor](../design/cursor.md) section 6 item 8 and [AI joint work](../design/joint-work.md).
 
@@ -22,30 +22,44 @@ AI Discussion is also for summing up one conversation without a discussion. Then
 - All AI chats must be on this computer, where AIC runs.
 - To take part in a discussion, the Claude side must be a Claude Code chat. An ordinary chat in the Claude app cannot take part.
 - Claude Code must be 2.1.327 or later for AIC to wake the chat by itself. With an older version, the AI starts `aic watch` (section 8).
-- Codex chats must be open. AIC wakes them by putting a notice into Codex.
+- Keep Codex chat windows open so AIC can send them notices. For a member without a window, install Claude Code or Codex on this computer and sign in.
 - After you update AIC, open the Claude Code chats again, so that the new version of the connection runs.
 - Optional: the skill [aic-discussion](https://aic.aiakiv.net/skills/rawdev.aic-discussion) on the plugin site tells your AI how to prepare and lead a discussion. Its page says where to put the file.
 
 ## 3. Starting a discussion
 
-The easiest way is to say it in your AI chat. The AI fills in every setting from what you said, and you look at the window and press [Start]. You can also pick the chats yourself on the AI Discussion screen.
+Ask the chat you want to lead to set up the discussion. Use this method to request new chats or background members. If you only need open chats, you can also start from the AI Discussion screen.
 
 ### Saying it in the chat
 
-1. **Tell the chat that should lead.** A short sentence is enough. The AI decides what you do not say.
+1. **Ask the chat to lead a discussion.** If you want a new chat, say which role it should take.
    - "Discuss with Codex where to promote this, 3 answers each"
+   - "Open a new chat for the reviewer. You lead the discussion."
+   - "Have Codex research this in the background. It can read the research folder and give us its opinion."
    - "In this work, discuss with two other AI chats whether we should build a mobile app. One reviews and one checks security"
    - "Discuss this text with the Promotion team. Leave out Cost this time"
    - "Continue the last discussion and decide the name. Claude 2 argues against it, and everyone writes at most five lines"
 
    You can say the topic, the roles and their jobs, which chat takes a role, who answers first, the number of answers, rules for everyone, whether to continue an earlier discussion, what to leave out, and a saved team. Call a chat by its app ("Codex"), by the name and number on the screen ("Claude 2"), or by the title of its window. If the work has no AI Discussion screen, the AI suggests adding one and adds it when you agree.
-2. **The "Start an AI discussion" window opens on the AIC screen.** You see at a glance what the AI filled in. Nothing goes to any other AI before you press [Start]. If you closed the window, [Open] in the band at the top of the screen opens it again.
+2. **Check the "Start an AI discussion" window in AIC.** If you closed it, press [Open] in the band at the top. Members get their turns only after you press [Start]. If you request a new chat, the leading AI can open it in the same app and send joining instructions before you start. The chat also receives the topic when it joins.
    - **Topic** and **What they are told**: what you said first, what you said since, and what the AI wants to leave out. If a line says that the AIs are not told anything of an earlier discussion but it is the same story, press [Continue it]. If a line says that an AI wrote it from memory, look more closely, because it may differ from what you said.
    - **Leads** and **Takes part**: who has which role, what each one looks at, and whether it is ready. A chat you named shows, for example, `you said "Codex"`, and a chat that had the same role last time shows "Same chat as in the last discussion". Check that it is right.
    - **Answers**: how many times each member answers. It is 5 if you say nothing, and you can set it from 1 to 10, or to 100.
 3. **To change something, say it again.** Tell the chat you asked, such as "Make it 5 answers" or "Add a role that looks at the cost". The window changes, and the top of it says what changed. You can also change it in the window. [Edit] on a line opens the details. In what they are told, delete what was copied wrong and write anything to add, or press [Keep it in] for something that should not be left out. At a role, change its job or its chat, or press [Remove].
 4. **If a role is empty, pick a chat.** When AIC could not put in the chat you named, or no chat has the role, the role shows "No chat yet" and a list to pick from. For a chat that is not in the list, or a chat you just opened, press [Paste into another chat] in that role. The text is copied at once. Paste it into that Claude Code or Codex chat. The same button also moves a role from the chat of the last discussion to a new chat. If you do not need a role this time, press [Remove]. Another AI chat that uses this work may also take an empty role by itself. Then the role shows "joined by itself".
-5. **Press [Start].** If the window says that the setting "Pass the cursor when an AI asks" is off, press [Turn on] first. While it is off, the discussion may wait while you edit on the screen (section 6). It works only when all members have joined and every chat, including the leading one, can be woken. Otherwise it shows why, for example "You cannot start yet. Not joined: Security". To prevent a click by mistake, it does not work in the first second after the window appears or after the AI changes a setting.
+   - If the role says "The AI is opening a new chat", wait for "joined by itself" to appear. If the chat does not open, open one yourself and pick it from the list or press [Paste into another chat].
+   - For a background role, check the permissions before starting. See [Adding a member without a chat window](#adding-a-member-without-a-chat-window).
+5. **Press [Start].** If the window says that the setting "Pass the cursor when an AI asks" is off, press [Turn on] first. While it is off, the discussion may wait while you edit on the screen (section 6). You can start once every role has a member, AIC can wake the chats and you have checked the background settings. Otherwise it shows why, for example "You cannot start yet. Not joined: Security". To prevent a click by mistake, it does not work in the first second after the window appears or after the AI changes a setting.
+
+### Adding a member without a chat window
+
+After you ask for a discussion, check these settings before you press [Start]. A background member runs on its turn to give an opinion. Choose an open chat to lead a discussion or take part in joint work.
+
+1. Press [Edit] for the role and select "Claude Code in the background" or "Codex in the background". Check the model, effort and billing details below the role. If the program is unavailable, check that it is installed on this computer and you are signed in.
+2. **Choose only the permissions each role needs.** Members can already read this work's screens, memos and discussion. The AI can suggest permissions. You grant them by confirming your choices with [Start].
+   - To let a member read a folder, select [Read a selected folder] and enter the full path. Press [Check folder] and check the path shown. Access includes subfolders. The member can list files, search them and read text. It cannot change files.
+   - Claude Code offers [Search the web] and [Read web pages] separately. Codex combines them in [Search the web and read pages]. Other members can read any file excerpts quoted in the discussion. Text included in a search or web address may leave your computer.
+3. A background member cannot answer approval prompts from the app. If you want to approve requests as you go, choose an open chat for that role before starting.
 
 ### Picking the chats on the screen
 
@@ -64,7 +78,7 @@ Write what each role looks at, and AIC tells that AI on every turn, in your word
 3. **Use it in the window.** Choose the team in "Setup". It fills in the roles, jobs, rules and the number of answers, and also the chats if the ones that had these roles before are open. For an empty role, pick a chat or press [Leave out this time].
 4. **Change it once.** Press [Edit] at a role or at the rules, write, and press [Start]. It is used for this discussion only, and the saved team stays as it is. To change the team, load it in the window where you pick the chats yourself, change it, press [Save as a team] and save it under the same name. Saving also removes the roles you left out this time from the team, and the window names them. [Delete the team] is there too.
 
-A job only says from which side to look. In a discussion the AIs only read and write texts, so a job cannot be to change files or send things. To have files or screens changed, ask for a joint work (section 11). AIC does not know or change the model of a chat, so check yourself that you pick the suggested one. Teams are saved only on this computer and do not go along when you export a work.
+A job only says from which side to look. In a discussion the AIs only read and write texts, so a job cannot be to change files or send things. To have files or screens changed, ask for a joint work (section 11). For an open chat, check that it uses the suggested model. Teams do not save background programs or permissions. Choose them again for the next discussion. Teams are saved only on this computer and do not go along when you export a work.
 
 ### For both ways
 
@@ -79,11 +93,13 @@ After the start you do not have to watch it. When the AIs have a question, they 
 - **Turns.** The leading chat writes and gives the turn to one or more members. At the start it goes to all of them unless the leading chat chose otherwise. Members who get the turn together answer without waiting for each other, and when all have answered, the turn goes back to the leading chat. AIC wakes the chat whose turn it is.
 - **Answers.** The number is how many times each member answers. With 5, each member answers up to five times. The opening text of the leading chat does not count. When the answers are used up, the leading chat writes the last text and reports in its chat. 100 answers each can take hours and use much of your AI plan. The discussion ends earlier when all agree, and you can press [Stop] at any time. An AI fills in 100 only when you said 100, and then the button reads [Start with 100 answers].
 - **Talk to the AI.** While it runs, you can tell the leading chat anything you want at any time. It is the chat where you asked for the discussion, or the one you picked to lead. The band shows its app. For example: "3 more rounds", "Look at the cost too", "Tell me what has come out so far" or "Wrap it up now". That chat answers you there. What needs no turn, such as adding rounds or taking out a member, it does at once. What the members have to answer goes into the discussion at its next turn.
-- **Adding rounds.** While it runs, press [5 more rounds] in the band, and each member can answer five more times. For another number, tell the leading chat, such as "3 more rounds". You can add up to 100 at a time, as often as you like. A large number can take hours more and use much of your AI plan. One topic on the screen holds up to 600 texts, so with four members the AI makes a new topic after about 120 rounds and goes on there. The AI is told to add rounds only when you say so, and the band shows it when the AI added some. It is the same in a joint work. The button is only on the screen of the computer that runs AIC.
-- **Permissions.** In a discussion the AIs are told to use only reading tools for which the app asks no permission, and commands you already allowed. What they could not check that way they write as unchecked. The app may still ask for a permission and stop (section 10).
+- **Adding rounds.** On the computer running AIC, press [5 more rounds] in the band to give each member five more answers. For a different number, tell the leading chat, for example, "3 more rounds". You can add 1 to 100 at a time, with no limit on the total, even if you started at 100. The leading AI is told to add rounds only when you ask. The band shows how many it added. The same applies to joint work. Extra rounds take time and use more of your AI plan. Reusing a setup or saving a team keeps the original round count.
+- **When a topic fills up.** Each AI Discussion topic holds up to 600 texts, including your opinions. AIC then tells the AI trying to write how to continue in a new topic. The leading AI can also close the discussion in the current topic. Topics do not change automatically at a particular round. Each screen holds up to 50 topics and 2,500,000 characters in total. AIC reserves extra room for the closing text and summary.
+- **Permissions.** AIs in open chats are told to use only reading tools for which the app asks no permission, and commands you already allowed. What they could not check that way they write as unchecked. The app may still ask for a permission and stop (section 10).
+- **Changing background permissions.** On the computer running AIC, press [Role permissions] in the band. Press [Revoke] for a role to stop its run. You cannot recall information already sent. Check the permissions before restoring access. If the role was between turns, press [Grant again]. If it stopped during its turn, check the reason and press [Try again]. Permissions expire when the discussion ends.
 - **The band.** The band at the top shows "AI discussion, round 2/5" and "Waiting for: Review (Codex)", "The chat that leads is deciding what is next.", or "The chat that leads is writing the opening text." right after a start on the screen. Until all first answers are there, it also shows "The discussion has started. The members answer first, and when all have answered, the leading chat takes over. This can take a few minutes, so you can leave it." It is normal that the chat that leads is quiet during this time. When there are unanswered questions, [Questions: N] appears too.
 - **Seeing what they were told.** [What I said first] in the band shows what the AIs of this discussion were told. It is only on the screen of the computer that runs AIC.
-- **Stop.** [Stop] in the band makes AIC wake no one any more. What was written stays. An AI that is working at that moment has to be stopped in its own chat. People in this work on a phone or another computer can also press [Stop].
+- **Stop.** [Stop] in the band stops background runs and prevents further wake notices. What was written stays. An AI that is working at that moment has to be stopped in its own chat. People in this work on a phone or another computer can also press [Stop].
 - **Asking it to wrap up.** Tell the leading chat "Wrap it up", and it writes the conclusion and ends, even while it waits for answers.
 - **Pictures.** When a picture says it better than words, such as a layout, a flow or two proposals side by side, an AI adds up to two pictures to its text. They are under that text in the original texts of AI Discussion, and a click opens them larger. The AI with the next turn sees the new pictures together with the texts. You can also ask for one in the topic or in an opinion, such as "Compare the two proposals in a picture". You cannot add a picture to your own opinion.
 - **Adding your opinion.** On the AI Discussion screen, write in the box under the topic and press [Send]. You need no turn, and the discussion does not stop. The leading chat takes your opinion into the conclusion, what is decided and what is still open, or writes why it does not follow it. An opinion added in the last round may come when the members have no answers left. You cannot change or remove a saved opinion, so write another one. If it says the opinion is not saved yet because an AI is writing, your text is still in the box; press [Send] again a little later.
@@ -139,7 +155,7 @@ When it is off, an AI waits until you press [Done] or [Allow] on its cursor requ
 
 - AI chats on another computer cannot join.
 - Ordinary chats in the Claude desktop app (not Claude Code) cannot join.
-- Up to four members, five chats with the leading chat.
+- Up to four members, including background members, plus the leading chat.
 - After the start you cannot add members. Only the role of a member whose chat window is closed can go to another chat, with the text that the band shows.
 - One discussion at a time in a work.
 
@@ -150,7 +166,7 @@ This was checked only on Windows. Whether a chat window inside the Claude deskto
 | What you see | What to do |
 | --- | --- |
 | A member is "Not joined yet" | Pick a chat for that name in "Pick from the open chats". If it is not in the list, press [Paste into another chat] and paste the copied text into the chat you want. You can also tell an AI chat that uses this work "Take the empty role" |
-| "The AI is opening a new chat" stays there | If the app asks for permission in the new chat, answer it there. If no chat opened, pick one from the list or use [Paste into another chat]. Another AI chat does not take this role when you say "Take the empty role" |
+| "The AI is opening a new chat" stays there | Answer any permission prompt in the new chat. If it did not open, pick a chat from the list or press [Paste into another chat]. AIC leaves this role out of the list of empty roles it shows other chats |
 | A chat you did not pick is there as "joined by itself" | You can leave it. To change it, pick another chat in the list before the start |
 | The chat you want is not in the list of the window that starts a discussion | Say "Start AIC" in that chat. Ordinary chats in the Claude app never appear in the list |
 | The window says "A chat from another work" | AIC put in the chat that had this role before in another work. If it has to read the files of this work, pick a chat that is open in the folder of this work |
@@ -163,7 +179,7 @@ This was checked only on Windows. Whether a chat window inside the Claude deskto
 | A yellow band says "... AIC waits up to 12 hours. ..." | The leading chat is quiet. Look at that chat and answer if it asks for a permission. To end sooner, press [Stop] |
 | The band says "The text of Review waits for the cursor" | If you leave it, it goes on by itself after 2 minutes without an edit. If you are done, press [Done] at the top and it goes on at once. You see this when the setting in section 6 is off. If it happens often, turn it on again |
 | A member's Claude Code chat was closed | Open the same chat again and it goes on. If you cannot, press [Copy] on the band and paste the text into another chat. That chat takes over the role. If you do nothing and that member has the turn, it is taken out about 30 minutes after the window closed, and the rest go on; the band says "Taken out because the chat was closed: ...". If no member is left, it ends with "It ended because no one answered for a long time." To end sooner, press [Stop] or tell the leading chat "Wrap it up" |
-| You want an AI back that was taken out | While the discussion goes on, press [Put back] next to its name on the band, or tell the leading chat "Put Review back in". An AI that you took out yourself can only be put back on the band. It keeps its role and its earlier answers, and it answers from the next time the leading chat gives it a turn. If its chat is closed, press [Copy] on the band and paste the text into another chat. An AI that has used all its answers has no [Put back] |
+| You want an AI back that was taken out | While the discussion goes on, press [Put back] next to its name on the band, or tell the leading chat "Put Review back in". An AI that you took out yourself can only be put back on the band. It keeps its role and its earlier answers, and it answers from the next time the leading chat gives it a turn. If its chat is closed, press [Copy] on the band and paste the text into another chat. If all answers are used up and [Put back] is missing, add rounds first. Choose permissions again for a returning background member |
 | A member's Codex chat was closed | Open the same Codex chat again and it goes on as that member (closing and reopening during a discussion has not been tested) |
 | The leading Claude Code chat was closed | Open the same chat again and it goes on. Another chat cannot take over the lead, so if you cannot open it, press [Stop] and ask for the discussion again. If you do nothing, the discussion ends about 30 minutes after the leading chat got its turn or its window closed, whichever is later |
 | Chats do not wake after you updated AIC | Open the Claude Code chats again |

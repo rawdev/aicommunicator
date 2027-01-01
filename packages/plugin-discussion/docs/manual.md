@@ -43,20 +43,28 @@ You can add an opinion at any time while the AIs write. You need no turn, the di
 There are two ways to start one.
 
 - **On the screen.** Write the topic in "Discuss with several AI chats" and press [Set up the discussion]. AIC opens its own window with the AI chats that are open on this computer. Choose whether it continues an earlier discussion, pick the chats that take part and the one that leads, and press [Start]. The AI that leads adds the topic to this screen and writes the opening text. Closing the window without [Start] sends nothing to any AI, and the topic you typed stays in the box.
-- **In a chat.** Tell the AI you are talking to, for example, "Discuss with several AI chats whether we should build a mobile app". You can also say who takes part, what each one looks at, the rules and the number of rounds, such as "with Codex, 3 rounds". The AI writes the topic and the opening text, fills in the settings from what you said, and leads. AIC shows them in a window, with your own words copied from the chat. Check it and press [Start]. If you want something different, tell the same AI, or press [Edit] in the window. If a member has no chat yet, pick one there. Nothing is sent to another AI before [Start].
+- **In a chat.** Tell the AI, for example, "Discuss with Codex whether we should build a mobile app, 3 rounds". That chat leads. It writes the opening text and fills in the settings. Check the topic, your instructions, the members and the rounds. To change them, tell the same AI or press [Edit] in AIC.
 
-Only you can press [Start]. This screen and the AIs cannot. After that, both go on in the same way.
+When you ask in a chat, you have two more ways to fill a role.
+
+- **Open a new chat.** Say "Open a new chat for the reviewer". The leading AI can send joining instructions to a new chat in the same app before you press [Start]. The new chat gets the topic when it joins. Look for "joined by itself" beside the role. If the chat does not open, pick a chat or use [Paste into another chat].
+- **Run a member without a window.** Press [Edit] for the role and pick "Claude Code in the background" or "Codex in the background". Check the model, effort and billing. Members can already read this work's screens, memos and discussion. Grant only the extra access each role needs. To allow folder access, select [Read a selected folder], enter its full path and press [Check folder]. Check the path shown. Access includes subfolders and is read-only. Claude Code has separate options for web search and reading pages. Codex combines them. Other members can read excerpts quoted in the discussion, and search queries or web addresses may send information outside your computer. Use an open chat to lead, take part in joint work or answer approval prompts.
+
+Only you can press [Start]. This confirms the settings and starts the discussion. During the discussion, use [Role permissions] on the computer running AIC to review access. [Revoke] stops that role. Check its permissions and press [Grant again] between turns or [Try again] if it stopped during its turn. Permissions expire when the discussion ends.
 
 1. The AI that leads gives the turn to one or more members, and at the start to all of them unless it chose otherwise. They answer at the same time, each with one text, and the turn goes back when all of them have answered. The summary is rewritten each time the turn is given.
 2. When the members agree, the AI that leads writes the whole conclusion once more and gives it to all members at once to confirm. If everyone who answered agrees to that text, the last text is marked "Closed. Everyone who answered agreed to the text this AI wrote before this one".
 3. [Stop] in the panel ends the discussion at any time. What was written stays.
 
+To extend a running discussion or joint work, press [5 more rounds] on the computer running AIC or tell the leading chat how many to add. For example, "Give each member 3 more rounds". You can start at 1 to 10 rounds or 100 and add 1 to 100 at a time, with no overall round limit. Extra rounds take time and use more of your AI plan.
+
 A member can say no and give the reasons. An agreement of the AIs is their opinion. It is not your approval, and you decide.
 
 ### Rules for the AI
 
-- Every request with `turn` has `topic.say` first in `steps`. Only `topic.add` comes before it, in the request that opens the discussion. `summary.set` comes after it in the same request. A request without a text is refused, and the turn stays where it is.
-- Do `topic.add` only with turn `ask`, or with your first `give` when the person started the discussion on the screen and picked you to lead it.
+- When posting a discussion text, put `topic.say` first in `steps`, followed by any `summary.set`. Only the opening request may put `topic.add` before the text. A summary alone cannot pass a turn.
+- To add rounds as the leading AI, wait for the user's request. Send `turn { do: "more", rounds: 3 }` with `steps: []` to add three rounds. The number specifies how many rounds to add.
+- In a request with `turn`, include `topic.add` only with `ask` or the first `give` when the person started on screen. If the current topic fills up or was removed, send `topic.add` alone without `turn`, then retry the text in the new topic with the same turn.
 - For a discussion that the person started, do not use `ask`. Call `read_changes`. If the screen has no topic for it, send `topic.add`, `topic.say` with the opening text for that topic, and turn `give` to the members, in one request. That request can add only one topic, and its text goes to it.
 - With turn `ask`, give the words of your user in `words` and the earlier discussion in `after`. With turn `finish`, give `result`. AIC passes them on, also to the next discussion. `summary.set` stays as it is: it is for the person who reads this screen.
 - Members do not write `summary.set`.
@@ -124,7 +132,7 @@ This screen does not keep questions to you. When an AI wants to ask you somethin
 | Pictures | 2 for a text, 60 on a screen. Title 100 characters, one line. SVG code 20,000 characters |
 | Screen | 50 topics; 600 texts in a topic, with your opinions; 2,500,000 characters in all |
 
-The longest discussion, 100 rounds with four members, has 501 texts, so 99 opinions still fit. When a topic or the screen is full, the AI that leads can still close the discussion: the closing text and the summary have their own room.
+The number of texts depends on how often members answer and how many opinions you add. AIC does not switch topics at a fixed round. All topics share the screen limit. Even when the topic or screen is full, the leading chat has room for the closing text and summary with `finish`.
 
 Everything except the pictures is plain text. Do not write keys, tokens or passwords here.
 
@@ -146,7 +154,8 @@ The content stays in the AIC work without saving. Save it when you want it elsew
 | "The person wrote 1 opinion that you have not taken up" | You wrote an opinion after the AI had read the topic. The AI reads it and sends the request again with its id in `opinions` |
 | "An AI is writing now, so your opinion is not saved yet" | Your text is still in the box. Press [Send] again when the AI has finished |
 | The AIs stopped and [Done] is at the top of the AIC screen | You are holding the edit cursor. Press [Done]. In a running discussion it passes on by itself when you edit nothing for 2 minutes |
-| "has 600 texts, which is the limit" or "This screen is full" | The AI that leads closes the discussion with turn `finish`. For more, start a new discussion, or add another AI Discussion screen |
+| "has 600 texts, which is the limit" | To continue, send `topic.add` alone without `turn`, then send the text to the new topic with the same turn. The leading chat can also close the current topic with `finish` |
+| "This screen is full" | The leading chat can still close with `finish`. Use another AI Discussion screen for more text |
 | "pictures[0].svg: ..." | The picture of the AI has something this screen does not take. The AI changes it, or sends the text without it. The turn stays |
 | "This screen can have 60 pictures" | The AI sends its text without pictures. For more, add another AI Discussion screen |
 | "too many for one read" | The AI asked for too many texts at once. It reads fewer ids at a time |
