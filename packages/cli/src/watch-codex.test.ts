@@ -630,6 +630,51 @@ test('시작 알림을 넣는 사이 다른 작업으로 옮기면 늦게 온 �
   }
 });
 
+test('작업 시작 알림이 지연된 뒤 새 작업을 따라가도 실제 처리 확인까지 기다리고 다음 선택을 한 번만 보낸다', async (t) => {
+  const prev = process.env.AIC_CODEX_PICKUP_MS;
+  process.env.AIC_CODEX_PICKUP_MS = '25';
+  t.after(() => {
+    if (prev === undefined) delete process.env.AIC_CODEX_PICKUP_MS;
+    else process.env.AIC_CODEX_PICKUP_MS = prev;
+  });
+  const start = { id: 'start-1', status: 'created', document: 'B', closedAt: 'now' };
+  const core = await turnCore('A', { A: {}, B: { start } });
+  const sent: string[] = [];
+  const states: string[] = [];
+  const w = watcher(core, tmp(), {
+    prepare: async () => 'awaiting confirmation',
+    send: async (wake, delivery) => {
+      delivery.markPending();
+      sent.push(wake.id);
+      if (wake.kind === 'start') return 'late';
+    },
+    status: (state) => states.push(state),
+  });
+  try {
+    await until('A 감시', () => w.logs.some((l) => l.includes('work A. Watching')));
+    core.works.A.start = start;
+    core.notify('A', 'start');
+    await until('시간 초과', () => states.at(-1) === 'uncertain');
+    core.focus = 'B';
+    core.refocus();
+    await until('B 감시', () => w.logs.some((l) => l.includes('work B. Watching')));
+    await settle();
+    assert.deepEqual(sent, ['start-1']);
+    assert.equal(states.at(-1), 'uncertain', '작업이 바뀐 것만으로 성공으로 표시하지 않는다');
+    core.works.B.start = null;
+    core.notify('B', 'start');
+    await until('수신 확인', () => states.at(-1) === 'ready');
+    core.works.B.selection = selectionOf('s2');
+    core.notify('B', 'selection');
+    await until('다음 선택', () => sent.includes('s2'));
+    assert.deepEqual(sent, ['start-1', 's2']);
+  } finally {
+    w.stop.abort();
+    await w.done;
+    await core.close();
+  }
+});
+
 test('차례는 대화가 쉴 때까지 기다렸다가 아직 유효할 때만 한 번 넣는다. 다시 켜도 같은 차례는 넣지 않고, 다시 깨우기와 다음 맡기기는 넣는다', { timeout: 60_000 }, async () => {
   const data = tmp();
   const core = await turnCore('A', { A: {} });
