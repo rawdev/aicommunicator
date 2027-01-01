@@ -682,6 +682,83 @@
   .turn-run label { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; margin: 0; color: var(--text); font-size: 13px; white-space: nowrap; }
   .turn-run select { min-width: 0; }
   .turn-run select:is(:disabled, [aria-disabled="true"]) { opacity: .45; }
+  .background-permissions { flex: 1 1 100%; box-sizing: border-box; margin: 5px 0; min-width: 0; padding: 8px 12px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+  .background-permissions legend { padding: 0 5px; font-weight: 600; }
+  .background-permissions .permission-warning { margin: 0 0 5px; color: var(--warn); }
+  .background-permissions .note, .permission-list > .note { color: var(--muted); }
+  .background-permissions label { display: flex; gap: 6px; align-items: center; margin: 5px 0 1px; cursor: pointer; }
+  .background-permissions input[type="checkbox"] { accent-color: var(--accent); margin: 0; }
+  .permission-folder { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 5px 0; }
+  .permission-folder input { flex: 1 1 180px; min-width: 0; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; }
+  .permission-list { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--line); }
+  dialog[data-routine-dialog] { border: 0; border-radius: 15px; width: min(94vw, 580px); max-height: 92dvh; box-sizing: border-box; padding: 0; background: var(--panel); color: var(--text); font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; box-shadow: 0 18px 70px #061b4138; }
+  dialog[data-routine-dialog][open] { display: flex; flex-direction: column; }
+  dialog[data-routine-dialog]::backdrop { background: rgb(6 20 43 / 43%); }
+  [data-routine-dialog] header, [data-routine-dialog] .role-actions, [data-routine-dialog] .role-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+  [data-routine-dialog] header { background: #183555; color: white; padding: 13px 18px; justify-content: space-between; }
+  [data-routine-dialog] h2 { flex: 1; font-size: 17px; margin: 0; outline: none; }
+  [data-routine-dialog] header button { background: #ffffff17; border-color: #ffffff52; color: white; }
+  [data-routine-dialog] .role-body { padding: 16px 18px 8px; overflow-y: auto; }
+  [data-routine-dialog] .role-head strong { padding: 3px 9px; border-radius: 6px; color: white; background: #087264; }
+  [data-routine-dialog][data-engine=claude] .role-head strong { background: #6442ac; }
+  [data-routine-dialog] .role-actions { justify-content: flex-end; padding: 12px 18px; border-top: 1px solid var(--line); }
+  [data-routine-dialog] .role-jobs { margin: 10px 0; padding: 8px 10px 8px 25px; background: var(--bg); border-radius: 8px; max-height: 24vh; overflow: auto; }
+  [data-routine-dialog] p { margin: 7px 0; }
+  [data-routine-dialog] .role-note { color: var(--muted); font-size: 13px; }
+  [data-routine-dialog] .role-error:not(:empty) { padding: 6px 18px; color: var(--danger); }
+  [data-routine-dialog] .role-pick, [data-routine-dialog] .role-pick select, [data-routine-dialog] textarea { display: block; box-sizing: border-box; width: 100%; }
+  [data-routine-dialog] select, [data-routine-dialog] textarea { padding: 6px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+  dialog[data-routine-dialog="run"] { width: min(94vw, 720px); }
+  [data-routine-dialog="run"] .role-body { overscroll-behavior: contain; }
+  [data-routine-dialog="run"] h3 { margin: 0; font-size: 17px; }
+  [data-routine-dialog="run"] .run-role { margin: 10px 0; border: 1px solid var(--line); border-radius: 12px; padding: 11px 14px 6px; scroll-margin-block: 12px; }
+  [data-routine-dialog="run"] .run-role > p { margin: 4px 0; }
+  [data-routine-dialog="run"] .role-head .role-note:last-child { margin-left: auto; }
+  [data-routine-dialog="run"] .run-role[data-engine=claude] .role-head strong { background: #9c481e; }
+  [data-routine-dialog="run"] .run-role[data-engine=codex] .role-head strong { background: #2458a0; }
+  [data-routine-dialog="run"] [data-run-action=required] { max-width: min(40vw, 230px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  [data-routine-dialog="run"] summary { cursor: pointer; color: var(--accent, var(--text)); font-size: 13px; font-weight: 600; padding-block: 6px; }
+  [data-routine-dialog="run"] ol { padding-inline-start: 22px; }
+  [data-routine-dialog="run"] .run-order { margin: 5px 0; }
+  [data-routine-dialog="run"] .run-local {
+    margin: 6px 0 12px;
+    padding: 9px 13px;
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--accent) 6%, var(--panel));
+    font-size: 13px;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+    word-break: keep-all;
+  }
+  .run-local p { margin: 0; }
+  .run-local a, .run-local summary b { color: var(--accent); }
+  .run-local code { color: var(--text); user-select: all; }
+  [data-routine-dialog="run"] .run-ak summary {
+    display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px;
+    padding: 3px 0 0; color: var(--muted); font-weight: normal;
+  }
+  .run-ak summary::-webkit-details-marker { display: none; }
+  .run-ak[open] .run-show, .run-ak:not([open]) .run-hide { display: none; }
+  .run-ak summary b { white-space: nowrap; text-decoration: underline; text-underline-offset: 3px; }
+  .run-ak[open] p { margin-block: 8px; }
+  .run-ak p strong { display: block; }
+  .run-ak-example { padding-top: 8px; border-top: 1px solid var(--line); user-select: text; }
+  .run-notes { max-height: min(240px, 32vh); overflow: auto; user-select: text; margin-block: 6px; }
+  .run-notes > div { border-top: 1px solid var(--line); padding: 6px 0; }
+  .run-notes p { white-space: pre-wrap; }
+  .run-notes small { color: var(--muted); }
+  [data-routine-dialog="run"] .background-permissions { margin: 8px 0 0; min-width: 0; }
+  [data-routine-dialog="run"] .run-warning { display: block; padding: 8px 10px; background: color-mix(in srgb, #ec9600 12%, var(--panel)); border-left: 3px solid #cc8217; font-size: 13px; }
+  [data-routine-dialog="run"] .role-actions { flex: none; }
+  [data-routine-dialog="run"] .role-actions button:disabled { opacity: .52; cursor: not-allowed; }
+  [data-routine-dialog="run"] .run-cost { margin-right: auto; color: var(--muted); font-weight: 600; }
+  [data-routine-dialog="run"] input[type=number] { display: block; max-width: 100%; margin-top: 6px; padding: 6px; }
+  [data-routine-dialog="run"] select { max-width: 100%; }
+  @media (max-height: 460px) {
+    [data-routine-dialog="run"] .role-actions, [data-routine-dialog="run"] header { padding-block: 5px; }
+    [data-routine-dialog="run"] .run-cost .run-warning { padding: 1px 5px; display: inline; }
+  }
+  #turnBand:has(.background-permissions, .permission-list) { max-height: 48vh; overflow: auto; }
   /* 사람이 대화를 골라 시작하는 창. 줄마다 고르기, 진행, 역할 이름이다 */
   #turnDialog input[type="text"] { box-sizing: border-box; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; }
   #turnDialog .turn-said > textarea { width: 100%; color: var(--text); min-height: 0; margin: 0; padding: 4px 8px; border-color: var(--line); border-radius: 6px; box-sizing: border-box; resize: none; overflow: hidden; font-size: 13px; }
@@ -772,6 +849,96 @@
     #turnBand .turn-paste { order: 2; }
     .turn-part { grid-template-columns: minmax(0, 1fr) auto; }
     .turn-part > .turn-said { grid-column: 1 / -1; order: 1; }
+  }
+  /* 토론 화면의 말풍선과 역할 구분. 같은 대화를 고르는 줄과 미리 배정한 줄에 같은 색을 쓴다. */
+  #turnDialog, #turnBand {
+    --discussion-blue: #2357ba; --discussion-ink: #193962; --discussion-topic: #eaf2ff;
+    --discussion-green: #086749; --discussion-claude: #7142a6; --discussion-codex: #006e74;
+    --discussion-caution: #944109; --discussion-paper: #f5f8fe;
+  }
+  @media (prefers-color-scheme: dark) {
+    #turnDialog, #turnBand {
+      --discussion-blue: #9cc4ff; --discussion-ink: #d8e8ff; --discussion-topic: #233959;
+      --discussion-green: #77dfb4; --discussion-claude: #d8b1ff; --discussion-codex: #6cdbdb;
+      --discussion-caution: #ffc483; --discussion-paper: #262e39;
+    }
+  }
+  #turnDialog:has([data-turn-part="topic"]) { background: rgb(15 30 57 / 43%); }
+  #turnDialog .box:has([data-turn-part="topic"]) {
+    border: none; border-radius: 13px; box-shadow: 0 12px 55px rgb(9 22 50 / 22%);
+    --accent: var(--discussion-blue); --warn: var(--discussion-caution);
+  }
+  #turnDialog .box:has([data-turn-part="topic"]) #turnTitle {
+    display: flex; align-items: center; gap: 12px; margin: -12px -16px 10px; padding: 13px 18px;
+    color: white; font-size: 18px; font-weight: 700; line-height: 1.45; background: #203f83;
+  }
+  #turnDialog .box:has([data-turn-part="topic"]) #turnTitle::before {
+    content: ""; width: 32px; height: 27px; flex: none;
+    background: center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 28'%3E%3Cpath d='M14 8h15a4 4 0 0 1 4 4v7a4 4 0 0 1-4 4h-1v5l-6-5h-8a4 4 0 0 1-4-4v-7a4 4 0 0 1 4-4' fill='%235ee6cf'/%3E%3Cpath d='M5 1h14a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-8l-6 5v-5a4 4 0 0 1-4-4V5a4 4 0 0 1 4-4Z' fill='white' stroke='%23203f83' stroke-width='1.5'/%3E%3Cpath d='M6 7h12M6 11h8' stroke='%23203f83' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
+  }
+  #turnDialog #turnBody:has([data-turn-part="topic"]) { word-break: keep-all; overflow-wrap: anywhere; }
+  #turnDialog #turnBody:has([data-turn-part="topic"]) .turn-part { padding-block: 9px; }
+  #turnDialog #turnBody:has([data-turn-part="topic"]) .turn-part h3 { color: var(--discussion-ink); font-weight: 700; }
+  #turnDialog [data-turn-part="topic"] {
+    align-items: center; background: var(--discussion-topic); color: var(--discussion-ink); border-top: none;
+    margin: 10px -16px 0; padding-inline: 16px;
+  }
+  #turnDialog [data-turn-part="topic"] :is([data-turn="topic"], [data-turn="open-topic"]) { font-size: 15px; line-height: 1.5; font-weight: 650; }
+  #turnDialog [data-turn-part="topic"] + .turn-part { border-top: 0; }
+  #turnDialog .turn-row[data-turn-app="Claude Code"] { --speaker: var(--discussion-claude); }
+  #turnDialog .turn-row[data-turn-app="Codex"] { --speaker: var(--discussion-codex); }
+  #turnDialog .turn-row[data-turn-app] {
+    --voice: var(--speaker, var(--discussion-blue)); border-inline-start: 3px solid var(--voice);
+    padding: 4px 0 4px 10px; row-gap: 5px;
+  }
+  #turnDialog .turn-row[data-turn-app] .who { color: var(--voice); font-size: 14px; font-weight: 600; }
+  #turnDialog .turn-row[data-turn-app] .who strong { font-weight: 700; }
+  #turnDialog .turn-row[data-turn-app] .who .meta { font-weight: 400; }
+  #turnDialog .turn-row[data-state="ready"] .state { color: var(--discussion-green); }
+  #turnDialog .turn-row[data-state="ready"] .state::before { content: ""; display: inline-block; width: 7px; height: 7px; margin: 0 5px 2px 0; background: currentColor; border-radius: 50%; }
+  #turnDialog .turn-row:not([data-state="ready"]) { border-inline-start-color: var(--line); }
+  #turnDialog .turn-row:has([data-turn-lead]:checked) { background: var(--discussion-paper); }
+  #turnDialog .turn-chat input { accent-color: var(--voice); }
+  #turnDialog :is(.turn-run, .turn-rounds) select { padding: 3px 6px; border-color: color-mix(in srgb, var(--voice, var(--accent)) 26%, var(--line)); }
+  #turnDialog .turn-run label { color: var(--muted); }
+  .turn-fee { align-self: center; font-size: 12px; font-weight: 600; color: var(--discussion-caution); }
+  .turn-fee[data-fee="plan"] { color: var(--muted); font-weight: 400; }
+  #turnBand .turn-fee { display: block; }
+  #turnDialog .turn-row button[data-turn-drop] { color: var(--warn); }
+  #turnDialog :is(.turn-edit, .turn-foot .btn, .permission-folder .btn) { padding: 3px 9px; border-radius: 6px; }
+  #turnDialog .turn-edit { border: 0; background: color-mix(in srgb, currentColor 9%, var(--panel)); }
+  #turnDialog .turn-edit:enabled:hover { background: color-mix(in srgb, currentColor 16%, var(--panel)); }
+  #turnDialog .turn-foot { margin-inline: -16px; padding: 5px 16px 12px; background: var(--discussion-paper); }
+  #turnDialog .turn-foot .btn { border-color: color-mix(in srgb, var(--muted) 32%, var(--line)); padding: 5px 14px; }
+  #turnDialog .turn-foot .btn.primary { min-width: 92px; border-color: var(--accent); font-weight: 700; }
+  #turnDialog .turn-foot .btn.primary:enabled:hover { background: color-mix(in srgb, var(--accent) 85%, var(--text)); }
+  #turnDialog :is(input, button, select, textarea):focus-visible, .background-permissions :focus-visible { outline: 2px solid var(--discussion-blue); outline-offset: 2px; }
+  .background-permissions { background: color-mix(in srgb, var(--voice, var(--accent)) 4%, var(--panel)); border-color: color-mix(in srgb, var(--voice, var(--accent)) 20%, var(--panel)); margin-bottom: 0; word-break: keep-all; }
+  .background-permissions legend { color: var(--voice, var(--discussion-ink)); }
+  .background-permissions .permission-warning { color: var(--discussion-caution); }
+  .background-permissions [data-permission-warning] { color: var(--text); }
+  .background-permissions [data-permission-warning] strong { color: var(--discussion-caution); }
+  .background-permissions label { display: inline-flex; padding: 4px 7px; margin-inline-end: 6px; border-radius: 5px; color: var(--text); background: var(--panel); border: 1px solid var(--line); }
+  .background-permissions label:hover { border-color: var(--accent); }
+  .background-permissions label:has(:checked) { color: var(--discussion-green); font-weight: 600; border-color: currentColor; background: color-mix(in srgb, currentColor 8%, var(--panel)); }
+  .background-permissions input[type="checkbox"] { accent-color: var(--discussion-green); }
+  .background-permissions .note { margin: 3px 0; }
+  .background-permissions .permission-folder input { background: var(--panel); }
+  #turnDialog [data-turn-part="background"] .turn-said { background: var(--discussion-paper); padding: 7px 10px; border-radius: 6px; }
+  /* 대화가 셋 이상이면 역할 설명과 규칙을 한눈에 읽을 수 있도록 본문 폭을 늘리고 줄 사이 여백을 줄인다. */
+  @media (min-width: 900px) {
+    #turnDialog .box:has(.turn-rows > :nth-child(3)) { width: min(94vw, 880px); }
+    #turnDialog .box:has(.turn-rows > :nth-child(3)) #turnTitle { padding-block: 9px; margin-bottom: 6px; }
+    #turnDialog #turnBody:has(.turn-rows > :nth-child(3)) .turn-part { padding-block: 4px; }
+    #turnDialog #turnBody:has(.turn-rows > :nth-child(3)) .turn-row { padding-block: 0; row-gap: 2px; }
+    #turnDialog #turnBody:has(.turn-rows > :nth-child(3)) .turn-edit { padding: 1px 7px; }
+    #turnDialog #turnBody:has(.turn-rows > :nth-child(3)) .turn-foot { padding-top: 2px; margin-top: 5px; }
+  }
+  @media (max-width: 560px) {
+    #turnDialog .turn-part { row-gap: 5px; }
+    #turnDialog .turn-row[data-turn-app] { padding-inline-start: 7px; }
+    #turnDialog .turn-foot .btn { padding-inline: 11px; }
+    #turnDialog .background-permissions { padding-inline: 8px; }
   }
   /* 휴대폰에서 접속하기(install-and-cli.md 12절 8번). 작은 창이다. QR 코드는 어두운 화면에서도 흰 바탕에 검은 모듈로 그린다(카메라가 읽도록) */
   /* 내용의 높이가 바뀌어도 두 칸의 버튼이 움직이지 않게 위에 붙인다 */

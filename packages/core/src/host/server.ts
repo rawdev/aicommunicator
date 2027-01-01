@@ -97,6 +97,8 @@ import {
 import { Switches } from '../switch/switch.ts';
 import { QuestionDeliveries } from '../questions/delivery.ts';
 import { Launch, type LaunchHooks } from '../launch/launch.ts';
+import { RoutineRoles } from '../routines/roles.ts';
+import { RoutineRuns } from '../routines/runs.ts';
 import { isQuestionOp } from '../questions/operations.ts';
 import { screenAnswerLog } from '../questions/questions.ts';
 import { talkChoice, writeTalk } from '../talks/talks.ts';
@@ -825,6 +827,7 @@ export function startCoreServer(opts: {
   // 저장 작업이 끝난 뒤에만 알린다(017 6절). 화면은 알림을 받으면 전체를 다시 읽는다.
   // 파일이 있는 작업이면 쓰이지 않게 된 큰 파일이 있는지 보고, 있으면 화면이 지울지 묻도록 file 알림을 보낸다(rawdev 2026-11-25 "뺄때 삭제를 물어봐")
   engine.onCommit = (documentId, latest) => {
+    routines.afterCommit(documentId);
     // 번호가 바뀐 창의 지켜보기를 막 끊었을 수 있다(reconnectWatches). 끝난 연결에 쓰면 코어가 꺼진다
     for (const res of listeners.get(documentId) ?? []) if (!res.writableEnded) res.write(`data: ${latest}\n\n`);
     void workFiles.afterCommit(documentId).then(
@@ -1025,6 +1028,8 @@ export function startCoreServer(opts: {
   });
   turns.background = (engines) => runs.status(engines);
   turns.backgroundPays = (engine) => runs.pays(engine);
+  turns.backgroundAccount = (engine) => runs.account(engine);
+  turns.backgroundDefault = (engine) => runs.defaultModel(engine);
   turns.modelName = (engine, id) => runs.modelName(engine, id);
   turns.runSince = (chat, at) => runs.since(chat, at);
   turns.onChange = (documentId, exchange) => {
@@ -1444,6 +1449,32 @@ export function startCoreServer(opts: {
       }];
     }));
   };
+  const routineRoles = new RoutineRoles({
+    data: opts.data, storage: storageOf, chats: turnChats, known: () => receivers.uses().map((u) => u.chat),
+    alias: (document, chat) => receivers.named(document, chat) ? receivers.nameOf(document, chat).name : null,
+    runs, launch, log,
+    read: ({document, instance, record}) => reads.routineRecord({documentId: document, participant: HUMAN_ID, tool: {name: 'host'}}, instance, record),
+  });
+  const routines = new RoutineRuns({
+    data: opts.data, roles: routineRoles, runner: opts.session?.background ?? null, log,
+    present: ({ document, instance, record }) =>
+      reads.hasRoutine({ documentId: document, participant: HUMAN_ID, tool: { name: 'host' } }, instance, record),
+    // 브라우저에 갱신만 알린다. 사용자 화면의 상태 알림이 대화창을 깨우면 안 된다.
+    changed: document => {
+      for (const r of showTo(document)) r.write('event: routine-run\ndata: -\n\n');
+    },
+    url: () => 'http://127.0.0.1:' + port + '/mcp',
+    ended: (id) => {
+      for (const s of [...sessions.values()]) if (s.chat?.run?.id === id) void s.transport.close().catch(() => undefined);
+    },
+    notify: (document, chat) => {
+      engine.onNotice(document, 'routine', '');
+      if (chat.startsWith('codex:')) {
+        if (routines.dispatch.waiting(chat)) startChosen(chat);
+        broadcast('focus', chat.slice('codex:'.length));
+      } else tellBridge(chat.slice('claude:'.length));
+    },
+  });
   // 사용자가 부른 대화를 찾는 데만 쓴다. 제목과 작업의 이름은 turns 밖으로 나가지 않는다
   turns.openChats = async (documentId) =>
     (await turnChats(documentId)).map(({ chat, view: v }) => ({
@@ -1540,6 +1571,8 @@ export function startCoreServer(opts: {
   const readingCreated = new Set<string>();
   /** 없는 작업이나 휴지통으로 간 작업의 것을 모두 잊는다. */
   const forgetWork = (documentId: string) => {
+    routines.workGone(documentId);
+    routineRoles.workGone(documentId);
     questions.workGone(documentId);
     receivers.workGone(documentId);
     bridges.again(documentId);
@@ -1567,14 +1600,15 @@ export function startCoreServer(opts: {
   /** 화면에 보이는 이름. 이름이 없으면 앱의 이름이고, 같은 앱이 여럿이면 번호를 붙인다. */
   const receiverLabel = (c: { name: string | null; app: string; number: number | null }) => c.name ?? (c.number === null ? c.app : `${c.app} ${c.number}`);
   /** join_work(chat-receiver.md 3절). 등록하고 지금 누가 받는지 답한다. */
-  const joinWork = async (documentId: string, chat: string, name: string, receive: boolean | undefined): Promise<JoinedWork> => {
+  const joinWork = async (documentId: string, chat: string, name: string, receive: boolean | undefined, routineLink?: string): Promise<JoinedWork> => {
     const row = await engine.storage.transaction(documentId, (tx) => tx.document(), { readOnly: true });
     if (!row) {
       forgetWork(documentId);
       throw new AicError('TARGET_NOT_FOUND', `Cannot find work ${documentId}. Nothing changed. Look at the ids in list_documents`);
     }
     receivers.created(documentId, row.createdAt);
-    const joined = receivers.join(documentId, storageOf(documentId) ?? '', chat, name, receive);
+    const join = () => receivers.join(documentId, storageOf(documentId) ?? '', chat, name, receive);
+    const joined = routineLink ? await routineRoles.connect(documentId, chat, routineLink, join) : join();
     receivers.created(documentId, row.createdAt);
     receiverSoon();
     const v = receiverView(documentId);
@@ -1631,7 +1665,7 @@ export function startCoreServer(opts: {
     return {
       works: used.filter((d) => !trashed.has(d)).slice(0, CHAT_WORKS_MAX),
       // 사람이 이 대화를 고른 작업 모두와, 이 대화가 받을 차례인 알림이 남은 작업도 지켜본다(chat-receiver.md 2절). 고른 작업은 다른 대화가 받지 않으므로 빼지 않는다
-      due: [...new Set([...turns.worksOf(id), ...questions.dueWorks(id), ...receivers.worksOf(id).chosen, ...bridges.worksOf(id).filter(mayHaveSent)])],
+      due: [...new Set([...turns.worksOf(id), ...questions.dueWorks(id), ...receivers.worksOf(id).chosen, ...bridges.worksOf(id).filter(mayHaveSent), ...(routines.dispatch.waiting(id) ? [routines.dispatch.waiting(id)!.document] : [])])],
       inbox: bridges.alive(chat),
       ...(starts.pending(chat) || questions.asking(id) ? { open: true as const } : {}),
     };
@@ -1846,9 +1880,12 @@ export function startCoreServer(opts: {
     noteWake(chat, req);
     // 밀린 창에 세션이 없는 동안 원래 번호로 이은 aic watch 가 있으면 이 창의 번호로 다시 잇게 한다
     if (chat.own && chat.id) reconnectWatches(chat.own, chat.id);
-    const server = buildMcpServer(engine, reads, generations, switches, links, participant, {
+    const server = run && run.policy.kind !== 'discussion' ? routines.dispatch.server(run) : buildMcpServer(engine, reads, generations, switches, links, participant, {
       // 대화의 번호를 알면 그 대화만 깨우는 명령을 준다(turn-taking.md 4절). 안내문, start_work, watch 꺼짐 알림이 모두 이 명령을 쓴다
-      ...(run ? { run: { document: run.document } } : {}),
+      ...(run ? { run: {
+        document: run.document, policy: run.policy, active: () => runs.active(run),
+        ...(run.folder && run.policy.files ? { files: turns.filesForRun(run.folder) } : {}),
+      } } : {}),
       watchCommand: run ? undefined : opts.watchCommand && sent ? `${opts.watchCommand} --chat ${sent}${window ? ` --window ${window.own}.${window.at}` : ''}` : opts.watchCommand,
       turns,
       questions,
@@ -1894,6 +1931,7 @@ export function startCoreServer(opts: {
         sessionOpen: (id: string) => sessions.has(id),
         chatOpen,
         joinWork,
+        routineTask: (document, who, request, payload) => routines.dispatch.handle(document, who, request, payload),
         named: (document: string, id: string) => receivers.named(document, id),
       },
     });
@@ -1904,7 +1942,7 @@ export function startCoreServer(opts: {
         sessions.set(id, { transport, server, participant, ai: clientName, local, chat, lastAt: Date.now(), streams: 0, streamEndedAt: 0, pending: 0, finishedAt: 0, closing: false });
         if (run) {
           // 여는 사이에 실행이 끝났다
-          if (!runs.uses(run.id)) setImmediate(() => void transport.close().catch(() => undefined));
+          if (!runs.uses(run.id) && !routines.dispatch.uses(run.id)) setImmediate(() => void transport.close().catch(() => undefined));
           return;
         }
         noteMet(chat);
@@ -3019,6 +3057,8 @@ export function startCoreServer(opts: {
       const more = chat ? await chatWatchView(chat) : {};
       const turnWork = turn ? turns.workFor(turn) : null;
       if (turnWork) return json(res, 200, { ok: true, document: turnWork, from: 'turn', ...more });
+      const task = turn && routines.dispatch.waiting(turn);
+      if (task) return json(res, 200, { ok: true, document: task.document, from: 'routine', ...more });
       const questionWork = turn ? questions.workFor(turn) : null;
       if (questionWork) return json(res, 200, { ok: true, document: questionWork, from: 'question', ...more });
       // 그다음은 사람이 화면에서 보낸 것을 이 대화가 받을, 아직 읽지 않은 작업이다(from: sent, chat-receiver.md 2절). aic bridge 는 더한 칸으로 안다
@@ -3342,7 +3382,7 @@ export function startCoreServer(opts: {
       if (g[2] === 'selections' && req.method === 'DELETE' && g[3] === 'current') return json(res, 200, await generations.clearSelection(gctx));
       return json(res, 404, { error: 'not found' });
     }
-    const m = /^\/api\/documents\/([^/]+)\/(screen|concept|memos|questions|record-links|screen-links|changes|operations|restore|undo|redo|undo-state|history|events|instances|instance-add|instance-title|instance-active|instance-unlist|groups|archive|link-option|external|relay|relays|relay-log|link-lights|switch|cursor|turns|turn-chats|receiver|waiting|watch-waiting|activity|show)$/.exec(url.pathname);
+    const m = /^\/api\/documents\/([^/]+)\/(screen|concept|memos|questions|record-links|screen-links|changes|operations|restore|undo|redo|undo-state|history|events|instances|instance-add|instance-title|instance-active|instance-unlist|groups|archive|link-option|external|relay|relays|relay-log|link-lights|switch|cursor|turns|turn-chats|routine-roles|routine-run|receiver|waiting|watch-waiting|activity|show)$/.exec(url.pathname);
     if (!m) return json(res, 404, { error: 'not found' });
     // 원격 참여자의 요청이면 local 을 false 로 둔다. 읽기의 답에 이 컴퓨터의 경로를 싣지 않는다(read_changes 의 작업 폴더 알림, draft_participant_cursor.md 2.3절)
     const ctx: RequestContext = { documentId: decodeURIComponent(m[1]), participant, tool: { name: 'host' }, ...(localCaller(req, participant) ? {} : { local: false }) };
@@ -3524,7 +3564,8 @@ export function startCoreServer(opts: {
         // drop 은 시작 전과 도는 토론에서 참가자를 빼고, skip 은 도는 토론에서 기다리던 참가자의 이번 차례를 건너뛰고, back 은 도는 토론에서 빠진 참가자를 다시 넣는다. 셋 다 { id, member } 다.
         // more 는 도는 동안 AI 마다 답하는 횟수를 rounds 만큼 늘린다. { id, rounds, from } 이고 from 은 화면이 보인 지금의 횟수다.
         // assign 은 chat 대신 background: 'claude' | 'codex' 로 백그라운드 AI 를 넣는다. model 과 effort 는 고른 것만 준다. retry 는 실행이 실패해 멈춘 백그라운드 참가자를 다시 켠다.
-        // 백그라운드 참가자가 있는 start 와 retry 의 pays 는 화면이 보인, engine 마다의 값을 내는 방법이다. 지금과 다르면 거절한다.
+        // start와 retry는 화면에 보인 요금 방식(pays), 배정별 허락(permissions), 설정 확인 값(seen)을 받는다.
+        // check-folder는 실제 경로를 확인하고 revoke는 한 역할의 허락을 취소한다. 모두 이 컴퓨터의 사람만 할 수 있다.
         // GET ?talks=1 은 끝난 토론의 기록까지 준다(TalksRead). 이 컴퓨터의 사람만이다
         // 사람만 읽고 누른다. AI 의 요청은 apply_operation 의 turn 이고, AI 가 스스로 시작하지 못하게 한다. 원격 사람은 줄인 모양(limited: true)을
         // 읽고 멈추기만 한다
@@ -3537,8 +3578,12 @@ export function startCoreServer(opts: {
         }
         if (req.method === 'GET') return view();
         if (req.method !== 'POST') return json(res, 405, { error: 'GET or POST' });
-        const b = (await body(req)) as { action?: unknown; talk?: unknown; setup?: unknown; id?: unknown; rounds?: unknown; member?: unknown; seen?: unknown; chat?: unknown; instance?: unknown; topic?: unknown; lead?: unknown; members?: unknown; make?: unknown; background?: unknown; model?: unknown; effort?: unknown; pays?: unknown; from?: unknown };
+        const b = (await body(req)) as { action?: unknown; talk?: unknown; setup?: unknown; id?: unknown; rounds?: unknown; member?: unknown; seen?: unknown; chat?: unknown; instance?: unknown; topic?: unknown; lead?: unknown; members?: unknown; make?: unknown; background?: unknown; model?: unknown; effort?: unknown; pays?: unknown; from?: unknown; permissions?: unknown; folder?: unknown };
         if (ctx.local === false && b.action !== 'stop') return localOnly(res);
+        if (b.action === 'check-folder') {
+          if (typeof b.folder !== 'string') throw new AicError('INVALID_INPUT', 'Enter a folder to check.');
+          return json(res, 200, { ok: true, folder: turns.checkBackgroundFolder(b.folder) });
+        }
         const pays = typeof b.pays === 'object' && b.pays !== null ? { pays: b.pays as Record<string, unknown> } : {};
         const goodRounds = () => {
           const rounds = personRounds(b.rounds);
@@ -3599,7 +3644,7 @@ export function startCoreServer(opts: {
           const setup = turnSetup(b.setup);
           const now = await engine.storage.transaction(ctx.documentId, async (tx) => ({ latest: (await tx.latestRevision())!, talks: choice ? await talkViews(tx) : [] }), { readOnly: true });
           const background = await runs.status(turns.runEngines(ctx.documentId), true);
-          turns.start(ctx.documentId, { id: b.id, seen: b.seen, background, ...pays, ...now, ...rounds, ...(choice ? { choice } : {}), ...(setup ? { setup } : {}), make: b.make === true });
+          turns.start(ctx.documentId, { id: b.id, seen: b.seen, background, permissions: b.permissions, ...pays, ...now, ...rounds, ...(choice ? { choice } : {}), ...(setup ? { setup } : {}), make: b.make === true });
           usedTeam();
         } else if (b.action === 'decline') turns.decline(ctx.documentId, b.id);
         else if (b.action === 'stop') turns.stop(ctx.documentId, b.id);
@@ -3625,11 +3670,38 @@ export function startCoreServer(opts: {
             const to = { engine, ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }) };
             turns.assign(ctx.documentId, { id: b.id, member: b.member, seen: b.seen, to, background: await runs.status([engine], true) });
           }
+        } else if (b.action === 'revoke') {
+          if (typeof b.member !== 'string') throw new AicError('INVALID_INPUT', 'Choose a role to revoke.');
+          turns.revokeRun(ctx.documentId, b.id, b.member, b.seen);
         } else if (b.action === 'retry') {
           if (typeof b.member !== 'string') throw new AicError('INVALID_INPUT', 'member is the name of the background member to run again');
-          turns.retryRun(ctx.documentId, { id: b.id, member: b.member, background: await runs.status(turns.runEngines(ctx.documentId, b.member), true), ...pays });
-        } else throw new AicError('INVALID_INPUT', 'action is open, start, decline, stop, drop, skip, back, more, assign or retry');
+          turns.retryRun(ctx.documentId, { id: b.id, member: b.member, background: await runs.status(turns.runEngines(ctx.documentId, b.member), true), ...pays, permissions: b.permissions, seen: b.seen });
+        } else throw new AicError('INVALID_INPUT', 'action is open, start, decline, stop, drop, skip, back, more, assign, check-folder, revoke or retry');
         return view();
+      }
+      case 'routine-run':
+      case 'routine-roles': {
+        if (await isAi(participant)) throw new AicError('PERMISSION_DENIED', 'Only the person on this computer chooses routine roles.', 'person_only');
+        if (ctx.local === false || participant !== HUMAN_ID) return localOnly(res);
+        const instance = url.searchParams.get('instance'), record = url.searchParams.get('record'), role = url.searchParams.get('role');
+        if (!instance || !record) throw new AicError('INVALID_INPUT', 'Select a saved routine on this screen.');
+        const target = {document: ctx.documentId, instance, record};
+        if (m[2] === 'routine-run') {
+          if (req.method === 'GET') {
+            const q = url.searchParams;
+            return json(res, 200, { ok: true, ...(await routines.status(target, q.get('since'), q.get('past'), q.get('step'), q.get('lap'))) });
+          }
+          if (req.method !== 'POST') return json(res, 405, { error: 'GET or POST' });
+          return json(res, 200, { ok: true, ...(await routines.act(target, await body(req))) });
+        }
+        if (req.method === 'GET') return json(res, 200, {ok: true, ...(await routineRoles.view(target, role, url.searchParams.has('fresh')))});
+        if (req.method !== 'POST') return json(res, 405, {error: 'GET or POST'});
+        if (!role) throw new AicError('INVALID_INPUT', 'Choose a role.');
+        const b = (await body(req)) as {action?: unknown; seen?: unknown; chat?: unknown; allow?: unknown; folder?: unknown} | null;
+        if (!b) throw new AicError('INVALID_INPUT', 'Choose an action.');
+        if (b.action === 'check-folder' && typeof b.folder === 'string') return json(res, 200, {ok: true, folder: turns.checkBackgroundFolder(b.folder)});
+        const result = await routineRoles.act({...target, role}, b);
+        return json(res, 200, {ok: true, ...result});
       }
       case 'turn-chats': {
         // 토론에 넣을 수 있는, 지금 열려 있는 대화(turn-taking.md 6절). 다른 작업의 이름도 있어 이 컴퓨터의 사람에게만 준다
@@ -3738,6 +3810,7 @@ export function startCoreServer(opts: {
               proposal: got('switch') ? p : null,
               selection: got('selection') ? fresh : null,
               turn: turns.waitingFor(ctx.documentId, turnChat),
+              routine: routines.dispatch.waiting(turnChat, ctx.documentId)?.request ?? null,
               questions: await withWords(questions.waitingFor(ctx.documentId, turnChat, false)),
               cursor: engine.cursors.allowedWake(ctx.documentId, ctx.participant, cursorOwner(ctx.participant, null, chat), false),
               start: startFor(starts.outcomeFor(ctx.participant, false, (opener) => opener?.chat === chat), ctx.local !== false),
@@ -3753,6 +3826,8 @@ export function startCoreServer(opts: {
           const shown = fresh && !watcher.local ? { ...unsure, elsewhere: true as const } : fresh;
           const given = { ...waiting, proposal: sent.switch ? p : null, selection: sent.selection ? shown : null, ...(turnChat ? { turn, questions: null } : {}) };
           if (turn) return json(res, 200, { ok: true, ...given, start: null, cursor: null });
+          const routine = turnChat && routines.dispatch.waiting(turnChat, ctx.documentId);
+          if (routine) return json(res, 200, { ok: true, ...given, routine: routine.request, start: null, cursor: null });
           // 질문함의 답과 사람의 질문(questions.md 4절). 차례처럼 한 번에 하나만 깨우므로 있으면 시작의 결과와 커서는 다음에 준다
           const asked = turnChat ? await withWords(questions.waitingFor(ctx.documentId, turnChat, m[2] === 'waiting')) : null;
           if (asked) return json(res, 200, { ok: true, ...given, start: null, cursor: null, questions: asked });
@@ -3936,7 +4011,8 @@ export function startCoreServer(opts: {
     const needsKey = url.pathname === '/mcp' || url.pathname.startsWith('/api/');
     if (!needsKey) return json(res, 404, { error: 'not found' });
     // 백그라운드 참가자의 표(turns/background.ts). MCP 에서, 이 컴퓨터의 연결로만 받는다
-    const run = runs.byTicket(/^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? '')?.[1] ?? '');
+    const ticket = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? '')?.[1] ?? '';
+    const run = runs.byTicket(ticket) ?? routines.dispatch.byTicket(ticket);
     if (run && url.pathname === '/mcp' && localCaller(req, AI_ID)) return handleMcp(req, res, AI_ID, run);
     const participant = run ? null : await auth.identifyHeader(req.headers.authorization);
     if (!participant) return json(res, 401, { error: 'A connection ID is required' });
@@ -4030,7 +4106,7 @@ export function startCoreServer(opts: {
       try {
         const storage = starts.places.route(documentId).slot.name;
         const row = await engine.storage.transaction(documentId, (tx) => tx.document(), { readOnly: true });
-        return row ? { storage, createdAt: row.createdAt, trashed: !!row.deletedAt || !!row.purgedAt } : null;
+        return row ? { storage, createdAt: row.createdAt, imported: row.importedAt ?? null, trashed: !!row.deletedAt || !!row.purgedAt } : null;
       } catch (e) {
         log(`${file}: could not read ${documentId} yet, so ${left} as it is: ${(e as Error).message}`);
         return 'unknown';
@@ -4047,6 +4123,7 @@ export function startCoreServer(opts: {
     }
     for (const documentId of new Set(turns.chats().map((c) => c.documentId))) turnCodex(turns.view(documentId)!.id);
     runs.begin();
+    await routines.resume(find('routine-runs', 'the execution stays paused'));
   };
 
   return participantsReady.then(() => new Promise<CoreServer>((resolve, reject) => {
@@ -4083,6 +4160,7 @@ export function startCoreServer(opts: {
           if (receiverTimer) clearTimeout(receiverTimer);
           for (const set of listeners.values()) for (const r of set) r.end();
           for (const r of globalListeners) r.end();
+          routines.close();
           await runs.close();
           for (const s of sessions.values()) await s.transport.close();
           receivers.close();

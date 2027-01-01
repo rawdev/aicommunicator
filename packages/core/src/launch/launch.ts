@@ -33,6 +33,17 @@ export interface LaunchOptions {
 export class Launch {
   constructor(private readonly o: LaunchOptions) {}
 
+  /** 연결할 역할과 일은 주소에 넣지 않는다. 코어가 발급한 일회용 번호만 담는다. */
+  async openRole(app: StartApp, document: string, link: string, current: () => boolean) {
+    const line = startLine(document, link);
+    const hooks = this.o.hooks;
+    try {
+      const state = hooks?.open && (await hooks.apps())[app];
+      if (state?.registered && state.route && hooks?.open && current()) return { opened: hooks.open(newChatAddress(state.route, document, link)), line };
+    } catch { /* 직접 연 창에 붙일 글을 보인다. */ }
+    return { opened: false, line };
+  }
+
   /** path 는 /api/launch 뒤의 글이다. 없는 주소면 null 이다. */
   async handle(method: string, path: string, body: () => Promise<unknown>): Promise<{ status: number; body: unknown } | null> {
     const hooks = this.o.hooks;

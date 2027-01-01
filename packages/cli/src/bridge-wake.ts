@@ -8,7 +8,7 @@ import { phoneWakeText, selectionWakeText } from '../../core/src/activity/wake-w
 import { questionWakeText } from '../../core/src/questions/text.ts';
 import { turnWakeText } from '../../core/src/turns/text.ts';
 import type { ClaudeInbox } from './claude-inbox.ts';
-import { followFocus, observeChat, plainId, readChatWakes, readChatWorks, type BridgeNotice } from './watch.ts';
+import { followFocus, observeChat, plainId, readChatWakes, readChatWorks, routineWakeText, type BridgeNotice } from './watch.ts';
 
 /** 도구를 부른 작업 가운데 지켜보는 수. 토론이나 받을 답이 있는 작업은 여기에 넣지 않고 늘 더한다. */
 export const WATCHED_WORKS_MAX = 5;
@@ -65,6 +65,8 @@ export function bridgeWakeText(w: BridgeNotice): string | null {
   switch (w.kind) {
     case 'turn':
       return `${turnWakeText(w.document, w.turn)}\n${open}`;
+    case 'routine':
+      return routineWakeText(w.document, w.id);
     case 'question':
       return `${questionWakeText(w.document, w.questions)}\n${open} ${done}`;
     case 'cursor':

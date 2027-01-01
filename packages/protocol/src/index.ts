@@ -321,6 +321,8 @@ export interface SwitchProposalView {
  * 싣고, 나머지는 more 에 개수만 적는다.
  */
 export interface WaitingRead {
+  /** 이 대화만 읽을 수 있는 루틴 요청. 알림에는 입력을 넣지 않는다. */
+  routine?: string | null;
   latest: RevisionId;
   pending: Array<{ revision: RevisionId; participant: ParticipantId; name: string; summary: string }>;
   more: number;
@@ -626,7 +628,7 @@ export interface TurnSetup {
   rules?: string;
   rulesBy?: 'ai';
   team?: string;
-  /** 백그라운드 Claude Code 가 읽을 폴더의 전체 경로. 빈 글이면 폴더가 없고, 빼면 요청한 그대로다. 그런 참가자가 있는 토론의 start 에만 쓴다. */
+  /** 옛 화면을 알아보는 용도다. 새 화면은 시작 요청에 역할별 permissions를 보낸다. */
   folder?: string;
 }
 
@@ -637,7 +639,28 @@ export type BackgroundEngine = 'claude' | 'codex';
 /** 그 프로그램의 이름. */
 export type BackgroundApp = 'Claude Code' | 'Codex';
 /** 실행이 차례를 마치지 못한 까닭. limit 은 사용 한도, login 은 로그인이 없음, account 는 시작한 뒤 계정이 바뀜, missing 은 프로그램이 없음, other 는 그 밖이다. */
-export type BackgroundCause = 'limit' | 'login' | 'account' | 'missing' | 'other';
+export type BackgroundCause = 'limit' | 'login' | 'account' | 'missing' | 'permission' | 'other';
+
+/** AI의 제안과 이 컴퓨터에서 사람이 허락한 값은 형태부터 다르다. */
+export interface PermissionRequest {
+  webSearch?: { reason: string };
+  webFetch?: { reason: string };
+  readFolder?: { reason: string; folder?: string };
+  save?: { reason: string; folder?: string; how: 'new' | 'append' };
+}
+
+export interface BackgroundPermissions {
+  webSearch: boolean;
+  webFetch: boolean;
+  readFolder?: string;
+  save?: { folder: string; how: 'new' | 'append' };
+}
+
+/** POST turns의 permissions. role은 이 토론의 배정마다 다른 값이다. 이름으로 허락을 넘기지 않는다. */
+export interface BackgroundApproval {
+  role: string;
+  allow: BackgroundPermissions;
+}
 /** 무엇으로 값을 내는가. plan 은 구독의 사용량, key 는 API 요금이다. */
 export type BackgroundPays = 'plan' | 'key' | 'unknown';
 /** 백그라운드 참가자가 쓸 수 있는 모델 하나. efforts 는 고를 수 있는 강도이고 낮은 것부터다. isDefault 는 고르지 않으면 쓰는 모델이다. 프로그램이 알려 주지 않으면 없다. */
@@ -669,6 +692,12 @@ export interface BackgroundChoice {
  */
 export interface BackgroundView {
   app: BackgroundApp;
+  role: string;
+  requested?: PermissionRequest;
+  /** 허락하기 전에는 없고, 취소했을 때는 null이다. */
+  allowed?: BackgroundPermissions | null;
+  /** 같은 경로에 다른 폴더가 있거나 사라졌다. 다시 허락할 때 실제 경로부터 확인한다. */
+  folderChanged?: true;
   model?: string;
   /** 그 모델의 이름. 코어가 아직 목록을 읽지 못했으면 없다. */
   modelName?: string;
@@ -739,8 +768,8 @@ export interface WaitingTurn {
   opening?: { topic: string; members: string[] };
   /** 함께 작업에만 있다. 사람이 시작하며 허락한 폴더와 명령, 이 차례의 일(진행 대화면 없다), 마지막 변경의 번호와 그것을 만든 쪽의 이름이다. AI 의 글은 없다. */
   make?: { folder?: string; commands?: string[]; task?: TurnTask; change: number; by?: string };
-  /** 진행 대화의 차례에, 백그라운드 참가자가 있을 때만 있다. 그 이름과, 그들이 읽을 수 있는 폴더다. 폴더가 없으면 파일을 읽지 못한다. noFiles 는 폴더가 있어도 파일을 읽지 못하는 참가자이고, 없으면 이 칸이 없다. */
-  background?: { members: string[]; folder?: string; noFiles?: string[] };
+  /** 진행 대화에는 허락한 기능만 알려 주고 폴더 경로와 계정은 주지 않는다. */
+  background?: { members: string[]; access?: { name: string; webSearch: boolean; webFetch: boolean; files: boolean; revoked: boolean }[] };
 }
 
 /**
@@ -798,8 +827,8 @@ export interface TurnSettings {
    * 찾고, 없으면 turn_background_model 로 거절하며 모두 알려 준다. 빈 글은 기본값이다. change 에서 같은 프로그램인 역할에 하나만 적으면 다른 것은 그대로 두고, 바꾼 모델에 없는 강도만 기본값이 된다.
    * open 은 요청한 AI 가 자기 앱의 도구로 새 대화창을 열어 그 역할을 맡긴다는 말이다. 사용자가 새 대화창을 말했을 때만 쓰고, 다른 칸과 함께 주지 않는다. AIC 는 창을 열지 않고 역할을 비워 둔다.
    */
-  chats?: Array<{ name: string; chat?: string; background?: BackgroundApp; model?: string; effort?: string; open?: true }>;
-  /** 백그라운드 Claude Code 가 읽을 폴더의 전체 경로. 진행하는 AI 가 일하는 폴더다. 그런 참가자가 있을 때만 받는다. change 에서 빈 글이면 폴더를 없앤다. */
+  chats?: Array<{ name: string; chat?: string; background?: BackgroundApp; model?: string; effort?: string; permissions?: PermissionRequest; open?: true }>;
+  /** 이전 버전에서 보낸 Claude Code의 폴더 제안이다. 새 요청은 chats 안에 permissions.readFolder를 쓴다. */
   folder?: string;
   /** 함께 작업으로 요청한다. change 에서는 통째로 바꾸고, null 이면 다시 토론이 된다. 저장한 팀에는 들지 않는다. */
   make?: TurnMake | null;
@@ -889,7 +918,7 @@ export interface TurnsView {
    * 일(진행 대화의 차례면 null)이다. outcome 은 끝난 뒤에만 있다. [시작] 은 이것을 보여 준 창만 make: true 를 보내 누를 수 있다.
    */
   make?: { folder?: string; git?: boolean; commands?: string[]; change: number; checked: boolean; task: TurnTask | null; outcome?: TurnOutcome };
-  /** 백그라운드 Claude Code 가 읽는 폴더. 그런 참가자가 있을 때만 이 칸이 있고(백그라운드가 Codex 뿐이면 없다), 폴더를 정하지 않았으면 null 이다. */
+  /** 옛 요청에서 Claude Code에 제안한 폴더. 허락한 폴더는 역할마다 background.allowed에 있다. */
   folder?: string | null;
   /** 백그라운드 참가자가 하나라도 있을 때만 있다. runs 는 지금까지 실행한 횟수, most 는 횟수 x 백그라운드 참가자, pays 는 이 토론에 든 engine 마다 무엇으로 값을 내는가다. now 에는 멈춘 참가자가 있고 지금의 로그인이 pays 와 다르게 값을 내는 engine 만 든다. 하나도 없으면 이 칸이 없다. */
   background?: { runs: number; most: number; pays: Partial<Record<BackgroundEngine, BackgroundPays>>; now?: Partial<Record<BackgroundEngine, BackgroundPays>> };

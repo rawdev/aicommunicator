@@ -147,6 +147,7 @@ AI 는 자기 대화창에서 MCP 로 코어에 붙는다. MCP 는 127.0.0.1 의
 | [discussion-teams.md](discussion-teams.md) | 토론의 역할마다 맡은 일과 저장한 팀 |
 | [joint-work.md](joint-work.md) | 여러 AI 대화가 파일이나 AIC 화면을 번갈아 만들고 확인하는 AI 공동 작업 |
 | [background-members.md](background-members.md) | 토론의 역할을 창 없이 실행하는 Claude Code 나 Codex 가 맡는 백그라운드 참가자 |
+| [background-permissions.md](background-permissions.md) | 토론과 AI Agents가 함께 쓰는 역할별 백그라운드 AI 권한 검사 |
 | [waking-other-apps.md](waking-other-apps.md) | Grok Build 와 Antigravity 를 깨우는 방법의 조사와 할 일(아직 만들지 않음) |
 | [chat-receiver.md](chat-receiver.md) | 사람이 화면에서 보낸 것을 받을 AI 대화와 `join_work` |
 | [questions.md](questions.md) | AI 와 사람이 질문과 답을 남기는 질문함 |

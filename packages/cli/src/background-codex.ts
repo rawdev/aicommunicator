@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { blockedPort } from '../../core/src/host/ports.ts';
 import { runNote, type BackgroundCause, type BackgroundEnd, type BackgroundPays, type BackgroundStatus } from '../../core/src/turns/background.ts';
-import { RUN_TOOLS } from '../../core/src/turns/background-text.ts';
+import { backgroundTools, BackgroundPermissionError, programPolicy, type BackgroundPolicy } from '../../core/src/background/permissions.ts';
 import { JsonOutput, leaveOrKill, programEnv, RunResult, type ProgramCommand, type ProgramEnd, type Programs } from './background-program.ts';
 import { resolveCodex } from './watch-codex.ts';
 
@@ -150,20 +150,21 @@ type CheckBy = 'own' | 'openai';
  * codex exec 의 인자. check 는 도구의 검사 때의 가짜 서버의 주소이고, 그때는 aic 의 도구를 주지 않는다. 나머지는 실제 실행과 같다. store 는 로그인을 두는 곳이다. 사용자의 설정을 읽지 않으므로
  * 따로 주지 않으면 화면에 보인 것과 다른 로그인을 쓴다.
  */
-export function codexArgs(o: { folder: string; catalog: string; model: string | null; effort: string | null; store: string | null; bridge: ProgramCommand; check?: { url: string; by: CheckBy } }): string[] {
+export function codexArgs(o: { folder: string; catalog: string; model: string | null; effort: string | null; store: string | null; bridge: ProgramCommand; policy?: BackgroundPolicy; check?: { url: string; by: CheckBy } }): string[] {
   const list = (v: readonly string[]) => `[${v.map(toml).join(',')}]`;
   const { check } = o;
+  const policy = programPolicy('codex', o.policy);
   const settings = [
     ...OFF.map((name) => `features.${name}=false`),
     'approval_policy="never"',
-    'web_search="disabled"',
+    policy.webSearch ? 'web_search="live"' : 'web_search="disabled"',
     'project_doc_max_bytes=0',
     'skills.include_instructions=false',
     `model_catalog_json=${toml(o.catalog)}`,
     ...(o.effort === null ? [] : [`model_reasoning_effort=${toml(o.effort)}`]),
     // 주소와 표는 값이 아니라 환경 변수의 이름으로 적는다
     ...(check === undefined
-      ? [...(o.store === null ? [] : [`cli_auth_credentials_store=${toml(o.store)}`]), `mcp_servers.aic={command=${toml(o.bridge.command)},args=${list(o.bridge.args)},env_vars=${list(['AIC_URL', 'AIC_KEY'])},required=true,default_tools_approval_mode="approve",enabled_tools=${list(RUN_TOOLS)}}`]
+      ? [...(o.store === null ? [] : [`cli_auth_credentials_store=${toml(o.store)}`]), `mcp_servers.aic={command=${toml(o.bridge.command)},args=${list(o.bridge.args)},env_vars=${list(['AIC_URL', 'AIC_KEY'])},required=true,default_tools_approval_mode="approve",enabled_tools=${list(backgroundTools(policy))}}`]
       : check.by === 'own'
         ? ['model_provider="aic_check"', `model_providers.aic_check={name="aic_check",base_url=${toml(`${check.url}/v1`)},wire_api="responses",requires_openai_auth=false}`]
         : ['model_provider="openai"', `openai_base_url=${toml(`${check.url}/v1`)}`, `chatgpt_base_url=${toml(check.url)}`, 'cli_auth_credentials_store="file"', 'features.enable_request_compression=false']),
@@ -192,7 +193,7 @@ export function cleanCatalog(stdout: string): string | null {
 const TO_USER = ['request_user_input', 'request_user_input_async', 'send_message_to_user_async', 'send_user_message_async'];
 /** 남아 있어도 되는 도구. 파일도 명령도 인터넷도 없다. Codex 0.180 은 사용자에게 묻고 말하는 도구를 message_user 로 묶는다. 묶음에 다른 도구가 생길 수 있어 묶음째 받지 않고 이름마다 받는다. */
 const HARMLESS = new Set([...TO_USER, ...TO_USER.flatMap((n) => [`message_user.${n}`, `message_user__${n}`]), 'wait', 'update_plan', 'list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource']);
-const harmless = (name: string) => HARMLESS.has(name) || /^(?:clock(?:$|[._])|mcp__aic__)/.test(name);
+const WEB = new Set(['web__run', 'web_search']);
 /** 도구를 자바스크립트로 묶어 부르는 도구. 그 안에서 부를 수 있는 것은 따로 물어야 한다. */
 const EXEC = 'exec';
 const LIST_TOOLS = 'text(JSON.stringify(ALL_TOOLS.map(t=>t.name)))';
@@ -225,6 +226,12 @@ function innerNames(output: unknown): string[] | null {
 
 /** 응답 서버인 척하며 Codex 가 보낸 요청에서 도구를 모은다. 모델은 부르지 않는다. */
 export class ToolCheck {
+  private readonly allowed: Set<string>;
+  constructor(policy?: BackgroundPolicy) {
+    const p = programPolicy('codex', policy);
+    this.allowed = new Set([...HARMLESS, ...(p.webSearch ? WEB : []),
+      ...backgroundTools(p).flatMap((n) => [`mcp__aic__${n}`, `mcp__aic__.${n}`])]);
+  }
   private readonly names = new Set<string>();
   private readonly inner = new Set<string>();
   private exec = false;
@@ -273,7 +280,11 @@ export class ToolCheck {
 
   /** AIC 가 끄지 못한 도구. */
   get left(): string[] {
-    return [...new Set([...[...this.names].filter((n) => n !== EXEC), ...this.inner])].filter((n) => !harmless(n));
+    return [...new Set([...[...this.names].filter((n) => n !== EXEC), ...this.inner])].filter((n) => !this.allowed.has(n) && !/^clock(?:$|[._])/.test(n));
+  }
+
+  get web(): boolean {
+    return [...WEB].some((n) => this.names.has(n) || this.inner.has(n));
   }
 }
 
@@ -326,7 +337,8 @@ function checkKey(o: CodexRun, version: string, catalog: string): string {
   const { program, model, effort, pays } = o;
   const file = fs.realpathSync(program.args[0] ?? program.command);
   const { size, mtimeMs } = fs.statSync(file);
-  return createHash('sha256').update(JSON.stringify([program, file, size, mtimeMs, version, model, effort, pays, catalog])).digest('hex');
+  const p = programPolicy('codex', o.policy);
+  return createHash('sha256').update(JSON.stringify([program, file, size, mtimeMs, version, model, effort, pays, catalog, p.webSearch, backgroundTools(p)])).digest('hex');
 }
 
 /** 검사에만 쓰는 가짜 로그인. Codex 는 로그인의 종류에 따라서도 도구를 정한다. 가짜 서버에만 가고, 오래 뒤에 끝나는 것이라 새로 받으러 가지 않는다. */
@@ -341,6 +353,7 @@ function fakeLogin(pays: BackgroundPays): object {
 
 export interface CodexRun {
   program: ProgramCommand;
+  policy?: BackgroundPolicy;
   model: string | null;
   effort: string | null;
   /** 로그인을 볼 때 읽은 것. */
@@ -358,8 +371,8 @@ export interface CodexRun {
 }
 
 /** 가짜 서버로 한 번 돌려 남은 도구가 없는지 본다. 남았거나 확인하지 못했으면 까닭을 담은 오류를 던진다. */
-async function checkTools(programs: Programs, o: CodexRun, base: Omit<Parameters<typeof codexArgs>[0], 'check'>, by: CheckBy, env: NodeJS.ProcessEnv): Promise<void> {
-  const check = new ToolCheck();
+async function checkTools(programs: Programs, o: CodexRun, base: Omit<Parameters<typeof codexArgs>[0], 'check'>, by: CheckBy, env: NodeJS.ProcessEnv): Promise<boolean> {
+  const check = new ToolCheck(o.policy);
   const server = await checkServer(check);
   const output = new CodexOutput();
   let end: ProgramEnd;
@@ -369,11 +382,12 @@ async function checkTools(programs: Programs, o: CodexRun, base: Omit<Parameters
     server.close();
   }
   const { left } = check;
-  if (left.length) throw new Error(`This version of Codex has tools that AIC could not turn off, so AIC did not run it: ${left.slice(0, 8).join(', ')}`);
+  if (left.length) throw new BackgroundPermissionError(`This version of Codex has tools that AIC could not turn off, so AIC did not run it: ${left.slice(0, 8).join(', ')}`);
   if (end.late || !check.known) {
     const { note } = output.end(end.code);
-    throw new Error(`AIC could not check which tools Codex has, so it did not run Codex${end.late ? ' (it took too long)' : note ? ` (${note})` : ''}`);
+    throw new BackgroundPermissionError(`AIC could not check which tools Codex has, so it did not run Codex${end.late ? ' (it took too long)' : note ? ` (${note})` : ''}`);
   }
+  return check.web;
 }
 
 /**
@@ -392,15 +406,16 @@ export async function prepareCodex(programs: Programs, o: CodexRun): Promise<str
   if (content === null) throw new Error('AIC could not read the model list of Codex, so it did not run Codex');
   const catalog = path.join(o.files, 'models.json');
   fs.writeFileSync(catalog, content, { mode: 0o600 });
-  const base = { folder: o.folder, catalog, model: o.model, effort: o.effort, store: o.store, bridge: o.bridge };
+  const base = { folder: o.folder, catalog, model: o.model, effort: o.effort, store: o.store, bridge: o.bridge, policy: o.policy };
   const key = checkKey(o, version, content);
   if (!o.known.includes(key)) {
     // OpenAI 의 서버와 로그인이 있을 때만 붙는 도구가 있고, 사용자의 폴더에 설치한 것에서 오는 도구가 있다. 진짜 로그인을 가짜 서버에 보내지 않으려고 둘을 따로 본다
     const home = path.join(o.files, 'home');
     fs.mkdirSync(home, { mode: 0o700 });
     fs.writeFileSync(path.join(home, 'auth.json'), JSON.stringify(fakeLogin(o.pays)), { mode: 0o600 });
-    await checkTools(programs, o, base, 'openai', { ...o.env, CODEX_HOME: home });
-    await checkTools(programs, o, base, 'own', o.env);
+    const web = await checkTools(programs, o, base, 'openai', { ...o.env, CODEX_HOME: home });
+    const ownWeb = await checkTools(programs, o, base, 'own', o.env);
+    if (o.policy?.webSearch && !web && !ownWeb) throw new BackgroundPermissionError('Codex web search and page reading could not be verified.');
     if (!programs.stopped) o.checked(key);
   }
   return codexArgs(base);
@@ -425,8 +440,21 @@ export class CodexOutput extends RunResult {
   private done = false;
   private failed = false;
   private said = '';
+  private denied = '';
 
   protected read(m: Record<string, unknown>): void {
+    // AI가 쓴 글과 도구의 반환 내용은 판정에 쓰지 않는다. 프로그램이 알린 거절에서 기능 이름만 남긴다.
+    if (m.type === 'item.completed') {
+      const item = m.item as { type?: string; server?: string; tool?: string; error?: { message?: unknown; code?: unknown } } | undefined;
+      const error = item?.error;
+      if (error?.code === 'PERMISSION_DENIED' || (typeof error?.message === 'string' && /permission denied|not permitted|approval (?:required|denied|rejected)/i.test(error.message))) {
+        if (item?.type === 'web_search') this.denied = 'WebSearch, WebFetch';
+        if (item?.type === 'mcp_tool_call' && item.server === 'aic' && typeof item.tool === 'string') {
+          this.denied = ['list_files', 'read_file', 'search_files', 'save_file', 'submit_result', 'apply_operation'].includes(item.tool)
+            ? 'mcp__aic__' + item.tool : 'Codex denied a tool request.';
+        }
+      }
+    }
     const text = m.type === 'error' ? m.message : m.type === 'turn.failed' ? (m.error as { message?: unknown } | null | undefined)?.message : null;
     if (typeof text === 'string' && text.trim()) this.said = text;
     if (m.type === 'turn.completed') this.done = true;
@@ -435,6 +463,7 @@ export class CodexOutput extends RunResult {
 
   end(code: number | null): BackgroundEnd {
     this.flush();
+    if (this.denied) return { cause: 'permission', note: this.denied };
     if (this.done && !this.failed) return { cause: null, note: '' };
     const raw = this.said || this.lastError() || `Codex ended with exit code ${code ?? 'unknown'}`;
     const cause: BackgroundCause = LIMIT.test(raw) ? 'limit' : LOGIN.test(raw) ? 'login' : 'other';

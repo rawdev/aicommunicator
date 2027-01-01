@@ -1,0 +1,2 @@
+# build.mjs bundles the TypeScript and CSS for the sandboxed iframe.
+/ui/index.html

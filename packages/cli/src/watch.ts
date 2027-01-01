@@ -48,6 +48,7 @@ export interface WatchOptions {
 export const WATCH_RETRY_MS = 180_000;
 
 export type WatchWake =
+  | { kind: 'routine'; key: string; id: string; document: string }
   | { kind: 'switch' | 'cursor'; key: string; id: string; document: string }
   /** remote 는 이 컴퓨터의 사람이 아니라 다른 참여자가 보낸 선택이다. selection 은 깨우는 글에 말을 실어도 되는 선택과, 이 AI 가 다른 컴퓨터에 있어 보낸 이의 이름을 적는 선택에만 있다. */
   | { kind: 'selection'; key: string; id: string; document: string; remote?: true; selection?: WakeSelection }
@@ -69,6 +70,13 @@ export const turnWakeKey = (document: string, turn: WaitingTurn) => JSON.stringi
 
 /** 질문함의 답 한 묶음을 한 번 깨운 것의 열쇠. 답이 더 오면 at 이 바뀌어 다른 열쇠가 된다. */
 export const questionWakeKey = (document: string, q: WaitingQuestions) => JSON.stringify(['question', document, q.at]);
+
+export const routineWakeKey = (document: string, request: string) => JSON.stringify(['routine', document, request]);
+export const routineWakeText = (document: string, request: string, thread?: string) => [
+  'AIC has one AI Agents step for this chat.',
+  ...(thread ? ['First call start_work with client "codex" and codex_thread ' + JSON.stringify(thread) + '.'] : []),
+  'Call read_routine_task with ' + JSON.stringify({ document, request }) + ' and follow only the current assignment. If expired, stop. Submit the result once using submit_result with the same document and request. Do not edit the work.',
+].join(' ');
 
 type WatchObservation = { wake?: WatchWake; document?: string };
 
@@ -137,8 +145,10 @@ function isWaitingTurn(t: WaitingTurn): boolean {
     // 사람이 화면에서 시작한 토론의 여는 차례. 주제는 따옴표에 넣는 한 줄이고 보이지 않는 글자가 없다(turns.ts)
     (t.opening === undefined || (typeof t.opening?.topic === 'string' && t.opening.topic.length <= 200 && !/[\p{C}\p{Default_Ignorable_Code_Point}\u2028\u2029]/u.test(t.opening.topic) && Array.isArray(t.opening.members) && t.opening.members.every((n) => plainName(n)))) &&
     (t.make === undefined || isWaitingMake(t.make)) &&
-    // 백그라운드 참가자의 이름과 그들이 읽는 폴더. 사람이 창에서 본 것이고 그대로 깨우는 글에 싣는다
-    (t.background === undefined || (Array.isArray(t.background?.members) && t.background.members.length > 0 && t.background.members.every((n) => plainName(n)) && (t.background.folder === undefined || plainFolder(t.background.folder))))
+    // 진행 대화에는 역할 이름과 허락한 기능만 싣는다.
+    (t.background === undefined || (Array.isArray(t.background?.members) && t.background.members.length > 0 && t.background.members.every((n) => plainName(n)) &&
+      (t.background.access === undefined || (Array.isArray(t.background.access) && t.background.access.every((a) =>
+        plainName(a?.name) && t.background!.members.includes(a.name) && [a.webSearch, a.webFetch, a.files, a.revoked].every((v) => typeof v === 'boolean'))))))
   );
 }
 
@@ -238,6 +248,7 @@ type WaitingAnswer = WaitingRead & { start?: StartOutcome | null };
 /** 차례와 질문은 대화창에 그대로 들어가는 글이 되므로 모양이 다르면 버린다. 사람의 말의 칸만 다르면 그 칸만 버리고 id 로 깨운다. */
 function cleanWaiting(documentId: string, w: WaitingAnswer): WaitingAnswer {
   if (w.turn && !(plainId(documentId) && isWaitingTurn(w.turn))) delete w.turn;
+  if (w.routine && (!plainId(documentId) || !plainId(w.routine))) delete w.routine;
   if (w.questions && !(plainId(documentId) && isWaitingQuestions(w.questions))) delete w.questions;
   if (w.questions && w.questions.words !== undefined && !areWaitingWords(w.questions.words, w.questions)) delete w.questions.words;
   if (w.selection?.records !== undefined && !(plainId(documentId) && isWaitingSelection(w.selection))) delete w.selection.records;
@@ -249,6 +260,7 @@ function wakesIn(documentId: string, waiting: WaitingAnswer, p: SwitchProposalVi
   const wakes: WatchWake[] = [];
   const s = waiting.selection;
   if (waiting.turn) wakes.push({ kind: 'turn', key: turnWakeKey(documentId, waiting.turn), id: waiting.turn.exchange, document: documentId, turn: waiting.turn });
+  if (waiting.routine) wakes.push({ kind: 'routine', key: routineWakeKey(documentId, waiting.routine), id: waiting.routine, document: documentId });
   if (waiting.questions) wakes.push({ kind: 'question', key: questionWakeKey(documentId, waiting.questions), id: waiting.questions.ids[0], document: documentId, questions: waiting.questions });
   // [Allow] 로 이 대화에 넘어온 커서가 먼저다(rawdev 2026-12-09). 커서를 쥔 채 아무것도 하지 않으면 사람이 기다린다
   if (waiting.cursor) wakes.push({ kind: 'cursor', key: cursorWakeKey(documentId, waiting.cursor), id: waiting.cursor.request, document: documentId });
@@ -439,12 +451,12 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
   const observed = (wakes: WatchWake[], document?: string): (WatchResult & WatchObservation) | null => {
     if (observe?.chat) {
       last = wakes;
-      recheck = wakes.some((w) => w.kind === 'turn' || w.kind === 'question' || w.kind === 'cursor');
+      recheck = wakes.some((w) => w.kind === 'turn' || w.kind === 'routine' || w.kind === 'question' || w.kind === 'cursor');
       observe.chat.wakes(wakes);
       return null;
     }
     // 차례는 처리되지 않은 다른 알림이 있어도 먼저 보낸다(turn-taking.md 5절 4번)
-    const turn = wakes.find((wake) => wake.kind === 'turn');
+    const turn = wakes.find((wake) => wake.kind === 'turn' || wake.kind === 'routine');
     if (turn && turn.key !== observe?.pending) return { code: 0, line: '', document, wake: turn };
     const queued = wakes.some((wake) => wake.key === observe?.pending || observe?.held?.includes(wake.key));
     recheck = queued || observe?.pending !== undefined;
@@ -559,7 +571,7 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
     if (!res.ok) return { document: null, skipped: [] };
     const r = (await res.json()) as { document?: unknown; from?: unknown; skipped?: unknown };
     const skipped = Array.isArray(r.skipped) ? r.skipped.filter((d): d is string => typeof d === 'string') : [];
-    return { document: (r.from === 'screen' || r.from === 'turn' || r.from === 'question' || r.from === 'sent') && typeof r.document === 'string' ? r.document : null, skipped };
+    return { document: (r.from === 'screen' || r.from === 'turn' || r.from === 'routine' || r.from === 'question' || r.from === 'sent') && typeof r.document === 'string' ? r.document : null, skipped };
   };
 
   /**
@@ -643,6 +655,7 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
     }
     // 읽지 못한 것은 다음 알림(없으면 5분 뒤의 새 연결)까지 두지 않고 곧 다시 읽는다. 그사이 온 차례를 놓치지 않게 한다
     recheck = !!turn || (o.chat !== undefined && waiting === null);
+    if (waiting?.routine) return { code: 0, line: routineWakeText(documentId, waiting.routine) + ' After responding, restart ' + restartCommand(documentId) };
     // 질문함의 답과 사람의 질문은 차례 다음이다(questions.md 4절). /waiting 이 이미 가져갔고, 그 답에는 커서와 시작의 결과가 없다
     if (waiting?.questions) return { code: 0, line: questionWakeText(documentId, waiting.questions, { restart: restartCommand(documentId) }) };
     // /waiting 이 커서의 깨우기를 이미 가져갔으므로 다른 것보다 먼저 알린다(rawdev 2026-12-09). 커서를 켠 코어에는 AI 의 답을 기다리는 제안이 없다
@@ -689,7 +702,7 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
           // 종류 없는 알림은 revision 이다. 옮기기 제안, 사람의 선택, 시작할 작업, 커서를 쥔 쪽이 바뀐 알림만 본다. 커서는 [Allow] 로 이 대화에
           // 넘어온 것을 깨운다(rawdev 2026-12-09). turn 은 토론의 차례가 바뀐 알림이고, question 은 질문함의 것을 전할 때가 된 알림이다
           const kind = block.split('\n').find((line) => line.startsWith('event:'))?.slice('event:'.length).trim();
-          if (kind !== 'switch' && kind !== 'selection' && kind !== 'start' && kind !== 'cursor' && kind !== 'turn' && kind !== 'question') continue;
+          if (kind !== 'switch' && kind !== 'selection' && kind !== 'start' && kind !== 'cursor' && kind !== 'turn' && kind !== 'routine' && kind !== 'question') continue;
           const found = await checkInTurn(documentId);
           if (found) return found;
         }
@@ -746,7 +759,7 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
 }
 
 /** 지켜볼 작업을 정한 까닭. AI 가 도구를 부른 작업, 사람이 화면에서 연 작업, 토론의 차례가 온 작업, 질문함에서 이 대화를 깨울 작업, 사람이 화면에서 보낸 것을 이 대화가 받을 작업. */
-export type WorkFrom = 'ai' | 'screen' | 'turn' | 'question' | 'sent';
+export type WorkFrom = 'ai' | 'screen' | 'turn' | 'routine' | 'question' | 'sent';
 
 /**
  * 이 Codex 대화의 AI 가 지금 일하는 작업을 코어에서 읽고(/api/watch-focus), 작업에 매이지 않는 알림 연결의 focus 알림마다 다시 읽는다.
@@ -788,7 +801,7 @@ export async function followFocus(
       return v !== null;
     }
     const document = r.document ?? null;
-    const from = r.from === 'screen' || r.from === 'turn' || r.from === 'question' || r.from === 'sent' ? r.from : 'ai';
+    const from = r.from === 'screen' || r.from === 'turn' || r.from === 'routine' || r.from === 'question' || r.from === 'sent' ? r.from : 'ai';
     if (document && `${from} ${document}` !== last) {
       last = `${from} ${document}`;
       on.change?.(document, from);

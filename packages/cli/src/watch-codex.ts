@@ -13,7 +13,7 @@ import { codexShellNextSteps } from '../../core/src/data-folder.ts';
 import { phoneWakeText, selectionWakeText, WAKE_WORDS_MARK } from '../../core/src/activity/wake-words.ts';
 import { questionWakeText } from '../../core/src/questions/text.ts';
 import { turnWakeText } from '../../core/src/turns/text.ts';
-import { cursorWakeKey, followFocus, observeWatch, questionWakeKey, readPhoneNotice, turnWakeKey, type BridgeNotice, type PhoneNotice, type WatchOptions, type WatchWake, type WorkFrom } from './watch.ts';
+import { cursorWakeKey, followFocus, observeWatch, questionWakeKey, readPhoneNotice, routineWakeKey, routineWakeText, turnWakeKey, type BridgeNotice, type PhoneNotice, type WatchOptions, type WatchWake, type WorkFrom } from './watch.ts';
 
 const exec = promisify(execFile);
 
@@ -87,9 +87,9 @@ function withoutWords(wake: WatchWake): WatchWake {
   return { ...wake, questions };
 }
 
-const IDLE_WHAT = { cursor: 'cursor approval', turn: 'discussion turn', question: 'question box' } as const;
+const IDLE_WHAT = { cursor: 'cursor approval', turn: 'discussion turn', routine: 'AI Agents task', question: 'question box' } as const;
 /** 대화가 쉴 때만 넣는 알림의 이름. 바로 넣는 알림이면 null 이다. */
-const idleWhat = (wake: WatchWake): string | null => (wake.kind === 'cursor' || wake.kind === 'turn' || wake.kind === 'question' ? IDLE_WHAT[wake.kind] : null);
+const idleWhat = (wake: WatchWake): string | null => (wake.kind === 'cursor' || wake.kind === 'turn' || wake.kind === 'routine' || wake.kind === 'question' ? IDLE_WHAT[wake.kind] : null);
 
 async function wakeIsCurrent(o: CodexWatchOptions, wake: WatchWake & { document: string }, signal: AbortSignal): Promise<boolean> {
   const { document, key } = wake;
@@ -97,7 +97,8 @@ async function wakeIsCurrent(o: CodexWatchOptions, wake: WatchWake & { document:
   try {
     const response = await fetch(url, { headers: { authorization: `Bearer ${o.key}` }, signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]) });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const body = await response.json() as { ok?: boolean; cursor?: WaitingCursor | null; turn?: WaitingTurn | null; questions?: WaitingQuestions | null };
+    const body = await response.json() as { ok?: boolean; cursor?: WaitingCursor | null; turn?: WaitingTurn | null; questions?: WaitingQuestions | null; routine?: string | null };
+    if (wake.kind === 'routine') return !!body.ok && !!body.routine && routineWakeKey(document, body.routine) === key;
     if (wake.kind === 'question') {
       if (!body.ok || !('questions' in body)) throw new Error('Missing question box information.');
       return Boolean(body.questions && questionWakeKey(document, body.questions) === key);
@@ -147,7 +148,7 @@ export async function runCodexWatch(o: CodexWatchOptions) {
     if (binding.pending) o.log(`Waiting for AIC to handle the previous ${binding.pending.kind} ${binding.pending.id} notification.`);
     /** 이미 넣은 알림을 다시 보내지 않게 적는다. 차례는 다시 깨울 때 열쇠가 바뀌므로 적지 않는다. 저장은 부르는 쪽이 한다. */
     const hold = (wake: WatchWake | undefined) => {
-      if (!wake || wake.kind === 'turn') return;
+      if (!wake || wake.kind === 'turn' || wake.kind === 'routine') return;
       binding.held = [...(binding.held ?? []).filter((key) => key !== wake.key), wake.key].slice(-HELD_MAX);
     };
 
@@ -168,7 +169,7 @@ export async function runCodexWatch(o: CodexWatchOptions) {
     let latest = null as Focus | null;
     const watchWork = (document: string, from: WorkFrom) => {
       o.log(
-        from === 'turn'
+        from === 'routine' ? 'Watching the work with an AI Agents task for this chat.' : from === 'turn'
           ? `It is the turn of this conversation in the AI discussion in work ${document}. Watching that work.`
           : from === 'question'
           ? `The person wrote to this conversation in the question box of work ${document}. Watching that work.`
@@ -180,7 +181,7 @@ export async function runCodexWatch(o: CodexWatchOptions) {
       );
       // 앞 작업에 보낸 알림의 처리는 더 기다리지 않는다. 처리하지 않은 선택은 그 작업으로 돌아오면 다시 보낸다. 차례 때문에 잠깐 옮기는 것이면 AI 가
       // 그 작업을 떠난 것이 아니므로 다시 보내지 않는다
-      if (from === 'turn' || from === 'question' || from === 'sent') hold(binding.pending);
+      if (from === 'turn' || from === 'routine' || from === 'question' || from === 'sent') hold(binding.pending);
       binding.document = document;
       delete binding.pending;
       clearTimeout(pickup);
@@ -497,6 +498,7 @@ export async function askCoreForCodexWatch(o: AskCodexWatch): Promise<{ code: 0 
 /** thread 는 받는 Codex 대화의 번호다. 차례의 글이 start_work 에 넘기라고 적는다. */
 export function codexWakeMessage(wake: BridgeNotice, thread?: string): string {
   if (wake.kind === 'phone') return phoneWakeText(wake.id, wake.words);
+  if (wake.kind === 'routine') return routineWakeText(wake.document, wake.id, thread);
   // 차례의 글은 aic watch 와 같은 것이다(turn-taking.md 5절 6번)
   if (wake.kind === 'turn') return turnWakeText(wake.document, wake.turn, { codexThread: thread });
   if (wake.kind === 'question') return questionWakeText(wake.document, wake.questions, { codexThread: thread });

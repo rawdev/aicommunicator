@@ -790,6 +790,33 @@ export class Reads {
     return this.tx(ctx, async (tx) => (await this.conceptIn(tx, ctx, scope, instance, opts)).read);
   }
 
+  /** 다른 화면으로 옮겨도 실행은 유지한다. 멈추기 버튼을 다시 열 수 없는 삭제만 확인한다. */
+  hasRoutine(ctx: RequestContext, instance: string, record: string) {
+    return this.tx(ctx, async (tx) => {
+      const { plugin, removed, moved } = await this.conceptPlugin(tx, instance);
+      if (removed || moved || plugin.manifest.id !== 'aic.agent') return false;
+      const row = (await this.screenState(tx, ctx.participant)).get(record);
+      return row?.owner === instance && row.type === 'routine';
+    }, true);
+  }
+
+  /** 로컬 담당 선택에는 플러그인이 보낸 본문이 아니라 사람이 보고 있는 저장된 record를 쓴다. */
+  routineRecord(ctx: RequestContext, instance: string, record: string) {
+    return this.tx(ctx, async (tx) => {
+      const { plugin, removed } = await this.conceptPlugin(tx, instance);
+      if (plugin.manifest.id !== 'aic.agent')
+        throw new AicError('INVALID_STATE', 'Open the AI Agents screen first.', 'routine_changed');
+      const doc = await tx.document();
+      const conflicts = await this.openConflicts(tx);
+      if (removed || !doc || (await this.engine.editingInfo(tx)).id !== instance || conflicts.some((c) => c.record === record))
+        throw new AicError('INVALID_STATE', 'Open the current design and resolve any conflicts first.', 'routine_changed');
+      const view = await this.screenState(tx, ctx.participant);
+      const row = view.get(record);
+      if (row?.owner !== instance || row.type !== 'routine') throw new AicError('TARGET_NOT_FOUND', 'Open a saved routine first.', 'routine_changed');
+      return { rev: row.rev, content: row.content, created: doc.createdAt, imported: doc.importedAt ?? null };
+    }, true);
+  }
+
   /** readConcept 의 몸. own 은 읽기 글 가운데 플러그인이 만든 내용이다. */
   private async conceptIn(tx: DocTx, ctx: RequestContext, scope: Scope | null, instance: RecordId | null, opts: ConceptReadOptions): Promise<{ read: ConceptRead; own: string }> {
       // 사람이 커서를 가져간 뒤 AI 가 개념이나 변경을 다시 읽으면 다시 쓸 수 있다(032 33절). 읽는 AI 대화(참여자와 MCP 연결)의 것만 푼다

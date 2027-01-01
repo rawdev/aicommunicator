@@ -17,6 +17,8 @@ AI 가 이 안내를 읽고 작업할 때의 순서는 다음과 같습니다.
 
 ## 1. 플러그인이란
 
+**AI가 일을 맡고 사용자는 필요한 곳을 골라 질문하거나 지시합니다.** 전체 구조가 한눈에 보이도록 배치합니다. 사용자가 대상을 고르면 AI가 그 맥락에서 목적과 대안을 검토할 수 있게 합니다. 고르는 동작만으로 내용을 바꾸거나 실행을 허락하지 않습니다. 직접 설정할 칸은 줄이고 고른 대상의 설명과 AI에게 보낼 말에 집중합니다. 예를 들어 사용자가 웹 검색을 고른 이유는 기존 파일만으로도 충분한지 묻기 위해서일 수 있습니다. 선택을 지원하는 방법은 3.6절과 4.4절에 있습니다.
+
 AIC 에서는 사람과 AI 가 같은 "개념 화면"을 보면서 일합니다. 플러그인 하나가 개념 화면 하나를 정합니다. 사람은 그 화면을 브라우저에서 보고 고칩니다. AI 는 같은 내용을 MCP 도구로 글로 읽고, operation 을 보내서 고칩니다. 둘 다 같은 record 를 보고 고칩니다.
 
 플러그인은 두 부분으로 되어 있습니다.
@@ -1092,6 +1094,7 @@ CSP 와 샌드박스는 화면이 미리 연결하거나(`<link rel="preconnect"
 | 호스트에서 화면으로 | `{ aic: 1, event: "show-clear", id }` | 사람이 띠를 닫았거나 더 나중의 보여 주기가 앞의 것을 바꿨습니다. `id` 가 지금 보이는 것일 때만 강조를 지웁니다 |
 | 호스트에서 화면으로 | `{ aic: 1, event: "external" }` | 이 작업의 외부 연결에 관한 무언가가 바뀌었습니다. 로그인이 끝났거나 필요해졌을 때, 사람이 로그아웃했을 때, 설명을 읽었을 때, 사람이 고르는 설정이 바뀌었을 때입니다. `externalState` 를 쓰는 화면은 그것을 다시 부릅니다. 다른 화면은 무시합니다 |
 | 호스트에서 화면으로 | `{ aic: 1, event: "discussion-started" }` | 이 화면이 `openDiscussion` 으로 연 창에서 사람이 토론을 시작했습니다. 창을 열기만 하고 닫았으면 오지 않습니다. 적어 둔 주제를 비우는 데 씁니다 |
+| 호스트에서 화면으로 | `{ aic: 1, event: "routine-run" }` | 로컬 AI Agents 설계창에 실행 상태가 바뀌었다고 알립니다. 본문과 대화 정보는 싣지 않습니다. `routineRunState`로 현재 루틴을 다시 읽습니다 |
 
 코어가 거절로 답한 것(`{ ok: false, ... }`)은 `error` 가 아니라 `result` 로 옵니다. `error` 는 호스트가 호출을 처리하지 못했다는 뜻입니다.
 
@@ -1114,7 +1117,7 @@ CSP 와 샌드박스는 화면이 미리 연결하거나(`<link rel="preconnect"
 | `readChanges` | `{ since? }` (revision id) | `{ latest, since, newChanges, myEarlierPending, notices, conflicts, editing, text }` |
 | `readArtifacts` | 없음, 또는 `{ artifact }` | 결과물 목록 `{ ok, artifacts }`, 또는 결과물 하나 `{ ok, id, sections, missing, ... }` |
 | `applyOperation` | `{ base, steps, resolves?, take?, artifact?, relay? }` | operation 응답입니다(4.6절). `relay` 는 내 manifest 에 있는 중개기 항목의 `name` 입니다. 그 operation 이 내 화면이 그 중개기에서 받은 데이터를 넣을 때 보냅니다(아래 "중개기" 를 봅니다) |
-| `capabilities` | `{}` | `{ edit, selection, conceptSelection?, conceptPick?, output?, outputView?, language?, files?, external?, relay?, viewState?, discussion? }`. `files` 는 `{ maxBytes, largeBytes, addFile?, download?, capture? }` 입니다. `external` 은 `{ connect }` 입니다. `relay` 는 호스트가 `relayCall` 을 알면 `true` 입니다. `viewState` 는 호스트가 `readViewState` 와 `saveViewState` 를 알면 `true` 입니다. `discussion` 은 이 화면에서 `openDiscussion` 을 쓸 수 있으면 `true` 입니다 |
+| `capabilities` | `{}` | `{ edit, selection, conceptSelection?, conceptPick?, output?, outputView?, language?, files?, external?, relay?, viewState?, discussion?, routineRoles?, routineRuns? }`. `files` 는 `{ maxBytes, largeBytes, addFile?, download?, capture? }` 입니다. `external` 은 `{ connect }` 입니다. `relay` 는 호스트가 `relayCall` 을 알면 `true` 입니다. `viewState` 는 호스트가 `readViewState` 와 `saveViewState` 를 알면 `true` 입니다. `discussion` 은 이 화면에서 `openDiscussion` 을 쓸 수 있으면 `true` 입니다 |
 | `shareSelection` | `{ base, role?, said?, payload, records }` | `{ ok, selection }`. `role` 은 `"change"`(바꿀 곳) 또는 `"reference"`(참고할 곳)입니다. 이 값은 사람이 아니라 화면이 정합니다. `"change"` 를 보내고, `"reference"` 는 그것이 참고 자료라는 것을 아는 화면만 보냅니다. 0.3.0 부터의 호스트는 `role` 이 없으면 `"change"` 로 읽고, 그보다 오래된 호스트는 호출을 거절하므로 계속 보냅니다. `base` 는 이 화면이 `rendered` 로 알린 revision 이어야 합니다 |
 | `setPick` | `{ base, payload, records }` 또는 `null` | `{ ok }`. 사람이 고르기만 하고 아직 보내지 않은 것입니다. 모양은 `role` 과 `said` 가 없는 `shareSelection` 입니다. `null` 이면 지웁니다 |
 | `reportMeasurement` | `{ selection, payload }` | `{ ok }`. `payload.rev` 는 이 화면이 그렸다고 알린 revision 입니다 |
@@ -1130,6 +1133,9 @@ CSP 와 샌드박스는 화면이 미리 연결하거나(`<link rel="preconnect"
 | `chooseExternalOption` | `{ name, field }` | `{ ok: true, chosen, chosenLabel }` 또는 `{ ok: false, error, reason, summary }`. 호스트가 그 설정의 값들을 "Not chosen" 을 맨 앞에 둔 자기 목록으로 보이고, 사람이 고릅니다. "Not chosen" 이면 `chosen` 은 `null` 입니다. 사람이 목록을 닫으면 `reason` 은 `cancelled` 입니다. 화면은 값을 직접 고를 수 없으므로 설정은 사람의 선택으로 남습니다 |
 | `disconnectExternal` | `{ name }` | `{ ok: true, connection, storage, revoked }` 또는 `{ ok: false, error, reason, summary }`. 이 작업의 저장소에서 그 연결을 로그아웃합니다. 클릭에서 부릅니다. 호스트가 자기 대화 상자("Log out of ... in storage ...")를 보이고, 사람이 [Log out] 을 누를 때만 코어가 로그인을 지웁니다. 이 저장소의 클라이언트 등록, 토큰, 기다리는 로그인만 지웁니다. 다른 저장소의 로그인, 연결 자체, 외부 연결 화면, 사람이 고른 설정은 남습니다. 로그인 서버가 토큰 취소를 제공하면 코어가 한 번 토큰 취소를 요청합니다. `revoked` 는 그것이 됐는지이며, 이 컴퓨터의 로그인은 어느 쪽이든 지웁니다. 이미 로그아웃된 상태에서 부르면 `revoked: false` 로 같은 답을 줍니다. 사람이 [Cancel] 을 누르면 `reason` 은 `cancelled` 입니다. 뒤이어 `external` 알림이 옵니다. `capabilities().external.disconnect` 가 `true` 일 때만 씁니다 |
 | `openDiscussion` | `{ topic? }` | `{ ok: true, opened: true }` 또는 `{ ok: false, reason, summary }`. 여러 AI 대화의 토론을 준비하는 AIC 의 창을 엽니다. `topic` 은 창의 주제를 채우는 한 줄이고 200자까지이며 사람이 고칠 수 있습니다. 답은 창이 열렸다는 뜻이지 토론이 시작됐다는 뜻이 아닙니다. 클릭에서 부릅니다. 이미 기다리거나 도는 토론이 있으면 `reason` 은 `turn_waiting` 이고, 호스트는 창을 열지 않고 그 토론의 띠로 초점을 옮깁니다. 다른 창이 열려 있으면 `dialog_open`, 지금 고칠 수 없으면 `read_only` 입니다. `capabilities().discussion` 이 `true` 일 때만 씁니다 |
+| `routineRoleStates`, `openRoutineRole` | `{ record }`, `{ record, role }` | `routineRoles`가 참일 때만 씁니다. 이 컴퓨터의 `aic.agent` 주 화면에서 역할별 연결 상태를 읽거나 AIC의 대화 연결 창을 엽니다. 연결 문구와 대화 목록은 호스트가 관리합니다 |
+| `routineRunState` | `{ record, since?, past?, step?, lap? }` | `routineRuns`가 참일 때만 씁니다. 실행 상태와 책상의 결과를 읽습니다. `since`에 직전 `stamp`를 보내면 변경되지 않은 본문은 생략합니다. 지난 실행은 `past`에 실행 번호를 적습니다. 바퀴별 결과는 실행 번호와 단계, 이전 결과의 순번을 함께 보냅니다 |
+| `openRoutineRun` | `{ record, action, run?, role? }` | 이 컴퓨터의 `aic.agent` 주 화면에서 사용자가 누르면 AIC의 확인 창을 엽니다. `routineRuns`가 참이어야 합니다. 시작과 재시도, 담당 변경, 권한 취소와 중지 등은 호스트가 직접 확인받습니다. 플러그인에서 권한이나 실행할 절차를 넘기지 않습니다 |
 | `readViewState` | 없음 | `{ ok: true, value }`. 이 화면이 `saveViewState` 로 맡긴 보기 상태이고, 없으면 `null` 입니다. 아래 "보기 상태" 를 봅니다 |
 | `saveViewState` | `{ value }` | `{ ok: true, saved }`. 호스트가 JSON 으로 적을 수 있는 값 `value` 를 이 브라우저에 이 화면의 것으로 둡니다. `{ value: null }` 이면 지웁니다. JSON 글은 16KB(UTF-8 로 16,384바이트)까지이고, 더 큰 값이나 `value` 가 없는 부름은 오류입니다. 브라우저가 두지 않았으면(저장소를 꺼 두었거나 가득 참) `saved` 가 `false` 이고, 화면은 그대로 이어 갑니다. 답을 기다리지 않아도 됩니다. 아래 "보기 상태" 를 봅니다 |
 | `relayCall` | `{ name, action, input? }` | `{ ok: true, data }` 또는 `{ ok: false, error, reason?, summary, message?, retryAfter? }`. 내 manifest 에서 이 `name` 의 중개기 항목이 가리키는 중개기의 action 하나를 부릅니다(2.1절과 4.9절). `action` 은 그 항목의 `actions` 가운데 하나입니다. `input` 은 보내기 전에 그 action 의 입력 모양으로 검사하며, 빼면 `{}` 입니다. 처음 부를 때, [Disconnect] 뒤, 중개기가 바뀐 뒤에는 호스트가 자기 확인 창을 보이고, 사람이 [Connect] 를 누른 뒤에만 부릅니다. 답, 거절, 한도는 아래 "중개기" 를 봅니다 |

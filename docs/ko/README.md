@@ -30,7 +30,8 @@
 - [토론에 전하는 말](design/discussion-context.md): 사람의 처음 말과 앞 토론의 결론을 AIC 가 다음 토론에 전하는 방법.
 - [맡은 일과 저장한 팀](design/discussion-teams.md): 토론의 역할마다 맡은 일을 적고, 팀으로 저장해 다시 쓰는 방법.
 - [AI 공동 작업](design/joint-work.md): 여러 AI 대화가 파일이나 AIC 화면을 번갈아 만들고 확인하는 방법.
-- [토론의 백그라운드 참가자](design/background-members.md): 역할 하나를 창 없이 실행하는 Claude Code 가 맡는 방법과 막는 것.
+- [토론의 백그라운드 참가자](design/background-members.md)에서 Claude Code와 Codex가 창 없이 토론에 참여하는 방법과 현재 제한을 설명합니다.
+- [백그라운드 AI 권한](design/background-permissions.md)에서 토론과 AI Agents가 함께 쓰는 역할별 권한 검사를 설명합니다.
 - [받는 대화](design/chat-receiver.md): 사람이 화면에서 보낸 것을 어느 AI 대화가 받는지와, AI 가 스스로 작업에 등록하는 방법.
 - [다른 AI 앱 깨우기](design/waking-other-apps.md): Grok Build 와 Antigravity 를 붙이려는 사람을 위한 조사 결과와 할 일(아직 만들지 않음).
 - [질문함](design/questions.md): AI 와 사람이 질문과 답을 남기는 곳.

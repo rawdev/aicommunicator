@@ -3,6 +3,7 @@
 import type { RoleText, TalkTeam, TalkView, TurnRequest, TurnSettings, TurnSetup } from '@aic/protocol';
 import { sameName, seenName } from '../activity/receivers.ts';
 import { AicError } from '../engine/engine.ts';
+import { permissionRequest } from '../background/permissions.ts';
 import { plain, talkGaps } from '../talks/talks.ts';
 import { BACKGROUND_AIS, BACKGROUND_ENGINES, type RunPick } from './background.ts';
 import { BACKGROUND_REFUSALS } from './background-text.ts';
@@ -81,11 +82,12 @@ export function askedChats(chats: NonNullable<TurnSettings['chats']>, names: rea
   const rows = eachRole(chats, names, 'chats');
   if (rows.some(({ of }) => [of.chat, of.background, of.open].filter((x) => x !== undefined).length !== 1)) throw invalid(BACKGROUND_REFUSALS.one);
   if (rows.some(({ of }) => of.background === undefined && (of.model !== undefined || of.effort !== undefined))) throw invalid(BACKGROUND_REFUSALS.modelAlone);
+  if (rows.some(({ of }) => of.permissions !== undefined && !of.background)) throw invalid('Only a background member can propose permissions.');
   return {
     chats: rows.flatMap(({ name, of }) => (of.chat === undefined ? [] : [{ name, chat: teamLabel(of.chat, CHAT_ASKED_MAX, `The chat for "${name}"`) }])),
     background: rows.flatMap(({ name, of }) => {
       const engine = BACKGROUND_ENGINES.find((x) => BACKGROUND_AIS[x].app === of.background);
-      return engine ? [{ name, engine, ...(of.model === undefined ? {} : { model: of.model.trim() }), ...(of.effort === undefined ? {} : { effort: of.effort.trim() }) }] : [];
+      return engine ? [{ name, engine, ...(of.model === undefined ? {} : { model: of.model.trim() }), ...(of.effort === undefined ? {} : { effort: of.effort.trim() }), ...(of.permissions ? { permissions: permissionRequest('discussion', of.permissions) } : {}) }] : [];
     }),
     opening: rows.filter(({ of }) => of.open).map(({ name }) => name),
   };

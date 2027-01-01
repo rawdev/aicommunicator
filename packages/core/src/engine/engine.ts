@@ -545,7 +545,7 @@ export class Engine {
    * 화면이 띠를 다시 그린다. question 은 질문함의 답이나 사람의 질문을 대화에 전할 때가 된 것이고 id 는 질문의 id 다(questions.md 4절). aic watch 가
    * 이것으로 다시 묻는다.
    */
-  onNotice: (documentId: string, kind: 'artifact' | 'selection' | 'switch' | 'link' | 'activity' | 'output' | 'cursor' | 'presence' | 'file' | 'relay' | 'turn' | 'question', id: string) => void = () => {};
+  onNotice: (documentId: string, kind: 'artifact' | 'selection' | 'switch' | 'link' | 'activity' | 'output' | 'cursor' | 'presence' | 'file' | 'relay' | 'turn' | 'question' | 'routine', id: string) => void = () => {};
   /**
    * AI 가 편집 인스턴스가 아닌 화면을 고친 마지막 revision(rawdev 2026-12-11). 작업마다, 화면마다 하나이고 메모리에만 둔다. 화면 목록의 "AI 가
    * 고침" 표시가 인스턴스 읽기(readInstances)로 읽는다. 사람이 그 화면을 보았는지는 화면이 기억한다.

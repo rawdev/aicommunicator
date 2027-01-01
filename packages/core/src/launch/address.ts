@@ -19,12 +19,13 @@ const NEW_CHAT: Record<StartRoute, string> = {
 };
 
 /** AI 에게 보낼 한 줄. document 를 주면 그 작업에 들어오라는 말을 붙인다. */
-export function startLine(document?: string): string {
+export function startLine(document?: string, routineLink?: string): string {
+  if (document && routineLink) return `${START_LINE} In the work ${document}, call join_work with routine_link "${routineLink}" and receive false. This only connects this chat. Wait for the person.`;
   return document === undefined ? START_LINE : `${START_LINE} Then open the work ${document} and register in it with join_work.`;
 }
 
 /** 새 대화를 열고 그 한 줄을 채우는 주소. 보내기는 사람이 누른다. */
-export function newChatAddress(route: StartRoute, document?: string): string {
+export function newChatAddress(route: StartRoute, document?: string, routineLink?: string): string {
   // encodeURIComponent 가 그대로 두는 작은따옴표도 바꾼다. 주소는 이 컴퓨터의 여는 명령에 넘어간다
-  return NEW_CHAT[route] + encodeURIComponent(startLine(document)).replace(/'/g, '%27');
+  return NEW_CHAT[route] + encodeURIComponent(startLine(document, routineLink)).replace(/'/g, '%27');
 }

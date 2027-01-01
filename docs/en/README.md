@@ -37,8 +37,8 @@ These documents describe how each feature works today. If you are new, start wit
 - [Jobs and saved teams](design/discussion-teams.md): how each role of a discussion gets a job, and how a setup is
   saved as a team and used again.
 - [AI joint work](design/joint-work.md): how several AI chats make files or AIC screens in turns and check them.
-- [Background members of a discussion](design/background-members.md): how a Claude Code without a window has a role, and
-  what it cannot do.
+- [Background members of a discussion](design/background-members.md) explains how Claude Code and Codex participate without a window and which limits apply today.
+- [Background AI permissions](design/background-permissions.md) describes role permissions in discussions and the shared checks for AI Agents.
 - [The receiving chat](design/chat-receiver.md): which AI chat gets what the person sends from the screen, and how an AI
   registers itself in a work.
 - [Waking other AI apps](design/waking-other-apps.md): research and a to-do list for whoever wants to add Grok Build or

@@ -1,0 +1,18 @@
+{
+  "id": "aic.agent",
+  "version": "0.1.0",
+  "dataVersion": 1,
+  "title": "AI Agents",
+  "license": "MIT",
+  "protocol": "0.1",
+  "logic": "dist/logic.js",
+  "ui": "ui/index.html",
+  "icon": "ui/icon.svg",
+  "manual": "docs/manual.md",
+  "about": "Ask your AI to design a routine. Review the steps and permissions, then start it on your computer. Each role can use a background AI, an existing chat or a new chat. Follow the status and summary on each desk and select it to see the result, ask a question or request a change.",
+  "requires": { "os": "any", "aic": "1.34.0" },
+  "examples": [
+    { "ask": "Help me plan a news brief for each company", "does": "Your AI puts research and writing inside a loop over the companies. See the roles and the maximum number of AI calls together." },
+    { "ask": "Would a new chat be better for checking the sources?", "does": "Select the role and a preferred mode. Your AI considers alternatives before making a change you request." }
+  ]
+}

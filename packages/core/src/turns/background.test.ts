@@ -13,12 +13,12 @@ const DONE: BackgroundEnd = { cause: null, note: '' };
 const OPUS = { id: 'opus', name: 'Opus', efforts: ['low', 'high', 'xhigh'] };
 const CLAUDE: BackgroundStatus = { engine: 'claude', app: 'Claude Code', ready: true, why: null, pays: 'plan', account: 'x', models: [OPUS], readsFiles: true };
 const CODEX: BackgroundStatus = {
-  engine: 'codex', app: 'Codex', ready: true, why: null, pays: 'key', account: 'y', readsFiles: false,
+  engine: 'codex', app: 'Codex', ready: true, why: null, pays: 'key', account: 'y', readsFiles: true,
   models: [{ id: 'gpt-6-sol', name: 'GPT-6-Sol', efforts: ['low', 'medium'], isDefault: true }, { id: 'gpt-5.6-luna', name: 'GPT-5.6-Luna', efforts: ['low', 'ultra'] }],
 };
 const CHECKING = [
   { engine: 'claude', app: 'Claude Code', ready: false, why: 'checking', pays: 'unknown', models: [], readsFiles: true },
-  { engine: 'codex', app: 'Codex', ready: false, why: 'checking', pays: 'unknown', models: [], readsFiles: false },
+  { engine: 'codex', app: 'Codex', ready: false, why: 'checking', pays: 'unknown', models: [], readsFiles: true },
 ];
 const tick = () => new Promise((r) => setImmediate(r));
 
@@ -47,6 +47,7 @@ function stage(o: { runner?: Partial<BackgroundRunner> | null } = {}) {
     runner: o.runner === null ? null : runner,
     turns: {
       runMembers: () => members.map((m) => ({ ...m })),
+      runAllowed: (doc, exchange, chat, at, grantId) => members.some((m) => m.document === doc && m.exchange === exchange && m.chat === chat && m.at === at && m.grantId === grantId && !m.failed),
       runStarted: () => undefined,
       settled: (_, then) => void setImmediate(then),
       runFailed: (_, chat, at, cause, note) => { members.find((m) => m.chat === chat)!.failed = true; failed.push([at, cause, note].join(' ').trim()); },
@@ -99,7 +100,7 @@ test('실패: 두 번이면 멈추고, 한도와 로그인 같은 까닭은 한 
   assert.equal(s.started.length, 4, '다시 하기는 처음부터 두 번이다');
   await end(DONE);
   assert.equal(s.failed.length, 2);
-  for (const cause of ['limit', 'login', 'account', 'missing'] as const) {
+  for (const cause of ['limit', 'login', 'account', 'missing', 'permission'] as const) {
     s.member.failed = false;
     s.runs.sync();
     const count: number = s.started.length;
@@ -189,6 +190,7 @@ test('답을 저장한 실행은 스스로 끝나게 두고, 오래 남거나 �
   s.member.at = null;
   s.runs.sync();
   assert.deepEqual(s.stopped, []);
+  assert.equal(s.runs.byTicket(s.started[0].ticket), null, '답을 저장하면 프로그램이 끝나기 전에도 표는 받지 않는다');
   s.advance(RUN_LEAVE_MS);
   assert.deepEqual(s.stopped, [s.started[0].id]);
   s.member.at = 2;
@@ -235,7 +237,7 @@ test('실행의 첫 글: 폴더와 다시 켠 것을 알리고, 대화창과 aic
   assert.match(none, /describe_document/);
   assert.match(none, /apply_operation/);
   const again = backgroundPrompt('doc-1', turn!, { folder: 'C:/work', again: true });
-  assert.ok(again.includes('C:/work'));
+  assert.ok(!again.includes('C:/work') && again.includes('list_files'));
   assert.match(again, /ended without saving/);
   for (const t of [none, again]) assert.doesNotMatch(t, /aic watch|start_work|chat before|[—·]/);
 });
@@ -297,7 +299,7 @@ test('프로그램마다 따로 본다: 한쪽을 켤 수 없어도 다른 쪽�
   await s.runs.status();
   assert.deepEqual([s.runs.unreachable('claude'), s.runs.pays('claude')], [null, 'plan']);
   assert.deepEqual([s.runs.unreachable('codex'), s.runs.pays('codex')], ['background_unchecked', null]);
-  assert.deepEqual(s.runs.choices().map((c) => [c.engine, c.ready, c.why, c.models.length, c.readsFiles, 'account' in c]), [['claude', true, null, 1, true, false], ['codex', false, 'unchecked', 0, false, false]]);
+  assert.deepEqual(s.runs.choices().map((c) => [c.engine, c.ready, c.why, c.models.length, c.readsFiles, 'account' in c]), [['claude', true, null, 1, true, false], ['codex', false, 'unchecked', 0, true, false]]);
   Object.assign(s.member, { engine: 'codex', model: 'gpt-6-sol', effort: 'low' });
   s.runs.begin();
   assert.deepEqual([s.started[0].engine, s.started[0].model, s.started[0].effort], ['codex', 'gpt-6-sol', 'low']);

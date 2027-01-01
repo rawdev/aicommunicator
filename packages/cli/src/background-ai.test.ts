@@ -18,7 +18,7 @@ import type { BackgroundEnd, BackgroundStart } from '../../core/src/turns/backgr
 import { RUN_TOOLS } from '../../core/src/turns/background-text.ts';
 import { choose } from '../../../tests/e2e/start-helper.ts';
 import { startHere } from './app.ts';
-import { backgroundRunner, claudeEnv, emptyFolder, readAuth, resolveClaude, RunOutput } from './background-ai.ts';
+import { backgroundRunner, claudeArgs, claudeEnv, emptyFolder, readAuth, resolveClaude, RunOutput } from './background-ai.ts';
 import { layout } from './paths.ts';
 
 const l = layout();
@@ -77,8 +77,9 @@ else {
     await client.connect(new StdioClientTransport({ command: s.command, args: s.args, env, stderr: 'ignore' }));
     const call = async (name, a = {}) => (await client.callTool({ name, arguments: a })).content.map((c) => c.text ?? '').join('');
     const base = /base_revision for your text: (\\S+?)\\./.exec(await call('read_changes'))[1];
+    const tools = (await client.listTools()).tools.map((t) => t.name);
     const out = await call('apply_operation', { request_id: 'bg-' + process.pid, base_revision: base, steps: [{ op: 'log.add', input: { title: 'answer', decided: 'text' } }], turn: { do: 'answer', agree: true } });
-    note({ tools: (await client.listTools()).tools.map((t) => t.name), out });
+    note({ tools, out });
     await client.close();
   }
   say({ type: 'result', subtype: 'success', is_error: false, result: 'done' });
@@ -109,12 +110,24 @@ const accountOf = (auth: object) => readAuth(JSON.stringify(auth)).account;
 const job = (more: Partial<BackgroundStart> = {}): BackgroundStart => ({ id: randomUUID(), engine: 'claude', url: 'http://127.0.0.1:9/mcp', ticket: ticket(), prompt: '한 줄\nsecond "line"', model: null, effort: null, folder: null, account: accountOf(AUTH), ...more });
 const once = (runner: ReturnType<typeof backgroundRunner>, start: BackgroundStart) => new Promise<BackgroundEnd>((r) => runner.start(start, r));
 
+test('Claude Code에 허락한 웹 도구만 제공하고 미리 허락한다. 기본 파일 도구와 명령은 열지 않는다', () => {
+  for (const webSearch of [false, true]) for (const webFetch of [false, true]) {
+    const policy = { kind: 'task' as const, webSearch, webFetch, files: true };
+    const args = claudeArgs({ policy, mcp: 'mcp', settings: 'settings', model: null, effort: null });
+    const after = (name: string) => args[args.indexOf(name) + 1];
+    const web = [webSearch && 'WebSearch', webFetch && 'WebFetch'].filter(Boolean);
+    assert.equal(after('--tools'), web.join(','));
+    assert.equal(after('--allowedTools'), ['mcp__aic__submit_result', 'mcp__aic__list_files', 'mcp__aic__read_file', 'mcp__aic__search_files', ...web].join(','));
+    assert.equal(after('--permission-mode'), 'dontAsk');
+  }
+});
+
 test('명령, 환경, 표준 입력, 파일을 정한 대로 주고, 표는 명령줄과 파일에 없고, 끝나면 임시 폴더를 지운다', { timeout: 60_000 }, async (t) => {
   const f = fake(t);
   const folder = tmp();
   t.after(() => remove(folder));
   const runner = backgroundRunner({ layout: l, env: f.env });
-  const [a, b] = [job({ folder }), job({ model: 'sonnet', effort: 'xhigh' })];
+  const [a, b] = [job({ folder, policy: { kind: 'discussion', webSearch: true, webFetch: false, files: true } }), job({ model: 'sonnet', effort: 'xhigh' })];
   assert.deepEqual(await Promise.all([once(runner, a), once(runner, b)]), Array(2).fill({ cause: null, note: '' }));
   const runs = f.running();
   assert.equal(runs.length, 2);
@@ -123,15 +136,15 @@ test('명령, 환경, 표준 입력, 파일을 정한 대로 주고, 표는 명�
     const at = (name: string) => run.run[run.run.indexOf(name) + 1];
     assert.equal(run.prompt, start.prompt);
     const [mcp, settings] = [at('--mcp-config'), at('--settings')];
-    assert.deepEqual(run.run, ['-p', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--max-turns', '60', '--mcp-config', mcp, '--strict-mcp-config', '--setting-sources', '', '--settings', settings, '--tools', start.folder ? 'Read,Grep,Glob' : '', '--allowedTools', RUN_TOOLS.map((x) => `mcp__aic__${x}`).join(','), '--permission-mode', 'dontAsk', ...(start.model ? ['--model', 'sonnet', '--effort', 'xhigh'] : [])]);
+    assert.deepEqual(run.run, ['-p', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--max-turns', '60', '--mcp-config', mcp, '--strict-mcp-config', '--setting-sources', '', '--settings', settings, '--tools', start.folder ? 'WebSearch' : '', '--allowedTools', [...RUN_TOOLS, ...(start.folder ? ['list_files', 'read_file', 'search_files'] : [])].map((x) => `mcp__aic__${x}`).concat(start.folder ? ['WebSearch'] : []).join(','), '--permission-mode', 'dontAsk', ...(start.model ? ['--model', 'sonnet', '--effort', 'xhigh'] : [])]);
     assert.ok(!JSON.stringify([run.run, run.files]).includes(start.ticket));
     assert.deepEqual(JSON.parse(run.files.mcp).mcpServers.aic.env, { AIC_URL: '${AIC_URL}', AIC_KEY: '${AIC_KEY}' });
     assert.deepEqual(JSON.parse(run.files.mcp).mcpServers.aic.args.slice(-2), ['bridge', '--run']);
     for (const name of ['.env', '.mcp.json', '.credentials.json', 'auth.json']) assert.ok(JSON.parse(run.files.settings).permissions.deny.includes(`Read(**/${name})`), name);
     assert.equal(run.env.AIC_URL, start.url);
     assert.ok(!fs.existsSync(path.dirname(mcp)), '임시 폴더를 지운다');
-    if (start.folder) assert.equal(run.cwd, folder);
-    else assert.match(path.basename(run.cwd), /^aic-background-empty-/);
+    assert.match(path.basename(run.cwd), /^aic-background-empty-/);
+    assert.notEqual(run.cwd, folder);
   }
   for (const c of f.calls()) {
     assert.ok(!Object.values(c.env).includes('bad'), '계정과 접속 구분자의 환경을 뺀다');
@@ -158,18 +171,18 @@ test('켜기 전에 본다: 프로그램이 없거나, 로그인하지 않았거
   const efforts = ['low', 'medium', 'high', 'xhigh', 'max'];
   const models = [{ id: 'fable', name: 'Fable', efforts }, { id: 'opus', name: 'Opus', efforts }, { id: 'sonnet', name: 'Sonnet', efforts }, { id: 'haiku', name: 'Haiku', efforts }];
   const missing = { ready: false, why: 'missing', pays: 'unknown', account: null };
-  assert.deepEqual([await none.status('claude'), await none.status('codex')], [{ engine: 'claude', app: 'Claude Code', readsFiles: true, models, ...missing }, { engine: 'codex', app: 'Codex', readsFiles: false, models: [], ...missing }]);
+  assert.deepEqual([await none.status('claude'), await none.status('codex')], [{ engine: 'claude', app: 'Claude Code', readsFiles: true, models, ...missing }, { engine: 'codex', app: 'Codex', readsFiles: true, models: [], ...missing }]);
   assert.equal((await once(none, job())).cause, 'missing');
   let clock = 0;
   const runner = backgroundRunner({ layout: l, env: f.env, now: () => clock });
-  const gone = await once(runner, job({ folder: path.join(f.dir, 'gone') }));
-  assert.equal(gone.cause, 'other');
+  const gone = await once(runner, job({ policy: { kind: 'discussion', webSearch: false, webFetch: false, files: true }, folder: path.join(f.dir, 'gone') }));
+  assert.equal(gone.cause, 'permission');
   assert.match(gone.note, /folder/);
   // 시작한 뒤에 폴더가 다른 곳으로 이어지는 링크로 바뀌었다
   const [moved, other] = [path.join(f.dir, 'proj'), path.join(f.dir, 'other')];
   fs.mkdirSync(other);
   fs.symlinkSync(other, moved, 'junction');
-  assert.match((await once(runner, job({ folder: moved }))).note, /leads to another place/);
+  assert.match((await once(runner, job({ policy: { kind: 'discussion', webSearch: false, webFetch: false, files: true }, folder: moved }))).note, /leads to another place/);
   // 이메일과 조직이 없는 답에서도 구독에서 API 키로 바뀐 것을 안다
   const bare = { loggedIn: true, authMethod: 'claude.ai' };
   f.behave({ auth: { loggedIn: true, authMethod: 'api_key', apiKeySource: 'x' } });
@@ -266,7 +279,7 @@ test('aic start 로 켠 코어: 도는 중에 다시 켜면 앞의 실행을 끄
   const turns = async () => (await api(`/api/documents/${doc}/turns`)).turns;
   await until('시작할 수 있다', async () => (await turns()).startable);
   const v = await turns();
-  const begun = await api(`/api/documents/${doc}/turns`, { action: 'start', id: v.id, seen: v.seen, pays: v.background.pays });
+  const begun = await api(`/api/documents/${doc}/turns`, { action: 'start', id: v.id, seen: v.seen, pays: v.background.pays, permissions: [{ role: v.members[0].background.role, allow: { webSearch: false, webFetch: false } }] });
   assert.equal(begun.turns?.state, 'running', JSON.stringify(begun));
 
   await until('켜진다', () => f.running().length === 1);
@@ -360,6 +373,8 @@ test('로그인의 답을 관대하게 읽고, 환경과 출력과 빈 폴더와
   };
   assert.deepEqual(end([{ type: 'assistant' }, { type: 'result', subtype: 'error_max_turns', is_error: true, errors: ['최대 횟수'] }], 1), { cause: 'other', note: '최대 횟수' });
   assert.equal(end([{ type: 'result', is_error: false, result: 'You hit your weekly limit' }]).cause, null, '오류가 아니면 AI 의 글로 까닭을 정하지 않는다');
+  assert.deepEqual(end([{ type: 'result', is_error: false, permission_denials: [{ tool_name: 'WebFetch', tool_input: { url: 'private' } }] }]), { cause: 'permission', note: 'WebFetch' });
+  assert.deepEqual(end([{ type: 'result', is_error: false, permission_denials: [] }]), { cause: null, note: '' });
   assert.match(end([], 9).note, /exit code 9/);
 
   const root = tmp();

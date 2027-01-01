@@ -117,11 +117,23 @@ function host(doc: string, ls: unknown) {
 test('호스트 화면: capabilities 는 주 화면과 보기 모두 viewState: true 를 밝히고, 두 부름은 화면이 보내는 메시지로 받는다', async () => {
   const doc = await work('보기 상태 밝힘');
   const h = host(doc, new FakeLocalStorage());
-  assert.equal((await h.call('METHODS.capabilities()')).viewState, true);
+  const regular = await h.call('METHODS.capabilities()');
+  assert.equal(regular.viewState, true);
+  assert.deepEqual([regular.routineRoles, regular.routineRuns], [false, false]);
+  h.run("frameScreen.plugin = 'aic.agent'");
+  const agent = await h.call('METHODS.capabilities()');
+  assert.deepEqual([agent.routineRoles, agent.routineRuns], [true, true]);
+  h.run("frameScreen.instance = 'p2'");
+  const other = await h.call('METHODS.capabilities()');
+  assert.deepEqual([other.routineRoles, other.routineRuns], [false, false]);
+  h.run("frameScreen.instance = 'p1'");
   // 커서가 AI 에게 있어도 싣는다(작업을 바꾸지 않는다)
   h.run("instancesState = { cursor: { holder: 'ai' } }");
   const held = await h.call('METHODS.capabilities()');
   assert.deepEqual([held.edit, held.viewState], [false, true]);
+  assert.deepEqual([held.routineRoles, held.routineRuns], [false, true], 'AI가 편집하는 중에도 실행을 멈출 수 있다');
+  h.run('localScreen = () => false');
+  assert.equal((await h.call('METHODS.capabilities()')).routineRuns, false, '원격 화면은 실행 기록을 읽을 수 없다');
   h.run(`viewInstance = { id: 'p1', kind: 'concept', title: '첫째', package: 'aic.story', doc: ${JSON.stringify(doc)} }`);
   assert.equal((await h.call('VIEW_METHODS.capabilities()')).viewState, true);
   for (const method of ['readViewState', 'saveViewState']) assert.equal(h.run(`validMessage({ aic: 1, id: 1, method: '${method}' })`), true, method);

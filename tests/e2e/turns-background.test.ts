@@ -13,6 +13,7 @@ import { CursorSetting } from '../../packages/core/src/settings/cursor.ts';
 import { FileReceiverStore } from '../../packages/core/src/activity/receivers.ts';
 import type { BackgroundEnd, BackgroundRunner, BackgroundStart, BackgroundStatus } from '../../packages/core/src/turns/background.ts';
 import { RUN_TOOLS } from '../../packages/core/src/turns/background-text.ts';
+import { Turns } from '../../packages/core/src/turns/turns.ts';
 import { choose } from './start-helper.ts';
 
 process.env.AIC_NO_BROWSER = '1';
@@ -72,7 +73,7 @@ async function stage(t: TestContext, o: { runner?: boolean; lan?: boolean } = {}
   new CursorSetting({ data }).set(false);
   const runs: Run[] = [];
   const status: BackgroundStatus = { engine: 'claude', app: 'Claude Code', ready: true, why: null, pays: 'plan', account: ACCOUNT, models: [{ id: 'opus', name: 'Opus', efforts: ['low', 'high'] }, { id: 'haiku', name: 'Haiku', efforts: ['low'] }], readsFiles: true };
-  const codex: BackgroundStatus = { engine: 'codex', app: 'Codex', ready: true, why: null, pays: 'key', account: 'codex-hash-1', models: [{ id: 'gpt-6-sol', name: 'GPT-6-Sol', efforts: ['low', 'medium'], isDefault: true }], readsFiles: false };
+  const codex: BackgroundStatus = { engine: 'codex', app: 'Codex', ready: true, why: null, pays: 'key', account: 'codex-hash-1', models: [{ id: 'gpt-6-sol', name: 'GPT-6-Sol', efforts: ['low', 'medium'], isDefault: true }], readsFiles: true };
   let behave: (run: Run) => Promise<BackgroundEnd> = async (run) => {
     const { ai, out } = await answer(run);
     assert.equal(out.turn?.state, 'running', JSON.stringify(out));
@@ -141,7 +142,10 @@ async function stage(t: TestContext, o: { runner?: boolean; lan?: boolean } = {}
   const turns = async (doc: string) => (await call(`/api/documents/${doc}/turns`)).turns;
   const act = async (doc: string, action: string, more: Record<string, unknown> = {}) => {
     const v = await turns(doc);
-    return call(`/api/documents/${doc}/turns`, { action, id: v.id, seen: v.seen, pays: { ...v.background?.pays, ...v.background?.now }, ...more });
+    const permissions = action === 'start' || action === 'retry'
+      ? v.members.filter((m: any) => !m.dropped && m.background && (action === 'start' || m.name === more.member))
+        .map((m: any) => ({ role: m.background.role, allow: { webSearch: false, webFetch: false } })) : undefined;
+    return call(`/api/documents/${doc}/turns`, { action, id: v.id, seen: v.seen, permissions, pays: { ...v.background?.pays, ...v.background?.now }, ...more });
   };
   const latest = async (doc: string) => (await call(`/api/documents/${doc}/instances`)).latest as string;
   const send = async (who: Ai, doc: string, turn: unknown, more: Record<string, unknown> = {}) =>
@@ -157,6 +161,9 @@ async function stage(t: TestContext, o: { runner?: boolean; lan?: boolean } = {}
   };
 }
 type Stage = Awaited<ReturnType<typeof stage>>;
+const acceptOldFolder = (v: any) => ({ permissions: v.members.map((m: any) => ({ role: m.background.role,
+  allow: { webSearch: false, webFetch: false, ...(m.background.app === 'Claude Code' ? { readFolder: v.folder } : {}) },
+})) });
 
 const row = (name: string) => ({ name, background: 'Claude Code' });
 const codexRow = (name: string, more: Record<string, unknown> = {}) => ({ name, background: 'Codex', ...more });
@@ -172,7 +179,7 @@ async function started(s: Stage, names = ['검토'], turn: Record<string, unknow
   const a = await asked(s, names, turn);
   assert.equal(a.out.turn?.state, 'waiting', JSON.stringify(a.out));
   await until('시작할 수 있다', async () => (await s.turns(a.doc)).startable);
-  const v = await s.act(a.doc, 'start');
+  const v = await s.act(a.doc, 'start', turn.folder ? acceptOldFolder(await s.turns(a.doc)) : {});
   assert.equal(v.turns?.state, 'running', JSON.stringify(v));
   return a;
 }
@@ -189,14 +196,15 @@ test('한 토론이 끝까지 돈다: 차례마다 새로 켜고, 폴더와 규�
     return DONE;
   };
   const { lead, doc, out } = await asked(s, ['검토', '설계'], { folder: s.folder });
-  assert.match(out.turn.note, /Background members without a chat window: "검토", "설계"\. They can read only this work and the files in/);
+  assert.match(out.turn.note, /Background members without a chat window: "검토", "설계"\. The person chooses web and folder access/);
   let v = await s.turns(doc);
   assert.equal(v.folder, s.folder);
   assert.deepEqual(v.background, { runs: 0, most: 4, pays: { claude: 'plan' } });
-  assert.deepEqual(v.members.map((m: any) => [m.app, m.joined, m.pasteLine, m.wakeable, m.background]), Array(2).fill(['Claude Code', true, null, true, { app: 'Claude Code', state: 'idle', since: null, runs: 0 }]));
+  assert.equal(new Set(v.members.map((m: any) => m.background.role)).size, 2);
+  assert.deepEqual(v.members.map((m: any) => [m.app, m.joined, m.pasteLine, m.wakeable, { ...m.background, role: undefined }]), Array(2).fill(['Claude Code', true, null, true, { role: undefined, app: 'Claude Code', state: 'idle', since: null, runs: 0 }]));
   assert.equal(v.startable, true);
   assert.equal(s.runs.length, 0, '시작하기 전에는 켜지 않는다');
-  assert.equal((await s.act(doc, 'start')).turns.state, 'running');
+  assert.equal((await s.act(doc, 'start', acceptOldFolder(v))).turns.state, 'running');
   await leadsNow(s, doc);
   assert.equal(s.runs.length, 2);
   assert.notEqual(s.runs[0].ticket, s.runs[1].ticket);
@@ -206,7 +214,7 @@ test('한 토론이 끝까지 돈다: 차례마다 새로 켜고, 폴더와 규�
     assert.equal(run.folder, s.folder);
     assert.equal(run.account, ACCOUNT);
     assert.doesNotMatch(run.prompt, /aic watch|start_work|chat before|주제|처음 말씀/);
-    assert.ok(run.prompt.includes(s.folder) && run.prompt.includes(doc));
+    assert.ok(!run.prompt.includes(s.folder) && run.prompt.includes('list_files') && run.prompt.includes(doc));
   }
   assert.ok(reads.every((r) => r.includes('처음 말씀')), '맥락을 모두 준다');
   assert.match((await lead.call('read_changes', { document: doc })).text, /Background members without a chat window/);
@@ -358,7 +366,7 @@ test('make 와 함께는 거절하고, folder 는 백그라운드 참가자가 �
   let v = await s.act(doc, 'assign', { member: '검토', background: 'claude' });
   assert.equal(v.turns.members[0].background.state, 'idle', JSON.stringify(v));
   assert.notEqual(v.turns.seen, seen);
-  assert.equal(v.turns.folder, null);
+  assert.equal(v.turns.folder, undefined);
   const folded = await s.send(lead, doc, { do: 'change', folder: s.folder }, { steps: [] });
   assert.match(folded.turn.note, /changed: folder/);
   v = await s.turns(doc);
@@ -370,7 +378,7 @@ test('make 와 함께는 거절하고, folder 는 백그라운드 참가자가 �
   assert.deepEqual([v.turns.members[0].app, 'folder' in v.turns], ['Codex', false]);
   const alone = await s.send(lead, doc, { do: 'change', folder: s.folder }, { steps: [] });
   assert.equal(alone.reason, 'turn_folder');
-  assert.match(alone.summary, /background Codex reads no files/);
+  assert.match(alone.summary, /permissions\.readFolder/);
   await s.act(doc, 'assign', { member: '설계', background: 'codex' });
   await until('시작할 수 있다', async () => (await s.turns(doc)).startable);
   assert.equal((await s.act(doc, 'start', { setup: { jobs: [], folder: s.folder } })).reason, 'turn_folder');
@@ -384,7 +392,7 @@ test('make 와 함께는 거절하고, folder 는 백그라운드 참가자가 �
   Object.assign(s.status, { ready: true, why: null });
   s.behave = () => new Promise(() => {});
   v = await s.act(doc, 'start', { setup: { jobs: [], folder: '' } });
-  assert.equal(v.turns.folder, null, '사람이 폴더를 뺐다');
+  assert.equal(v.turns.folder, undefined, '사람이 폴더를 뺐다');
   await until('켠다', () => s.runs.length === 2);
   assert.ok(s.runs.every((r) => r.folder === null && /cannot read any files/.test(r.prompt)));
   // 멈추면 실행이 남지 않는다
@@ -512,14 +520,18 @@ test('두 번 실패하면 멈추고 [다시 하기] 로 이어 간다. 한도�
   assert.equal(s.runs.length, 2);
   assert.match(s.runs[1].prompt, /An earlier run for this same turn ended without saving/);
   assert.doesNotMatch(s.runs[0].prompt, /An earlier run/);
-  assert.deepEqual((await s.members(doc))[0].background, { app: 'Claude Code', state: 'failed', since: null, runs: 2, cause: 'other', note: '저장하지 못했다' });
+  const stopped = (await s.members(doc))[0].background;
+  assert.ok(stopped.role);
+  assert.deepEqual(stopped, { role: stopped.role, allowed: { webSearch: false, webFetch: false }, app: 'Claude Code', state: 'failed', since: null, runs: 2, cause: 'other', note: '저장하지 못했다' });
   // 사용자가 AI 에게 시켜도 AI 는 다시 켜지 못한다
   const v = await s.turns(doc);
   assert.equal((await s.call(`/api/documents/${doc}/turns`, { action: 'retry', id: v.id, member: '검토' }, s.core.keys.ai)).error, 'PERMISSION_DENIED');
 
   s.behave = async () => ({ cause: 'limit', note: '' });
   Object.assign(s.status, { account: 'account-hash-2' });
-  await s.act(doc, 'retry', { member: '검토' });
+  assert.equal((await s.act(doc, 'retry', { member: '검토' })).reason, 'turn_changed', '같은 요금 방식이어도 계정이 바뀌면 다시 본다');
+  assert.equal(s.runs.length, 2);
+  assert.equal((await s.act(doc, 'retry', { member: '검토' })).ok, true);
   await until('한도로 멈췄다', async () => (await s.members(doc))[0].background.cause === 'limit');
   assert.equal(s.runs.length, 3);
   assert.equal(s.runs[2].account, 'account-hash-2', '[다시 하기] 는 지금의 로그인으로 이어 간다');
@@ -603,7 +615,7 @@ test('모델과 강도: AI 와 사람이 고른 것이 저장되고 실행기에
   assert.equal((await s.act(doc, 'start')).turns?.state, 'running');
   await until('켰다', () => s.runs.length === 2);
   const sent = () => s.runs.map((r) => [r.engine, r.model, r.effort, r.account]).sort();
-  assert.deepEqual(sent(), [['claude', 'opus', 'high', ACCOUNT], ['codex', null, 'low', 'codex-hash-1']]);
+  assert.deepEqual(sent(), [['claude', 'opus', 'high', ACCOUNT], ['codex', 'gpt-6-sol', 'low', 'codex-hash-1']]);
   // 원격 사람에게는 상태만 주고 모델과 강도는 주지 않는다
   const phone = await s.call('/api/participants', { kind: 'human', name: '휴대폰' });
   assert.equal((await s.call(`/api/documents/${doc}/participants`, { participant: phone.participant.id, allowed: true })).ok, true);
@@ -611,10 +623,12 @@ test('모델과 강도: AI 와 사람이 고른 것이 저장되고 실행기에
   // 코어를 다시 켜도 그대로다
   await s.down();
   s.runs.length = 0;
+  s.codex.models[0].isDefault = false;
+  s.codex.models.push({ id: 'different', name: 'Different', efforts: ['low'], isDefault: true });
   await s.boot();
   await until('다시 켰다', () => s.runs.length === 2);
-  assert.deepEqual(sent(), [['claude', 'opus', 'high', ACCOUNT], ['codex', null, 'low', 'codex-hash-1']]);
-  assert.deepEqual(await picked(), [['Codex', 'Codex', undefined, 'low'], ['Claude Code', 'Claude Code', 'opus', 'high']]);
+  assert.deepEqual(sent(), [['claude', 'opus', 'high', ACCOUNT], ['codex', 'gpt-6-sol', 'low', 'codex-hash-1']]);
+  assert.deepEqual(await picked(), [['Codex', 'Codex', 'gpt-6-sol', 'low'], ['Claude Code', 'Claude Code', 'opus', 'high']]);
 });
 
 test('AI 가 요청을 고칠 때 모델과 강도 가운데 하나만 적으면 다른 것은 남는다. 빈 글은 기본값이고, 새 모델에 없는 강도는 기본값이 된다', { timeout: 60_000 }, async (t) => {
@@ -653,11 +667,12 @@ test('Codex 가 답하지 않아도 Claude Code 만 있는 토론은 요청하�
   await until('다시 켰다', () => s.runs.length === 2);
 });
 
-test('한 토론에 두 프로그램: 폴더는 Claude Code 만 읽고, 값을 내는 방법과 로그인을 따로 보고, 한쪽의 로그인이 다른 쪽을 막지 않는다', { timeout: 60_000 }, async (t) => {
+test('한 토론에 두 프로그램이 있을 때 옛 공통 폴더는 Claude Code에만 제안하고 로그인과 요금은 따로 확인한다', { timeout: 60_000 }, async (t) => {
   const s = await stage(t);
   s.behave = async (run) => (run.engine === 'codex' ? { cause: 'account', note: '' } : new Promise(() => {}));
   const { doc, out } = await asked(s, ['검토', '설계'], { chats: [row('검토'), codexRow('설계')], folder: s.folder });
-  assert.ok(out.turn.note.includes(`"검토" also the files in ${s.folder}, and "설계" no files`), out.turn.note);
+  assert.match(out.turn.note, /The person chooses web and folder access/);
+  assert.ok(!out.turn.note.includes(s.folder));
   let v = await s.turns(doc);
   assert.deepEqual([v.folder, v.background.pays], [s.folder, { claude: 'plan', codex: 'key' }]);
   // 한쪽만 보인 화면으로도, 한쪽의 요금이 달라졌거나 로그인이 없어도 시작하지 않는다
@@ -672,7 +687,7 @@ test('한 토론에 두 프로그램: 폴더는 Claude Code 만 읽고, 값을 �
   Object.assign(s.codex, { ready: true, why: null });
   await s.call(`/api/documents/${doc}/turn-chats`);
   await until('시작할 수 있다', async () => (await s.turns(doc)).startable);
-  assert.equal((await s.act(doc, 'start')).turns?.state, 'running');
+  assert.equal((await s.act(doc, 'start', acceptOldFolder(v))).turns?.state, 'running');
   await until('Codex 만 멈췄다', async () => (await s.members(doc))[1].background.state === 'failed');
   assert.deepEqual(s.runs.map((r) => [r.engine, r.folder, r.account]).sort(), [['claude', s.folder, ACCOUNT], ['codex', null, 'codex-hash-1']]);
   assert.match(s.runs.find((r) => r.engine === 'codex')!.prompt, /You cannot read any files/);
@@ -691,4 +706,226 @@ test('한 토론에 두 프로그램: 폴더는 Claude Code 만 읽고, 값을 �
   assert.equal(s.runs.at(-1)!.account, 'codex-hash-2');
   const kept = JSON.parse(fs.readFileSync(path.join(s.data, 'turns.json'), 'utf8')).exchanges[0].logins;
   assert.deepEqual(kept, { claude: { account: ACCOUNT, pays: 'plan' }, codex: { account: 'codex-hash-2', pays: 'plan' } });
+});
+
+test('같은 모델의 두 역할에 서로 다른 폴더와 웹 권한을 준다. 취소하면 그 실행과 연결만 끝난다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  s.behave = () => new Promise(() => {});
+  const a = path.join(s.folder, 'one'), b = path.join(s.folder, 'two');
+  for (const folder of [a, b]) {
+    fs.mkdirSync(folder);
+    fs.writeFileSync(path.join(folder, 'test.txt'), path.basename(folder));
+    fs.writeFileSync(path.join(folder, '.env'), 'secret');
+  }
+  fs.symlinkSync(b, path.join(a, 'link'), 'junction');
+  const requested = { webFetch: { reason: '원문 대조' }, readFolder: { folder: a, reason: '원고 확인' } };
+  const { doc, out } = await asked(s, ['검토', '설계'], { chats: [{ ...row('검토'), permissions: requested }, row('설계')] });
+  assert.equal(out.turn?.state, 'waiting', JSON.stringify(out));
+  const v = await s.turns(doc);
+  assert.deepEqual(v.members[0].background.requested, requested);
+  assert.equal(v.members[0].background.allowed, undefined);
+  const [x, y] = v.members.map((m: any) => m.background.role);
+  const first = { role: x, allow: { webSearch: true, webFetch: false, readFolder: a } };
+  const second = { role: y, allow: { webSearch: false, webFetch: true, readFolder: b } };
+  const endpoint = `/api/documents/${doc}/turns`;
+  const start = (permissions: unknown) => s.act(doc, 'start', { permissions });
+  assert.equal((await start(undefined)).reason, 'turn_make_unseen');
+  for (const bad of [[first], [first, first], [second, { ...first, role: 'unknown' }], [second, { role: x, allow: { ...first.allow, save: { folder: b, how: 'new' } } }]]) {
+    assert.equal((await start(bad)).ok, false);
+  }
+  const phone = await s.call('/api/participants', { kind: 'human', name: '다른 화면' });
+  await s.call(`/api/documents/${doc}/participants`, { participant: phone.participant.id, allowed: true });
+  for (const key of [phone.key, s.core.keys.ai]) {
+    for (const action of ['check-folder', 'start', 'revoke', 'retry']) {
+      const reject = await s.call(endpoint, { action, id: v.id, seen: v.seen, member: '검토', folder: a, permissions: [first, second], pays: v.background.pays }, key);
+      assert.notEqual(reject.ok, true);
+    }
+  }
+  assert.equal(s.runs.length, 0);
+  const checked = await s.act(doc, 'check-folder', { folder: path.join(a, 'link') });
+  assert.equal(checked.folder, b);
+  assert.equal((await start([second, first])).turns?.state, 'running', '전송 순서와 무관하게 배정 번호로 허락한다');
+  await until('두 실행', () => s.runs.length === 2);
+  const [one, two] = s.runs;
+  assert.deepEqual([one.folder, two.folder], [a, b]);
+  assert.deepEqual(one.policy, { kind: 'discussion', webSearch: true, webFetch: false, files: true });
+  assert.deepEqual(two.policy, { kind: 'discussion', webSearch: false, webFetch: true, files: true });
+  const limited = JSON.stringify((await s.call(endpoint, undefined, phone.key)).turns);
+  assert.doesNotMatch(limited, /original|folder|allowed|role|webSearch|원문 대조|원고 확인/);
+  const left = await connect(one.url, one.ticket);
+  const right = await connect(two.url, two.ticket);
+  t.after(async () => { await left.client.close(); await right.client.close(); });
+  for (const [client, expected] of [[left, 'one'], [right, 'two']] as const) {
+    const names = (await client.client.listTools()).tools.map((x) => x.name).sort();
+    assert.deepEqual(names, [...RUN_TOOLS, 'list_files', 'read_file', 'search_files'].sort());
+    assert.deepEqual((await client.call('list_files')).files, [{ name: 'test.txt', directory: false }]);
+    assert.equal((await client.call('read_file', { path: 'test.txt' })).text, expected);
+    assert.equal((await client.call('search_files', { query: 'secret' })).matches.length, 0);
+    assert.equal((await client.call('read_file', { path: '.env' })).ok, false);
+  }
+  for (const bad of ['../two/test.txt', 'link/test.txt', path.join(b, 'test.txt')]) assert.equal((await left.call('read_file', { path: bad })).ok, false);
+  const applied = await s.turns(doc);
+  assert.equal((await s.act(doc, 'revoke', { member: '검토', seen: v.seen })).reason, 'turn_changed');
+  assert.equal((await s.act(doc, 'revoke', { member: '검토' })).ok, true);
+  assert.equal(one.stopped, true);
+  assert.equal(two.stopped, false);
+  await assert.rejects(() => left.call('read_file', { path: 'test.txt' }));
+  await assert.rejects(() => connect(one.url, one.ticket));
+  assert.equal((await right.call('read_file', { path: 'test.txt' })).text, 'two');
+  assert.equal((await s.act(doc, 'retry', { member: '검토', seen: applied.seen, permissions: [first] })).reason, 'turn_changed');
+  const current = await s.turns(doc);
+  assert.equal(current.members[0].background.allowed, null);
+  assert.equal(current.members[0].background.cause, 'permission');
+  assert.equal((await s.act(doc, 'retry', { member: '검토', permissions: [second] })).reason, 'turn_changed');
+  assert.equal((await s.act(doc, 'retry', { member: '검토' })).ok, true);
+  await until('다시 켬', () => s.runs.length === 3);
+  const again = s.runs.at(-1)!;
+  assert.notEqual(again.ticket, one.ticket);
+  assert.equal(again.folder, null);
+  assert.deepEqual(again.policy, { kind: 'discussion', webSearch: false, webFetch: false, files: false });
+  await s.act(doc, 'stop');
+  const saved = JSON.parse(fs.readFileSync(path.join(s.data, 'turns.json'), 'utf8')).exchanges[0];
+  assert.ok(saved.members.every((m: any) => !m.run?.grant), '토론을 마치면 허락이 남지 않는다');
+});
+
+test('같은 경로에 새 폴더가 생기면 재시작을 보류하고 확인이 필요하다고 알린다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  s.behave = () => new Promise(() => {});
+  const folder = path.join(s.folder, 'reports');
+  fs.mkdirSync(folder);
+  const { doc } = await started(s, ['검토'], { folder });
+  await s.down();
+  fs.renameSync(folder, path.join(s.folder, 'old'));
+  fs.mkdirSync(folder);
+  await s.boot();
+  await until('폴더 확인 안내', async () => (await s.members(doc))[0].background.folderChanged);
+  assert.equal(s.runs.length, 1);
+  const member = (await s.members(doc))[0].background;
+  assert.equal(member.cause, 'permission');
+  assert.equal(member.allowed.readFolder, folder);
+  const renewed = await s.act(doc, 'retry', { member: '검토' });
+  assert.equal(renewed.ok, true, renewed.reason);
+  assert.equal(s.runs[1].folder, null, '다시 허락할 때 빼면 읽지 않는다');
+  await s.act(doc, 'revoke', { member: '검토' });
+  await s.down();
+  s.status.account = 'a-different-account';
+  await s.boot();
+  assert.equal((await s.act(doc, 'retry', { member: '검토' })).reason, 'turn_changed', '실제로 계정이 바뀌었으면 다시 본다');
+  assert.equal(s.runs.length, 2);
+});
+
+test('이전 버전의 진행 중인 토론만 공통 폴더를 이어받고, 손상된 새 허락은 되살리지 않는다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  s.behave = () => new Promise(() => {});
+  const { doc } = await started(s, ['자료', '검토'], { chats: [row('자료'), codexRow('검토')] });
+  await s.down();
+  const file = path.join(s.data, 'turns.json');
+  const old = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const legacy = old.exchanges[0];
+  delete legacy.rolePermissions;
+  for (const m of legacy.members) delete m.run.grant;
+  legacy.folder = s.folder;
+  fs.writeFileSync(file, JSON.stringify(old));
+  await s.boot();
+  await until('옛 토론을 이어감', () => s.runs.length === 4);
+  const [claude, codex] = (await s.members(doc)).map((m) => m.background.allowed);
+  assert.deepEqual(claude, { webSearch: false, webFetch: false, readFolder: s.folder });
+  assert.deepEqual(codex, { webSearch: false, webFetch: false });
+  await s.down();
+  const updated = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const current = updated.exchanges[0];
+  assert.equal(current.rolePermissions, true);
+  assert.equal(current.folder, undefined);
+  current.folder = s.folder;
+  delete current.members[0].run.grant;
+  current.members[1].run.grant.allow.webSearch = true;
+  fs.writeFileSync(file, JSON.stringify(updated));
+  await s.boot();
+  await until('허락을 다시 받아야 함', async () => (await s.members(doc)).every((m) => m.background.cause === 'permission'));
+  assert.ok((await s.members(doc)).every((m) => m.background.allowed === null));
+  assert.equal(s.runs.length, 4);
+});
+
+test('보고 있던 기본 모델이 달라지면 다시 확인한 뒤에만 시작한다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  s.behave = () => new Promise(() => {});
+  const { doc } = await asked(s, ['조사'], { chats: [codexRow('조사')] });
+  const v = await s.turns(doc);
+  s.codex.models = [{ id: 'new-default', name: 'New default', efforts: ['low'], isDefault: true }];
+  assert.equal((await s.act(doc, 'start', { seen: v.seen })).reason, 'turn_changed');
+  assert.equal(s.runs.length, 0);
+  assert.equal((await s.act(doc, 'start')).ok, true);
+  assert.equal(s.runs[0].model, 'new-default');
+});
+
+test('저장을 기다리던 답도 그 사이 허락을 취소하고 다시 줬으면 저장하지 않는다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  s.behave = () => new Promise(() => {});
+  const { doc } = await started(s);
+  const before = await s.latest(doc);
+  const original = Turns.prototype.request;
+  let waiting = false, handled = false;
+  let resume!: () => void;
+  const gate = new Promise<void>((r) => (resume = r));
+  t.mock.method(Turns.prototype, 'request', async function (this: Turns, ...args: Parameters<Turns['request']>) {
+    const io = args[3];
+    args[3] = { ...io, save: async (facts) => {
+      waiting = true;
+      await gate;
+      try { return await io.save(facts); } finally { handled = true; }
+    } };
+    return original.apply(this, args);
+  });
+  const old = await connect(s.runs[0].url, s.runs[0].ticket);
+  const pending = old.call('apply_operation', { request_id: 'pending', base_revision: before, steps: steps(), turn: { do: 'answer' } }).catch(() => ({ ok: false }));
+  try {
+    await until('저장 직전', () => waiting);
+    assert.equal((await s.act(doc, 'revoke', { member: '검토' })).ok, true);
+    assert.equal((await s.act(doc, 'retry', { member: '검토' })).ok, true);
+  } finally {
+    resume();
+  }
+  await until('저장을 시도했다', () => handled);
+  // 취소로 닫힌 전송 경로에는 답이 오지 않는다. 클라이언트도 닫아 기본 대기 시간을 기다리지 않는다.
+  await old.client.close();
+  assert.notEqual((await pending).ok, true);
+  assert.equal(await s.latest(doc), before);
+  assert.equal(s.runs.length, 2);
+  assert.equal((await s.members(doc))[0].answers, 0);
+  const { ai, out } = await answer(s.runs[1]);
+  assert.equal(out.turn?.state, 'running');
+  await ai.client.close();
+});
+
+test('Codex에 폴더 읽기만 허락한다. 답을 저장하면 표는 만료되고 허락 취소 뒤에는 재시작해도 켜지 않는다', { timeout: 60_000 }, async (t) => {
+  const s = await stage(t);
+  s.behave = () => new Promise(() => {});
+  const { doc, lead } = await asked(s, ['검토'], { chats: [codexRow('검토', { permissions: { webSearch: { reason: '자료 찾기' } } })] });
+  const v = await s.turns(doc);
+  const role = v.members[0].background.role;
+  const allow = { webSearch: false, webFetch: false, readFolder: s.folder };
+  assert.equal((await s.act(doc, 'start', { permissions: [{ role, allow: { ...allow, webFetch: true } }] })).reason, 'background_permissions');
+  assert.equal((await s.act(doc, 'start', { permissions: [{ role, allow }] })).ok, true);
+  assert.deepEqual(s.runs[0].policy, { kind: 'discussion', webSearch: false, webFetch: false, files: true });
+  const { ai, out } = await answer(s.runs[0]);
+  assert.equal(out.turn?.state, 'running');
+  await assert.rejects(ai.client.listTools(), '저장한 차례에서는 도구 목록도 다시 받을 수 없다');
+  assert.equal((await ai.call('list_files').catch(() => ({ ok: false }))).ok, false);
+  await ai.client.close();
+  assert.equal((await s.act(doc, 'revoke', { member: '검토' })).ok, true);
+  assert.equal(s.runs[0].stopped, true);
+  // 답을 마친 역할도 다음 차례를 받기 전에 새 요금을 보고 다시 허락할 수 있다.
+  s.codex.pays = 'plan';
+  assert.equal((await s.act(doc, 'retry', { member: '검토' })).reason, 'turn_changed');
+  assert.equal((await s.turns(doc)).background.now.codex, 'plan');
+  assert.equal((await s.act(doc, 'retry', { member: '검토' })).ok, true);
+  assert.equal(s.runs.length, 1);
+  assert.equal((await s.act(doc, 'revoke', { member: '검토' })).ok, true);
+  await s.send(lead, doc, { do: 'give', to: ['검토'] });
+  await until('취소한 허락', async () => (await s.members(doc))[0].background.cause === 'permission');
+  await s.down();
+  await s.boot();
+  assert.equal((await s.members(doc))[0].background.allowed, null);
+  assert.equal(s.runs.length, 1);
+  await s.act(doc, 'stop');
 });
