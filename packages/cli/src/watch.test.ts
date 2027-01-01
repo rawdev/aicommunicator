@@ -1128,6 +1128,61 @@ const waitFor = async (fn: () => boolean | Promise<boolean>, what: string) => {
   assert.fail(`${what} 을 기다리다 끝났다`);
 };
 
+test('Codex 가 시작 결과를 읽고 새 작업을 열면 감시가 다시 준비되고 그 작업에서 보낸 선택을 한 번 받는다', { timeout: 60_000 }, async (t) => {
+  const pickup = process.env.AIC_CODEX_PICKUP_MS;
+  process.env.AIC_CODEX_PICKUP_MS = '25';
+  t.after(() => { if (pickup === undefined) delete process.env.AIC_CODEX_PICKUP_MS; else process.env.AIC_CODEX_PICKUP_MS = pickup; });
+  const data = tmp();
+  const started = await startWithoutCodexWatch(data);
+  const ai = await connectAi(started, 'codex-mcp-client');
+  const thread = '00000000-0000-4000-8000-0000000000c5';
+  const stop = new AbortController();
+  const states: string[] = [];
+  const sent: BridgeNotice[] = [];
+  let watching: Promise<unknown> = Promise.resolve();
+  try {
+    await call(ai, 'start_work', { client: 'codex', codex_thread: thread });
+    const first = await twoInstances(started, ai, '첫 작업');
+    watching = runCodexWatch({
+      url: started.core.url, key: started.core.keys.ai, data, thread, signal: stop.signal,
+      log: () => undefined,
+      status: (state) => { states.push(state); },
+      send: async (wake, delivery) => {
+        delivery.markPending();
+        sent.push(wake);
+        return 'not confirmed';
+      },
+    });
+    const watchingWork = async (doc: string) => (await human(started, `/api/documents/${doc}/activity`)).ai.some((a: { watching: boolean }) => a.watching);
+    await waitFor(() => watchingWork(first), '첫 작업 감시');
+    const opened = await call(ai, 'create_document', { title: '새 작업', plugin: 'aic.story' });
+    const made = await choose(started.core.url, started.core.keys.human, opened);
+    assert.equal(made.ok, true);
+    const doc = made.documentId;
+    await waitFor(() => states.at(-1) === 'uncertain', '시작 알림 지연');
+    assert.equal((await call(ai, 'list_documents', {})).start.document, doc);
+    await call(ai, 'describe_document', { document: doc });
+    await waitFor(() => watchingWork(doc), '새 작업 감시');
+    await waitFor(() => states.at(-1) === 'ready', '시작 결과 처리 뒤 준비 완료');
+    const selected = await human(started, `/api/documents/${doc}/concept-selections`, {
+      base: made.revision, role: 'change', said: '다음 선택', payload: { format: 'test/1' }, records: [],
+    });
+    assert.equal(selected.ok, true);
+    await waitFor(() => sent.some((wake) => wake.kind === 'selection'), '새 작업의 선택 전달');
+    const read = await ai.callTool({ name: 'read_selection', arguments: { document: doc, selection: selected.selection } });
+    assert.match(JSON.stringify(read.content), /다음 선택/);
+    await waitFor(() => states.at(-1) === 'ready', '선택 처리 뒤 준비 완료');
+    assert.deepEqual(sent.map(({ kind, id, document }) => [kind, id, document]), [
+      ['start', opened.start, doc], ['selection', selected.selection, doc],
+    ]);
+  } finally {
+    stop.abort();
+    await watching;
+    await ai.close();
+    await started.stop();
+  }
+});
+
 test('한 코어에 Codex 와 Claude Code: Claude 가 새 작업을 만들고 화면이 그 작업을 열어도 Codex 의 watcher 는 Codex 의 작업에 머물고, Claude 의 시작 결과와 그 작업의 선택으로 깨지 않는다. Codex 가 그 작업의 도구를 부르면 옮긴다(rawdev 2026-12-09)', { timeout: 90_000 }, async () => {
   const data = tmp();
   const started = await startWithoutCodexWatch(data);
