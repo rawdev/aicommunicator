@@ -79,7 +79,11 @@ Saving background roles in a team, adding them directly to a new or reused discu
 
 The core checks each discussion role's [background permissions](background-permissions.md) before every turn.
 
-On December 31, 2026, a temporary Windows discussion used Claude Code (Haiku) and Codex (GPT-5.6-Luna) with subscription accounts. Each role could read a different folder with a text file of the same name. Each program ran once. Both distinct test strings appeared in the saved answers. The trial did not ask the programs to use the web.
+On December 31, 2026, a temporary Windows discussion used Claude Code (Haiku) and Codex (GPT-5.6-Luna) with subscription accounts. Each role could read a different folder with a text file of the same name. Each program ran once. Both distinct test strings appeared in the saved answers.
+
+Before the 1.35.0 release, we ran each program in a separate temporary discussion on Windows. We granted web search and page access without folder access. Both programs found [section 5.2.2.8 of RFC 9111](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2.2.8) and saved answers explaining when a shared cache must revalidate a response.
+
+Claude Code reported successful calls to `WebSearch` and `WebFetch`. The latter returned a summary of the page. Codex reported a successful search but did not identify page opening as a separate action. We compared both answers with the source to verify the combination of `proxy-revalidate` and `public` and its meaning.
 
 - **Requests and changes.** In `ask` or `change`, the leading chat can include `permissions?: PermissionRequest` for each background member in `chats`. Show the role's job and the reason for each request. Discussions allow requests for web search, reading web pages and reading a folder. These settings do not apply to chats with windows or joint work.
 - **Member selection.** Selecting background Claude Code or Codex immediately shows the [notice about possible permission interruptions](background-permissions.md) and program limits below that role. If a required action is denied, name the member and the action in the discussion bar and explain how to check permissions and press [Try again].

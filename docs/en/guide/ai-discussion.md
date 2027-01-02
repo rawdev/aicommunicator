@@ -58,7 +58,9 @@ After you ask for a discussion, check these settings before you press [Start]. A
 1. Press [Edit] for the role and select "Claude Code in the background" or "Codex in the background". Check the model, effort and billing details below the role. If the program is unavailable, check that it is installed on this computer and you are signed in.
 2. **Choose only the permissions each role needs.** Members can already read this work's screens, memos and discussion. The AI can suggest permissions. You grant them by confirming your choices with [Start].
    - To let a member read a folder, select [Read a selected folder] and enter the full path. Press [Check folder] and check the path shown. Access includes subfolders. The member can list files, search them and read text. It cannot change files.
-   - Claude Code offers [Search the web] and [Read web pages] separately. Codex combines them in [Search the web and read pages]. Other members can read any file excerpts quoted in the discussion. Text included in a search or web address may leave your computer.
+   - In AIC 1.35.0, Claude Code offers [Search the web] and [Read web pages] separately. With [Search the web] alone, the member can see search results. To open a result and read the page, also select [Read web pages]. If you already know the address, you can select [Read web pages] alone.
+   - In Codex, [Search the web and read pages] grants both permissions. To allow only search, choose Claude Code in the background for that role.
+   - Other members can read any file excerpts quoted in the discussion. Text included in a search or web address may leave your computer.
 3. A background member cannot answer approval prompts from the app. If you want to approve requests as you go, choose an open chat for that role before starting.
 
 ### Picking the chats on the screen
